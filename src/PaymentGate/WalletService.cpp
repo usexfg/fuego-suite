@@ -2765,27 +2765,21 @@ namespace PaymentService
         orders.clear();
         return std::error_code();
       }
-      // Filter to this wallet's address hash when possible
-      std::string myHash;
-      try {
-        if (wallet.getAddressCount() > 0) {
-          std::string addr = wallet.getAddress(0);
-          CryptoNote::AccountPublicAddress acc{};
-          if (currency.parseAccountAddressString(addr, acc)) {
-            uint8_t preimage[64];
-            memcpy(preimage, &acc.spendPublicKey, 32);
-            memcpy(preimage + 32, &acc.viewPublicKey, 32);
-            Crypto::Hash h = Crypto::cn_fast_hash(preimage, 64);
-            myHash = Common::podToHex(h);
-          }
-        }
-      } catch (...) {
-      }
       orders.clear();
       for (const auto &dep : all) {
-        if (!myHash.empty() && dep.address_hash != myHash) {
-          continue;
-        }
+        Crypto::Hash orderId{};
+        if (!Common::podFromHex(dep.order_id, orderId)) continue;
+        bool ownOrder = false;
+        // Per-order claim keys are derived from a wallet spend secret; no stable address match.
+        try {
+          for (size_t walletIndex = 0; walletIndex < wallet.getAddressCount(); ++walletIndex) {
+            Crypto::PublicKey candidateClaimKey{};
+            Crypto::SecretKey candidateClaimSecret{};
+            if (!CryptoNote::deriveLimitClaimKeys(wallet.getAddressSpendKey(walletIndex).secretKey, orderId, candidateClaimKey, candidateClaimSecret)) continue;
+            if (dep.address_hash == Common::podToHex(candidateClaimKey)) { ownOrder = true; break; }
+          }
+        } catch (...) {}
+        if (!ownOrder) continue;
         GetLimitOrders::LimitOrderInfo info;
         info.order_id = dep.order_id;
         info.side = dep.side;

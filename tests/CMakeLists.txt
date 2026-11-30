@@ -189,6 +189,19 @@ target_link_libraries(fuego_cost_index_tests PRIVATE
 )
 add_test(NAME fuego_cost_index_tests COMMAND fuego_cost_index_tests)
 
+add_executable(limit_order_claim_key_tests
+    UnitTests/LimitOrderClaimKeyTest.cpp
+)
+target_include_directories(limit_order_claim_key_tests PRIVATE ${CMAKE_SOURCE_DIR}/external/gtest/include)
+target_link_libraries(limit_order_claim_key_tests PRIVATE
+    CryptoNoteCore
+    Crypto
+    Common
+    gtest
+    gtest_main
+)
+add_test(NAME limit_order_claim_key_tests COMMAND limit_order_claim_key_tests)
+
 # The daemon side of the tools/fci-oracle contract. tryLoadOracleJson is a flat
 # scanner rather than a JSON parser, so its expectations and the oracle's output
 # shape are pinned together here.

@@ -346,14 +346,17 @@ struct TransactionExtraLimitDeposit {
   uint64_t targetPrice;
   uint32_t expiration;
   Crypto::Hash orderId;
-  Crypto::Hash addressHash;  // cn_fast_hash(spendKey||viewKey)
+  // Order-specific claimPublicKey bytes. NEVER a stable wallet/view-key hash.
+  // Legacy field name retained for wire layout; value semantics changed.
+  // Coordinated consensus activation is required; existing on-chain history is not rewritten.
+  Crypto::Hash addressHash;
 };
 
 struct TransactionExtraLimitWithdraw {
   Crypto::Hash orderId;
-  // v11+ ownership proof: addressHash = H(spendPublicKey || viewPublicKey),
-  // proof signs the domain-separated (orderId, addressHash, outputsHash)
-  // tuple, preventing proof replay with attacker-chosen destinations.
+  // v11+ ownership proof: spendPublicKey is the order-specific claim key,
+  // not a wallet key; viewPublicKey is ignored. Proof signs the domain-separated
+  // (orderId, claimPublicKey, outputsHash) tuple, preventing proof replay.
   Crypto::PublicKey spendPublicKey;
   Crypto::PublicKey viewPublicKey;
   Crypto::Hash outputsHash;
@@ -593,11 +596,25 @@ bool addOrderPlaceToExtra(std::vector<uint8_t>& tx_extra, uint8_t side, uint64_t
 bool addOrderCancelToExtra(std::vector<uint8_t>& tx_extra, const Crypto::Hash& orderId);
 bool addMarketBuyAuthToExtra(std::vector<uint8_t>& tx_extra, uint64_t xfgWanted, uint64_t maxHeatCost);
 bool addMarketSellAuthToExtra(std::vector<uint8_t>& tx_extra, uint64_t xfgToSell, uint64_t minHeatReceive);
+// Per-order Hearth claim key. No stable wallet key is placed in tx_extra.
+// claimSecret = Hs("FuegoLimitOrderClaimV1" || spendSecret || orderId || counter).
+bool deriveLimitClaimKeys(const Crypto::SecretKey& spendSecret,
+                          const Crypto::Hash& orderId,
+                          Crypto::PublicKey& claimPublicKey,
+                          Crypto::SecretKey& claimSecret);
 bool addLimitDepositToExtra(std::vector<uint8_t>& tx_extra, uint8_t side, uint64_t amount, uint64_t targetPrice, uint32_t expiration, const Crypto::Hash& orderId, const Crypto::Hash& addressHash);
 Crypto::Hash getLimitWithdrawOutputHash(const std::vector<CryptoNote::TransactionOutput>& outputs);
 Crypto::Hash getLimitWithdrawAuthHash(const Crypto::Hash& orderId,
                                       const Crypto::Hash& addressHash,
                                       const Crypto::Hash& outputsHash);
+// Deposits made before per-order claim keys stored H(spendPublicKey||viewPublicKey)
+// in the addressHash slot. Those stay withdrawable for good: the proof still names
+// the wallet spend key, so the same hash is re-derived and compared. Newer deposits
+// store the claim public key itself. depositHeight picks the rule, so an order is
+// judged by the format that existed when it was created.
+bool ownsLimitDeposit(const TransactionExtraLimitWithdraw& withdraw,
+                      const Crypto::Hash& storedAddressHash,
+                      uint32_t depositHeight);
 bool addLimitWithdrawToExtra(std::vector<uint8_t>& tx_extra,
                              const Crypto::Hash& orderId,
                              const Crypto::PublicKey& spendPublicKey,

@@ -4951,37 +4951,29 @@ bool simple_wallet::orderbook(const std::vector<std::string>& args) {
 }
 
 bool simple_wallet::show_orders(const std::vector<std::string>& args) {
-  // Query daemon for all limit deposits
-  CryptoNote::COMMAND_RPC_GET_LIMIT_ORDERS::request req;
-  CryptoNote::COMMAND_RPC_GET_LIMIT_ORDERS::response res;
-  std::error_code ec = m_node->jsonCommand("/get_limit_orders", req, res);
+  std::vector<CryptoNote::INode::LimitDepositRpcEntry> allDeposits;
+  std::error_code ec = m_node->getLimitDeposits(allDeposits);
   if (ec) {
     fail_msg_writer() << "Failed to query limit orders: " << ec.message();
     return false;
   }
 
-  // Compute wallet's own address_hash = cn_fast_hash(spendKey||viewKey)
   AccountKeys accountKeys;
   m_wallet->getAccountKeys(accountKeys);
-  std::vector<uint8_t> keyData(sizeof(accountKeys.address.spendPublicKey.data) + sizeof(accountKeys.address.viewPublicKey.data));
-  memcpy(keyData.data(), accountKeys.address.spendPublicKey.data, sizeof(accountKeys.address.spendPublicKey.data));
-  memcpy(keyData.data() + sizeof(accountKeys.address.spendPublicKey.data), accountKeys.address.viewPublicKey.data, sizeof(accountKeys.address.viewPublicKey.data));
-  Crypto::Hash myAddrHash = Crypto::cn_fast_hash(keyData.data(), keyData.size());
-  std::string myAddressHash = Common::podToHex(myAddrHash);
-
-  // Filter to wallet's own orders
-  std::vector<CryptoNote::COMMAND_RPC_GET_LIMIT_ORDERS::LimitOrderInfo> myOrders;
-  for (const auto& o : res.orders) {
-    if (o.address_hash == myAddressHash) {
-      myOrders.push_back(o);
-    }
+  std::vector<CryptoNote::INode::LimitDepositRpcEntry> myOrders;
+  for (const auto& dep : allDeposits) {
+    if (dep.withdrawn || dep.expired) continue;
+    Crypto::Hash orderId{};
+    if (!Common::podFromHex(dep.order_id, orderId)) continue;
+    Crypto::PublicKey candidateClaimKey{};
+    Crypto::SecretKey candidateClaimSecret{};
+    if (!CryptoNote::deriveLimitClaimKeys(accountKeys.spendSecretKey, orderId, candidateClaimKey, candidateClaimSecret)) continue;
+    if (dep.address_hash != Common::podToHex(candidateClaimKey)) continue;
+    myOrders.push_back(dep);
   }
 
   success_msg_writer() << "Your open limit orders (" << myOrders.size() << "):";
-  if (myOrders.empty()) {
-    return true;
-  }
-
+  if (myOrders.empty()) return true;
   for (const auto& o : myOrders) {
     std::string sideStr = (o.side == 1) ? "SELL" : "BUY";
     success_msg_writer() << "  " << sideStr

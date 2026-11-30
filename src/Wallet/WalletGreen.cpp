@@ -1685,13 +1685,15 @@ namespace CryptoNote
       const auto &owner = getWalletRecord(getTransactionTransfer(firstDeposit.creatingTransactionId, 0).address);
       Crypto::Hash orderId{};
       Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
-      Crypto::Hash addressHash{};
-      uint8_t keyData[64];
-      memcpy(keyData, owner.spendPublicKey.data, 32);
-      memcpy(keyData + 32, m_viewPublicKey.data, 32);
-      Crypto::cn_fast_hash(keyData, 64, addressHash);
+      Crypto::PublicKey claimPublicKey{};
+      Crypto::SecretKey claimSecret{};
+      Crypto::Hash claimPublicKeyStorage{};
+      if (!CryptoNote::deriveLimitClaimKeys(owner.spendSecretKey, orderId, claimPublicKey, claimSecret)) {
+        throw std::system_error(make_error_code(error::WRONG_PARAMETERS), "Unable to derive per-order claim key");
+      }
+      memcpy(claimPublicKeyStorage.data, claimPublicKey.data, sizeof(claimPublicKeyStorage.data));
       std::vector<uint8_t> extra;
-      addLimitDepositToExtra(extra, side, amount, targetPrice, expiration, orderId, addressHash);
+      addLimitDepositToExtra(extra, side, amount, targetPrice, expiration, orderId, claimPublicKeyStorage);
       transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
 
       std::vector<InputInfo> keysInfo;
@@ -1731,15 +1733,15 @@ namespace CryptoNote
 
     Crypto::Hash orderId{};
     Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
-    Crypto::Hash addressHash{};
-    {
-      uint8_t keyData[64];
-      memcpy(keyData, selectedTransfers[0].wallet->spendPublicKey.data, 32);
-      memcpy(keyData + 32, m_viewPublicKey.data, 32);
-      Crypto::cn_fast_hash(keyData, 64, addressHash);
+    Crypto::PublicKey claimPublicKey{};
+    Crypto::SecretKey claimSecret{};
+    Crypto::Hash claimPublicKeyStorage{};
+    if (!CryptoNote::deriveLimitClaimKeys(selectedTransfers[0].wallet->spendSecretKey, orderId, claimPublicKey, claimSecret)) {
+      throw std::system_error(make_error_code(error::WRONG_PARAMETERS), "Unable to derive per-order claim key");
     }
+    memcpy(claimPublicKeyStorage.data, claimPublicKey.data, sizeof(claimPublicKeyStorage.data));
     std::vector<uint8_t> extra;
-    addLimitDepositToExtra(extra, side, amount, targetPrice, expiration, orderId, addressHash);
+    addLimitDepositToExtra(extra, side, amount, targetPrice, expiration, orderId, claimPublicKeyStorage);
     transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
 
     typedef CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount outs_for_amount;
@@ -1772,8 +1774,8 @@ namespace CryptoNote
 
     // Resolve the order owner before building the cancellation transaction.
     // The order id is public, so it is not an authorization factor by itself.
-    // The owner address hash from the daemon lets us select the corresponding
-    // spend key and produce the consensus-checked withdrawal proof.
+    // The order-specific claim key lets us select the deriving wallet and
+    // produce a consensus-checked withdrawal proof; no stable owner hash.
     const std::string orderIdHex = Common::podToHex(orderId);
     std::vector<INode::LimitDepositRpcEntry> deposits;
     std::error_code ownerLookupError = m_node.getLimitDeposits(deposits);
@@ -1781,7 +1783,7 @@ namespace CryptoNote
       throw std::system_error(ownerLookupError, "Unable to resolve limit order owner");
     }
 
-    Crypto::Hash ownerAddressHash{};
+    Crypto::Hash orderClaimKeyStorage{};
     bool orderFound = false;
     uint8_t orderSide = 0;
     uint64_t orderAmount = 0;
@@ -1789,9 +1791,9 @@ namespace CryptoNote
     uint64_t orderProceedsHeat = 0;
     for (const auto& deposit : deposits) {
       if (deposit.order_id == orderIdHex) {
-        if (!Common::podFromHex(deposit.address_hash, ownerAddressHash)) {
+        if (!Common::podFromHex(deposit.address_hash, orderClaimKeyStorage)) {
           throw std::system_error(make_error_code(error::WRONG_PARAMETERS),
-                                  "Limit order has an invalid owner hash");
+                                  "Limit order has an invalid claim key");
         }
         orderSide = deposit.side;
         orderAmount = deposit.amount;
@@ -1807,15 +1809,16 @@ namespace CryptoNote
     }
 
     const WalletRecord* ownerWallet = nullptr;
+    Crypto::PublicKey orderClaimPublicKey{};
+    Crypto::SecretKey orderClaimSecret{};
     for (const auto& wallet : m_walletsContainer.get<RandomAccessIndex>()) {
-      uint8_t keyData[sizeof(wallet.spendPublicKey.data) + sizeof(m_viewPublicKey.data)];
-      memcpy(keyData, wallet.spendPublicKey.data, sizeof(wallet.spendPublicKey.data));
-      memcpy(keyData + sizeof(wallet.spendPublicKey.data),
-             m_viewPublicKey.data, sizeof(m_viewPublicKey.data));
-      Crypto::Hash candidateHash{};
-      Crypto::cn_fast_hash(keyData, sizeof(keyData), candidateHash);
-      if (memcmp(candidateHash.data, ownerAddressHash.data, sizeof(candidateHash.data)) == 0) {
+      Crypto::PublicKey candidateClaimKey{};
+      Crypto::SecretKey candidateClaimSecret{};
+      if (!CryptoNote::deriveLimitClaimKeys(wallet.spendSecretKey, orderId, candidateClaimKey, candidateClaimSecret)) continue;
+      if (memcmp(candidateClaimKey.data, orderClaimKeyStorage.data, sizeof(candidateClaimKey.data)) == 0) {
         ownerWallet = &wallet;
+        orderClaimPublicKey = candidateClaimKey;
+        orderClaimSecret = candidateClaimSecret;
         break;
       }
     }
@@ -1866,13 +1869,15 @@ namespace CryptoNote
     }
 
     Crypto::Hash outputsHash = getLimitWithdrawOutputHash(transaction->getTransactionPrefix().outputs);
-    Crypto::Hash authHash = getLimitWithdrawAuthHash(orderId, ownerAddressHash, outputsHash);
+    Crypto::Hash orderClaimPublicKeyHash{};
+    memcpy(orderClaimPublicKeyHash.data, orderClaimPublicKey.data, sizeof(orderClaimPublicKeyHash.data));
+    Crypto::Hash authHash = getLimitWithdrawAuthHash(orderId, orderClaimPublicKeyHash, outputsHash);
     Crypto::Signature proof;
-    Crypto::generate_signature(authHash, ownerWallet->spendPublicKey,
-                               ownerWallet->spendSecretKey, proof);
+    Crypto::generate_signature(authHash, orderClaimPublicKey, orderClaimSecret, proof);
+    Crypto::PublicKey zeroViewPublicKey{};
     std::vector<uint8_t> extra;
-    addLimitWithdrawToExtra(extra, orderId, ownerWallet->spendPublicKey,
-                            m_viewPublicKey, outputsHash, proof);
+    addLimitWithdrawToExtra(extra, orderId, orderClaimPublicKey,
+                            zeroViewPublicKey, outputsHash, proof);
     transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
     typedef CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount outs_for_amount;
     std::vector<outs_for_amount> mixinResult;

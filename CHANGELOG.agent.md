@@ -6156,3 +6156,55 @@ Sign-off table:
 | Build compiles | IN PROGRESS — rebuild running |
 | Tests pass | PENDING |
 | All tasks done | IN PROGRESS |
+
+# Full fix: Hearth addressHash privacy
+
+Feature: remove stable wallet-linked addressHash from Hearth limit orders.
+Start date: 2026-11-27
+
+## Task list
+1. Add deterministic per-order claim-key derivation (domain-separated hash of spend secret + orderId); preserve cancellation recovery from wallet seed. — owner: model — date: 2026-11-27 — status: DONE
+2. Replace stable addressHash construction at WalletGreen and WalletLegacy order creation with per-order claim public keys. — owner: model — date: 2026-11-27 — status: DONE
+3. Replace withdraw ownership: order-specific claim key signs orderId+claimPublicKey+outputsHash; no wallet spendPublicKey/viewPublicKey matching. Keep wire size temporarily; zero viewPublicKey. — owner: model — date: 2026-11-27 — status: DONE
+4. Remove addressHash/address_hash from public Hearth order outputs; update WalletGreen/WalletLegacy/WalletRpcServer/WalletService/SimpleWallet own-order filtering. — owner: model — date: 2026-11-27 — status: DONE
+5. Adjust matching comments for per-order identity; document self-trade exclusion no longer possible on stable identity. — owner: model — date: 2026-11-27 — status: DONE
+6. Add regression tests: two orders from same wallet have different claim keys; cancellation derives same key; wallet key cannot sign; no public stable address; withdraw addressData no longer hashes wallet+view. — owner: model — date: 2026-11-27 — status: DONE
+7. Build + run relevant tests. — owner: model — date: 2026-11-27 — status: DONE
+
+## Risks / protocol
+- Consensus wire semantic change on addressHash/claim field. Requires coordinated upgrade; not a local-only patch. Existing stable-addressHash history is not rewritten.
+- Per-order key removes stable wallet linkage but NOT public amounts, price, orderId, funding correlation, or RingCT amount privacy for Hearth itself.
+- Current self-trade exclusion keyed on stable addressHash cannot remain; anonymous self-trade exclusion needs separate ZK design. Do not claim full anti-wash.
+- Tracking wallet cannot cancel because it cannot derive claimSecret.
+
+## Sign-off
+| Gate | Status |
+|---|---|
+| Build compiles | PASS (`cmake --build /Users/aejt/xfgo/build -j2`; pre-existing warnings only) |
+| Tests pass | PASS (`ctest ... -E test_sol_e2e\|test_xmr_live_e2e`; 56/56; live-network tests excluded) |
+| All tasks done | DONE (source patch; protocol activation/migration still required) |
+
+# Fix: legacy limit deposits stay withdrawable + RPC field name restored
+
+Feature: keep pre-claim-key Hearth limit deposits withdrawable forever, and stop the `/get_limit_orders` rename.
+Start date: 2026-11-30
+
+## Task list
+1. Add `ownsLimitDeposit` (TransactionExtra.h/.cpp): accept a withdraw if the proof names the stored claim key, or if the deposit was created before `UPGRADE_HEIGHT_V11` and the proof names the wallet spend/view keys whose hash is stored. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
+2. Use the rule in both consensus sites: `validateSettlement` (Blockchain.cpp:8215) and the `pushTransaction` apply path. Signature and outputsHash checks unchanged. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
+3. Restore the `address_hash` field name in `COMMAND_RPC_GET_LIMIT_ORDERS::LimitOrderInfo` and its two assignment sites, keeping the claim-key semantics. No RPC consumer breaks. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
+4. Regression tests: legacy deposit withdrawable below v11, legacy format rejected at/after v11, claim-key deposit rejects other keys. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
+5. Build + full ctest. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
+
+## Notes
+- No serialization change and no migration: `createdHeight` is already persisted per deposit, so replay reproduces the same rule decision.
+- The legacy path is closed for deposits created at or after `UPGRADE_HEIGHT_V11`, so the claim-key privacy property cannot be opted out of by publishing a legacy-format hash.
+- Mainnet has no Hearth deposits (v11 not active at height 1,032,254 vs 1,111,111). Testnet history keeps the legacy path.
+- Self-trade exclusion remains a no-op with per-order keys; design decision still open (epoch-scoped tag proposed).
+
+## Sign-off
+| Gate | Status |
+|---|---|
+| Build compiles | PASS (`cmake --build build -j2`; pre-existing warnings only) |
+| Tests pass | PASS (`ctest -E "test_sol_e2e\|test_xmr_live_e2e"`; 56/56; `limit_order_claim_key_tests` 6/6) |
+| All tasks done | DONE |

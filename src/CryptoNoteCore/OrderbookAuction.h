@@ -50,9 +50,8 @@ struct AuctionResult {
 // Bids (BUY_XFG) sorted price-desc; asks (SELL_XFG) sorted price-asc.
 // prevPclear: last block's clearing price, used only for tie-breaks.
 // blockMajorVersion: selects the taker-fee split (parameters::hearthCdSharePct).
-// Pool-generated orders (0xF0 id prefix) all carry the same zeroed addressHash,
-// so they are exempt from self-trade exclusion: without that, the two-sided
-// market maker reads as one party and a whole side is dropped.
+// Pool-generated orders (0xF0 id prefix) carry a zeroed key and are exempt from
+// self-trade exclusion. Production user keys are order-specific claim keys.
 AuctionResult runAuction(const std::vector<AuctionOrder>& bids,
                          const std::vector<AuctionOrder>& asks,
                          uint64_t prevPclear,

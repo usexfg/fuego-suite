@@ -1489,18 +1489,17 @@ bool wallet_rpc_server::on_get_limit_orders(const wallet_rpc::COMMAND_RPC_GET_LI
       return true;
     }
 
-    // Compute wallet's own address_hash = cn_fast_hash(spendKey||viewKey)
     AccountKeys accountKeys;
     m_wallet.getAccountKeys(accountKeys);
-    std::vector<uint8_t> keyData(sizeof(accountKeys.address.spendPublicKey.data) + sizeof(accountKeys.address.viewPublicKey.data));
-    memcpy(keyData.data(), accountKeys.address.spendPublicKey.data, sizeof(accountKeys.address.spendPublicKey.data));
-    memcpy(keyData.data() + sizeof(accountKeys.address.spendPublicKey.data), accountKeys.address.viewPublicKey.data, sizeof(accountKeys.address.viewPublicKey.data));
-    Crypto::Hash myAddrHash = Crypto::cn_fast_hash(keyData.data(), keyData.size());
-    std::string myAddressHash = Common::podToHex(myAddrHash);
 
-    // Return only orders belonging to this wallet
+    // Return only orders whose per-order claim key this wallet can derive.
     for (const auto& dep : allDeposits) {
-      if (dep.address_hash != myAddressHash) continue;
+      Crypto::Hash orderId{};
+      if (!Common::podFromHex(dep.order_id, orderId)) continue;
+      Crypto::PublicKey candidateClaimKey{};
+      Crypto::SecretKey candidateClaimSecret{};
+      if (!CryptoNote::deriveLimitClaimKeys(accountKeys.spendSecretKey, orderId, candidateClaimKey, candidateClaimSecret)) continue;
+      if (dep.address_hash != Common::podToHex(candidateClaimKey)) continue;
       wallet_rpc::COMMAND_RPC_GET_LIMIT_ORDERS::LimitOrderInfo info;
       info.order_id = dep.order_id;
       info.side = dep.side;

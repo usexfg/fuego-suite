@@ -650,14 +650,14 @@ namespace CryptoNote {
     // a pop is not safe — the block's TWAP contribution is already gone.
     std::map<Crypto::Hash, uint64_t, HashLess> m_mintPremiumHeatByTx;
 
-    // Limit order deposit tracking: orderId → (side, amount, addressHash) for withdrawal
+    // Limit order deposit tracking: orderId → (side, amount, order-specific claimPublicKey) for withdrawal
     // Persists after order expires from mempool so user can reclaim pending deposit
     struct LimitDepositInfo {
       uint8_t  side;      // 0 = BUY_XFG, 1 = SELL_XFG
       uint64_t amount;    // remaining deposit: XFG for sells, HEAT for buys
       uint64_t targetPrice;
       uint32_t expiration;
-      Crypto::Hash addressHash; // cn_fast_hash(spendKey||viewKey) — privacy-preserving
+      Crypto::Hash addressHash; // order-specific claimPublicKey; legacy name, not stable wallet addressHash
       uint64_t proceedsXfg = 0;  // XFG earned from fills (claimable on withdraw)
       uint64_t proceedsHeat = 0; // HEAT earned from fills (claimable on withdraw)
       uint64_t depositedAmount = 0; // original deposit amount (immutable; pop reversal)

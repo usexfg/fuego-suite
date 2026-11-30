@@ -1678,6 +1678,34 @@ namespace CryptoNote
     return true;
   }
 
+  bool deriveLimitClaimKeys(const Crypto::SecretKey& spendSecret,
+                            const Crypto::Hash& orderId,
+                            Crypto::PublicKey& claimPublicKey,
+                            Crypto::SecretKey& claimSecret) {
+    static constexpr char domain[] = "FuegoLimitOrderClaimV1";
+    constexpr size_t domainLen = sizeof(domain) - 1;
+    std::vector<uint8_t> preimage;
+    preimage.reserve(domainLen + sizeof(spendSecret.data) + sizeof(orderId.data) + sizeof(uint32_t));
+    preimage.insert(preimage.end(), domain, domain + domainLen);
+    preimage.insert(preimage.end(), spendSecret.data, spendSecret.data + sizeof(spendSecret.data));
+    preimage.insert(preimage.end(), orderId.data, orderId.data + sizeof(orderId.data));
+
+    // A zero scalar has no corresponding public key. Retry deterministically;
+    // no extra secret needs to be persisted by the wallet.
+    for (uint32_t counter = 0; counter < 256; ++counter) {
+      const size_t baseSize = preimage.size();
+      preimage.push_back(static_cast<uint8_t>(counter & 0xFF));
+      preimage.push_back(static_cast<uint8_t>((counter >> 8) & 0xFF));
+      preimage.push_back(static_cast<uint8_t>((counter >> 16) & 0xFF));
+      preimage.push_back(static_cast<uint8_t>((counter >> 24) & 0xFF));
+      Crypto::hash_to_scalar(preimage.data(), preimage.size(),
+                             reinterpret_cast<Crypto::EllipticCurveScalar&>(claimSecret));
+      preimage.resize(baseSize);
+      if (Crypto::secret_key_to_public_key(claimSecret, claimPublicKey)) return true;
+    }
+    return false;
+  }
+
   bool addLimitDepositToExtra(std::vector<uint8_t>& tx_extra, uint8_t side, uint64_t amount, uint64_t targetPrice, uint32_t expiration, const Crypto::Hash& orderId, const Crypto::Hash& addressHash) {
     tx_extra.push_back(TX_EXTRA_LIMIT_DEPOSIT);
     tx_extra.push_back(side);
@@ -1724,6 +1752,25 @@ namespace CryptoNote
     Crypto::Hash result{};
     Crypto::cn_fast_hash(authData.data(), authData.size(), result);
     return result;
+  }
+
+  bool ownsLimitDeposit(const TransactionExtraLimitWithdraw& withdraw,
+                        const Crypto::Hash& storedAddressHash,
+                        uint32_t depositHeight) {
+    if (memcmp(withdraw.spendPublicKey.data, storedAddressHash.data,
+               sizeof(withdraw.spendPublicKey.data)) == 0) {
+      return true;
+    }
+    if (depositHeight >= parameters::UPGRADE_HEIGHT_V11) {
+      return false;
+    }
+    uint8_t addressData[sizeof(withdraw.spendPublicKey.data) + sizeof(withdraw.viewPublicKey.data)];
+    memcpy(addressData, withdraw.spendPublicKey.data, sizeof(withdraw.spendPublicKey.data));
+    memcpy(addressData + sizeof(withdraw.spendPublicKey.data), withdraw.viewPublicKey.data,
+           sizeof(withdraw.viewPublicKey.data));
+    Crypto::Hash computed{};
+    Crypto::cn_fast_hash(addressData, sizeof(addressData), computed);
+    return memcmp(computed.data, storedAddressHash.data, sizeof(computed.data)) == 0;
   }
 
   bool addLimitWithdrawToExtra(std::vector<uint8_t>& tx_extra,

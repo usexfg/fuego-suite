@@ -1274,7 +1274,8 @@ struct COMMAND_RPC_GET_LIMIT_ORDERS {
   };
   struct LimitOrderInfo {
     std::string order_id;
-    std::string address_hash; // cn_fast_hash(spendKey||viewKey) — wallet filters by this
+    // Per-order claim key. Field name kept for RPC wire compatibility; it is not a wallet identity.
+    std::string address_hash;
     uint8_t side;
     uint64_t amount;
     uint64_t proceeds_xfg;

@@ -156,7 +156,7 @@ public:
   // Default returns empty so existing INode implementations compile.
   struct LimitDepositRpcEntry {
     std::string order_id;
-    std::string address_hash; // cn_fast_hash(spendKey||viewKey) — wallet filters by this
+    std::string address_hash; // order-specific claimPublicKey; legacy field name, not stable wallet address
     uint8_t side;
     uint64_t amount;
     uint64_t proceeds_xfg;

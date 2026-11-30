@@ -53,35 +53,24 @@ AuctionResult runAuction(const std::vector<AuctionOrder>& bidsIn,
 
   if (bidsIn.empty() || asksIn.empty()) return result;
 
-  // Self-trade exclusion: an addressHash may participate on ONE side only.
-  // For any hash present on both sides, drop all its orders on the side of
-  // its latest order (deterministic).
+  // Self-trade exclusion keys on the order claim key. Production per-order keys
+  // do not expose a stable wallet identity; same-wallet self-trade exclusion
+  // would require a separate anonymous mechanism.
   std::vector<AuctionOrder> bids, asks;
   {
-    // Per-hash: track latest order and which side it is on.
     struct HashState {
       bool has = false;
       AuctionOrder latest;
       bool latestIsAsk = false;
     };
-    // Keyed lookup rather than a linear scan: this pass runs every block over
-    // attacker-influenceable mempool input, and scanning made it quadratic in
-    // order count. Only ever looked up by key, so ordering does not affect the
-    // outcome; HashCmp keeps the container itself deterministic regardless.
     struct HashCmp {
       bool operator()(const Crypto::Hash& a, const Crypto::Hash& b) const {
         return lessByHash(a, b);
       }
     };
     std::map<Crypto::Hash, HashState, HashCmp> states;
-    auto findState = [&](const Crypto::Hash& h) -> HashState& {
-      return states[h];
-    };
-    // Pool orders are the protocol's own two-sided quotes, not a user trading
-    // against themselves: they share one zeroed addressHash by construction.
-    auto isPool = [](const AuctionOrder& o) {
-      return o.orderId.data[0] == POOL_ORDER_ID_PREFIX;
-    };
+    auto findState = [&](const Crypto::Hash& h) -> HashState& { return states[h]; };
+    auto isPool = [](const AuctionOrder& o) { return o.orderId.data[0] == POOL_ORDER_ID_PREFIX; };
     for (const auto& o : bidsIn) {
       if (isPool(o)) continue;
       auto& st = findState(o.addressHash);
@@ -93,12 +82,10 @@ AuctionResult runAuction(const std::vector<AuctionOrder>& bidsIn,
       if (!st.has || laterOrder(o, st.latest)) { st.latest = o; st.latestIsAsk = true; st.has = true; }
     }
     auto keepsBids = [&](const Crypto::Hash& h) -> bool {
-      auto it = states.find(h);
-      return it == states.end() ? true : !it->second.latestIsAsk;
+      auto it = states.find(h); return it == states.end() ? true : !it->second.latestIsAsk;
     };
     auto keepsAsks = [&](const Crypto::Hash& h) -> bool {
-      auto it = states.find(h);
-      return it == states.end() ? true : it->second.latestIsAsk;
+      auto it = states.find(h); return it == states.end() ? true : it->second.latestIsAsk;
     };
     for (const auto& o : bidsIn) if (isPool(o) || keepsBids(o.addressHash)) bids.push_back(o);
     for (const auto& o : asksIn) if (isPool(o) || keepsAsks(o.addressHash)) asks.push_back(o);

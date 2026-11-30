@@ -6902,13 +6902,8 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
           // Apply only after validation already enforced conservation; double-check.
           // Expired deposits are claimable (remaining deposit + fill proceeds).
           if (depIt != m_limitDeposits.end() && !depIt->second.withdrawn) {
-            uint8_t addressData[sizeof(wd.spendPublicKey) + sizeof(wd.viewPublicKey)];
-            memcpy(addressData, wd.spendPublicKey.data, sizeof(wd.spendPublicKey));
-            memcpy(addressData + sizeof(wd.spendPublicKey), wd.viewPublicKey.data, sizeof(wd.viewPublicKey));
-            Crypto::Hash computedAddressHash;
-            Crypto::cn_fast_hash(addressData, sizeof(addressData), computedAddressHash);
-            if (memcmp(computedAddressHash.data, depIt->second.addressHash.data, 32) != 0) {
-              logger(ERROR, BRIGHT_RED) << "Limit withdraw ownership check failed: address hash mismatch";
+            if (!ownsLimitDeposit(wd, depIt->second.addressHash, depIt->second.createdHeight)) {
+              logger(ERROR, BRIGHT_RED) << "Limit withdraw ownership check failed";
               return false;
             }
             Crypto::Hash authHash = getLimitWithdrawAuthHash(wd.orderId, depIt->second.addressHash, wd.outputsHash);
@@ -8212,15 +8207,10 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     scratch.limitDepositIds.insert(d.orderId);
   } else if (kind == typeid(TransactionExtraLimitWithdraw)) {
     const auto& w = boost::get<TransactionExtraLimitWithdraw>(*tag);
-    uint8_t addressData[sizeof(w.spendPublicKey.data) + sizeof(w.viewPublicKey.data)];
-    memcpy(addressData, w.spendPublicKey.data, sizeof(w.spendPublicKey.data));
-    memcpy(addressData + sizeof(w.spendPublicKey.data), w.viewPublicKey.data, sizeof(w.viewPublicKey.data));
-    Crypto::Hash addressHash{};
-    Crypto::cn_fast_hash(addressData, sizeof(addressData), addressHash);
     const Crypto::Hash outputsHash = getLimitWithdrawOutputHash(tx.outputs);
     const Crypto::Hash authHash =
         getLimitWithdrawAuthHash(w.orderId, withdrawnOrder->addressHash, w.outputsHash);
-    if (memcmp(addressHash.data, withdrawnOrder->addressHash.data, sizeof(addressHash.data)) != 0 ||
+    if (!ownsLimitDeposit(w, withdrawnOrder->addressHash, withdrawnOrder->createdHeight) ||
         memcmp(outputsHash.data, w.outputsHash.data, sizeof(outputsHash.data)) != 0 ||
         !Crypto::check_signature(authHash, w.spendPublicKey, w.proof)) {
       error = "limit withdraw: ownership proof failed";

@@ -24,6 +24,10 @@ constexpr uint64_t MIN_CLAIM_RUNWAY_BLOCKS = 30;
 uint64_t minMsPerBlock(SwapPair pair);
 uint64_t maxMsPerBlock(SwapPair pair);
 
+// Fastest sustained XFG block interval the difficulty algorithm treats as
+// plausible: LWMA-1 clamps each solve time to at least DIFFICULTY_TARGET / 3.
+uint64_t xfgMinMsPerBlock();
+
 // Compatibility name for the ordering-side (maximum) estimate.
 uint64_t msPerBlock(SwapPair pair);
 
@@ -36,8 +40,15 @@ bool minimumCounterpartyWindowBlocks(SwapPair pair,
                                      uint64_t requiredConfirmations,
                                      uint64_t& out);
 
-// Returns true if the XFG refund window (xfgTimeoutH - xfgCurH)*DIFFICULTY_TARGET
-// outlasts the counterparty timeout by at least marginSec wall-clock seconds.
+// True when the counterparty timeout leaves the required confirmations plus the
+// one-hour claim runway, measured at the fastest counterparty block interval.
+bool counterpartyWindowSufficient(SwapPair pair,
+                                  uint64_t requiredConfirmations,
+                                  uint64_t ctrCurrentHeight,
+                                  uint64_t ctrTimeoutHeight);
+
+// Returns true if the XFG refund window (xfgTimeoutH - xfgCurH) at the fastest
+// plausible XFG block interval outlasts the counterparty timeout by at least marginSec wall-clock seconds.
 // Both current heights and timeout heights must be passed in native units.
 bool timelockOrderingOk(SwapPair pair,
                         uint64_t xfgCurrentHeight,

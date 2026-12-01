@@ -16,6 +16,10 @@ uint64_t maxMsPerBlock(SwapPair pair) {
   return descriptor ? descriptor->maxBlockTimeMs : 600000;
 }
 
+uint64_t xfgMinMsPerBlock() {
+  return CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL / 3;
+}
+
 uint64_t msPerBlock(SwapPair pair) {
   return maxMsPerBlock(pair);
 }
@@ -40,6 +44,18 @@ bool minimumCounterpartyWindowBlocks(SwapPair pair,
   return true;
 }
 
+bool counterpartyWindowSufficient(SwapPair pair,
+                                  uint64_t requiredConfirmations,
+                                  uint64_t ctrCurrentHeight,
+                                  uint64_t ctrTimeoutHeight) {
+  uint64_t minimumBlocks = 0;
+  if (!minimumCounterpartyWindowBlocks(pair, requiredConfirmations, minimumBlocks) ||
+      ctrCurrentHeight > std::numeric_limits<uint64_t>::max() - minimumBlocks) {
+    return false;
+  }
+  return ctrTimeoutHeight >= ctrCurrentHeight + minimumBlocks;
+}
+
 bool timelockOrderingOk(SwapPair pair,
                         uint64_t xfgCurrentHeight,
                         uint64_t xfgTimeoutHeight,
@@ -53,7 +69,7 @@ bool timelockOrderingOk(SwapPair pair,
   }
 
   const uint64_t xfgBlocks = xfgTimeoutHeight - xfgCurrentHeight;
-  const uint64_t xfgBlockMs = CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
+  const uint64_t xfgBlockMs = xfgMinMsPerBlock();
   const uint64_t ctrBlocks = ctrTimeoutHeight - ctrCurrentHeight;
   const uint64_t ctrBlockMs = maxMsPerBlock(pair);
   if (xfgBlockMs == 0 || ctrBlockMs == 0) return false;

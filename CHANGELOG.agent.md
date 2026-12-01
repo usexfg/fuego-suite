@@ -1,3 +1,24 @@
+## v1.11.00 swap hardening: relay order book pair gate, XFG refund window, accept-path counterparty window (t11-swap: P67-1, SW-1, SW-2)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t11-swap, Sonnet)
+**Status**: DONE (CI to confirm)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `SwapOfferRelay.cpp` `insertOrderIntoBook`, `handleOrderOpen`, `matchOrder` gate on `isExecutablePair` instead of `isValidPair`. Test `test_swap_offer_relay_pairs` | t11-swap | 2026-12-01 | DONE |
+| 2 | SW-1: XFG refund deadline wall-clock uses the minimum plausible XFG block interval (`SwapTimelock.cpp`, `SwapDaemon.cpp`). Bound used: DIFFICULTY_TARGET / 3 (160 s), the LWMA-1 solve-time floor in `Currency::nextDifficultyV6`; the algorithm does not bound real intervals below it, and difficulty rises at most about 2.9x per block, so a sustained mean interval under the floor is not plausible. `test_swap_pair_catalog` ordering fixture updated to the fast bound. Test `test_swap_timelock_windows` | t11-swap | 2026-12-01 | DONE |
+| 3 | SW-2: accept path applies `minimumCounterpartyWindowBlocks` as the initiate path does. Test: accept with `ctrTimeoutBlock = ctrCurrent + 1` is refused | t11-swap | 2026-12-01 | DONE |
+| 4 | `SwapOfferRelay.cpp` `matchOrder` ASK branch: `erase(priceIt.base())` on `rbegin()` erased `end()` (undefined behaviour, segfault) when a taker fully filled the best bid; reachable from a remote peer through gossiped ORDER_OPEN (`handle_order_open` -> `handleOrderOpen`) and through `placeSignedOrder`. Now `erase(std::next(priceIt).base())`. BID branch uses `erase(priceIt)` and is correct. Tests in `test_swap_offer_relay_pairs` | t11-swap | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | | |
+| Tests pass | | |
+| All tasks done | NO | |
+
+---
+
 ## v1.11.00 readiness: walletd refuses unauthenticated non-loopback RPC, constant-time RPC secret compares (T4-008, t9-walletd-auth)
 
 **Started**: 2026-12-01

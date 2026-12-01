@@ -441,6 +441,18 @@ add_executable(test_swap_audit_regressions
 target_link_libraries(test_swap_audit_regressions PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
+# XFG refund window at the fast block bound; accept-path counterparty window
+add_executable(test_swap_timelock_windows
+    SwapDaemon/tests/test_swap_timelock_windows.cpp)
+target_link_libraries(test_swap_timelock_windows PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
+# Relay order book refuses pairs without an executable chain path
+add_executable(test_swap_offer_relay_pairs
+    SwapDaemon/tests/test_swap_offer_relay_pairs.cpp)
+target_link_libraries(test_swap_offer_relay_pairs PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon unit test: adaptor_aggregate ↔ extract_secret roundtrip
 add_executable(test_adaptor_roundtrip
     SwapDaemon/tests/test_adaptor_roundtrip.cpp)

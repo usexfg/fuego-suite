@@ -99,7 +99,8 @@ static void testDerivedMetadata() {
   uint64_t minimumWindow = 0;
   assert(minimumCounterpartyWindowBlocks(SwapPair::SEI, 6, minimumWindow));
   assert(minimumWindow == 18006);
-  assert(timelockOrderingOk(SwapPair::SEI, 100, 280, 1000, 44200));
+  assert(timelockOrderingOk(SwapPair::SEI, 100, 280, 1000, 26200));
+  assert(!timelockOrderingOk(SwapPair::SEI, 100, 280, 1000, 26201));
   assert(!timelockOrderingOk(SwapPair::SEI, 100, 280, 0,
                              std::numeric_limits<uint64_t>::max()));
   assert(std::fabs(PriceOracle::ctrDivisor(SwapPair::BEAM) - 1e18) < 1.0);

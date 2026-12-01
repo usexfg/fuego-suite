@@ -1158,8 +1158,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
       }
       const uint64_t xfgBlocks =
           static_cast<uint64_t>(params.xfgTimeoutHeight) - currentHeight;
-      const uint64_t xfgBlockMs =
-          CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
+      const uint64_t xfgBlockMs = xfgMinMsPerBlock();
       if (xfgBlockMs == 0 || xfgBlocks > maxUint64 / xfgBlockMs) {
         m_logger(Logging::ERROR) << "XFG timeout calculation overflow";
         return false;
@@ -1185,8 +1184,8 @@ bool SwapDaemon::initiate(SwapParams& params) {
         << "Cannot query counterparty chain height — refusing initiate (timelock check required)";
       return false;
     }
-    if (ctrCurrentHeight > maxUint64 - minimumCtrBlocks ||
-        params.ctrTimeoutBlock < ctrCurrentHeight + minimumCtrBlocks) {
+    if (!counterpartyWindowSufficient(params.pair, confirmations, ctrCurrentHeight,
+                                      params.ctrTimeoutBlock)) {
       m_logger(Logging::ERROR)
         << "Counterparty timeout leaves less than the required confirmations plus 1h claim runway";
       return false;
@@ -1423,6 +1422,15 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     uint64_t ctrCurrentHeight = 0;
     if (!client || !client->getCurrentHeight(ctrCurrentHeight) || ctrCurrentHeight == 0) {
       const std::string msg = "Cannot query counterparty chain height — refusing accept (timelock check required)";
+      m_logger(Logging::ERROR) << msg;
+      return {false, msg};
+    }
+    const uint64_t confirmations = params.requiredConfirmations
+        ? params.requiredConfirmations : 6;
+    if (!counterpartyWindowSufficient(params.pair, confirmations, ctrCurrentHeight,
+                                      params.ctrTimeoutBlock)) {
+      const std::string msg =
+          "Counterparty timeout leaves less than the required confirmations plus 1h claim runway";
       m_logger(Logging::ERROR) << msg;
       return {false, msg};
     }

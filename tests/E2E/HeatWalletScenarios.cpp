@@ -39,6 +39,7 @@
 #include "WalletLegacy/WalletOperations.h"
 #include "Wallet/WalletGreen.h"
 #include "Wallet/WalletErrors.h"
+#include "System/ContextGroup.h"
 #include "System/Dispatcher.h"
 #include "System/Timer.h"
 
@@ -1122,3 +1123,84 @@ TEST_F(HeatWalletScenario, ExpiredOrderIsAutoWithdrawn) {
   EXPECT_EQ(xfgBefore - 2 * currency.minimumFee(), xfgOf(owner));
 }
 
+
+// Two limit orders placed at once from one wallet with a single funding output:
+// the second waits for the first, finds the output spent, and builds nothing.
+TEST_F(WalletdScenario, ConcurrentOrdersDoNotSelectTheSameInput) {
+  auto green = fundedWalletd(300 * parameters::COIN);
+  ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
+  ASSERT_TRUE(green->waitSyncedTo(nodeHeight()));
+  const size_t transactionsBefore = green->api.getTransactionCount();
+  const uint64_t escrow = 10 * parameters::COIN;
+
+  std::vector<std::error_code> failures(2);
+  std::vector<std::string> placements(2);
+  System::ContextGroup racers(green->dispatcher);
+  for (size_t racer = 0; racer < failures.size(); ++racer) {
+    racers.spawn([&, racer]() {
+      try {
+        green->wallet.placeLimitOrderV13(1, escrow, poolPriceTimes(1000), nodeHeight() + 200, currency.minimumFee(), 0,
+                                         placements[racer]);
+      } catch (const std::system_error& error) {
+        failures[racer] = error.code();
+      }
+    });
+  }
+  racers.wait();
+
+  const size_t failed = (failures[0] ? 1 : 0) + (failures[1] ? 1 : 0);
+  EXPECT_EQ(1u, failed);
+  EXPECT_EQ(transactionsBefore + 1, green->api.getTransactionCount());
+  const std::error_code& refusal = failures[0] ? failures[0] : failures[1];
+  EXPECT_EQ(make_error_code(error::WRONG_AMOUNT), refusal);
+  confirmWith(*green);
+  EXPECT_EQ(300 * parameters::COIN - escrow - currency.minimumFee(), green->xfg());
+}
+
+// A second withdraw for an order whose first withdraw is still unconfirmed is refused.
+TEST_F(WalletdScenario, SecondWithdrawForAnOrderIsRefusedWhileTheFirstIsPending) {
+  auto green = fundedWalletd(300 * parameters::COIN);
+  ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
+  ASSERT_TRUE(green->waitSyncedTo(nodeHeight()));
+  const uint64_t escrow = 10 * parameters::COIN;
+  std::string placement;
+  green->wallet.placeLimitOrderV13(1, escrow, poolPriceTimes(1000), nodeHeight() + 200, currency.minimumFee(), 0,
+                                   placement);
+  confirmWith(*green);
+  const Crypto::Hash orderId = placedOrderId(placement);
+  const uint64_t xfgWhileResting = green->xfg();
+  std::string stop;
+  green->wallet.cancelLimitOrderV13(orderId, currency.minimumFee(), 0, stop, true);
+  confirmWith(*green);
+  ASSERT_EQ(1u, autoWithdrawEndedOrders(*green));
+  const size_t transactionsWithFirstWithdraw = green->api.getTransactionCount();
+
+  std::string second;
+  try {
+    green->wallet.cancelLimitOrderV13(orderId, currency.minimumFee(), 0, second, false);
+    ADD_FAILURE() << "a second withdraw was built for the order";
+  } catch (const std::system_error& error) {
+    EXPECT_EQ(make_error_code(error::WRONG_PARAMETERS), error.code());
+  }
+  EXPECT_EQ(transactionsWithFirstWithdraw, green->api.getTransactionCount());
+
+  confirmWith(*green);
+  EXPECT_TRUE(nodeOrder(orderId).withdrawn);
+  EXPECT_EQ(xfgWhileResting + escrow - 2 * currency.minimumFee(), green->xfg());
+}
+
+// A plain XFG send is not a deposit transaction: it names no deposit, pending or confirmed.
+TEST_F(WalletdScenario, PlainSendRecordsNoDeposit) {
+  auto green = fundedWalletd(300 * parameters::COIN);
+  TransactionParameters send;
+  send.destinations.push_back({addWallet().wallet.getAddress(), 5 * parameters::COIN});
+  send.fee = currency.minimumFee();
+  send.mixIn = 0;
+  Crypto::SecretKey transactionSecret;
+  const size_t sendId = green->api.transfer(send, transactionSecret);
+  EXPECT_EQ(0u, green->api.getTransaction(sendId).depositCount);
+  EXPECT_EQ(WALLET_INVALID_DEPOSIT_ID, green->api.getTransaction(sendId).firstDepositId);
+  confirmWith(*green);
+  EXPECT_EQ(0u, green->api.getTransaction(sendId).depositCount);
+  EXPECT_EQ(WALLET_INVALID_DEPOSIT_ID, green->api.getTransaction(sendId).firstDepositId);
+}

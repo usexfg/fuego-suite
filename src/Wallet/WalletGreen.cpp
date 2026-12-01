@@ -431,6 +431,12 @@ namespace CryptoNote
       DepositId depositId,
       std::string &transactionHash)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -725,6 +731,12 @@ namespace CryptoNote
       const CommitmentIndex& commitmentIndex,
       std::string &txHashOut)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -955,6 +967,12 @@ namespace CryptoNote
       uint64_t precomputedInterest,
       std::string &txHashOut)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -1168,6 +1186,12 @@ namespace CryptoNote
       std::string destinationAddress,
       std::string &transactionHash)
   {
+
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
 
     throwIfNotInitialized();
     throwIfTrackingMode();
@@ -1540,6 +1564,12 @@ namespace CryptoNote
       uint64_t mixin,
       std::string &transactionHash)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -1656,6 +1686,12 @@ namespace CryptoNote
       uint64_t mixin,
       std::string &transactionHash)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -1766,9 +1802,19 @@ namespace CryptoNote
       std::string &transactionHash,
       bool stopOnly)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
+    if (!stopOnly && limitOrderHasLiveWithdraw(walletOrderHistory(*this), orderId)) {
+      throw std::system_error(make_error_code(error::WRONG_PARAMETERS),
+                              "Limit order already has a withdraw in flight or confirmed");
+    }
     fee = m_currency.minimumFee();
     mixin = normalizeMixinProbe(mixin, m_currency.maxMixin());
 
@@ -1904,6 +1950,12 @@ namespace CryptoNote
       uint64_t mixin,
       std::string &transactionHash)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -2004,6 +2056,12 @@ namespace CryptoNote
       uint64_t mixin,
       std::string &transactionHash)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -2139,6 +2197,12 @@ namespace CryptoNote
       uint64_t mixin,
       std::string &transactionHash)
   {
+    Tools::ScopeExit releaseContext([this] {
+      m_dispatcher.yield();
+    });
+
+    System::EventLock lk(m_readyEvent);
+
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -4263,7 +4327,7 @@ namespace CryptoNote
     insertTx.blockHeight = CryptoNote::WALLET_UNCONFIRMED_TRANSACTION_HEIGHT;
     insertTx.extra.assign(reinterpret_cast<const char *>(extra.data()), extra.size());
     insertTx.fee = fee;
-    insertTx.depositCount = 77;
+    insertTx.depositCount = 0;
     insertTx.hash = transactionHash;
     insertTx.totalAmount = 0; // 0 until transactionHandlingEnd() is called
     insertTx.timestamp = 0;   //0 until included in a block

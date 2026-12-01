@@ -668,6 +668,8 @@ struct WalletOrderTransaction {
 // and that none of its own withdraws, pending or confirmed, has claimed.
 std::vector<Crypto::Hash> limitOrdersDueForWithdraw(const std::vector<WalletOrderTransaction>& transactions,
                                                     uint32_t nextHeight);
+// Whether one of the wallet's own transactions that has not failed withdraws the order.
+bool limitOrderHasLiveWithdraw(const std::vector<WalletOrderTransaction>& transactions, const Crypto::Hash& orderId);
 
 Crypto::Hash getLimitWithdrawAuthHash(const Crypto::Hash& orderId,
                                       const Crypto::Hash& addressHash,

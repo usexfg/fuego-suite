@@ -1,3 +1,24 @@
+## v1.11.00 WalletGreen: serialized entry points, one withdraw per order, no phantom deposit fields (t10-walletgreen, T4-011)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t10-walletgreen, Sonnet)
+**Status**: DONE
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `WalletGreen` entry points `withdrawDeposit`, both `rolloverDeposit`, `createDeposit`, `mintHeatV10`, `placeLimitOrderV13`, `cancelLimitOrderV13`, `heatDepositV10`, `ammSwapV10`, `sendHeatV10` take `m_readyEvent` like `transfer`; `devDonate` only returns `REMINT_BURN_INACTIVE` and selects no input. Test: two concurrent orders do not select the same input | t10-walletgreen | 2026-12-01 | DONE |
+| 2 | `cancelLimitOrderV13` refuses a withdraw when the wallet already has a live withdraw for the order (auto-withdraw then manual cancel built two withdraws, the second never confirmed and was counted in `getBalance`). Test in heat_e2e_tests | t10-walletgreen | 2026-12-01 | DONE |
+| 3 | `TransactionInformation::firstDepositId` was uninitialised; `getTransaction` on a plain XFG send returned a garbage `firstDepositId` and `depositCount` 1; it now defaults to the invalid id. `insertOutgoingTransactionAndPushEvent` also set `depositCount = 77`, now 0. Test in heat_e2e_tests | t10-walletgreen | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | YES (heat_e2e_tests, 4 wallet unit tests) | t10-walletgreen 2026-12-01 |
+| Tests pass | YES (heat_e2e_tests 25/25, wallet unit tests 4/4) | t10-walletgreen 2026-12-01 |
+| All tasks done | YES | t10-walletgreen 2026-12-01 |
+
+
+---
+
 ## v1.11.00 swap hardening: relay order book pair gate, XFG refund window, accept-path counterparty window (t11-swap: P67-1, SW-1, SW-2)
 
 **Started**: 2026-12-01

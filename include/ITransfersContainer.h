@@ -34,7 +34,7 @@ namespace CryptoNote
     Crypto::PublicKey publicKey;
     uint32_t blockHeight;
     uint64_t timestamp;
-    size_t firstDepositId;
+    size_t firstDepositId = std::numeric_limits<size_t>::max();
     size_t depositCount = 0;
     uint64_t unlockTime;
     uint64_t totalAmountIn;

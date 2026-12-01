@@ -1986,6 +1986,23 @@ namespace CryptoNote
     return due;
   }
 
+  bool limitOrderHasLiveWithdraw(const std::vector<WalletOrderTransaction>& transactions, const Crypto::Hash& orderId) {
+    for (const auto& transaction : transactions) {
+      std::vector<TransactionExtraField> fields;
+      if (transaction.failed ||
+          !parseTransactionExtra(std::vector<uint8_t>(transaction.extra.begin(), transaction.extra.end()), fields)) {
+        continue;
+      }
+      for (const auto& field : fields) {
+        if (field.type() == typeid(TransactionExtraLimitWithdraw) &&
+            boost::get<TransactionExtraLimitWithdraw>(field).orderId == orderId) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   Crypto::Hash getLimitWithdrawAuthHash(const Crypto::Hash& orderId,
                                         const Crypto::Hash& addressHash,
                                         const Crypto::Hash& outputsHash) {

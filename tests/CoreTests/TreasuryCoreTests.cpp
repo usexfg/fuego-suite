@@ -18,6 +18,7 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/CommitmentIndex.h"
 #include "CryptoNoteCore/Currency.h"
+#include "CryptoNoteCore/FuegoCostIndex.h"
 #include "Treasury/VaultUtxoSet.h"
 #include "Common/Int128.h"
 #include "Logging/LoggerGroup.h"
@@ -28,6 +29,7 @@
 #include "CryptoNoteCore/TransactionPool.h"
 #include "Serialization/ISerializer.h"
 #include "Serialization/BinarySerializationTools.h"
+#include "Serialization/SerializationOverloads.h"
 #include "Serialization/BinaryInputStreamSerializer.h"
 #include "Serialization/BinaryOutputStreamSerializer.h"
 #include "Common/MemoryInputStream.h"
@@ -40,7 +42,10 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include <deque>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <functional>
 #ifdef _WIN32
 #include <process.h>
@@ -1408,6 +1413,178 @@ public:
   static uint64_t oraclePriceBefore(const Blockchain& chain, uint32_t height) {
     return chain.hearthOraclePriceBefore(height);
   }
+  // t17: every consensus field the block cache stores (written to its own file and
+  // read back byte for byte), plus the Fuego Cost Index, which the cache does not
+  // store: a copy of it is closed as an epoch so its vote counts and medians show.
+  static std::vector<uint8_t> stateBytes(Blockchain& chain) {
+    std::vector<uint8_t> bytes;
+    if (!chain.storeCache()) return bytes;
+    std::ifstream file(chain.m_config_folder + "/" + chain.m_currency.blocksCacheFileName(), std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    const std::vector<uint8_t> fci = fciBytes(chain);
+    bytes.insert(bytes.end(), fci.begin(), fci.end());
+    return bytes;
+  }
+  // The cache fields one by one (same members, same serializer as the block cache),
+  // so a difference names its field.
+  static std::vector<std::pair<std::string, std::vector<uint8_t>>> stateFields(Blockchain& chain) {
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> fields;
+    auto blob = [&](const char* name, auto& member) {
+      std::vector<uint8_t> bytes;
+      Common::VectorOutputStream out(bytes);
+      BinaryOutputStreamSerializer ser(out);
+      ISerializer& iser = ser;
+      iser(member, Common::StringView(name));
+      fields.emplace_back(name, std::move(bytes));
+    };
+#define T17_FIELD(m) blob(#m, chain.m)
+    T17_FIELD(m_blockIndex);
+    {
+      std::map<uint64_t, std::vector<std::pair<TxIndex, uint16_t>>> sorted;
+      for (const auto& kv : chain.m_indexManager.outputs().data()) sorted.emplace(kv.first, kv.second);
+      blob("outputs", sorted);
+    }
+    T17_FIELD(m_bankingIndex);
+    T17_FIELD(m_commitmentIndex);
+    {
+      std::map<uint64_t, std::vector<CommitmentOutputRef>> sorted;
+      for (const auto& kv : chain.m_indexManager.commitmentOutputs().data()) sorted.emplace(kv.first, kv.second);
+      blob("commitmentOutputs", sorted);
+    }
+    T17_FIELD(m_feePoolBalance);
+    T17_FIELD(m_currentEpochSwapFees);
+    T17_FIELD(m_totalCdLocked);
+    T17_FIELD(m_treasuryBalance);
+    T17_FIELD(m_treasuryHeatReserve);
+    T17_FIELD(m_treasuryXfgReserve);
+    T17_FIELD(m_treasuryLpReserve);
+    T17_FIELD(m_treasurySwapFeeXfg);
+    T17_FIELD(m_treasuryLpPendingXfg);
+    T17_FIELD(m_swfBurnedXfgPendingHeat);
+    T17_FIELD(m_swfHeatBalance);
+    T17_FIELD(m_bonusVaultBalance);
+    T17_FIELD(m_bonusVaultPendingXfg);
+    T17_FIELD(m_totalSwapFeesCollected);
+    T17_FIELD(m_totalCdInterestPaid);
+    T17_FIELD(m_totalTreasuryAccrued);
+    T17_FIELD(m_totalRolloverAccrued);
+    T17_FIELD(m_vault);
+    T17_FIELD(m_vaultUtxoCounter);
+    T17_FIELD(m_heatSupply);
+    T17_FIELD(m_cdFeeHeatFromXfg);
+    T17_FIELD(m_cdFeeXfgConverted);
+    T17_FIELD(m_cdFeeHeatIssued);
+    T17_FIELD(m_remintBurnedXfg);
+    T17_FIELD(m_remintedXfg);
+    T17_FIELD(m_remintByHeight);
+    T17_FIELD(m_heatOnDeposit);
+    T17_FIELD(m_cdExpiryByEpoch);
+    T17_FIELD(m_digmSupply);
+    T17_FIELD(m_ammPool);
+    T17_FIELD(m_seedLpShares);
+    T17_FIELD(m_poolLockedXfg);
+    T17_FIELD(m_poolLockedHeat);
+    T17_FIELD(m_lpCommitmentShares);
+    T17_FIELD(m_twapBlockCount);
+    {
+      std::vector<std::pair<uint32_t, uint64_t>> spots(chain.m_blockSpotHistory.begin(), chain.m_blockSpotHistory.end());
+      blob("m_blockSpotHistory", spots);
+    }
+    {
+      uint64_t lo = static_cast<uint64_t>(chain.m_twapAccumulator & 0xFFFFFFFFFFFFFFFFULL), hi = static_cast<uint64_t>(chain.m_twapAccumulator >> 64);
+      blob("m_twapAccumulator.lo", lo);
+      blob("m_twapAccumulator.hi", hi);
+    }
+    T17_FIELD(m_cdYieldPool);
+    T17_FIELD(m_cdReserve);
+    T17_FIELD(m_heatCdFeePool);
+    T17_FIELD(m_protocolLpShares);
+    T17_FIELD(m_treasuryLpYield);
+    T17_FIELD(m_bootstrapRepaid);
+    T17_FIELD(m_bootstrapXfgOwed);
+    T17_FIELD(m_bootstrapHeatOwed);
+    T17_FIELD(m_bootstrapRepaymentVault);
+    T17_FIELD(m_limitDeposits);
+    T17_FIELD(m_aliasIndex);
+    T17_FIELD(m_vaultSpentByTx);
+    T17_FIELD(m_mintPremiumHeatByTx);
+    {
+      std::vector<uint32_t> heights;
+      std::vector<Blockchain::EpochStateSnapshot> snaps;
+      for (const auto& kv : chain.m_epochSnapshots) { heights.push_back(kv.first); snaps.push_back(kv.second); }
+      blob("m_epochSnapshots.heights", heights);
+      blob("m_epochSnapshots.snaps", snaps);
+    }
+    {
+      std::vector<uint32_t> heights;
+      std::vector<std::vector<AliasUndoOp>> ops;
+      for (const auto& kv : chain.m_aliasUndoLog) { heights.push_back(kv.first); ops.push_back(kv.second); }
+      blob("m_aliasUndoLog.heights", heights);
+      blob("m_aliasUndoLog.ops", ops);
+    }
+    {
+      std::vector<uint8_t> bytes;
+      Common::VectorOutputStream out(bytes);
+      BinaryOutputStreamSerializer ser(out);
+      chain.serializeOrderbookState(ser);
+      fields.emplace_back("orderbookState", std::move(bytes));
+    }
+#undef T17_FIELD
+    fields.emplace_back("fci", fciBytes(chain));
+    return fields;
+  }
+  static std::vector<uint8_t> fciBytes(Blockchain& chain) {
+    FuegoCostIndex copy = chain.m_fuegoCostIndex;
+    const FuegoCostIndex::EpochTally tally = copy.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10);
+    std::vector<uint8_t> bytes;
+    auto append = [&bytes](uint64_t v) { for (int i = 0; i < 8; ++i) bytes.push_back(uint8_t(v >> (8 * i))); };
+    for (size_t i = 0; i < FuegoCostIndex::COMMODITY_COUNT; ++i) { append(tally.voteCounts[i]); append(tally.medianPrices[i]); }
+    append(chain.m_fuegoCostIndex.indexCents());
+    append(chain.m_fuegoCostIndex.hearthstoneCents());
+    return bytes;
+  }
+  struct RollbackDepths {
+    size_t swapFee, epochDist, twap, lpRemove, fciSnaps, epochSnaps, orderbookSnaps, fills, aliasUndo;
+    bool operator==(const RollbackDepths& o) const {
+      return swapFee == o.swapFee && epochDist == o.epochDist && twap == o.twap && lpRemove == o.lpRemove &&
+             fciSnaps == o.fciSnaps && epochSnaps == o.epochSnaps && orderbookSnaps == o.orderbookSnaps &&
+             fills == o.fills && aliasUndo == o.aliasUndo;
+    }
+  };
+  static RollbackDepths rollbackDepths(const Blockchain& c) {
+    return {c.m_blockSwapFeeContributions.size(), c.m_blockEpochDistributions.size(), c.m_blockTwapContributions.size(),
+            c.m_blockLpRemoveAmounts.size(), c.m_fciEpochSnapshots.size(), c.m_epochSnapshots.size(),
+            c.m_orderbookSnapshots.size(), c.m_blockOrderFills.size(), c.m_aliasUndoLog.size()};
+  }
+  static std::string brief(const Blockchain& c) {
+    char buf[512];
+    snprintf(buf, sizeof buf, "pendXfg=%llu heatRes=%llu protoShares=%llu lpRes=%llu heatSupply=%llu cdIssued=%llu conv=%llu reserveXfg=%llu reserveHeat=%llu deposits=%zu",
+             (unsigned long long)c.m_treasuryLpPendingXfg, (unsigned long long)c.m_treasuryHeatReserve, (unsigned long long)c.m_protocolLpShares,
+             (unsigned long long)c.m_treasuryLpReserve, (unsigned long long)c.m_heatSupply, (unsigned long long)c.m_cdFeeHeatIssued,
+             (unsigned long long)c.m_cdFeeXfgConverted, (unsigned long long)c.m_ammPool.reserveXfg, (unsigned long long)c.m_ammPool.reserveHeat, c.m_limitDeposits.size());
+    return buf;
+  }
+  struct RollbackDeques {
+    std::deque<uint64_t> swapFee;
+    std::deque<std::pair<uint64_t, uint64_t>> epochDist;
+    std::deque<uint128_t> twap;
+    std::deque<std::pair<uint32_t, std::vector<std::pair<uint64_t, uint64_t>>>> lpRemove;
+  };
+  static RollbackDeques copyDeques(const Blockchain& c) {
+    return {c.m_blockSwapFeeContributions, c.m_blockEpochDistributions, c.m_blockTwapContributions, c.m_blockLpRemoveAmounts};
+  }
+  static void injectDeques(Blockchain& c, const RollbackDeques& d) {
+    c.m_blockSwapFeeContributions = d.swapFee;
+    c.m_blockEpochDistributions = d.epochDist;
+    c.m_blockTwapContributions = d.twap;
+    c.m_blockLpRemoveAmounts = d.lpRemove;
+  }
+  static uint64_t currentEpochSwapFees(const Blockchain& c) { return c.m_currentEpochSwapFees; }
+  static void setCurrentEpochSwapFees(Blockchain& c, uint64_t v) { c.m_currentEpochSwapFees = v; }
+  static void setCdFeeHeatFromXfg(Blockchain& c, uint64_t v) { c.m_cdFeeHeatFromXfg = v; c.m_ammPool.cdHearthFeeAccumulator += v; }
+  static uint64_t twapAccumulatorLow(const Blockchain& c) { return static_cast<uint64_t>(c.m_twapAccumulator); }
+  static uint64_t twapBlockCount(const Blockchain& c) { return c.m_twapBlockCount; }
+  static size_t depositCount(const Blockchain& c) { return c.m_limitDeposits.size(); }
   static void loadOrderbookState(Blockchain& chain, const std::vector<uint8_t>& bytes) {
     Common::MemoryInputStream in(bytes.data(), bytes.size());
     BinaryInputStreamSerializer s(in);
@@ -4087,6 +4264,306 @@ void testFeeShareCountersResetOnRebuild() {
   TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == 0);
 }
 
+
+// ---- t17 reorg-undo tests ----------------------------------------------------
+// Real testnet blocks (proof of work, coinbase, per-block Hearth/epoch/FCI work),
+// popped and re-pushed through the production path.
+
+namespace {
+
+Block votingTemplate(TestChain& t, const AccountPublicAddress& miner, uint32_t price) {
+  Block b = nextBlockTemplate(t, miner);
+  TransactionExtraMinerBasketVote vote{};
+  vote.present_mask = 0x3F;
+  vote.power = vote.milk = vote.bread = vote.eggs = vote.gas = vote.rice = price;
+  TEST(addMinerBasketVoteToExtra(b.baseTransaction.extra, vote));
+  return b;
+}
+
+using StateFields = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
+
+bool sameState(const char* label, const StateFields& a, const StateFields& b, const char* skipField = nullptr) {
+  bool same = a.size() == b.size();
+  for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
+    if (skipField && a[i].first == skipField) continue;
+    if (a[i].second != b[i].second) {
+      fprintf(stderr, "[T17diff] %s: field %s differs (%zu vs %zu bytes)\n", label, a[i].first.c_str(), a[i].second.size(), b[i].second.size());
+      same = false;
+      if (const char* dir = getenv("T17_DUMP_DIR")) {
+        std::string base = std::string(dir) + "/" + label + "." + a[i].first;
+        std::ofstream(base + ".a", std::ios::binary).write(reinterpret_cast<const char*>(a[i].second.data()), a[i].second.size());
+        std::ofstream(base + ".b", std::ios::binary).write(reinterpret_cast<const char*>(b[i].second.data()), b[i].second.size());
+      }
+    }
+  }
+  return same;
+}
+
+void reportDiff(const char* label, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+  size_t first = 0;
+  while (first < a.size() && first < b.size() && a[first] == b[first]) ++first;
+  size_t tail = 0;
+  while (tail < a.size() - first && tail < b.size() - first && a[a.size() - 1 - tail] == b[b.size() - 1 - tail]) ++tail;
+  fprintf(stderr, "[T17diff] %s sizes %zu/%zu first diff at %zu, common tail %zu (diff window a=[%zu,%zu) b=[%zu,%zu))\n",
+          label, a.size(), b.size(), first, tail, first, a.size() - tail, first, b.size() - tail);
+  if (const char* dir = getenv("T17_DUMP_DIR")) {
+    std::ofstream(std::string(dir) + "/" + label + ".a", std::ios::binary).write(reinterpret_cast<const char*>(a.data()), a.size());
+    std::ofstream(std::string(dir) + "/" + label + ".b", std::ios::binary).write(reinterpret_cast<const char*>(b.data()), b.size());
+  }
+}
+
+struct MinedRun {
+  std::vector<Block> blocks;
+  bool ok = true;
+};
+
+MinedRun mineVoting(TestChain& t, const AccountPublicAddress& miner, uint32_t count, uint32_t priceBase) {
+  MinedRun run;
+  for (uint32_t i = 0; i < count && run.ok; ++i) {
+    Block b = votingTemplate(t, miner, priceBase + i);
+    run.ok = mineAndConnect(t, b);
+    if (run.ok) {
+      Block stored;
+      const uint32_t height = t.chain.getCurrentBlockchainHeight() - 1;
+      run.ok = t.chain.getBlockByHash(t.chain.getBlockIdByHeight(height), stored);
+      run.blocks.push_back(stored);
+    }
+  }
+  return run;
+}
+
+bool connectStored(TestChain& t, const std::vector<Block>& blocks) {
+  for (const Block& b : blocks) {
+    block_verification_context bvc = boost::value_initialized<block_verification_context>();
+    if (!t.chain.addNewBlock(b, bvc) || !bvc.m_added_to_main_chain || bvc.m_verification_failed) return false;
+  }
+  return true;
+}
+
+// Seeds every per-block index the next blocks will walk: resting orders on both
+// sides that cross the pool band, an old withdrawn order to prune, AuntPoL legs,
+// a CD fee accumulator and swap fees for the epoch close.
+void seedHearthState(TestChain& t, uint32_t height, bool crossing = true) {
+  const uint64_t C = parameters::COIN;
+  if (crossing) {
+    VaultCoreTestAccess::addLimitDeposit(t.chain, hearthOrderId(0x71), 0, 400 * C, C, height - 1);
+    VaultCoreTestAccess::addLimitDeposit(t.chain, hearthOrderId(0x72), 1, 50 * C, parameters::ORDER_PRICE_TICK, height - 1);
+  }
+  VaultCoreTestAccess::addLimitDeposit(t.chain, hearthOrderId(0x73), 1, 5 * C, parameters::ORDER_PRICE_TICK, 2);
+  VaultCoreTestAccess::markWithdrawn(t.chain, hearthOrderId(0x73), 2);
+  VaultCoreTestAccess::setAuntPolLegs(t.chain, 80 * C, 12 * C);
+  VaultCoreTestAccess::setCdFeeHeatFromXfg(t.chain, 3 * C);
+  VaultCoreTestAccess::setCurrentEpochSwapFees(t.chain, 7 * C);
+}
+
+}  // namespace
+
+// Pop an epoch-crossing run of real blocks and compare the whole cache state to
+// the state before the run; re-push the same blocks and compare to the first push.
+void realBlocksPopAndRepush(const char* tag, bool crossingOrders) {
+  TestChain t(tag, true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t auctionStart = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks();
+  const uint32_t base = auctionStart + 3;
+  TEST(mineUpTo(t, miner, base));
+  seedHearthState(t, base, crossingOrders);
+  const StateFields before = VaultCoreTestAccess::stateFields(t.chain);
+  const auto depthsBefore = VaultCoreTestAccess::rollbackDepths(t.chain);
+  const std::string beforeBrief = VaultCoreTestAccess::brief(t.chain);
+
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t count = (epoch - base % epoch) + 4;
+  MinedRun run = mineVoting(t, miner, count, 1000);
+  TEST(run.ok);
+  TEST(t.chain.getCurrentBlockchainHeight() == base + count);
+  const StateFields afterFirst = VaultCoreTestAccess::stateFields(t.chain);
+  fprintf(stderr, "[T17a] before: %s\n[T17a] after : %s\n", beforeBrief.c_str(), VaultCoreTestAccess::brief(t.chain).c_str());
+  TEST(!sameState("t17a_sanity_push_changes_state", before, afterFirst));
+
+  TEST(t.chain.rollbackBlockchainTo(base - 1));
+  TEST(t.chain.getCurrentBlockchainHeight() == base);
+  TEST(sameState("t17a_pop", before, VaultCoreTestAccess::stateFields(t.chain)));
+  TEST(VaultCoreTestAccess::rollbackDepths(t.chain) == depthsBefore);
+
+  TEST(connectStored(t, run.blocks));
+  TEST(t.chain.getCurrentBlockchainHeight() == base + count);
+  TEST(sameState("t17a_repush", afterFirst, VaultCoreTestAccess::stateFields(t.chain)));
+}
+
+void testT17RealBlocksPopAndRepush() {
+  realBlocksPopAndRepush("t17_real_orders", true);
+  realBlocksPopAndRepush("t17_real_auntpol", false);
+}
+
+// A clean restart loads the block cache. Popping the same blocks afterwards must
+// leave the state a node that never restarted would have. With `restoreDeques` the
+// per-block reversal deques the cache does not store are copied back from the live
+// chain: the mutation that shows the comparison passes once they are present.
+bool restartThenPop(const char* tag, bool restoreDeques) {
+  StateFields before, afterPush;
+  VaultCoreTestAccess::RollbackDeques deques;
+  uint32_t base = 0, count = 0;
+  const AccountPublicAddress miner = newMinerAddress();
+  {
+    TestChain t(tag, true);
+    TEST(t.ok);
+    t.keepDirectory = true;
+    base = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks() + 3;
+    TEST(mineUpTo(t, miner, base));
+    seedHearthState(t, base, false);
+    before = VaultCoreTestAccess::stateFields(t.chain);
+    const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+    count = (epoch - base % epoch) + 4;
+    MinedRun run = mineVoting(t, miner, count, 2000);
+    TEST(run.ok);
+    afterPush = VaultCoreTestAccess::stateFields(t.chain);
+    deques = VaultCoreTestAccess::copyDeques(t.chain);
+    TEST(t.chain.deinit());
+  }
+  TestChain restarted(tag, true, true);
+  TEST(restarted.ok);
+  TEST(restarted.chain.getCurrentBlockchainHeight() == base + count);
+  fprintf(stderr, "[T17b] restoreDeques=%d: live deque depths swapFee=%zu epochDist=%zu twap=%zu; after restart swapFee=%zu epochDist=%zu twap=%zu\n",
+          int(restoreDeques), deques.swapFee.size(), deques.epochDist.size(), deques.twap.size(),
+          VaultCoreTestAccess::copyDeques(restarted.chain).swapFee.size(), VaultCoreTestAccess::copyDeques(restarted.chain).epochDist.size(),
+          VaultCoreTestAccess::copyDeques(restarted.chain).twap.size());
+  TEST(sameState("t17b_load_roundtrip", afterPush, VaultCoreTestAccess::stateFields(restarted.chain)));
+  if (restoreDeques) VaultCoreTestAccess::injectDeques(restarted.chain, deques);
+  TEST(restarted.chain.rollbackBlockchainTo(base - 1));
+  TEST(restarted.chain.getCurrentBlockchainHeight() == base);
+  return sameState(restoreDeques ? "t17b_pop_after_restart_deques_restored" : "t17b_pop_after_restart", before,
+                   VaultCoreTestAccess::stateFields(restarted.chain));
+}
+
+void testT17PopAfterCleanRestart() {
+  TEST(restartThenPop("t17_restart_a", false));
+  TEST(restartThenPop("t17_restart_b", true));
+}
+
+// Every transaction kind that moves a v11 index, pushed and popped through the
+// production pushTransaction/popTransaction on one chain; the whole serialized
+// state must equal the state before the push, and the push must change it.
+template <typename Entry>
+bool pushPopRestoresState(TestChain& t, const char* label, Entry& block, const char* blockLevelField = nullptr) {
+  const StateFields before = VaultCoreTestAccess::stateFields(t.chain);
+  if (!VaultCoreTestAccess::pushTx(t.chain, block)) {
+    fprintf(stderr, "[T17c] %s: push refused\n", label);
+    return false;
+  }
+  const StateFields pushed = VaultCoreTestAccess::stateFields(t.chain);
+  const bool pushMoved = !sameState((std::string(label) + "_push_moves_state").c_str(), before, pushed);
+  VaultCoreTestAccess::popTx(t.chain, block);
+  const bool restored = sameState(label, before, VaultCoreTestAccess::stateFields(t.chain), blockLevelField);
+  fprintf(stderr, "[T17c] %-34s push_moved_state=%d pop_restored=%d\n", label, int(pushMoved), int(restored));
+  return pushMoved && restored;
+}
+
+void testT17TxPushPopRestoresState() {
+  TestChain t("t17_txpushpop");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const uint32_t height = enterHearthAuctionPhase(t);
+  const auto& pool = t.chain.getAmmPool();
+  VaultCoreTestAccess::recordSpots(t.chain, height - 16, 16, ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat));
+  VaultCoreTestAccess::addHeatRingMember(t.chain, 100 * C);
+  uint8_t keyImageTag = 1;
+  auto uniqueKeyImage = [&](Transaction tx) {
+    if (!tx.inputs.empty() && tx.inputs[0].type() == typeid(KeyInput)) boost::get<KeyInput>(tx.inputs[0]).keyImage.data[0] = keyImageTag++;
+    return tx;
+  };
+
+  Crypto::PublicKey walletSpendPublic;
+  Crypto::SecretKey walletSpendSecret;
+  Crypto::generate_keys(walletSpendPublic, walletSpendSecret);
+  const Crypto::Hash orderId = hearthOrderId(0x81);
+  const LimitOrderKeys keys = deriveLimitOrderKeys(walletSpendSecret, orderId);
+
+  // limit deposit
+  std::vector<uint8_t> depositExtra;
+  addLimitDepositToExtra(depositExtra, 1, 5 * C, parameters::ORDER_PRICE_TICK, height + 50, orderId, keys.addressHash);
+  auto deposit = VaultCoreTestAccess::blockWith(
+      uniqueKeyImage(settlementTx({6 * C}, {commitmentOut(5 * C, parameters::DEPOSIT_TERM_POOL_XFG)}, depositExtra)), height, BLOCK_MAJOR_VERSION_11);
+  TEST(pushPopRestoresState(t, "limit_deposit", deposit));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, deposit));
+
+  // stop (cancel) then withdraw of the deposited order
+  Crypto::Signature stopProof;
+  Crypto::generate_signature(getLimitCancelAuthHash(orderId, keys.addressHash), keys.spendPublicKey, keys.spendSecretKey, stopProof);
+  std::vector<uint8_t> stopExtra;
+  addOrderCancelToExtra(stopExtra, orderId, keys.spendPublicKey, keys.viewPublicKey, stopProof);
+  auto stop = VaultCoreTestAccess::blockWith(uniqueKeyImage(settlementTx({2 * C}, {keyOut(1 * C)}, stopExtra)), height + 1, BLOCK_MAJOR_VERSION_11);
+  TEST(pushPopRestoresState(t, "limit_stop", stop));
+
+  const std::vector<TransactionOutput> payout = {keyOut(5 * C)};
+  const Crypto::Hash outputsHash = getLimitWithdrawOutputHash(payout);
+  Crypto::Signature withdrawProof;
+  Crypto::generate_signature(getLimitWithdrawAuthHash(orderId, keys.addressHash, outputsHash), keys.spendPublicKey, keys.spendSecretKey, withdrawProof);
+  std::vector<uint8_t> withdrawExtra;
+  addLimitWithdrawToExtra(withdrawExtra, orderId, keys.spendPublicKey, keys.viewPublicKey, outputsHash, withdrawProof);
+  auto withdraw = VaultCoreTestAccess::blockWith(uniqueKeyImage(settlementTx({1 * C}, payout, withdrawExtra)), height + 1, BLOCK_MAJOR_VERSION_11);
+  TEST(pushPopRestoresState(t, "limit_withdraw_unfilled", withdraw));
+
+  // limit withdraw of a BUY order that has filled (proceeds in XFG, rebate in HEAT)
+  const Crypto::Hash buyId = hearthOrderId(0x82);
+  const LimitOrderKeys buyKeys = deriveLimitOrderKeys(walletSpendSecret, buyId);
+  VaultCoreTestAccess::addLimitDeposit(t.chain, buyId, 0, 400 * C, C, height - 1, &buyKeys.addressHash);
+  VaultCoreTestAccess::runOrderbookBlock(t.chain, height + 2);
+  const uint64_t proceedsXfg = VaultCoreTestAccess::proceedsXfg(t.chain, buyId);
+  const uint64_t proceedsHeat = VaultCoreTestAccess::proceedsHeat(t.chain, buyId);
+  const uint64_t escrowHeat = VaultCoreTestAccess::escrowLeft(t.chain, buyId);
+  fprintf(stderr, "[T17c] buy order after fill: proceedsXfg=%llu proceedsHeat=%llu escrowHeat=%llu\n", (unsigned long long)proceedsXfg,
+          (unsigned long long)proceedsHeat, (unsigned long long)escrowHeat);
+  TEST(proceedsXfg > 0);
+  const std::vector<TransactionOutput> buyPayout = {keyOut(proceedsXfg), commitmentOut(escrowHeat, parameters::HEAT_TERM)};
+  const Crypto::Hash buyOutputsHash = getLimitWithdrawOutputHash(buyPayout);
+  Crypto::Signature buyProof;
+  Crypto::generate_signature(getLimitWithdrawAuthHash(buyId, buyKeys.addressHash, buyOutputsHash), buyKeys.spendPublicKey, buyKeys.spendSecretKey, buyProof);
+  std::vector<uint8_t> buyExtra;
+  addLimitWithdrawToExtra(buyExtra, buyId, buyKeys.spendPublicKey, buyKeys.viewPublicKey, buyOutputsHash, buyProof);
+  auto buyWithdraw = VaultCoreTestAccess::blockWith(uniqueKeyImage(settlementTx({1 * C}, buyPayout, buyExtra)), height + 3, BLOCK_MAJOR_VERSION_11);
+  {
+    Blockchain::SettlementScratch scratch;
+    AssetFlows flows;
+    uint64_t fee = 0;
+    std::string err;
+    const bool valid = t.chain.validateSettlement(buyWithdraw.transactions[1].tx, height + 3, scratch, flows, fee, err);
+    fprintf(stderr, "[T17c] BUY withdraw (escrow HEAT + proceedsXfg, no rebate output) validates=%d err='%s'\n", int(valid), err.c_str());
+  }
+  TEST(pushPopRestoresState(t, "limit_withdraw_after_fill", buyWithdraw));
+
+  // AMM swaps, both directions
+  for (const uint8_t direction : {uint8_t(0), uint8_t(1)}) {
+    const uint64_t in = direction == 0 ? 20 * C : 5 * C;
+    const AmmPoolState p = t.chain.getAmmPool();
+    const uint64_t out = direction == 0 ? ammSwapNetOutput(in, p.reserveXfg, p.reserveHeat) : ammSwapNetOutput(in, p.reserveHeat, p.reserveXfg);
+    std::vector<uint8_t> swapExtra;
+    addAmmSwapAuthToExtra(swapExtra, direction, in, out, 0);
+    Transaction tx = settlementTx({in}, {keyOut(out)}, swapExtra);
+    if (direction == 0) tx.outputs = {commitmentOut(out, parameters::HEAT_TERM)};
+    auto swap = VaultCoreTestAccess::blockWith(uniqueKeyImage(tx), height + 3, BLOCK_MAJOR_VERSION_11);
+    TEST(pushPopRestoresState(t, direction == 0 ? "amm_swap_xfg_to_heat" : "amm_swap_heat_to_xfg", swap));
+  }
+
+  // mint with the v11 premium
+  {
+    std::vector<uint8_t> mintExtra;
+    addHeatMintAuthToExtra(mintExtra, 100 * C, 12 * C);
+    auto mint = VaultCoreTestAccess::blockWith(
+        uniqueKeyImage(settlementTx({101 * C}, {commitmentOut(12 * C, parameters::HEAT_TERM)}, mintExtra)), height + 3, BLOCK_MAJOR_VERSION_11);
+    TEST(pushPopRestoresState(t, "heat_mint_v11_premium", mint));
+  }
+
+  // treasury fund, both assets
+  for (const uint8_t asset : {uint8_t(0), uint8_t(1)}) {
+    std::vector<uint8_t> fundExtra;
+    addTreasuryFundToExtra(fundExtra, asset, 3 * C);
+    auto fund = VaultCoreTestAccess::blockWith(uniqueKeyImage(settlementTx({4 * C}, {keyOut(C / 2)}, fundExtra)), height + 3, BLOCK_MAJOR_VERSION_11);
+    // the XFG fund's burn tally lives in the banking index, which popBlock (not popTransaction) unwinds
+    TEST(pushPopRestoresState(t, asset == 0 ? "treasury_fund_xfg" : "treasury_fund_heat", fund, asset == 0 ? "m_bankingIndex" : nullptr));
+  }
+}
+
 int main() {
   testMintNotPricedByWithheldBurns();
   testCdInterestCompounding();
@@ -4191,6 +4668,9 @@ int main() {
   testFeeShareIssuedHeatRestoredByEpochSnapshot();
   testFeeShareCountersSurviveTheBlockCache();
   testFeeShareCountersResetOnRebuild();
+  testT17RealBlocksPopAndRepush();
+  testT17PopAfterCleanRestart();
+  testT17TxPushPopRestoresState();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

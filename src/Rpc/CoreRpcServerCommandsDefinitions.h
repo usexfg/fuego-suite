@@ -2609,6 +2609,8 @@ struct COMMAND_RPC_GET_HEAT_METRICS {
     uint64_t heat_supply;
     uint64_t remint_burned_xfg = 0;
     uint64_t reminted_xfg = 0;
+    uint64_t cd_fee_xfg_converted = 0;
+    uint64_t cd_fee_heat_issued = 0;
     uint64_t heat_on_deposit;
     uint64_t burned_xfg;
     uint64_t total_burned_xfg;
@@ -2633,6 +2635,8 @@ struct COMMAND_RPC_GET_HEAT_METRICS {
       KV_MEMBER(heat_supply)
       KV_MEMBER(remint_burned_xfg)
       KV_MEMBER(reminted_xfg)
+      KV_MEMBER(cd_fee_xfg_converted)
+      KV_MEMBER(cd_fee_heat_issued)
       KV_MEMBER(heat_on_deposit)
       KV_MEMBER(burned_xfg)
       KV_MEMBER(total_burned_xfg)
@@ -2732,6 +2736,8 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
     std::string snapshot_block_hash;     // hash of the block at snapshot_height
 
     std::string xfg_removed_from_circulation_total;
+    std::string cd_fee_xfg_converted_total;
+    std::string cd_fee_heat_issued_total;
     std::string eternal_flame_burn_total_xfg;
     std::string swf_xfg_permanently_retired_total;
 
@@ -2748,6 +2754,8 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
       KV_MEMBER(snapshot_height)
       KV_MEMBER(snapshot_block_hash)
       KV_MEMBER(xfg_removed_from_circulation_total)
+      KV_MEMBER(cd_fee_xfg_converted_total)
+      KV_MEMBER(cd_fee_heat_issued_total)
       KV_MEMBER(eternal_flame_burn_total_xfg)
       KV_MEMBER(swf_xfg_permanently_retired_total)
       KV_MEMBER(note_xfg_removed_from_circulation)

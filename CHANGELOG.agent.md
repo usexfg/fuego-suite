@@ -1,3 +1,26 @@
+## v1.11.00 Hearth XFG fee share tracked as a burn (t13-fee-share-tracking)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t13-fee-share-tracking, Sonnet)
+**Status**: DONE (RPC fields compiled, not exercised over HTTP)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `Blockchain` counters `m_cdFeeXfgConverted` (XFG that left `reserveXfg` as the CD share of an XFG-side Hearth fee) and `m_cdFeeHeatIssued` (HEAT minted against it at the epoch); incremented at the BUY_XFG fill, the HEAT-to-XFG swap settlement and the epoch mint; undone in `reverseOrderFillsFor`, `popTransaction` and the epoch snapshot; persisted in the block cache (`CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` 25); reset in `rebuildCache` | t13-fee-share-tracking | 2026-12-01 | DONE |
+| 2 | `/get_public_audit` counts the converted XFG in `xfg_removed_from_circulation_total` and exposes `cd_fee_xfg_converted_total` and `cd_fee_heat_issued_total`; `/heat_metrics` exposes both | t13-fee-share-tracking | 2026-12-01 | DONE |
+| 3 | Counters are not inputs to `hearthState`, `hearth_state_hash`, block validity or any fee or mint rule (grep and test) | t13-fee-share-tracking | 2026-12-01 | DONE |
+| 4 | Core tests: exact values after a BUY_XFG fill and an epoch close, fill reversal, epoch snapshot restore, cache round-trip, rebuild reset, supply identity; mutations for skip increment, skip undo, skip persist | t13-fee-share-tracking | 2026-12-01 | DONE |
+| 5 | `AGENTS.md` and `docs/releasenotes/RELEASE_NOTES_V11.md` describe the real rule | t13-fee-share-tracking | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | YES (full ninja, 488 steps) | t13-fee-share-tracking 2026-12-01 |
+| Tests pass | YES (core_tests 1273/1273; heat_e2e_tests 25/25; heat_mint_engine_tests, alias_index_tests, test_orderbook_auction, test_orderbook_phase5) | t13-fee-share-tracking 2026-12-01 |
+| All tasks done | YES | t13-fee-share-tracking 2026-12-01 |
+
+
+---
+
 ## v1.11.00 WalletLegacy: funsa subaddress funds survive a wallet reopen, add_liq reports insufficient HEAT (t12-walletlegacy)
 
 **Started**: 2026-12-01

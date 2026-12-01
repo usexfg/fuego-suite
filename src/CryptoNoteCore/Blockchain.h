@@ -151,6 +151,8 @@ namespace CryptoNote {
     uint64_t getTotalCdLocked() const { return m_totalCdLocked; }
     uint64_t getHeatSupply() const { return m_heatSupply; }
     uint64_t getRemintBurnedXfg() const { return m_remintBurnedXfg; }
+    uint64_t getCdFeeXfgConverted() const { return m_cdFeeXfgConverted; }
+    uint64_t getCdFeeHeatIssued() const { return m_cdFeeHeatIssued; }
     uint64_t getRemintedXfg() const { return m_remintedXfg; }
     // Re-mint burns are refused until their v12 payout rule lands: nothing is ever due.
     uint64_t remintDue(uint32_t height, uint8_t blockMajorVersion) const;
@@ -274,6 +276,8 @@ namespace CryptoNote {
       Crypto::Hash snapshotBlockHash;
 
       uint64_t xfgRemovedFromCirculation = 0;
+      uint64_t cdFeeXfgConvertedTotal = 0;
+      uint64_t cdFeeHeatIssuedTotal = 0;
       uint64_t eternalFlameBurnTotal = 0;
       uint64_t swfCollateralPendingXfg = 0;
       uint64_t swfXfgPermanentlyRetiredTotal = 0;
@@ -565,6 +569,7 @@ namespace CryptoNote {
       uint64_t feePoolBalance;
       uint64_t cdHearthFeeAccumulator;
       uint64_t cdFeeHeatFromXfg = 0;
+      uint64_t cdFeeHeatIssued = 0;
       bool bootstrapRepaid;
       uint64_t bonusVaultBalance;
       uint64_t bonusVaultPendingXfg;
@@ -572,6 +577,7 @@ namespace CryptoNote {
       void serialize(ISerializer& s) {
         s(heatSupply, "heat_supply"); s(heatOnDeposit, "heat_on_deposit");
         s(cdFeeHeatFromXfg, "cd_fee_heat_from_xfg");
+        s(cdFeeHeatIssued, "cd_fee_heat_issued");
         s(heatCdFeePool, "heat_cd_fee_pool"); s(cdYieldPool, "cd_yield_pool");
         s(cdReserve, "cd_reserve"); s(treasuryBalance, "treasury_balance");
         s(treasuryHeatReserve, "treasury_heat_reserve");
@@ -616,6 +622,11 @@ namespace CryptoNote {
     // backstop buys). Only this part is new HEAT when the epoch mints the
     // accumulator; the rest was HEAT taken from reserves or escrow.
     uint64_t m_cdFeeHeatFromXfg = 0;
+    // XFG that left the pool reserves as the CD share of an XFG-side Hearth fee,
+    // and the HEAT the epoch minted against it. Both are running totals for the
+    // public audit; no validation or fee rule reads them.
+    uint64_t m_cdFeeXfgConverted = 0;
+    uint64_t m_cdFeeHeatIssued = 0;
     // XFG destroyed by TransactionExtraRemintBurn from v11: its own counter,
     // apart from HEAT, the SWF and the Eternal Flame (never re-emitted to
     // miners). Re-minted to the dev fund once a quarter in one coinbase output,

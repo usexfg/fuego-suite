@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 24  // v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 25  // v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -492,6 +492,8 @@ public:
       logger(INFO) << operation << "HEAT/AMM/PI state";
       s(m_bs.m_heatSupply, "heat_supply");
       s(m_bs.m_cdFeeHeatFromXfg, "cd_fee_heat_from_xfg");
+      s(m_bs.m_cdFeeXfgConverted, "cd_fee_xfg_converted");
+      s(m_bs.m_cdFeeHeatIssued, "cd_fee_heat_issued");
       s(m_bs.m_remintBurnedXfg, "remint_burned_xfg");
       s(m_bs.m_remintedXfg, "reminted_xfg");
       s(m_bs.m_remintByHeight, "remint_by_height");
@@ -1412,6 +1414,8 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_totalCdLocked = 0;
     m_heatSupply = 0;
     m_cdFeeHeatFromXfg = 0;
+    m_cdFeeXfgConverted = 0;
+    m_cdFeeHeatIssued = 0;
     m_remintBurnedXfg = 0;
     m_remintedXfg = 0;
     m_remintByHeight.clear();
@@ -1525,6 +1529,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
         preEpoch.feePoolBalance = m_feePoolBalance;
         preEpoch.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator;
         preEpoch.cdFeeHeatFromXfg = m_cdFeeHeatFromXfg;
+        preEpoch.cdFeeHeatIssued = m_cdFeeHeatIssued;
         m_epochSnapshots.push_back({b, preEpoch});
       }
 
@@ -4051,6 +4056,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
       preEpoch.feePoolBalance = m_feePoolBalance;
       preEpoch.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator;
       preEpoch.cdFeeHeatFromXfg = m_cdFeeHeatFromXfg;
+      preEpoch.cdFeeHeatIssued = m_cdFeeHeatIssued;
       m_epochSnapshots.push_back({height, preEpoch});
     }
   }
@@ -5027,6 +5033,7 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
           (m_ammPool.cdHearthFeeAccumulator > UINT64_MAX - feeHeatEq)
             ? UINT64_MAX : m_ammPool.cdHearthFeeAccumulator + feeHeatEq;
         m_cdFeeHeatFromXfg += feeHeatEq;
+        m_cdFeeXfgConverted += cdFeeXfg;
 
         m_ammPool.pendingHeat -= heatCost;
         m_ammPool.reserveXfg -= (netXfg + cdFeeXfg);  // maker share of the fee stays with LPs
@@ -5976,10 +5983,12 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           logger(ERROR, BRIGHT_RED) << "CD yield mint overflow";
           return false;
         }
-        const uint64_t newHeat = heatMinted + std::min(m_cdFeeHeatFromXfg, m_ammPool.cdHearthFeeAccumulator);
+        const uint64_t heatFromXfgFees = std::min(m_cdFeeHeatFromXfg, m_ammPool.cdHearthFeeAccumulator);
+        const uint64_t newHeat = heatMinted + heatFromXfgFees;
         heatMinted += m_ammPool.cdHearthFeeAccumulator;
         if (heatMinted > 0 && m_heatSupply <= UINT64_MAX - heatMinted) {
           m_heatSupply += newHeat;
+          m_cdFeeHeatIssued += heatFromXfgFees;
           m_heatCdFeePool += heatMinted;
           // Credit fee pool so the F-001 caps allow CD interest claims.
           // Pool and claims are denominated in the same units (HEAT atomics).
@@ -6302,6 +6311,8 @@ void CryptoNote::Blockchain::reverseOrderFillsFor(uint32_t poppedHeight) {
           if (m_ammPool.cdHearthFeeAccumulator >= rec.feeHeat)
             m_ammPool.cdHearthFeeAccumulator -= rec.feeHeat;
           m_cdFeeHeatFromXfg = m_cdFeeHeatFromXfg >= rec.feeHeat ? m_cdFeeHeatFromXfg - rec.feeHeat : 0;
+          const uint64_t cdFeeXfg = rec.xfg - rec.netXfg;
+          m_cdFeeXfgConverted = m_cdFeeXfgConverted >= cdFeeXfg ? m_cdFeeXfgConverted - cdFeeXfg : 0;
         } else {
           // User order matched in the auction: escrow leg + proceeds only.
           if (rec.feeHeat > 0 && m_ammPool.cdHearthFeeAccumulator >= rec.feeHeat)
@@ -6458,6 +6469,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     m_feePoolBalance = snap.feePoolBalance;
     m_ammPool.cdHearthFeeAccumulator = snap.cdHearthFeeAccumulator;
     m_cdFeeHeatFromXfg = snap.cdFeeHeatFromXfg;
+    m_cdFeeHeatIssued = snap.cdFeeHeatIssued;
     m_vault.removeAboveIndex(uint64_t(poppedHeight) << 32);
     m_epochSnapshots.pop_back();
   } else if (!m_epochSnapshots.empty() && m_epochSnapshots.back().first < poppedHeight) {
@@ -7016,7 +7028,10 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
           reserveIn += auth.inputAmount;
           reserveOut -= auth.outputAmount + cd.fromReserve;
           m_ammPool.cdHearthFeeAccumulator += cd.heat;
-          if (!xfgIn) m_cdFeeHeatFromXfg += cd.heat;
+          if (!xfgIn) {
+            m_cdFeeHeatFromXfg += cd.heat;
+            m_cdFeeXfgConverted += cd.fromReserve;
+          }
           logger(INFO) << "AMM swap " << (xfgIn ? "XFG→HEAT" : "HEAT→XFG") << " settled: pool +"
                        << m_currency.formatAmount(auth.inputAmount) << ", -"
                        << m_currency.formatAmount(auth.outputAmount + cd.fromReserve)
@@ -7568,7 +7583,10 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
         reserveOut += auth.outputAmount + cd.fromReserve;
         m_ammPool.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator >= cd.heat
             ? m_ammPool.cdHearthFeeAccumulator - cd.heat : 0;
-        if (!xfgIn) m_cdFeeHeatFromXfg = m_cdFeeHeatFromXfg >= cd.heat ? m_cdFeeHeatFromXfg - cd.heat : 0;
+        if (!xfgIn) {
+          m_cdFeeHeatFromXfg = m_cdFeeHeatFromXfg >= cd.heat ? m_cdFeeHeatFromXfg - cd.heat : 0;
+          m_cdFeeXfgConverted = m_cdFeeXfgConverted >= cd.fromReserve ? m_cdFeeXfgConverted - cd.fromReserve : 0;
+        }
         break;
       } else if (field.type() == typeid(TransactionExtraLpAddAuth)) {
         // Auth-only LP add reversal. The legacy-tag path that used to be handled
@@ -8147,7 +8165,9 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
     snap.snapshotBlockHash = m_blockIndex.getTailId();
   }
 
-  snap.xfgRemovedFromCirculation = m_bankingIndex.getTotalBurnedXfg();
+  snap.cdFeeXfgConvertedTotal = m_cdFeeXfgConverted;
+  snap.cdFeeHeatIssuedTotal = m_cdFeeHeatIssued;
+  snap.xfgRemovedFromCirculation = m_bankingIndex.getTotalBurnedXfg() + m_cdFeeXfgConverted;
   snap.eternalFlameBurnTotal = m_bankingIndex.getBurnedXfgAmount();
   snap.swfCollateralPendingXfg = m_swfBurnedXfgPendingHeat;
   snap.swfXfgPermanentlyRetiredTotal = m_bankingIndex.getPermanentlyBurnedXfg();

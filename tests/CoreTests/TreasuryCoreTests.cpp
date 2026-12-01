@@ -766,18 +766,20 @@ struct TestChain {
   bool ok = false;
   bool keepDirectory = false;
 
-  explicit TestChain(const std::string& tag, bool testnet = false)
-      : TestChain(tag, [testnet](CurrencyBuilder& builder) { builder.testnet(testnet); }) {}
+  explicit TestChain(const std::string& tag, bool testnet = false, bool loadExisting = false)
+      : TestChain(tag, [testnet](CurrencyBuilder& builder) { builder.testnet(testnet); }, loadExisting) {}
 
-  TestChain(const std::string& tag, const std::function<void(CurrencyBuilder&)>& configure)
+  TestChain(const std::string& tag, const std::function<void(CurrencyBuilder&)>& configure, bool loadExisting = false)
       : currency(configuredCurrency(log, configure)),
         pool(currency, chain, timeProvider, log),
         chain(currency, pool, log, false, false),
         dir(std::filesystem::temp_directory_path() /
             ("fuego_core_tests_" + tag + "_" + std::to_string(currentProcessId()))) {
-    std::filesystem::remove_all(dir);
+    if (!loadExisting) {
+      std::filesystem::remove_all(dir);
+    }
     std::filesystem::create_directories(dir);
-    ok = chain.init(dir.string(), false);
+    ok = chain.init(dir.string(), loadExisting);
   }
   static Currency configuredCurrency(Logging::ILogger& logger, const std::function<void(CurrencyBuilder&)>& configure) {
     CurrencyBuilder builder(logger);
@@ -1368,6 +1370,18 @@ public:
     return chain.m_limitDeposits.count(orderId) > 0;
   }
   static uint64_t cdFeeHeatFromXfg(const Blockchain& chain) { return chain.m_cdFeeHeatFromXfg; }
+  static uint64_t cdFeeXfgConverted(const Blockchain& chain) { return chain.m_cdFeeXfgConverted; }
+  static uint64_t cdFeeHeatIssued(const Blockchain& chain) { return chain.m_cdFeeHeatIssued; }
+  static void setFeeShareCounters(Blockchain& chain, uint64_t xfgConverted, uint64_t heatIssued) {
+    chain.m_cdFeeXfgConverted = xfgConverted;
+    chain.m_cdFeeHeatIssued = heatIssued;
+  }
+  static void popBlockWithEpochSnapshot(Blockchain& chain, uint64_t heatIssuedBeforeEpoch) {
+    Blockchain::EpochStateSnapshot snapshot{};
+    snapshot.cdFeeHeatIssued = heatIssuedBeforeEpoch;
+    chain.m_epochSnapshots.push_back({0, snapshot});
+    chain.popBlock(chain.getTailId());
+  }
   static std::string aliasTransferRejection(const Blockchain& chain, const TransactionExtraAliasTransfer& transfer, uint8_t v) {
     return chain.aliasTransferRejection(transfer, v);
   }
@@ -3820,7 +3834,7 @@ void testT8HearthXfgCdShareAccounting() {
           (unsigned long long)auditBefore.eternalFlameBurnTotal, (unsigned long long)auditAfter.eternalFlameBurnTotal,
           (unsigned long long)auditBefore.swfCollateralPendingXfg, (unsigned long long)auditAfter.swfCollateralPendingXfg,
           (unsigned long long)auditBefore.cdYieldPendingXfg, (unsigned long long)auditAfter.cdYieldPendingXfg);
-  TEST(auditAfter.xfgRemovedFromCirculation == auditBefore.xfgRemovedFromCirculation);
+  TEST(auditAfter.xfgRemovedFromCirculation == auditBefore.xfgRemovedFromCirculation + (reserveDrop - proceeds));
   TEST(auditAfter.eternalFlameBurnTotal == auditBefore.eternalFlameBurnTotal);
   TEST(auditAfter.swfCollateralPendingXfg == auditBefore.swfCollateralPendingXfg);
   TEST(auditAfter.cdYieldPendingXfg == auditBefore.cdYieldPendingXfg);
@@ -3838,6 +3852,144 @@ void testT8HearthXfgCdShareAccounting() {
           (unsigned long long)(auditEpoch.cdApyPoolVaultHeat - vaultBefore),
           (unsigned long long)auditAfter.xfgRemovedFromCirculation, (unsigned long long)auditEpoch.xfgRemovedFromCirculation);
   TEST(t.chain.getHeatSupply() - supplyBefore == fromXfgHeat);
+}
+
+
+// ---- t13 fee-share tracking tests ---------------------------------------------
+
+struct FeeShareFill {
+  uint32_t height = 0;
+  Crypto::Hash orderId{};
+  AmmPoolState poolBefore;
+  AmmPoolState poolAfter;
+  uint64_t proceeds = 0;
+};
+
+FeeShareFill fillBuyXfgOrder(TestChain& t, uint8_t orderTag) {
+  FeeShareFill fill;
+  fill.height = enterHearthAuctionPhase(t);
+  const auto& pool = t.chain.getAmmPool();
+  VaultCoreTestAccess::recordSpots(t.chain, fill.height - 16, 16, ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat));
+  fill.orderId = hearthOrderId(orderTag);
+  VaultCoreTestAccess::addLimitDeposit(t.chain, fill.orderId, 0, 400 * parameters::COIN,
+                                       parameters::COIN, fill.height - 1);
+  fill.poolBefore = t.chain.getAmmPool();
+  VaultCoreTestAccess::runOrderbookBlock(t.chain, fill.height);
+  fill.poolAfter = t.chain.getAmmPool();
+  fill.proceeds = VaultCoreTestAccess::proceedsXfg(t.chain, fill.orderId);
+  return fill;
+}
+
+void closeEpoch(TestChain& t, uint32_t afterHeight) {
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  Block b;
+  b.majorVersion = BLOCK_MAJOR_VERSION_11;
+  TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, (afterHeight / epoch + 1) * epoch));
+}
+
+void testFeeShareCountersAfterFillAndEpoch() {
+  TestChain t("t13_counters");
+  TEST(t.ok);
+  const FeeShareFill fill = fillBuyXfgOrder(t, 213);
+  const uint64_t xfgLeftPool = fill.poolBefore.reserveXfg - fill.poolAfter.reserveXfg;
+  const uint64_t converted = xfgLeftPool - fill.proceeds;
+  TEST(converted == 18249600);
+  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == converted);
+  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == 0);
+
+  const uint64_t heatEquivalent = VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain);
+  TEST(heatEquivalent == 2281200);
+  const uint64_t supplyBefore = t.chain.getHeatSupply();
+  closeEpoch(t, fill.height);
+  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == heatEquivalent);
+  TEST(t.chain.getHeatSupply() - supplyBefore == VaultCoreTestAccess::cdFeeHeatIssued(t.chain));
+  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == converted);
+
+  const Blockchain::PublicAuditSnapshot audit = t.chain.getPublicAuditSnapshot();
+  TEST(audit.cdFeeXfgConvertedTotal == converted);
+  TEST(audit.cdFeeHeatIssuedTotal == heatEquivalent);
+  TEST(audit.xfgRemovedFromCirculation == t.chain.getTotalBurnedXfg() + converted);
+  TEST(t.chain.getCdFeeXfgConverted() == converted && t.chain.getCdFeeHeatIssued() == heatEquivalent);
+}
+
+void testFeeShareSupplyIdentity() {
+  TestChain t("t13_identity");
+  TEST(t.ok);
+  const Blockchain::PublicAuditSnapshot auditBefore = t.chain.getPublicAuditSnapshot();
+  const FeeShareFill fill = fillBuyXfgOrder(t, 214);
+  const Blockchain::PublicAuditSnapshot auditAfter = t.chain.getPublicAuditSnapshot();
+  const uint64_t removedByFill = auditAfter.xfgRemovedFromCirculation - auditBefore.xfgRemovedFromCirculation;
+  const int64_t xfgKeptByLedgers = xfgCreatedByBlock(fill.poolBefore, fill.poolAfter, 0, fill.proceeds);
+  TEST(removedByFill > 0);
+  TEST(xfgKeptByLedgers + static_cast<int64_t>(removedByFill) == 0);
+}
+
+void testFeeShareCountersReverseWithTheFill() {
+  TestChain t("t13_reverse");
+  TEST(t.ok);
+  const FeeShareFill fill = fillBuyXfgOrder(t, 215);
+  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) > 0);
+  VaultCoreTestAccess::reverseOrderFills(t.chain, fill.height);
+  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == 0);
+  TEST(VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain) == 0);
+  TEST(t.chain.getAmmPool().reserveXfg == fill.poolBefore.reserveXfg);
+}
+
+void testFeeShareCountersReverseWithTheSwap() {
+  TestChain t("t13_swap");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const uint32_t height = enterHearthAuctionPhase(t);
+  const auto& pool = t.chain.getAmmPool();
+  VaultCoreTestAccess::recordSpots(t.chain, height - 16, 16, ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat));
+  const uint64_t heatIn = 500 * C;
+  const uint64_t xfgOut = ammSwapNetOutput(heatIn, pool.reserveHeat, pool.reserveXfg);
+  std::vector<uint8_t> extra;
+  addAmmSwapAuthToExtra(extra, 1, heatIn, xfgOut, 0);
+  Transaction tx = settlementTx({heatIn}, {keyOut(xfgOut)}, extra);
+  boost::get<KeyInput>(tx.inputs[0]).keyImage.data[0] = 7;
+  auto block = VaultCoreTestAccess::blockWith(tx, height, BLOCK_MAJOR_VERSION_11);
+  const uint64_t reserveBefore = pool.reserveXfg;
+  TEST(VaultCoreTestAccess::pushTx(t.chain, block));
+  const uint64_t converted = VaultCoreTestAccess::cdFeeXfgConverted(t.chain);
+  TEST(converted > 0);
+  TEST(reserveBefore - pool.reserveXfg == xfgOut + converted);
+  VaultCoreTestAccess::popTx(t.chain, block);
+  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == 0);
+  TEST(VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain) == 0);
+  TEST(pool.reserveXfg == reserveBefore);
+}
+
+void testFeeShareIssuedHeatRestoredByEpochSnapshot() {
+  TestChain t("t13_epoch_pop");
+  TEST(t.ok);
+  VaultCoreTestAccess::setFeeShareCounters(t.chain, 900, 800);
+  VaultCoreTestAccess::popBlockWithEpochSnapshot(t.chain, 123);
+  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == 123);
+}
+
+void testFeeShareCountersSurviveTheBlockCache() {
+  const std::string tag = "t13_persist";
+  {
+    TestChain t(tag);
+    TEST(t.ok);
+    t.keepDirectory = true;
+    VaultCoreTestAccess::setFeeShareCounters(t.chain, 4242, 2424);
+    TEST(t.chain.storeCache());
+  }
+  TestChain reopened(tag, false, true);
+  TEST(reopened.ok);
+  TEST(VaultCoreTestAccess::cdFeeXfgConverted(reopened.chain) == 4242);
+  TEST(VaultCoreTestAccess::cdFeeHeatIssued(reopened.chain) == 2424);
+}
+
+void testFeeShareCountersResetOnRebuild() {
+  TestChain t("t13_rebuild");
+  TEST(t.ok);
+  VaultCoreTestAccess::setFeeShareCounters(t.chain, 4242, 2424);
+  t.chain.rebuildCache();
+  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == 0);
+  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == 0);
 }
 
 int main() {
@@ -3934,6 +4086,13 @@ int main() {
   testT8PreV11AliasTransferSignedHashMismatch();
   testT8DoubleLimitWithdraw();
   testT8HearthXfgCdShareAccounting();
+  testFeeShareCountersAfterFillAndEpoch();
+  testFeeShareSupplyIdentity();
+  testFeeShareCountersReverseWithTheFill();
+  testFeeShareCountersReverseWithTheSwap();
+  testFeeShareIssuedHeatRestoredByEpochSnapshot();
+  testFeeShareCountersSurviveTheBlockCache();
+  testFeeShareCountersResetOnRebuild();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

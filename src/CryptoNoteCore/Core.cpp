@@ -1665,6 +1665,8 @@ core::HeatMetrics core::getHeatMetrics() const {
   m.swfBurnedXfgPendingHeat = m_blockchain.getSwfBurnedXfgPendingHeat();
   m.remintBurnedXfg = m_blockchain.getRemintBurnedXfg();
   m.remintedXfg = m_blockchain.getRemintedXfg();
+  m.cdFeeXfgConverted = m_blockchain.getCdFeeXfgConverted();
+  m.cdFeeHeatIssued = m_blockchain.getCdFeeHeatIssued();
   const auto& pool = m_blockchain.getAmmPool();
   if (!pool.isEmpty() && pool.reserveHeat > 0) {
     // Pool XFG per HEAT, scaled by COIN: (reserveXfg / reserveHeat) × COIN.

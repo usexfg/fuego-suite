@@ -7,6 +7,13 @@ on:
         description: "Comma-separated pair ids to run (empty = every ACTIVE pair), e.g. btc,eth,sol"
         required: false
         default: ""
+  push:
+    branches:
+      - claude/swap-e2e-harness
+    paths:
+      - ".github/workflows/swap-e2e.yml"
+      - ".github/actions/**"
+      - "scripts/swap-e2e/**"
   schedule:
     - cron: "17 3 * * *"
 

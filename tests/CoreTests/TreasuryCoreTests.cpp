@@ -1579,6 +1579,8 @@ public:
     c.m_blockTwapContributions = d.twap;
     c.m_blockLpRemoveAmounts = d.lpRemove;
   }
+  static void setReserves(Blockchain& c, uint64_t xfg, uint64_t heat) { c.m_ammPool.reserveXfg = xfg; c.m_ammPool.reserveHeat = heat; }
+  static void clearSpots(Blockchain& c) { c.m_blockSpotHistory.clear(); }
   static uint64_t currentEpochSwapFees(const Blockchain& c) { return c.m_currentEpochSwapFees; }
   static void setCurrentEpochSwapFees(Blockchain& c, uint64_t v) { c.m_currentEpochSwapFees = v; }
   static void setCdFeeHeatFromXfg(Blockchain& c, uint64_t v) { c.m_cdFeeHeatFromXfg = v; c.m_ammPool.cdHearthFeeAccumulator += v; }
@@ -4564,6 +4566,141 @@ void testT17TxPushPopRestoresState() {
   }
 }
 
+// Price-oracle cost (hearthOraclePriceBefore = min(median of last 8 block spots, median of
+// last epoch of block spots)). For each pool scale, find with the production swap path the
+// swap that displaces the spot by 5% and 20% in one block, then hold the displaced pool
+// (no arbitrage) and count the blocks until the oracle follows.
+void testT17OracleManipulationCost() {
+  const uint64_t C = parameters::COIN;
+  struct Case { uint64_t scale; uint32_t pct; bool up; };
+  for (const uint64_t scale : {uint64_t(1), uint64_t(10), uint64_t(100)}) {
+    for (const bool up : {true, false}) {
+      for (const uint32_t pct : {5u, 20u}) {
+        TestChain t("t17_oracle");
+        TEST(t.ok);
+        const uint64_t X = 8000 * C * scale, H = 1000 * C * scale;
+        VaultCoreTestAccess::setReserves(t.chain, X, H);
+        const uint64_t p0 = ammGetSpotPrice(X, H);
+        const uint32_t height = 5000;
+        const uint32_t window = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+        VaultCoreTestAccess::recordSpots(t.chain, height - window, window, p0);
+        TEST(VaultCoreTestAccess::oraclePriceBefore(t.chain, height) == p0);
+        const uint64_t target = up ? p0 + p0 * pct / 100 : p0 - p0 * pct / 100;
+        uint8_t tag = 1;
+        auto swapBlock = [&](uint64_t input, uint64_t& output) {
+          const AmmPoolState p = t.chain.getAmmPool();
+          output = up ? ammSwapNetOutput(input, p.reserveHeat, p.reserveXfg) : ammSwapNetOutput(input, p.reserveXfg, p.reserveHeat);
+          std::vector<uint8_t> extra;
+          addAmmSwapAuthToExtra(extra, up ? 1 : 0, input, output, 0);
+          Transaction tx = settlementTx({input}, {keyOut(output)}, extra);
+          boost::get<KeyInput>(tx.inputs[0]).keyImage.data[0] = tag++;
+          return VaultCoreTestAccess::blockWith(tx, height, BLOCK_MAJOR_VERSION_11);
+        };
+        auto spotAfter = [&](uint64_t input) {
+          uint64_t out = 0;
+          auto block = swapBlock(input, out);
+          VaultCoreTestAccess::pushTx(t.chain, block);
+          const AmmPoolState a = t.chain.getAmmPool();
+          const uint64_t spot = ammGetSpotPrice(a.reserveXfg, a.reserveHeat);
+          VaultCoreTestAccess::popTx(t.chain, block);
+          return spot;
+        };
+        uint64_t lo = 0, hi = (up ? H : X) / 2;
+        while (hi - lo > 1) {
+          const uint64_t mid = lo + (hi - lo) / 2;
+          const uint64_t sp = spotAfter(mid);
+          ((up ? sp >= target : sp <= target) ? hi : lo) = mid;
+        }
+        uint64_t out = 0;
+        auto block = swapBlock(hi, out);
+        TEST(VaultCoreTestAccess::pushTx(t.chain, block));
+        const AmmPoolState displaced = t.chain.getAmmPool();
+        const uint64_t spot1 = ammGetSpotPrice(displaced.reserveXfg, displaced.reserveHeat);
+        const uint64_t xfgValueIn = up ? static_cast<uint64_t>(((uint128_t)hi * C) / p0) : hi;
+        fprintf(stderr, "[T17d] scale=%llux %s %u%%: swap in=%.3f %s out=%.3f %s (~%.3f XFG of capital, fee 1%% of gross) spot %.6f -> %.6f\n",
+                (unsigned long long)scale, up ? "UP  " : "DOWN", pct, double(hi) / C, up ? "HEAT" : "XFG", double(out) / C, up ? "XFG" : "HEAT",
+                double(xfgValueIn) / C, double(p0) / C, double(spot1) / C);
+        TEST(up ? spot1 >= target : spot1 <= target);
+        // Single block: does the oracle move for the next block?
+        VaultCoreTestAccess::recordBlockSpot(t.chain, height, spot1);
+        const uint64_t oracleAfterOne = VaultCoreTestAccess::oraclePriceBefore(t.chain, height + 1);
+        // Hold the displaced pool, one spot per block, until the oracle moves by the same percentage.
+        uint32_t n = 1;
+        while (n < window + 5) {
+          const uint64_t o = VaultCoreTestAccess::oraclePriceBefore(t.chain, height + n);
+          if (up ? o >= target : o <= target) break;
+          VaultCoreTestAccess::recordBlockSpot(t.chain, height + n, spot1);
+          ++n;
+        }
+        fprintf(stderr, "[T17d]   oracle after 1 displaced block = %.6f (baseline %.6f); oracle reaches target after %u displaced blocks (window %u)\n",
+                double(oracleAfterOne) / C, double(p0) / C, n, window);
+        TEST(oracleAfterOne == p0);
+      }
+    }
+  }
+  // Just after v11 activation the history is short and the long window is not yet a median over a full epoch.
+  for (const uint32_t known : {2u, 3u, 4u, 8u, 20u, 100u}) {
+    for (const bool up : {true, false}) {
+      TestChain t("t17_oracle_early");
+      TEST(t.ok);
+      const uint64_t p0 = ammGetSpotPrice(8000 * C, 1000 * C);
+      VaultCoreTestAccess::clearSpots(t.chain);
+      VaultCoreTestAccess::recordSpots(t.chain, 100, known, p0);
+      const uint64_t moved = up ? p0 * 12 / 10 : p0 * 8 / 10;
+      uint32_t displaced = 0;
+      uint32_t height = 100 + known;
+      while (displaced < known + 1) {
+        const uint64_t o = VaultCoreTestAccess::oraclePriceBefore(t.chain, height);
+        if (up ? o >= moved : o <= moved) break;
+        VaultCoreTestAccess::recordBlockSpot(t.chain, height, moved);
+        ++height;
+        ++displaced;
+      }
+      fprintf(stderr, "[T17d] early: %u honest spots, spot moved 20%% %s: oracle follows after %u displaced blocks\n", known, up ? "UP" : "DOWN", displaced);
+    }
+  }
+}
+
+// Alias registrations applied the way pushToBankingIndex applies them (it records the
+// undo journal), then the real popBlock of the block at that height. The block entry
+// carrying the registrations is fabricated (settlement and signatures are not part of
+// the undo path); the pop is the production popBlock.
+void testT17AliasUndoThroughPopBlock() {
+  TestChain t("t17_alias", true);
+  TEST(t.ok);
+  registrationOwnersOnTestnet = true;
+  const AccountPublicAddress miner = newMinerAddress();
+  TEST(mineUpTo(t, miner, 12));
+  const uint32_t tip = t.chain.getCurrentBlockchainHeight() - 1;
+  const StateFields before = VaultCoreTestAccess::stateFields(t.chain);
+  TEST(VaultCoreTestAccess::indexAlias(t.chain, aliasRegistration("existing", "owner-zero")));
+  const StateFields withExisting = VaultCoreTestAccess::stateFields(t.chain);
+  auto blockEntry = VaultCoreTestAccess::blockWith(
+      settlementTx({2 * parameters::COIN}, {keyOut(parameters::COIN / 2)}, aliasRegistrationExtra(aliasRegistration("freshone", "owner-one"))),
+      tip, BLOCK_MAJOR_VERSION_12);
+  blockEntry.transactions.push_back(blockEntry.transactions[1]);
+  blockEntry.transactions[2].tx.extra = aliasRegistrationExtra(aliasRegistration("freshtwo", "owner-two"));
+  VaultCoreTestAccess::bankBlock(t.chain, blockEntry);
+  const StateFields registered = VaultCoreTestAccess::stateFields(t.chain);
+  TEST(!sameState("t17e_registered_changes_alias_state", withExisting, registered));
+  TEST(t.chain.rollbackBlockchainTo(tip - 1));
+  const StateFields popped = VaultCoreTestAccess::stateFields(t.chain);
+  bool aliasStateRestored = true;
+  for (size_t i = 0; i < popped.size(); ++i) {
+    if (popped[i].first == "m_aliasIndex" || popped[i].first == "m_aliasUndoLog.heights" || popped[i].first == "m_aliasUndoLog.ops") {
+      for (size_t j = 0; j < withExisting.size(); ++j)
+        if (withExisting[j].first == popped[i].first && withExisting[j].second != popped[i].second) {
+          fprintf(stderr, "[T17e] %s differs after popBlock\n", popped[i].first.c_str());
+          aliasStateRestored = false;
+        }
+    }
+  }
+  fprintf(stderr, "[T17e] alias index + undo journal restored by popBlock: %d\n", int(aliasStateRestored));
+  TEST(aliasStateRestored);
+  registrationOwnersOnTestnet = false;
+  (void)before;
+}
+
 int main() {
   testMintNotPricedByWithheldBurns();
   testCdInterestCompounding();
@@ -4671,6 +4808,8 @@ int main() {
   testT17RealBlocksPopAndRepush();
   testT17PopAfterCleanRestart();
   testT17TxPushPopRestoresState();
+  testT17OracleManipulationCost();
+  testT17AliasUndoThroughPopBlock();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

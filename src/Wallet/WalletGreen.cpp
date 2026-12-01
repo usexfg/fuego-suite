@@ -6851,39 +6851,11 @@ namespace CryptoNote
     return m_currency.blockMajorVersionAtHeight(m_node.getLastKnownBlockHeight() + 1);
   }
 
-  std::error_code WalletGreen::devDonate(uint64_t amount, Crypto::Hash& txHashOut) {
+  std::error_code WalletGreen::devDonate(uint64_t, Crypto::Hash&) {
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
-    if (amount == 0) {
-      return make_error_code(error::ZERO_DESTINATION);
-    }
-    if (nextBlockMajorVersion() < CryptoNote::BLOCK_MAJOR_VERSION_11) {
-      return make_error_code(error::WRONG_STATE);
-    }
-    std::vector<uint8_t> extraVec;
-    CryptoNote::addRemintBurnToExtra(extraVec, amount);
-
-    TransactionParameters params;
-    WalletOrder selfOutput;
-    selfOutput.address = getAddress(0);
-    selfOutput.amount = m_currency.minimumFee();
-    params.destinations.push_back(selfOutput);
-    params.fee = m_currency.minimumFee() + amount;
-    params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10);
-    params.extra = std::string(extraVec.begin(), extraVec.end());
-
-    Crypto::SecretKey txSK;
-    size_t txIdx;
-    try {
-      txIdx = transfer(params, txSK);
-    } catch (const std::system_error& e) {
-      return e.code();
-    } catch (...) {
-      return make_error_code(std::errc::io_error);
-    }
-    txHashOut = getTransaction(txIdx).hash;
-    return {};
+    return make_error_code(error::REMINT_BURN_INACTIVE);
   }
 
   void WalletGreen::forgetUnusedAliasSubaddress(const std::string& address)
@@ -6968,6 +6940,8 @@ namespace CryptoNote
       plan = CryptoNote::planAliasRegistration(m_currency, alias, aliasOwner, nextBlockMajorVersion());
     } catch (const std::invalid_argument&) {
       return make_error_code(std::errc::invalid_argument);
+    } catch (const std::runtime_error&) {
+      return make_error_code(error::REMINT_BURN_INACTIVE);
     }
 
     TransactionParameters params;

@@ -2164,24 +2164,12 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
 }
 
 bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t height, size_t cumulativeBlockSize,
-  uint64_t alreadyGeneratedCoins, uint64_t fee, uint64_t& reward, int64_t& emissionChange, const std::vector<Transaction>& blockTransactions,
-  uint64_t remint) {
+  uint64_t alreadyGeneratedCoins, uint64_t fee, uint64_t& reward, int64_t& emissionChange, const std::vector<Transaction>& blockTransactions) {
 
   uint64_t coinbaseTotal = 0;
   for (auto& o : b.baseTransaction.outputs) {
     coinbaseTotal += o.amount;
   }
-  // The quarterly re-mint returns coins generated once already: it is
-  // outside the block reward and outside emission.
-  if (remint > 0) {
-    if (!coinbasePaysRemint(b.baseTransaction, remint)) {
-      logger(ERROR, BRIGHT_RED) << "Coinbase at height " << height << " does not re-mint the "
-                                << m_currency.formatAmount(remint) << " XFG of re-mint burns to the dev fund";
-      return false;
-    }
-    coinbaseTotal -= remint;
-  }
-
   // For blocks in the checkpoint zone, the checkpoint hash already guarantees the block
   // is valid. Skip reward validation since the penalty calculation depends on a moving
   // median that may differ during re-sync vs original validation. Accept the miner's
@@ -4488,7 +4476,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
   uint64_t reward = 0;
   uint64_t already_generated_coins = m_blocks.empty() ? 0 : m_blocks.back().already_generated_coins;
 
-  if (!validate_miner_transaction(blockData, static_cast<uint32_t>(m_blocks.size()), cumulative_block_size, already_generated_coins, fee_summary, reward, emissionChange, transactions, remint)) {
+  if (!validate_miner_transaction(blockData, static_cast<uint32_t>(m_blocks.size()), cumulative_block_size, already_generated_coins, fee_summary, reward, emissionChange, transactions)) {
     logger(INFO, BRIGHT_WHITE) << "Block " << blockHash << " has invalid miner transaction";
     bvc.m_verification_failed = true;
     popTransactions(block, minerTransactionHash);
@@ -5357,54 +5345,17 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
                                 << aliasReg.networkId << ", expected "
                                 << m_currency.getFuegoNetworkId() << ")";
               } else {
-                // Fee enforcement: regular users (aliasType == 1) must pay ALIAS_REGISTRATION_FEE
-                // to FUEGO_DEV_FUND_ADDRESS. Amount alone is insufficient — the destination must
-                // also match, otherwise a self-transfer satisfies the amount check.
-                // Reserved aliases (aliasType == 0) are exempt. Testnet always passes.
                 bool feeOk = true;
-                // From v11 the fee is burned and settlement already enforced it.
                 if (!m_currency.isTestnet() && aliasReg.aliasType != 0 &&
                     block.bl.majorVersion < BLOCK_MAJOR_VERSION_11) {
-                  bool feeOutputFound = false;
-                  AccountPublicAddress devFundAddr;
-                  bool devAddrParsed = m_currency.parseAccountAddressString(
-                    std::string(CryptoNote::FUEGO_DEV_FUND_ADDRESS), devFundAddr);
-                  Crypto::SecretKey devViewSecretKey;
-                  bool devViewKeyParsed = devAddrParsed &&
-                    Common::podFromHex(std::string(CryptoNote::FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX), devViewSecretKey);
-                  if (devViewKeyParsed) {
-                    // Real destination check: derive the one-time output key the dev
-                    // fund's stealth address would receive at each output position
-                    // (using ITS OWN view secret key, the same way the recipient
-                    // wallet would) and compare against the actual output key. A
-                    // self-paid output can never match this unless it happens to
-                    // collide with the dev fund's derived key, which is
-                    // computationally infeasible.
-                    Crypto::PublicKey txPubKey = getTransactionPublicKeyFromExtra(tx.tx.extra);
-                    Crypto::KeyDerivation derivation;
-                    if (Crypto::generate_key_derivation(txPubKey, devViewSecretKey, derivation)) {
-                      for (size_t outIdx = 0; outIdx < tx.tx.outputs.size(); ++outIdx) {
-                        const auto& out = tx.tx.outputs[outIdx];
-                        if (out.amount < parameters::ALIAS_REGISTRATION_FEE) continue;
-                        const auto* keyOut = boost::get<KeyOutput>(&out.target);
-                        if (!keyOut) continue;
-                        Crypto::PublicKey expectedKey;
-                        if (Crypto::derive_public_key(derivation, outIdx, devFundAddr.spendPublicKey, expectedKey) &&
-                            expectedKey == keyOut->key) {
-                          feeOutputFound = true;
-                          break;
-                        }
-                      }
-                    }
-                  } else {
-                    logger(WARNING) << "@ Could not parse FUEGO_DEV_FUND_ADDRESS or view key for fee check";
-                  }
-                  if (!feeOutputFound) {
+                  feeOk = std::any_of(tx.tx.outputs.begin(), tx.tx.outputs.end(), [](const TransactionOutput& out) {
+                    return out.amount >= parameters::ALIAS_REGISTRATION_FEE && boost::get<KeyOutput>(&out.target) != nullptr;
+                  });
+                  if (!feeOk) {
                     logger(WARNING) << "@ Alias registration skipped in block " << block.height
                                     << ": @" << aliasReg.alias
-                                    << " — missing ALIAS_REGISTRATION_FEE output to the dev fund ("
+                                    << " — missing ALIAS_REGISTRATION_FEE output ("
                                     << parameters::ALIAS_REGISTRATION_FEE << " atomic units)";
-                    feeOk = false;
                   }
                 }
 
@@ -8515,36 +8466,15 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     return false;
   }
 
-  // Re-mint burn: withheld from the miner, counted in its own total. Alias
-  // registrations pay their fee with one.
-  {
-    const TransactionExtraRemintBurn* burn = nullptr;
-    for (const auto& f : fields) {
-      if (f.type() != typeid(TransactionExtraRemintBurn)) continue;
-      if (burn) {
-        error = "re-mint burn declared twice";
-        return false;
-      }
-      burn = &boost::get<TransactionExtraRemintBurn>(f);
-    }
-    const uint64_t burnAmount = burn ? burn->amountXfg : 0;
-    if (burn && burnAmount == 0) {
-      error = "re-mint burn of zero";
-      return false;
-    }
-    if (burnAmount < aliasRegistrationFees(fields, m_currency.isTestnet())) {
-      error = "alias registration: re-mint burn below the registration fee";
-      return false;
-    }
-    if (xfgFee < burnAmount) {
-      error = "re-mint burn: XFG surplus does not cover it";
-      return false;
-    }
-    if (m_remintBurnedXfg > UINT64_MAX - burnAmount) {
-      error = "re-mint burn: total overflow";
-      return false;
-    }
-    xfgFee -= burnAmount;
+  if (std::any_of(fields.begin(), fields.end(), [](const TransactionExtraField& f) {
+        return f.type() == typeid(TransactionExtraRemintBurn);
+      })) {
+    error = REMINT_BURN_INACTIVE_MESSAGE;
+    return false;
+  }
+  if (aliasRegistrationFees(fields, m_currency.isTestnet()) > 0) {
+    error = "alias registration: re-mint burn below the registration fee";
+    return false;
   }
 
   // Each tag's own rules, including every condition its settlement in
@@ -8989,28 +8919,8 @@ CryptoNote::HearthState CryptoNote::Blockchain::currentHearthState() const {
   return state;
 }
 
-uint64_t CryptoNote::Blockchain::remintDue(uint32_t height, uint8_t blockMajorVersion) const {
-  if (blockMajorVersion < BLOCK_MAJOR_VERSION_11 || height == 0) return 0;
-  const uint64_t epochBlocks = m_currency.isTestnet()
-      ? parameters::TESTNET_EPOCH_DURATION_BLOCKS : parameters::EPOCH_DURATION_BLOCKS;
-  if (height % (parameters::FCI_EPOCHS_PER_QUARTER * epochBlocks) != 0) return 0;
-  return m_remintBurnedXfg > m_remintedXfg ? m_remintBurnedXfg - m_remintedXfg : 0;
-}
-
-bool CryptoNote::Blockchain::coinbasePaysRemint(const Transaction& coinbase, uint64_t amount) const {
-  if (coinbase.outputs.empty()) return false;
-  const size_t index = coinbase.outputs.size() - 1;
-  const TransactionOutput& out = coinbase.outputs[index];
-  if (out.amount != amount || out.target.type() != typeid(KeyOutput)) return false;
-  AccountPublicAddress devFund;
-  Crypto::SecretKey devViewSecret;
-  Crypto::KeyDerivation derivation;
-  Crypto::PublicKey expected;
-  return m_currency.devFundAddress(devFund) &&
-         Common::podFromHex(std::string(FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX), devViewSecret) &&
-         Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(coinbase.extra), devViewSecret, derivation) &&
-         Crypto::derive_public_key(derivation, index, devFund.spendPublicKey, expected) &&
-         expected == boost::get<KeyOutput>(out.target).key;
+uint64_t CryptoNote::Blockchain::remintDue(uint32_t, uint8_t) const {
+  return 0;
 }
 
 void CryptoNote::Blockchain::recordRemint(uint32_t height, uint64_t amount) {

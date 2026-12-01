@@ -20,6 +20,8 @@
 #include <string>
 #include <system_error>
 
+#include "CryptoNoteConfig.h"
+
 namespace CryptoNote {
 namespace error {
 
@@ -70,7 +72,8 @@ enum WalletErrorCodes {
   DAEMON_NOT_SYNCED,
   INSUFFICIENT_OUTPUTS_FOR_RING_SIZE,
   INVALID_DEPOSIT_TYPE,
-  ALIASES_NOT_ACTIVE
+  ALIASES_NOT_ACTIVE,
+  REMINT_BURN_INACTIVE
 };
 
 
@@ -133,6 +136,7 @@ public:
     case INSUFFICIENT_OUTPUTS_FOR_RING_SIZE: return "Insufficient outputs for transaction amount. Please run wallet optimizer to consolidate outputs.";
     case INVALID_DEPOSIT_TYPE:     return "Invalid deposit type for this operation";
     case ALIASES_NOT_ACTIVE:       return "Aliases open at block major version 12; the next block is earlier";
+    case REMINT_BURN_INACTIVE:     return CryptoNote::REMINT_BURN_INACTIVE_MESSAGE;
         default:
       return "Unknown error";
     }

@@ -521,7 +521,7 @@ std::string simple_wallet::get_commands_str() {
     {"remove_liq", "Remove liquidity from Hearth"},
     {"place_order", "Place limit order on Hearth"},
     {"cancel_order", "Cancel limit order by transaction hash"},
-    {"dev_donate", "Dev donation: burn XFG into the dev donation counter (re-minted to the dev fund each quarter; no output to any dev wallet)"},
+    {"dev_donate", "Dev donation: inactive until the v12 re-mint payout rule lands"},
     {"stop_order", "Stop a limit order filling; withdraw it afterwards with cancel_order"},
     {"orderbook", "Show Hearth CLOB orderbook"},
     {"show_orders", "Show your open limit orders on Hearth"}
@@ -619,7 +619,7 @@ simple_wallet::simple_wallet(System::Dispatcher& dispatcher, const CryptoNote::C
 
   // @ Alias system commands
   m_consoleHandler.setHandler("register_alias", boost::bind(&simple_wallet::register_alias, this, boost::arg<1>()), "register_alias <alias> - Register an @ alias (8 chars [a-z0-9&], costs 1 XFG). Auto-derives a fresh subaddress; master is never used on-chain.");
-  m_consoleHandler.setHandler("dev_donate", boost::bind(&simple_wallet::dev_donate, this, boost::arg<1>()), "dev_donate <amount> - Burn XFG into the dev donation counter (v11+); re-minted to the dev fund each quarter in one coinbase output");
+  m_consoleHandler.setHandler("dev_donate", boost::bind(&simple_wallet::dev_donate, this, boost::arg<1>()), "dev_donate <amount> - Inactive until the v12 re-mint payout rule lands");
   m_consoleHandler.setHandler("lookup_alias", boost::bind(&simple_wallet::lookup_alias, this, boost::arg<1>()), "lookup_alias <alias_or_address> - Look up an @ alias by name or wallet address");
   m_consoleHandler.setHandler("list_aliases", boost::bind(&simple_wallet::list_aliases, this, boost::arg<1>()), "list_aliases - List all registered @ aliases on the network");
   m_consoleHandler.setHandler("gen_new_sub", boost::bind(&simple_wallet::gen_new_sub, this, boost::arg<1>()), "gen_new_sub [major] [minor] - Generate a sub-address at index (major, minor). Omit args for auto-increment (0, N).");
@@ -3594,37 +3594,8 @@ bool simple_wallet::dev_donate(const std::vector<std::string> &args) {
     fail_msg_writer() << "Usage: dev_donate <amount>";
     return false;
   }
-  if (nextBlockMajorVersion() < CryptoNote::BLOCK_MAJOR_VERSION_11) {
-    fail_msg_writer() << "Re-mint burns activate at block " << m_currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1;
-    return false;
-  }
-  CryptoNote::WalletSendPlan donation = CryptoNote::planDevDonation(m_currency, m_wallet->getAddress(), amount);
-  if (m_wallet->actualBalance() < donation.fee + m_currency.minimumFee()) {
-    fail_msg_writer() << "Insufficient balance: need " << m_currency.formatAmount(donation.fee + m_currency.minimumFee()) << " XFG";
-    return false;
-  }
-
-  CryptoNote::WalletHelper::SendCompleteResultObserver sent;
-  WalletHelper::IWalletRemoveObserverGuard removeGuard(*m_wallet, sent);
-  std::vector<CryptoNote::TransactionMessage> messages;
-  Crypto::SecretKey transactionSK;
-  CryptoNote::TransactionId tx = m_wallet->sendTransaction(transactionSK, donation.transfers, donation.fee, donation.extra,
-                                                           CryptoNote::parameters::MIN_TX_MIXIN_SIZE, 0, messages, 0);
-  if (tx == WALLET_INVALID_TRANSACTION_ID) {
-    fail_msg_writer() << "Dev donation transaction failed";
-    return false;
-  }
-  std::error_code sendError = sent.wait(tx);
-  removeGuard.removeObserver();
-  if (sendError) {
-    fail_msg_writer() << "Failed to send dev donation: " << sendError.message();
-    return false;
-  }
-  CryptoNote::WalletLegacyTransaction txInfo;
-  m_wallet->getTransaction(tx, txInfo);
-  success_msg_writer() << "Donated " << m_currency.formatAmount(amount) << " XFG to the dev fund (re-minted at the next quarter boundary), tx "
-                       << Common::podToHex(txInfo.hash);
-  return true;
+  fail_msg_writer() << CryptoNote::REMINT_BURN_INACTIVE_MESSAGE;
+  return false;
 }
 
 // Every registered alias keyed by its owner's keys, fetched in one request so

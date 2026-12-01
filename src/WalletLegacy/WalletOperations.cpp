@@ -92,8 +92,7 @@ WalletSendPlan planAliasRegistration(const Currency& currency, const std::string
   WalletSendPlan plan;
   plan.fee = currency.minimumFee();
   if (!currency.isTestnet()) {
-    addRemintBurnToExtra(extra, parameters::ALIAS_REGISTRATION_FEE);
-    plan.fee += parameters::ALIAS_REGISTRATION_FEE;
+    throw std::runtime_error(REMINT_BURN_INACTIVE_MESSAGE);
   }
   plan.transfers.push_back(transferTo(ownerSubaddress, currency.minimumFee()));
   plan.extra.assign(extra.begin(), extra.end());
@@ -129,17 +128,8 @@ std::vector<WalletOrderTransaction> walletOrderHistory(IWallet& wallet) {
   return history;
 }
 
-WalletSendPlan planDevDonation(const Currency& currency, const std::string& ownAddress, uint64_t amount) {
-  if (amount == 0 || amount > parameters::MONEY_SUPPLY) {
-    throw std::invalid_argument("dev donation amount must be positive and within the money supply");
-  }
-  std::vector<uint8_t> extra;
-  addRemintBurnToExtra(extra, amount);
-  WalletSendPlan plan;
-  plan.fee = currency.minimumFee() + amount;
-  plan.transfers.push_back(transferTo(ownAddress, currency.minimumFee()));
-  plan.extra.assign(extra.begin(), extra.end());
-  return plan;
+WalletSendPlan planDevDonation(const Currency&, const std::string&, uint64_t) {
+  throw std::runtime_error(REMINT_BURN_INACTIVE_MESSAGE);
 }
 
 bool hasPendingAliasRegistration(IWalletLegacy& wallet) {

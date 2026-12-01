@@ -1,3 +1,26 @@
+## v1.11.00 dev fund: restore the 1.10.11 address and v10 alias fee rule, refuse re-mint burns until v12 (t7-devfund, owner decision D1)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t7-devfund, Sonnet)
+**Status**: IN PROGRESS
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `CryptoNoteConfig.h`: remove the placeholder dev-fund address, the LAUNCH BLOCKER block and `FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX`; `FUEGO_DEV_FUND_ADDRESS` is the 1.10.11 value | t7-devfund | 2026-12-01 | TODO |
+| 2 | `Blockchain.cpp`: v10 alias fee check below v11 is amount-only again, as in 1.10.11 | t7-devfund | 2026-12-01 | TODO |
+| 3 | Re-mint burns refused at every version in `validateSettlement`; `remintDue` returns 0; `coinbasePaysRemint` and the Core.cpp template path removed; wallet `dev_donate` paths refuse | t7-devfund | 2026-12-01 | TODO |
+| 4 | Tests that used the placeholder key or re-mint payouts updated | t7-devfund | 2026-12-01 | TODO |
+| 5 | Docs: V12 item, V11 item 8, RELEASE_NOTES_V11, AGENTS.md | t7-devfund | 2026-12-01 | TODO |
+| 6 | Build and run core_tests, wallet tests, unit tests | t7-devfund | 2026-12-01 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | | |
+| Tests pass | | |
+| All tasks done | NO | |
+
+---
+
 ## v1.11.00 readiness: HEAT mint priced by its declared burn only (T3-01)
 
 **Started**: 2026-12-01

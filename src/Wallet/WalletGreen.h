@@ -121,9 +121,7 @@ public:
   std::error_code nextAliasSubaddress(const std::vector<INode::RegisteredAlias>& registered, std::string& address,
                                       uint32_t& minor);
   void forgetUnusedAliasSubaddress(const std::string& address);
-  // Burns `amount` XFG as a re-mint burn (TX_EXTRA_REMINT_BURN, v11+): its own
-  // counter, re-minted to the dev fund each quarter in one coinbase output.
-  // The only output is the network minimum back to this wallet.
+  // Refuses with REMINT_BURN_INACTIVE: re-mint burns stay inactive until their v12 payout rule lands.
   std::error_code devDonate(uint64_t amount, Crypto::Hash& txHashOut);
 
   // Look up the alias registered for a given wallet address.

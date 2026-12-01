@@ -1,4 +1,4 @@
-## t8-guardian review tests (local, not pushed)
+## t8-guardian review tests
 
 **Started**: 2026-12-01
 **Agent**: t8-guardian thread (Sonnet)
@@ -60,18 +60,18 @@
 
 **Started**: 2026-12-01
 **Agent**: Claude Code orchestrator; finding by thread t3-review-consensus (Sonnet)
-**Status**: IN PROGRESS
+**Status**: DONE (CI to confirm)
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | `validateSettlement` passed `xfgFee` to `validateMintAuth` after the CD creation fee and re-mint burn were withheld from it, so `scanMintTx` counted those XFG as mint burn: a mint carrying a re-mint burn B was priced on declared + B while B was also booked to `m_remintBurnedXfg`. The mint is now priced with `xfgFeeBeforeWithheldBurns` (the surplus after the declared mint sink only). Test `testMintNotPricedByRemintBurn` | orchestrator | 2026-12-01 | IN PROGRESS |
-| 2 | Adversarial fuego-guardian review of the fix | guardian thread | 2026-12-01 | TODO |
+| 1 | `validateSettlement` passed `xfgFee` to `validateMintAuth` after the CD creation fee and re-mint burn were withheld from it, so `scanMintTx` counted those XFG as mint burn: a mint carrying a re-mint burn B was priced on declared + B while B was also booked to `m_remintBurnedXfg`. The mint is now priced with `xfgFeeBeforeWithheldBurns` (the surplus after the declared mint sink only). Test `testMintNotPricedByRemintBurn` (after D1 the remint cases expect refusal; CD-fee regression kept). core_tests 1193/1193; reverting the fix fails it (1192/1193) | orchestrator | 2026-12-01 | DONE |
+| 2 | Adversarial fuego-guardian review of the fix (t8): no finding; 6-variant mint bisection, mutation of the fix raises CD-fee variants and fails the tests | t8-guardian | 2026-12-01 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
 | Build compiles | YES | |
-| Tests pass | | |
-| All tasks done | NO | |
+| Tests pass | core_tests 1235/1235 (t8) | orchestrator 2026-12-01 |
+| All tasks done | YES | orchestrator 2026-12-01 |
 
 ---
 

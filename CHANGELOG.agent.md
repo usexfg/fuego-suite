@@ -1,3 +1,45 @@
+## v1.11.00 release pipeline: build provenance, macOS Intel build, pinned Windows Boost installer, release body (t19-release-pipeline)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t19-release-pipeline, Sonnet)
+**Status**: DONE (workflow not run; CI to confirm on the next pull request that touches it)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `release.yml`: `actions/attest@v4` (the README of `actions/attest-build-provenance` v4 says it is a wrapper and new workflows use `actions/attest`) attests `release_assets/*` in the release job (every archive, the AppImage and `SHA256SUMS`) and each per-arch Docker image by digest on Docker Hub and GHCR (`push-to-registry`, `create-storage-record: false`); job permissions `id-token: write`, `attestations: write` added to the release and Docker jobs | t19-release-pipeline | 2026-12-01 | DONE |
+| 2 | macOS: matrix gains `macos-15-intel` (label from the `actions/runner-images` README), `CMAKE_OSX_ARCHITECTURES` comes from the matrix, `macos-26` stays a build-only canary; the Homebrew step fails on a missing file or a sha that is not 64 hex digits instead of writing `PENDING` or an empty sha | t19-release-pipeline | 2026-12-01 | DONE |
+| 3 | Windows: the Boost 1.86.0 installer SHA-256 is checked before it runs (hash taken from a SourceForge copy of the same file name, 210970345 bytes, not from `archives.boost.io`, which the session proxy refused) | t19-release-pipeline | 2026-12-01 | DONE |
+| 4 | `docs/releasenotes/RELEASE_BODY_V1.11.00.md` | t19-release-pipeline | 2026-12-01 | DONE |
+| 5 | `actionlint` (built with `go install`) passes; it fails on a planted bad step reference | t19-release-pipeline | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (workflow and docs only; actionlint clean) | t19-release-pipeline 2026-12-01 |
+| Tests pass | n/a (no workflow run) | |
+| All tasks done | YES | t19-release-pipeline 2026-12-01 |
+
+---
+
+## v1.11.00 Test infrastructure: free-port E2E nodes, no private-to-public macros in tests (t16-test-infra)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t16-test-infra, Sonnet)
+**Status**: DONE (CI job not run on GitHub; script run locally)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `HeatWalletScenarios.cpp`: each scenario node binds a loopback port the OS just reported free; node start retries up to 5 times with a new port if init fails; `kFirstP2pPort` removed | t16-test-infra | 2026-12-01 | DONE |
+| 2 | `scripts/check-test-access-macros.sh` and CI job `test-access-lint` in `check.yml` fail on `#define private public` or `#define protected public` under `tests/` or `src/**/tests/` | t16-test-infra | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | YES (heat_e2e_tests, ninja 355 steps) | t16-test-infra 2026-12-01 |
+| Tests pass | YES (two concurrent runs of 2 scenarios, no unshare: both exit 0; with port fixed at 27200 one run fails) | t16-test-infra 2026-12-01 |
+| All tasks done | YES | t16-test-infra 2026-12-01 |
+
+
+---
+
 ## v1.11.00 Hearth XFG fee share tracked as a burn (t13-fee-share-tracking)
 
 **Started**: 2026-12-01

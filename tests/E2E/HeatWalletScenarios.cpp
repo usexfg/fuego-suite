@@ -19,6 +19,8 @@
 #include <thread>
 #include <vector>
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
 #include <boost/filesystem.hpp>
 
 #include "gtest/gtest.h"
@@ -62,7 +64,14 @@ bool eventually(Condition condition) {
   }
   return true;
 }
-const uint16_t kFirstP2pPort = 27200;
+const uint32_t kNodeStartAttempts = 5;
+
+uint16_t askOsForFreeLoopbackPort() {
+  boost::asio::io_context io;
+  boost::asio::ip::tcp::acceptor probe(io, boost::asio::ip::tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0));
+  return probe.local_endpoint().port();
+}
+
 const uint64_t kMintBurnXfg = 400 * parameters::COIN;
 const uint64_t kActorFunding = 700 * parameters::COIN;
 const uint32_t kConfirmationBlocks = 4;
@@ -172,11 +181,22 @@ protected:
     Tests::TestNodeConfiguration cfg;
     cfg.nodeType = Tests::NodeType::InProcess;
     cfg.testnet = true;
-    cfg.p2pPort = kFirstP2pPort;
     cfg.rpcPort = 0;
     cfg.dataDir = dataDir;
-    node.reset(new Tests::InProcTestNode(cfg, currency));
+    ASSERT_TRUE(startNodeOnFreePort(cfg));
     ASSERT_TRUE(node->makeINode(inode));
+  }
+
+  bool startNodeOnFreePort(Tests::TestNodeConfiguration& cfg) {
+    for (uint32_t attempt = 0; attempt < kNodeStartAttempts; ++attempt) {
+      cfg.p2pPort = askOsForFreeLoopbackPort();
+      try {
+        node.reset(new Tests::InProcTestNode(cfg, currency));
+        return true;
+      } catch (const std::exception&) {
+      }
+    }
+    return false;
   }
 
   void TearDown() override {

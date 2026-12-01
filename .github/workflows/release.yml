@@ -26,8 +26,13 @@ jobs:
         include:
           - os: macos-15
             arch: apple
+            osx_arch: arm64
+          - os: macos-15-intel
+            arch: intel
+            osx_arch: x86_64
           - os: macos-26
             arch: apple
+            osx_arch: arm64
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
@@ -42,7 +47,7 @@ jobs:
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} \
             -DBOOST_ROOT="$(brew --prefix boost)" \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
             -DICU_ROOT="$(brew --prefix icu4c)" \
@@ -68,10 +73,11 @@ jobs:
           echo "asset=$name.zip" >> $GITHUB_OUTPUT
           echo "sha=$sha" >> $GITHUB_OUTPUT
 
-      # Both runners build arm64; publish one so the artifact name and release
-      # asset stay unique (upload-artifact@v4 rejects duplicate names).
+      # macos-26 builds arm64 like macos-15; publish only macos-15 and
+      # macos-15-intel so the artifact names and release assets stay unique
+      # (upload-artifact@v4 rejects duplicate names).
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'macos-15'
+        if: matrix.os != 'macos-26'
         with:
           name: macos-${{ matrix.arch }}
           path: ${{ steps.pkg.outputs.asset }}
@@ -165,7 +171,10 @@ jobs:
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
+          $expectedSha256 = "E6A8F5966619A87CDA5B63B6CA98E2780C96A672358F94F7DF6487A7838C7EB6"
           Invoke-WebRequest -Uri "https://archives.boost.io/release/1.86.0/binaries/boost_1_86_0-msvc-14.3-64.exe" -OutFile "$env:TEMP\boost.exe" -UseBasicParsing
+          $actualSha256 = (Get-FileHash "$env:TEMP\boost.exe" -Algorithm SHA256).Hash
+          if ($actualSha256 -ne $expectedSha256) { throw "boost.exe SHA-256 mismatch: expected $expectedSha256, got $actualSha256" }
           Start-Process -Wait "$env:TEMP\boost.exe" -ArgumentList "/SILENT","/SP-","/SUPPRESSMSGBOXES","/DIR=C:\boost"
           echo "BOOST_ROOT=C:\boost" >> $env:GITHUB_ENV
           echo "BOOST_INCLUDEDIR=C:\boost\include\boost-1_86" >> $env:GITHUB_ENV
@@ -317,6 +326,11 @@ jobs:
   build-docker:
     name: Docker (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -402,6 +416,7 @@ jobs:
           EOF
 
       - name: Build and push Docker image
+        id: push
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -412,6 +427,24 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=docker-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+
+      - name: Attest Docker Hub image provenance
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/attest@v4
+        with:
+          subject-name: docker.io/fuego/fuego
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest GHCR image provenance
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
   docker-manifest:
     name: Docker Multi-Arch Manifest
@@ -453,6 +486,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -488,6 +523,11 @@ jobs:
           cat SHA256SUMS >> $GITHUB_OUTPUT
           echo "CSUMEOF" >> $GITHUB_OUTPUT
           echo "asset_count=$(ls -1 *.{tar.gz,zip,AppImage} 2>/dev/null | wc -l)" >> $GITHUB_OUTPUT
+
+      - name: Attest build provenance of release assets
+        uses: actions/attest@v4
+        with:
+          subject-path: release_assets/*
 
       - name: Generate changelog
         id: changelog
@@ -533,11 +573,18 @@ jobs:
         run: |
           ver=${GITHUB_REF_NAME}
 
-          # Compute SHA256 hashes from downloaded artifacts
-          mac_arm_sha=$(shasum -a 256 artifacts/macos-apple/xfg-macos-apple-${ver}.zip 2>/dev/null | awk '{print $1}' || echo 'PENDING')
-          mac_intel_sha=$(shasum -a 256 artifacts/macos-intel/xfg-macos-intel-${ver}.zip 2>/dev/null | awk '{print $1}' || echo 'PENDING')
-          linux_arm_sha=$(sha256sum artifacts/raspberry-pi/xfg-linux-arm64-${ver}.tar.gz 2>/dev/null | awk '{print $1}' || echo 'PENDING')
-          linux_amd64_sha=$(sha256sum artifacts/ubuntu-2404/xfg-linux-amd64-${ver}.tar.gz 2>/dev/null | awk '{print $1}' || echo 'PENDING')
+          sha256_of() {
+            local file=$1 sha
+            [ -f "$file" ] || { echo "Homebrew formula: missing $file" >&2; exit 1; }
+            sha=$(sha256sum "$file" | awk '{print $1}')
+            [[ $sha =~ ^[0-9a-f]{64}$ ]] || { echo "Homebrew formula: bad sha256 for $file" >&2; exit 1; }
+            echo "$sha"
+          }
+
+          mac_arm_sha=$(sha256_of artifacts/macos-apple/xfg-macos-apple-${ver}.zip)
+          mac_intel_sha=$(sha256_of artifacts/macos-intel/xfg-macos-intel-${ver}.zip)
+          linux_arm_sha=$(sha256_of artifacts/raspberry-pi/xfg-linux-arm64-${ver}.tar.gz)
+          linux_amd64_sha=$(sha256_of artifacts/ubuntu-2404/xfg-linux-amd64-${ver}.tar.gz)
 
           cat > xfg.rb << EOF
           class Xfg < Formula

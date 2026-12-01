@@ -1,0 +1,74 @@
+# Fuego Suite v1.11.00 HEATWAVE
+
+Release body for the GitHub release of 1.11.00. Full feature notes: `docs/releasenotes/RELEASE_NOTES_V11.md`.
+
+## Upgrade notice
+
+**Upgrade every node.** Fuego 1.10.11 nodes carry two remote crashes. Any peer can stop a 1.10.11 daemon by gossiping a signed swap BID and a crossing ASK of the same amount: the relay order book erased past the end of its bid ladder. 1.11.00 fixes it. The second is audit finding H-1. Any P2P peer or mempool submission could send a transaction that spends the same key image twice. It passed the input check, then the connect-path rollback threw an uncaught `boost::bad_get` and the daemon terminated. 1.11.00 rejects such a transaction before it reaches the connect path, wraps the connect call in a barrier, and tracks exactly what it inserted so a failed connect rolls back cleanly.
+
+**First start rebuilds the block cache.** The cache archive version moved from 10 (1.10.11) to 25. A node that finds another version ignores the cache and rebuilds it from the chain database. Expect the first start to take longer than later starts. Do not delete the blockchain data files.
+
+**Activation.** Mainnet block version 11 activates at height 1,111,111. Upgrade before that height. Testnet runs v11 from block 30 and v12 from block 1000. The testnet was relaunched on 2026-11-19: every testnet node deletes its `testnet_*` blockchain, index, cache and pool files before starting the new binary.
+
+## What is in v1.11.00
+
+- HEAT flatcoin, minted by burning XFG at the Hearth pool TWAP price, with a 1% mint premium that funds both AuntPoL legs.
+- Hearth exchange: per-block call auction plus constant-product AMM, limit orders, balanced LP deposits, 1% taker fee.
+- Fuego Cost Index: miner basket votes are recorded; the hearthstone re-base and FCI block rewards start at v12.
+- Public audit API (`/get_public_audit`) and `/heat_metrics`.
+- Treasury vault drain fix (R2-1) and audit rounds 1 and 2 remediation.
+- SwapXFG dynamic pair catalog.
+- Aliases open at v12, not v11.
+
+## Fixes made during release readiness (2026-12-01)
+
+Each item has an entry in `CHANGELOG.agent.md`.
+
+- **HEAT mint pricing.** A mint is priced by its declared burn only. Before the fix, a re-mint burn or CD creation fee withheld from the mint could be counted as extra burn, so the mint was priced above its declared burn. Regression tests added; reverting the fix fails them.
+- **Dev fund address and v10 alias fee.** The 1.10.11 dev fund address and the 1.10.11 alias fee rule (any key output of at least 1 XFG) are restored for blocks before v11, so a 1.11 node replays mainnet v10 aliases exactly as 1.10.11 does. The placeholder address and the view secret in `CryptoNoteConfig.h` are removed.
+- **Re-mint burns inactive until v12.** Every node refuses a transaction carrying a re-mint burn, the quarterly re-mint coinbase output does not exist, and `dev_donate` refuses in SimpleWallet, walletd and WalletGreen. Mainnet alias registration waits for a v12 payout rule that needs no view secret.
+- **Hearth XFG fee share is tracked as a burn.** When a fee is paid in XFG, the CD share is converted to HEAT at the TWAP and issued at the epoch. `/get_public_audit` counts the XFG in `xfg_removed_from_circulation_total` and reports `cd_fee_xfg_converted_total` and `cd_fee_heat_issued_total`; `/heat_metrics` carries both. The counters are not inputs to the Hearth state hash or to any validity rule. The reorg undo and cache persistence are tested.
+- **walletd authentication.** walletd refuses to start with an empty `--rpc-password` on a non-loopback bind address. Basic-auth, swap-control and SwapDaemon secret comparisons are constant time.
+- **WalletGreen.** HEAT, deposit and order entry points are serialised, so two concurrent calls on one wallet cannot select the same input. A second withdraw for one limit order is refused. Plain XFG sends no longer return a garbage `firstDepositId`.
+- **WalletLegacy.** Funds received on a funsa subaddress stay in the balance after the wallet is closed and reopened. `add_liq` with too little unlocked HEAT reports the error instead of terminating the wallet.
+- **SwapXFG.** The relay order book accepts executable pairs only. A full fill of the best bid no longer erases `end()` (a crash reachable from a gossiped order). The XFG refund deadline uses the fastest plausible block interval. The accept path applies the minimum counterparty window.
+- **MCP server.** `npm audit fix` took the dependency tree from 10 advisories to 2: esbuild (low, `npm run dev` only) and zod (high, not reachable from `src/`, fix needs a major version bump).
+
+## Known limits
+
+- BUY limit orders: the maker rebate credited to `proceeds_heat` is not paid by the withdraw transaction in this build. Owner decision pending on the consensus change.
+- Feature to scenario gaps are listed in `RELEASE_NOTES_V11.md`: FCI, AuntPoL, the Hearth fee split and the audit API have no end-to-end scenario, and the 80/20 atomic swap split has no test found by name.
+
+## Verify your download
+
+Every archive and the AppImage carry a signed build provenance attestation created by the release workflow. Verify with the GitHub CLI:
+
+```
+gh attestation verify <file> --repo usexfg/fuego-suite
+```
+
+For a Docker image:
+
+```
+gh attestation verify oci://ghcr.io/usexfg/fuego-suite:1.11.00 --repo usexfg/fuego-suite
+```
+
+`SHA256SUMS` lists the SHA-256 of every archive. It proves integrity only. The attestation proves which workflow built the file.
+
+## Platforms
+
+| Platform | Asset |
+|---|---|
+| macOS Apple silicon | `xfg-macos-apple-1.11.00.zip` |
+| macOS Intel | `xfg-macos-intel-1.11.00.zip` |
+| Linux amd64 | `xfg-linux-amd64-1.11.00.tar.gz` |
+| Linux arm64 (Raspberry Pi) | `xfg-linux-arm64-1.11.00.tar.gz` |
+| Linux AppImage (amd64) | `xfg-linux-appimage-1.11.00.AppImage` |
+| Windows x64 | `xfg-win64-1.11.00.zip` |
+| Docker amd64 and arm64 | `fuego/fuego:1.11.00`, `ghcr.io/usexfg/fuego-suite:1.11.00` |
+
+Each archive holds the daemons, `fuego-tui` and `swapxfg`.
+
+## Checksums
+
+Paste the `SHA256SUMS` content here when the assets are attached.

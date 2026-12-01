@@ -12,6 +12,15 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  test-access-lint:
+    name: No private/protected redefinition in tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Reject access-specifier macros in test sources
+        run: ./scripts/check-test-access-macros.sh
+
   build-windows:
     name: Windows
     runs-on: windows-2025

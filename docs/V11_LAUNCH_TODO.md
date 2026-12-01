@@ -44,6 +44,8 @@ Consequence of the legacy-form removal (33e787a5): a commitment output created w
 ### 8. Earlier release blockers (owner decisions)
 From `docs/RELEASE_READINESS_CHECK.md`: MCP npm vulnerabilities; the dev-fund view-secret "LAUNCH BLOCKER" comment against the audit's non-vulnerability classification.
 
+Dev-fund view secret: RESOLVED by owner decision D1 (2026-12-01). `FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX` and the LAUNCH BLOCKER block are gone from `CryptoNoteConfig.h`; `FUEGO_DEV_FUND_ADDRESS` is the 1.10.11 mainnet address again; the v10 alias fee check below v11 is the 1.10.11 amount-only rule, so a 1.11 node accepts the mainnet v10 aliases 1.10.11 accepted. Re-mint burns are refused at every version until v12 has a payout rule (`docs/V12_LAUNCH_TODO.md` item 5). The MCP npm vulnerabilities part of this item is not covered by D1.
+
 ### 9. Tests that catch what the 2026-10-22 check missed, and features added later
 Why it was missed: every HEAT test exercised one layer with handcrafted input. Consensus tests built transactions by hand; wallet code was never run against a node; the transfers container never received a HEAT output. No test took HEAT from a wallet, through a node and a block, back into a wallet. Each layer passed while the path between them was broken.
 

@@ -147,13 +147,20 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
 ## Aliases
 
-- From v11 an alias registration that would not register (alias taken or
+- Aliases open at v12, not v11: v11 blocks and the pool refuse every alias tag.
+  The re-mint burn (`TX_EXTRA_REMINT_BURN`) is inactive until v12 has a payout
+  rule that needs no view secret: every node refuses a transaction that carries
+  one, `dev_donate` refuses in both wallets and in walletd, and the quarterly
+  re-mint coinbase output does not exist. A mainnet alias registration owes
+  its fee as a re-mint burn, so mainnet registrations wait for that rule;
+  testnet registrations owe no fee. Before v11 the alias fee check is the
+  1.10.11 rule again: any key output of at least 1 XFG.
+- From v12 an alias registration that would not register (alias taken or
   reserved, owner already holding an alias, built for another network, or a
   second claim on the same alias or owner in one block) makes its transaction
-  invalid. The 1 XFG re-mint burn is therefore kept only for an alias the
-  registrant gets; losing a race for an alias costs nothing. Alias releases
-  and transfers that would not apply are invalid too, the coinbase may carry
-  no alias tag, and a registration's owner hash must match its owner address.
+  invalid. Alias releases and transfers that would not apply are invalid too,
+  the coinbase may carry no alias tag, and a registration's owner hash must
+  match its owner address.
 - `/get_alias_by_address` finds aliases owned by funsa subaddresses.
 
 ---

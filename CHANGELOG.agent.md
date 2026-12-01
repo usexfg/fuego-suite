@@ -2,7 +2,7 @@
 
 **Started**: 2026-12-01
 **Agent**: Claude Code (thread t7-devfund, Sonnet)
-**Status**: IN PROGRESS
+**Status**: DONE (CI to confirm)
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|

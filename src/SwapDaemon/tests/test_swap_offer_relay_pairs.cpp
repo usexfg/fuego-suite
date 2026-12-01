@@ -27,13 +27,20 @@
 #include <list>
 #include <deque>
 
-#define private public
 #include "CryptoNoteCore/SwapOfferRelay.h"
-#undef private
 
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
 #include "SwapDaemon/SwapPairCatalog.h"
+
+namespace CryptoNote {
+struct SwapOfferRelayTestAccess {
+  static std::string generateOrderId(const SwapOfferRelay& relay, const SwapOrder& order) { return relay.generateOrderId(order); }
+  static void insertOrderIntoBook(SwapOfferRelay& relay, SwapOrder order) { relay.insertOrderIntoBook(std::move(order)); }
+  static auto& orderBooks(SwapOfferRelay& relay) { return relay.m_orderBooks; }
+  static auto& allOrders(SwapOfferRelay& relay) { return relay.m_allOrders; }
+};
+}
 
 using namespace CryptoNote;
 
@@ -73,7 +80,7 @@ SwapOrder makeOrder(SwapOrder::Side side, uint8_t pair, uint64_t price, uint64_t
   order.nonce = nonce;
   order.makerPubKey = pub;
   order.ttlBlocks = 100;
-  order.orderId = relay.generateOrderId(order);
+  order.orderId = SwapOfferRelayTestAccess::generateOrderId(relay, order);
   Crypto::Hash idHash;
   Common::podFromHex(order.orderId, idHash);
   Crypto::generate_signature(idHash, pub, sec, order.signature);
@@ -96,8 +103,8 @@ COMMAND_ORDER_OPEN::request toOpenMessage(const SwapOrder& order) {
   return msg;
 }
 
-bool bookIsEmpty(const SwapOfferRelay& relay, uint8_t pair) {
-  return relay.m_orderBooks[pair].asks.empty() && relay.m_orderBooks[pair].bids.empty();
+bool bookIsEmpty(SwapOfferRelay& relay, uint8_t pair) {
+  return SwapOfferRelayTestAccess::orderBooks(relay)[pair].asks.empty() && SwapOfferRelayTestAccess::orderBooks(relay)[pair].bids.empty();
 }
 
 }
@@ -116,14 +123,14 @@ int main() {
     SwapOfferRelay relay = makeRelayWithoutNetwork();
     SwapOrder order = makeOrder(SwapOrder::Side::ASK, executablePair, 1000, 500, 1, pub, sec, relay);
     relay.handleOrderOpen(toOpenMessage(order));
-    CHECK(!bookIsEmpty(relay, executablePair) && relay.m_allOrders.size() == 1,
+    CHECK(!bookIsEmpty(relay, executablePair) && SwapOfferRelayTestAccess::allOrders(relay).size() == 1,
           "executable pair order enters the book");
   }
   {
     SwapOfferRelay relay = makeRelayWithoutNetwork();
     SwapOrder order = makeOrder(SwapOrder::Side::ASK, nonExecutablePair, 1000, 500, 1, pub, sec, relay);
     relay.handleOrderOpen(toOpenMessage(order));
-    CHECK(bookIsEmpty(relay, nonExecutablePair) && relay.m_allOrders.empty(),
+    CHECK(bookIsEmpty(relay, nonExecutablePair) && SwapOfferRelayTestAccess::allOrders(relay).empty(),
           "non-executable pair order leaves the book unchanged");
   }
 
@@ -131,23 +138,23 @@ int main() {
   {
     SwapOfferRelay relay = makeRelayWithoutNetwork();
     SwapOrder order = makeOrder(SwapOrder::Side::ASK, nonExecutablePair, 1000, 500, 1, pub, sec, relay);
-    relay.insertOrderIntoBook(order);
+    SwapOfferRelayTestAccess::insertOrderIntoBook(relay, order);
     CHECK(bookIsEmpty(relay, nonExecutablePair), "insertOrderIntoBook refuses a non-executable pair");
   }
   {
     SwapOfferRelay relay = makeRelayWithoutNetwork();
     SwapOrder resting = makeOrder(SwapOrder::Side::BID, nonExecutablePair, 1000, 500, 1, pub, sec, relay);
-    relay.m_orderBooks[nonExecutablePair].bids[resting.price].orders.push_back(resting);
-    relay.m_allOrders[resting.orderId] = resting;
+    SwapOfferRelayTestAccess::orderBooks(relay)[nonExecutablePair].bids[resting.price].orders.push_back(resting);
+    SwapOfferRelayTestAccess::allOrders(relay)[resting.orderId] = resting;
     auto fills = relay.matchOrder(SwapOrder::Side::ASK, nonExecutablePair, 900, 200);
     CHECK(fills.empty(), "matchOrder produces no fills on a non-executable pair");
   }
   {
     SwapOfferRelay relay = makeRelayWithoutNetwork();
     SwapOrder resting = makeOrder(SwapOrder::Side::BID, executablePair, 1000, 500, 1, pub, sec, relay);
-    relay.m_orderBooks[executablePair].bids[resting.price].orders.push_back(resting);
+    SwapOfferRelayTestAccess::orderBooks(relay)[executablePair].bids[resting.price].orders.push_back(resting);
     resting.filled = 0;
-    relay.m_allOrders[resting.orderId] = resting;
+    SwapOfferRelayTestAccess::allOrders(relay)[resting.orderId] = resting;
     auto fills = relay.matchOrder(SwapOrder::Side::ASK, executablePair, 900, 200);
     CHECK(fills.size() == 1, "matchOrder still fills on an executable pair");
   }
@@ -158,11 +165,11 @@ int main() {
     SwapOrder best = makeOrder(SwapOrder::Side::BID, executablePair, 1000, 500, 1, pub, sec, relay);
     SwapOrder lower = makeOrder(SwapOrder::Side::BID, executablePair, 900, 500, 2, pub, sec, relay);
     for (const SwapOrder& bid : {best, lower}) {
-      relay.m_orderBooks[executablePair].bids[bid.price].orders.push_back(bid);
-      relay.m_allOrders[bid.orderId] = bid;
+      SwapOfferRelayTestAccess::orderBooks(relay)[executablePair].bids[bid.price].orders.push_back(bid);
+      SwapOfferRelayTestAccess::allOrders(relay)[bid.orderId] = bid;
     }
     auto fills = relay.matchOrder(SwapOrder::Side::ASK, executablePair, 900, 500);
-    const auto& bids = relay.m_orderBooks[executablePair].bids;
+    const auto& bids = SwapOfferRelayTestAccess::orderBooks(relay)[executablePair].bids;
     CHECK(fills.size() == 1 && fills[0].makerOrderId == best.orderId, "best bid is the one filled");
     CHECK(bids.size() == 1 && bids.count(lower.price) == 1, "only the filled price level is removed");
   }

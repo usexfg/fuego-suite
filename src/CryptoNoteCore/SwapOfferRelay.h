@@ -304,6 +304,8 @@ public:
   }
 
 private:
+  friend struct SwapOfferRelayTestAccess;
+
   // ── Legacy v1 internals ──
   bool validateOffer(const SwapOfferMsg& offer) const;
   void cleanupLegacyOffers();

@@ -7,7 +7,7 @@
 | **Activation Height** | 1,111,111 |
 | **Release Version** | v1.11.00 |
 | **Testnet Activation** | Block 30 (v12 at block 1000; CDs from block 1001). Testnet relaunched 2026-11-19: every node must wipe its testnet data |
-| **Previous** | v1.10.02 Wildfire (height 1,003,000) |
+| **Previous** | v1.10.11 (Wildfire fork, activation height 1,003,000) |
 | **Next** | v1.12.00 SILENTFIRE (height 2,666,666) — HEAT CDs + unified outputs |
 
 HEAT flatcoin, the Hearth on-chain AMM, the Fuego Cost Index, treasury LP
@@ -175,6 +175,29 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
 ---
 
+## Feature to scenario map (V11_LAUNCH_TODO 9.4)
+
+End-to-end scenarios are in `tests/E2E/HeatWalletScenarios.cpp` (`HeatWalletScenario`, `WalletdScenario`).
+A feature with no scenario is listed as a gap.
+
+| Feature | Scenario or test |
+|---|---|
+| HEAT mint, send, reopen, rescan | `MintedHeatReachesTheWalletAndTheSupply`, `SentHeatArrivesInTheOtherWallet`, `ReopenedWalletKeepsItsHeat`, `ResetWalletRescansToTheSameBalances` |
+| Hearth buy, sell, quote | `BoughtHeatArrivesFromThePool`, `SoldHeatPaysXfgFromThePool`, `BuysAndSellsHeatAtTheQuote` |
+| LP add and remove | `LiquidityAddedThenRemovedReturnsToTheProvider` |
+| Limit orders: fill, stop, expiry, withdraw | `SellXfgOrderFillsAndWithdrawPaysTheProceeds`, `BuyXfgOrderFillsAndWithdrawPaysTheProceeds`, `StoppedOrderIsAutoWithdrawn`, `ExpiredOrderIsAutoWithdrawn`, `LimitOrdersFillStopAndWithdraw` |
+| funsa subaddress | `FunsaSubaddressReceivesAndSpendsXfgAndHeat` (both wallets), `WalletdHeatToFunsaReadsLikeAnyPayment`, `FunsaHeldXfgPaysForMintSwapAndOrders` |
+| Dev donation and quarterly re-mint | `DevDonationIsBurned`, `DevDonationIsBurnedAndRemintedAtTheQuarter` |
+| Aliases | `RegisteredAliasResolvesToItsSubaddress`, `RacingAliasRegistrationsBurnOnlyForTheWinner`, `WalletdAliasIsOwnedByAFreshSubaddress` |
+| FCI, AuntPoL, Hearth fee split, backstop, bootstrap, R2-1 | unit and core tests only (`FuegoCostIndexTest`, `TreasuryCoreTests`, `OrderbookAuctionTest`, `Phase5_AdversarialTests`); no E2E scenario |
+| Public audit API | unit test only (`PublicAuditSnapshotTest`); no E2E scenario |
+| Dandelion++ relay | unit test only (`DandelionStemTest`) |
+| 80/20 atomic swap fee split | gap: no test found by name search |
+| `PointTimelock` contract | `contracts/point-timelock/test/PointTimelock.t.sol` |
+| FCI oracle tool, MCP server | `FciOracleJsonTest`; MCP has no tests (build only) |
+
+---
+
 ## Build & test summary
 
 - C++ daemon: builds clean; ctest 53/55 (2 pre-existing live-e2e harnesses).
@@ -187,11 +210,11 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
 ## Commit scope
 
-Major areas since v1.10.02: HEAT + Hearth AMM, FCI (six categories, quarterly gate),
+Major areas since v1.10.11: HEAT + Hearth AMM, FCI (six categories, quarterly gate),
 treasury LP manager, fee-routing rework (1% mint premium funds both AuntPoL legs,
 80/20 atomic swap split, versioned Hearth 30/70 split,
 CD creation fee in XFG to the AuntPoL XFG leg from v12), public audit API, R2-1 vault fix, swap TUI
 dynamic catalog, FCI oracle, MCP server, security audit remediation.
 
-*Previous: v1.10.02 Wildfire (height 1,003,000)*
+*Previous: v1.10.11 (Wildfire fork, activation height 1,003,000)*
 *Next: v1.12.00 SILENTFIRE (height 2,666,666) — HEAT CDs + unified outputs + hidden amounts*

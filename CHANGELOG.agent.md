@@ -1,3 +1,7 @@
+## v1.11.00 readiness: walletd refuses unauthenticated non-loopback RPC, constant-time RPC secret compares (T4-008, t9-walletd-auth)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t9-walletd-auth, Sonnet)
 ## t8-guardian review tests
 
 **Started**: 2026-12-01
@@ -6,6 +10,19 @@
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
+| 1 | `walletd_rpc_auth_tests` written first (fails to compile before the fix) | t9-walletd-auth | 2026-12-01 | DONE |
+| 2 | `Configuration::validateRpcAuthentication`: empty `--rpc-password` on a non-loopback `--bind-address` is a ConfigurationError naming the flag; called by `ConfigurationManager` after config file and command line are merged | t9-walletd-auth | 2026-12-01 | DONE |
+| 3 | `crypto/constant_time.h` `Crypto::secretsEqual` (Keccak digests of both sides, byte-wise OR accumulate) replaces `==` in `HttpServer::authenticate`, `Rpc/RpcServer::checkSwapControlAuth`, `SwapDaemon/RpcServer::authorize` | t9-walletd-auth | 2026-12-01 | DONE |
+| 4 | `docs/README-WALLETD.md` and `--rpc-password` help text updated | t9-walletd-auth | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | YES (Rpc, Http, SwapDaemonLib, PaymentGateService, walletd_rpc_auth_tests) | t9-walletd-auth 2026-12-01 |
+| Tests pass | YES (walletd_rpc_auth_tests 7/7) | t9-walletd-auth 2026-12-01 |
+| All tasks done | YES | t9-walletd-auth 2026-12-01 |
+
+---
+
 | 1 | Core tests for mint pricing variants, v10 alias transfer replay, double limit withdraw, Hearth XFG CD share accounting (`tests/CoreTests/TreasuryCoreTests.cpp`); no src change | t8-guardian | 2026-12-01 | IN PROGRESS |
 
 | Gate | Status | Signed |

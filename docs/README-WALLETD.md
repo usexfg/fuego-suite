@@ -41,10 +41,10 @@ cd /path/to/fuego
 - `-d, --daemon`                  Run as background daemon/service
 
 ### Network Options
-- `--bind-address ADDRESS`        Payment service bind address (default: 0.0.0.0)
+- `--bind-address ADDRESS`        Payment service bind address (default: 0.0.0.0, which requires `--rpc-password`)
 - `--bind-port PORT`              Payment service bind port (default: 8070)
 - `--rpc-user USER`               Username for RPC authentication
-- `--rpc-password PASS`           Password for RPC authentication
+- `--rpc-password PASS`           Password for RPC authentication. Required unless `--bind-address` is a loopback address (127.0.0.0/8 or ::1); walletd refuses to start otherwise
 
 ### Advanced Options
 - `--generate-container, -g`      Generate new wallet container file with one wallet and exit

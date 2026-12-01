@@ -19,6 +19,7 @@
 #include "Common/StringTools.h"
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/SwapOfferRelay.h"
+#include "crypto/constant_time.h"
 #include "crypto/crypto.h"
 #include <cstring>
 #include <HTTP/httplib.h>
@@ -238,13 +239,13 @@ void RpcServer::stop() {
 bool RpcServer::authorize(const httplib::Request& req) const {
   if (m_controlToken.empty()) return false;
   auto it = req.headers.find("X-Swap-Token");
-  if (it != req.headers.end() && it->second == m_controlToken) return true;
+  if (it != req.headers.end() && Crypto::secretsEqual(it->second, m_controlToken)) return true;
   auto auth = req.headers.find("Authorization");
   if (auth != req.headers.end()) {
     const std::string& v = auth->second;
     const std::string bearer = "Bearer ";
     if (v.size() > bearer.size() && v.compare(0, bearer.size(), bearer) == 0 &&
-        v.substr(bearer.size()) == m_controlToken) {
+        Crypto::secretsEqual(v.substr(bearer.size()), m_controlToken)) {
       return true;
     }
   }

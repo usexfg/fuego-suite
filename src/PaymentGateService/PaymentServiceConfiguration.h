@@ -35,6 +35,7 @@ struct Configuration {
 
   void init(const boost::program_options::variables_map& options);
   static void initOptions(boost::program_options::options_description& desc);
+  void validateRpcAuthentication() const;
 
   std::string bindAddress;
   uint16_t bindPort;

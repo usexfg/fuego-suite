@@ -35,6 +35,7 @@
 #include "CryptoNoteCore/SubaddressTxProof.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteProtocol/ICryptoNoteProtocolQuery.h"
+#include "crypto/constant_time.h"
 #include "crypto/subaddress.h"
 #include "CryptoNoteConfig.h"
 
@@ -390,7 +391,7 @@ bool RpcServer::checkSwapControlAuth(const HttpRequest& request) const {
   if (m_swapControlToken.empty()) return false;
   const auto& headers = request.getHeaders();
   auto it = headers.find("x-swap-token");
-  if (it != headers.end() && it->second == m_swapControlToken) return true;
+  if (it != headers.end() && Crypto::secretsEqual(it->second, m_swapControlToken)) return true;
   it = headers.find("authorization");
   if (it != headers.end()) {
     const std::string& v = it->second;
@@ -398,7 +399,7 @@ bool RpcServer::checkSwapControlAuth(const HttpRequest& request) const {
     if (v.size() > prefix.size() &&
         (v.compare(0, prefix.size(), prefix) == 0 ||
          v.compare(0, 7, "bearer ") == 0) &&
-        v.substr(v.find(' ') + 1) == m_swapControlToken) {
+        Crypto::secretsEqual(v.substr(v.find(' ') + 1), m_swapControlToken)) {
       return true;
     }
   }

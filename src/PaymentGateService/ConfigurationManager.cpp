@@ -112,6 +112,7 @@ bool ConfigurationManager::init(int argc, char** argv) {
   netNodeConfig.init(cmdOptions);
   coreConfig.init(cmdOptions);
   remoteNodeConfig.init(cmdOptions);
+  gateConfiguration.validateRpcAuthentication();
 
   if (cmdOptions["testnet"].as<bool>()) {
     netNodeConfig.setTestnet(true);

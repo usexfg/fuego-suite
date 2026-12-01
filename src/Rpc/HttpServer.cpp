@@ -19,6 +19,7 @@
 #include <boost/scope_exit.hpp>
 
 #include <Common/Base64.h>
+#include "crypto/constant_time.h"
 #include "HTTP/HttpParser.h"
 #include <System/InterruptedException.h>
 #include <System/TcpStream.h>
@@ -140,7 +141,7 @@ bool HttpServer::authenticate(const HttpRequest& request) const {
 			return false;
 		}
 
-		if (headerIt->second.substr(6) != m_credentials) {
+		if (!Crypto::secretsEqual(headerIt->second.substr(6), m_credentials)) {
 			return false;
 		}
 	}

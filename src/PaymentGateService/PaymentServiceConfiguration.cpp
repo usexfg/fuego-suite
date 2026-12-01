@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <fstream>
+#include <boost/asio/ip/address.hpp>
 #include <boost/program_options.hpp>
 #ifndef _WIN32
 #include <fcntl.h>
@@ -35,6 +36,12 @@ namespace po = boost::program_options;
 namespace PaymentService {
 
 namespace {
+
+bool isLoopbackAddress(const std::string& address) {
+  boost::system::error_code parseError;
+  const auto parsed = boost::asio::ip::make_address(address, parseError);
+  return !parseError && parsed.is_loopback();
+}
 
 std::string validateContainerPassword(std::string password) {
   while (!password.empty() && (password.back() == '\n' || password.back() == '\r')) {
@@ -126,7 +133,7 @@ void Configuration::initOptions(boost::program_options::options_description& des
       ("bind-address", po::value<std::string>()->default_value("0.0.0.0"), "payment service bind address")
       ("bind-port", po::value<uint16_t>()->default_value(8070), "payment service bind port")
       ("rpc-user", po::value<std::string>()->default_value(""), "username to use the payment service. If authorization is not required, leave it empty")
-      ("rpc-password", po::value<std::string>()->default_value(""), "password to use the payment service. If authorization is not required, leave it empty")
+      ("rpc-password", po::value<std::string>()->default_value(""), "password to use the payment service. Required unless bind-address is a loopback address (127.0.0.0/8 or ::1)")
       ("container-file,w", po::value<std::string>(), "container file")
       ("container-password,p", po::value<std::string>(), "container password")
       ("container-password-file", po::value<std::string>(), "read container password from an owner-only file")
@@ -138,6 +145,13 @@ void Configuration::initOptions(boost::program_options::options_description& des
       ("server-root", po::value<std::string>(), "server root. The service will use it as working directory. Don't set it if don't want to change it")
       ("log-level", po::value<size_t>(), "log level")
       ("address", "print wallet addresses and exit");
+}
+
+void Configuration::validateRpcAuthentication() const {
+  const bool startsRpcServer = !generateNewContainer && !printAddresses && !registerService && !unregisterService;
+  if (startsRpcServer && rpcPassword.empty() && !isLoopbackAddress(bindAddress)) {
+    throw ConfigurationError("--rpc-password is required when --bind-address is not a loopback address (127.0.0.0/8 or ::1)");
+  }
 }
 
 void Configuration::init(const boost::program_options::variables_map& options) {

@@ -282,6 +282,26 @@ target_link_libraries(walletd_subaddress_rpc_tests PRIVATE
 )
 add_test(NAME walletd_subaddress_rpc_tests COMMAND walletd_subaddress_rpc_tests)
 
+# walletd RPC authentication policy and constant-time secret compare.
+add_executable(walletd_rpc_auth_tests
+    UnitTests/WalletdRpcAuthTest.cpp
+    ${CMAKE_SOURCE_DIR}/src/PaymentGateService/PaymentServiceConfiguration.cpp
+)
+target_include_directories(walletd_rpc_auth_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(walletd_rpc_auth_tests PRIVATE
+    Logging
+    Common
+    Crypto
+    ${Boost_LIBRARIES}
+    gtest
+    gtest_main
+)
+add_test(NAME walletd_rpc_auth_tests COMMAND walletd_rpc_auth_tests)
+
 # fuego-chainscan per-transaction checks (F1).
 add_executable(chain_scan_findings_tests
     UnitTests/ChainScanFindingsTest.cpp

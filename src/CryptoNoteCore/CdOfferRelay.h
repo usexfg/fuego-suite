@@ -12,7 +12,7 @@
 namespace CryptoNote {
 class core;
 class NodeServer;
-class IP2pEndpoint;
+struct IP2pEndpoint;
 
 class CdOfferRelay {
 public:

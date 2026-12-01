@@ -33,7 +33,7 @@ namespace CryptoNote {
 
 class core;
 class NodeServer;
-class IP2pEndpoint;
+struct IP2pEndpoint;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Legacy v1 types — used by existing RPC handlers, OfferManager, SwapDaemon

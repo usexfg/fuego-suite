@@ -782,18 +782,17 @@ TEST_F(WalletdScenario, LimitOrdersFillStopAndWithdraw) {
   EXPECT_EQ(0u, autoWithdrawEndedOrders(*green)) << "a withdrawn order is not withdrawn again";
 }
 
-// walletd dev_donate: the donation is burned and counted for the quarter re-mint.
-TEST_F(WalletdScenario, DevDonationIsBurned) {
+// walletd dev_donate refuses until the v12 re-mint payout rule lands: nothing is burned.
+TEST_F(WalletdScenario, DevDonationIsRefused) {
   const uint64_t funding = 100 * parameters::COIN;
   auto green = fundedWalletd(funding);
-  const uint64_t amount = 25 * parameters::COIN;
   const uint64_t burnedBefore = nodeCore().getHeatMetrics().remintBurnedXfg;
   Crypto::Hash donation;
-  const std::error_code donated = green->wallet.devDonate(amount, donation);
-  ASSERT_FALSE(donated) << donated.message();
-  confirmWith(*green);
-  EXPECT_EQ(burnedBefore + amount, nodeCore().getHeatMetrics().remintBurnedXfg);
-  EXPECT_EQ(funding - amount - currency.minimumFee(), green->xfg());
+  const std::error_code donated = green->wallet.devDonate(25 * parameters::COIN, donation);
+  EXPECT_EQ(make_error_code(error::REMINT_BURN_INACTIVE), donated);
+  EXPECT_EQ(std::string(REMINT_BURN_INACTIVE_MESSAGE), donated.message());
+  EXPECT_EQ(burnedBefore, nodeCore().getHeatMetrics().remintBurnedXfg);
+  EXPECT_EQ(funding, green->xfg());
 }
 
 // walletd receives XFG and HEAT on a funsa subaddress and spends that HEAT.
@@ -956,22 +955,23 @@ TEST_F(HeatWalletScenario, FunsaHeldXfgPaysForMintSwapAndOrders) {
   EXPECT_EQ(orderEscrow + parameters::COIN - currency.minimumFee(), xfgOf(orderer));
 }
 
-// dev_donate: the donation is burned (withheld from the miner) and re-minted to the
-// dev fund by the coinbase at the next FCI quarter boundary.
-TEST_F(HeatWalletScenario, DevDonationIsBurnedAndRemintedAtTheQuarter) {
+// dev_donate: no donation transaction is built, and a quarter boundary re-mints nothing.
+TEST_F(HeatWalletScenario, DevDonationIsRefusedAndNothingIsRemintedAtTheQuarter) {
   ScenarioWallet& donor = fundedActor(kActorFunding);
-  const uint64_t amount = 25 * parameters::COIN;
-  const auto before = nodeCore().getHeatMetrics();
   const uint64_t xfgBefore = xfgOf(donor);
-  send(donor, planDevDonation(currency, donor.wallet.getAddress(), amount));
-  confirm();
-  EXPECT_EQ(before.remintBurnedXfg + amount, nodeCore().getHeatMetrics().remintBurnedXfg);
-  EXPECT_EQ(xfgBefore - amount - currency.minimumFee(), xfgOf(donor));
+  try {
+    planDevDonation(currency, donor.wallet.getAddress(), 25 * parameters::COIN);
+    FAIL() << "planDevDonation built a transaction";
+  } catch (const std::runtime_error& refusal) {
+    EXPECT_EQ(std::string(REMINT_BURN_INACTIVE_MESSAGE), refusal.what());
+  }
+  EXPECT_EQ(xfgBefore, xfgOf(donor));
 
   const uint32_t quarterBlocks = parameters::FCI_EPOCHS_PER_QUARTER * static_cast<uint32_t>(parameters::TESTNET_EPOCH_DURATION_BLOCKS);
   ASSERT_TRUE(mineTo(minerAddress, (nodeHeight() / quarterBlocks + 1) * quarterBlocks + 2));
   const auto after = nodeCore().getHeatMetrics();
-  EXPECT_EQ(after.remintBurnedXfg, after.remintedXfg) << "the quarter coinbase re-mints every burned XFG";
+  EXPECT_EQ(0u, after.remintBurnedXfg);
+  EXPECT_EQ(0u, after.remintedXfg);
 }
 
 // Alias registration: the alias resolves to the subaddress derived for it, never to
@@ -999,9 +999,9 @@ TEST_F(HeatWalletScenario, RegisteredAliasResolvesToItsSubaddress) {
   EXPECT_THROW(planAliasRegistration(currency, "Firenode", aliasAddress, BLOCK_MAJOR_VERSION_12), std::invalid_argument);
 }
 
-// Two registrations of one alias wait in the pool together: the block takes one,
-// and only that registration's burn is kept. The other never confirms.
-TEST_F(HeatWalletScenario, RacingAliasRegistrationsBurnOnlyForTheWinner) {
+// Two registrations of one alias wait in the pool together: the block takes one
+// and the other never confirms. Testnet registrations carry no fee, so no burn is involved.
+TEST_F(HeatWalletScenario, RacingAliasRegistrationsConfirmOnlyTheWinner) {
   ScenarioWallet& first = fundedActor(kActorFunding);
   enterAliasEra();
   ScenarioWallet& second = addWallet();
@@ -1011,17 +1011,11 @@ TEST_F(HeatWalletScenario, RacingAliasRegistrationsBurnOnlyForTheWinner) {
   confirm();
 
   const std::string alias = "racealia";
-  auto registrationWithBurn = [&](ScenarioWallet& holder) {
-    WalletSendPlan plan = planAliasRegistration(currency, alias, holder.wallet.registerSubAddress(0, ALIAS_MINOR_BASE), BLOCK_MAJOR_VERSION_12);
-    std::vector<uint8_t> extra(plan.extra.begin(), plan.extra.end());
-    addRemintBurnToExtra(extra, parameters::ALIAS_REGISTRATION_FEE);
-    plan.extra.assign(extra.begin(), extra.end());
-    plan.fee += parameters::ALIAS_REGISTRATION_FEE;
-    return plan;
+  auto registration = [&](ScenarioWallet& holder) {
+    return planAliasRegistration(currency, alias, holder.wallet.registerSubAddress(0, ALIAS_MINOR_BASE), BLOCK_MAJOR_VERSION_12);
   };
-  const uint64_t burnedBefore = nodeCore().getHeatMetrics().remintBurnedXfg;
-  const WalletSendPlan firstPlan = registrationWithBurn(first);
-  const WalletSendPlan secondPlan = registrationWithBurn(second);
+  const WalletSendPlan firstPlan = registration(first);
+  const WalletSendPlan secondPlan = registration(second);
   send(first, firstPlan);
   send(second, secondPlan);
   confirm();
@@ -1030,7 +1024,7 @@ TEST_F(HeatWalletScenario, RacingAliasRegistrationsBurnOnlyForTheWinner) {
   ASSERT_TRUE(entry.has_value());
   const bool firstWon = entry->ownerAddress == firstPlan.transfers[0].address;
   EXPECT_TRUE(firstWon || entry->ownerAddress == secondPlan.transfers[0].address);
-  EXPECT_EQ(burnedBefore + parameters::ALIAS_REGISTRATION_FEE, nodeCore().getHeatMetrics().remintBurnedXfg);
+  EXPECT_EQ(0u, nodeCore().getHeatMetrics().remintBurnedXfg);
 
   ScenarioWallet& loser = firstWon ? second : first;
   WalletLegacyTransaction lost;

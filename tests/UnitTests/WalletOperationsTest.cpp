@@ -66,17 +66,35 @@ protected:
   const std::string masterAddress;
 };
 
-TEST_F(MainnetWalletOperations, AliasFromV12BurnsTheRegistrationFee) {
+TEST_F(MainnetWalletOperations, AliasFromV12IsRefusedUntilTheRemintPayoutRuleLands) {
+  try {
+    planAliasRegistration(currency, "firenode", subaddress, BLOCK_MAJOR_VERSION_12);
+    FAIL() << "a mainnet alias registration was planned";
+  } catch (const std::runtime_error& refusal) {
+    EXPECT_EQ(std::string(REMINT_BURN_INACTIVE_MESSAGE), refusal.what());
+  }
+}
+
+class TestnetWalletOperations : public ::testing::Test {
+protected:
+  TestnetWalletOperations()
+      : currency(CurrencyBuilder(logger).testnet(true).currency()),
+        subaddress(currency.subAddressAsString(randomAddress())) {}
+
+  Logging::ConsoleLogger logger;
+  Currency currency;
+  const std::string subaddress;
+};
+
+TEST_F(TestnetWalletOperations, AliasFromV12CarriesNoBurnAndNamesTheOwner) {
   const WalletSendPlan plan = planAliasRegistration(currency, "firenode", subaddress, BLOCK_MAJOR_VERSION_12);
-  EXPECT_EQ(currency.minimumFee() + parameters::ALIAS_REGISTRATION_FEE, plan.fee);
+  EXPECT_EQ(currency.minimumFee(), plan.fee);
   ASSERT_EQ(1u, plan.transfers.size());
   EXPECT_EQ(subaddress, plan.transfers[0].address);
   EXPECT_EQ(static_cast<int64_t>(currency.minimumFee()), plan.transfers[0].amount);
 
   const auto fields = extraFieldsOf(plan);
-  const auto* burn = findField<TransactionExtraRemintBurn>(fields);
-  ASSERT_NE(nullptr, burn);
-  EXPECT_EQ(parameters::ALIAS_REGISTRATION_FEE, burn->amountXfg);
+  EXPECT_EQ(nullptr, findField<TransactionExtraRemintBurn>(fields));
   const auto* registration = findField<TransactionExtraAliasRegistration>(fields);
   ASSERT_NE(nullptr, registration);
   EXPECT_EQ("firenode", registration->alias);
@@ -106,22 +124,15 @@ TEST_F(MainnetWalletOperations, AliasNamesFollowTheConsensusRule) {
   EXPECT_THROW(planAliasRegistration(currency, "fire-nod", subaddress, BLOCK_MAJOR_VERSION_12), std::invalid_argument);
 }
 
-TEST_F(MainnetWalletOperations, DevDonationBurnsTheAmountOnTopOfTheFee) {
-  const uint64_t amount = 25 * parameters::COIN;
-  const WalletSendPlan plan = planDevDonation(currency, masterAddress, amount);
-  EXPECT_EQ(currency.minimumFee() + amount, plan.fee);
-  ASSERT_EQ(1u, plan.transfers.size());
-  EXPECT_EQ(masterAddress, plan.transfers[0].address);
-  const auto fields = extraFieldsOf(plan);
-  const auto* burn = findField<TransactionExtraRemintBurn>(fields);
-  ASSERT_NE(nullptr, burn);
-  EXPECT_EQ(amount, burn->amountXfg);
-}
-
-TEST_F(MainnetWalletOperations, DevDonationRefusesAmountsOutsideTheMoneySupply) {
-  EXPECT_THROW(planDevDonation(currency, masterAddress, 0), std::invalid_argument);
-  EXPECT_THROW(planDevDonation(currency, masterAddress, parameters::MONEY_SUPPLY + 1), std::invalid_argument);
-  EXPECT_THROW(planDevDonation(currency, masterAddress, UINT64_MAX), std::invalid_argument);
+TEST_F(MainnetWalletOperations, DevDonationIsRefusedForEveryAmount) {
+  for (uint64_t amount : {uint64_t(25) * parameters::COIN, uint64_t(0), parameters::MONEY_SUPPLY + 1, UINT64_MAX}) {
+    try {
+      planDevDonation(currency, masterAddress, amount);
+      FAIL() << "a dev donation was planned for " << amount;
+    } catch (const std::runtime_error& refusal) {
+      EXPECT_EQ(std::string(REMINT_BURN_INACTIVE_MESSAGE), refusal.what());
+    }
+  }
 }
 
 TEST(PaymentSubaddressIndex, ExplicitIndexIsKept) {

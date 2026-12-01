@@ -1289,10 +1289,6 @@ public:
     chain.popTransaction(block.transactions[1].tx, getObjectHash(block.transactions[1].tx),
                          block.height, block.bl.majorVersion);
   }
-  static void recordRemint(Blockchain& chain, uint32_t height, uint64_t amount) {
-    chain.recordRemint(height, amount);
-  }
-  static void unrecordRemint(Blockchain& chain, uint32_t height) { chain.unrecordRemint(height); }
   static bool indexAlias(Blockchain& chain, const TransactionExtraAliasRegistration& registration) {
     AliasEntry entry;
     entry.alias = registration.alias;
@@ -1303,11 +1299,10 @@ public:
     return chain.m_aliasIndex.registerAlias(entry);
   }
   static bool unindexAlias(Blockchain& chain, const std::string& alias) { return chain.m_aliasIndex.removeAlias(alias); }
-  static bool validateCoinbase(Blockchain& chain, const Block& b, uint32_t height, uint64_t alreadyGenerated,
-                               uint64_t remint) {
+  static bool validateCoinbase(Blockchain& chain, const Block& b, uint32_t height, uint64_t alreadyGenerated) {
     uint64_t reward = 0;
     int64_t emissionChange = 0;
-    return chain.validate_miner_transaction(b, height, 0, alreadyGenerated, 0, reward, emissionChange, {}, remint);
+    return chain.validate_miner_transaction(b, height, 0, alreadyGenerated, 0, reward, emissionChange, {});
   }
   static void bankBlock(Blockchain& chain, const Blockchain::BlockEntry& block) {
     chain.pushToBankingIndex(block, 0);
@@ -2704,6 +2699,8 @@ Crypto::Hash aliasOwnerKeyHash(const AccountBase& owner) {
   return Crypto::cn_fast_hash(preimage, sizeof(preimage));
 }
 
+bool registrationOwnersOnTestnet = false;
+
 // A registration owned by a real account, one per owner name, so its owner
 // hash is the hash of its owner address as consensus requires from v11.
 TransactionExtraAliasRegistration registrationOwnedBy(const std::string& alias, const std::string& ownerName,
@@ -2711,6 +2708,8 @@ TransactionExtraAliasRegistration registrationOwnedBy(const std::string& alias, 
   static std::map<std::string, AccountBase> owners;
   static Logging::LoggerGroup quiet;
   static const Currency mainnet = CurrencyBuilder(quiet).currency();
+  static const Currency testnet = CurrencyBuilder(quiet).testnet(true).currency();
+  const Currency& network = registrationOwnersOnTestnet ? testnet : mainnet;
   auto owner = owners.find(ownerName);
   if (owner == owners.end()) {
     owner = owners.emplace(ownerName, AccountBase()).first;
@@ -2719,7 +2718,7 @@ TransactionExtraAliasRegistration registrationOwnedBy(const std::string& alias, 
   TransactionExtraAliasRegistration registration;
   registration.alias = alias;
   registration.aliasHash = Crypto::cn_fast_hash(alias.data(), alias.size());
-  registration.ownerAddress = mainnet.accountAddressAsString(owner->second.getAccountKeys().address);
+  registration.ownerAddress = network.accountAddressAsString(owner->second.getAccountKeys().address);
   registration.addressHash = aliasOwnerKeyHash(owner->second);
   registration.aliasType = aliasType;
   return registration;
@@ -2758,16 +2757,19 @@ uint32_t firstAliasHeight(const TestChain& t) {
   return t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_12) + 1;
 }
 
-// Owner decision 2026-11-12: the re-mint burn (TX_EXTRA_REMINT_BURN) is its
-// own burn type with its own counter, apart from HEAT, the SWF and the Eternal
-// Flame. Any transaction may burn; an alias registration pays its fee with one,
-// so no alias transaction carries an output to the dev wallet and the counter
-// does not count aliases. Reserved aliases pay none.
-void testAliasRegistrationFeeBurned() {
+// Owner decision D1 (2026-12-01): re-mint burns (TX_EXTRA_REMINT_BURN) are
+// refused at every version until a payout rule that needs no view secret lands
+// in v12. An alias registration that owes a fee therefore cannot settle on
+// mainnet, and the parser still reads the tag.
+void testRemintBurnsAreRefused() {
   TestChain t("remint_burn");
   TEST(t.ok);
   const uint64_t C = parameters::COIN;
-  auto settle = [&](bool withAlias, uint8_t aliasType, uint64_t burn, uint64_t xfgIn, uint64_t& fee, std::string& err) {
+  const uint32_t v11Height = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
+  const uint32_t v12Height = firstAliasHeight(t);
+  TEST(t.currency.blockMajorVersionAtHeight(v11Height) == BLOCK_MAJOR_VERSION_11);
+  TEST(t.currency.blockMajorVersionAtHeight(v12Height) == BLOCK_MAJOR_VERSION_12);
+  auto settle = [&](bool withAlias, uint8_t aliasType, uint64_t burn, uint32_t height, std::string& err) {
     std::vector<uint8_t> extra;
     if (withAlias) {
       addAliasToExtra(extra, registrationOwnedBy("abcdefgh", "owner-address", aliasType));
@@ -2775,28 +2777,31 @@ void testAliasRegistrationFeeBurned() {
     if (burn > 0) addRemintBurnToExtra(extra, burn);
     Blockchain::SettlementScratch scratch;
     AssetFlows flows;
-    return t.chain.validateSettlement(settlementTx({xfgIn}, {keyOut(C / 2)}, extra), firstAliasHeight(t), scratch, flows, fee, err);
+    uint64_t fee = 0;
+    return t.chain.validateSettlement(settlementTx({2 * C}, {keyOut(C / 2)}, extra), height, scratch, flows, fee, err);
   };
-  uint64_t fee = 0;
   std::string err;
-  // An alias registration pays its fee with a re-mint burn; only the surplus
-  // beyond the burn is the miner's fee.
-  TEST(settle(true, 1, C, 2 * C, fee, err) && fee == C / 2);
-  TEST(!settle(true, 1, 0, 2 * C, fee, err) && err.find("registration fee") != std::string::npos);
-  TEST(!settle(true, 1, C / 2, 2 * C, fee, err) && err.find("registration fee") != std::string::npos);
-  TEST(!settle(true, 1, C, C + C / 4, fee, err) && err.find("does not cover") != std::string::npos);
-  // A type-0 (reserved) registration never registers, so it may not settle.
-  TEST(!settle(true, 0, 0, 2 * C, fee, err) && err.find("not a regular alias") != std::string::npos);
-  // The burn is a type of its own: a transaction with no alias may burn too,
-  // so the counter does not count aliases.
-  TEST(settle(false, 0, C, 2 * C, fee, err) && fee == C / 2);
+  const std::string refusal = REMINT_BURN_INACTIVE_MESSAGE;
+  TEST(!settle(false, 0, C, v11Height, err) && err == refusal);
+  TEST(!settle(false, 0, C, v12Height, err) && err == refusal);
+  TEST(!settle(false, 0, 1, v12Height, err) && err == refusal);
+  TEST(!settle(true, 1, C, v12Height, err) && err == refusal);
+  TEST(!settle(true, 1, 0, v12Height, err) && err.find("registration fee") != std::string::npos);
+  TEST(!settle(true, 0, 0, v12Height, err) && err.find("not a regular alias") != std::string::npos);
+  TEST(settle(false, 0, 0, v11Height, err));
+  TEST(settle(false, 0, 0, v12Height, err));
+
   std::vector<uint8_t> twice;
   addRemintBurnToExtra(twice, C);
   addRemintBurnToExtra(twice, C);
+  std::vector<TransactionExtraField> parsed;
+  TEST(parseTransactionExtra(twice, parsed) && parsed.size() == 2 && parsed[0].type() == typeid(TransactionExtraRemintBurn) &&
+       boost::get<TransactionExtraRemintBurn>(parsed[0]).amountXfg == C);
   Blockchain::SettlementScratch scratch;
   AssetFlows flows;
-  TEST(!t.chain.validateSettlement(settlementTx({3 * C}, {keyOut(C / 2)}, twice), 100, scratch, flows, fee, err) &&
-       err.find("twice") != std::string::npos);
+  uint64_t fee = 0;
+  TEST(!t.chain.validateSettlement(settlementTx({3 * C}, {keyOut(C / 2)}, twice), v12Height, scratch, flows, fee, err) &&
+       err == refusal);
 
   // The alias tag parses, and parsing resumes after it: a public key placed
   // after the registration is still found. The parser used to rescan the
@@ -2925,10 +2930,11 @@ void testAliasBurnTotalPushPop() {
   TEST(t.chain.getRemintBurnedXfg() == 0);
 }
 
-// Owner decision 2026-11-26: a registration's re-mint burn is kept only when the
-// alias registers. From v12 a registration that would fail (alias taken or
+// Owner decision 2026-11-26: from v12 a registration that would fail (alias taken or
 // reserved, owner already holding an alias, another network, or a second claim
 // on the same alias or owner in the block) makes its transaction invalid.
+// Run on testnet, where registrations owe no fee: a mainnet registration owes a
+// re-mint burn, which is refused until v12 gets its payout rule.
 TransactionExtraAliasRegistration aliasRegistration(const std::string& alias, const std::string& owner) {
   return registrationOwnedBy(alias, owner, 1);
 }
@@ -2986,7 +2992,6 @@ TransactionExtraAliasTransfer signedAliasTransfer(const std::string& alias, cons
 std::vector<uint8_t> aliasRegistrationExtra(const TransactionExtraAliasRegistration& registration) {
   std::vector<uint8_t> extra;
   addAliasToExtra(extra, registration);
-  addRemintBurnToExtra(extra, parameters::ALIAS_REGISTRATION_FEE);
   return extra;
 }
 
@@ -3070,9 +3075,33 @@ void testAliasTagsNotAppliedByV11Block() {
   TEST(t.chain.getAliasByName("applyxfr")->addressHash == aliasOwnerKeyHash(newOwner));
 }
 
-void testAliasBurnOnlyWhenRegistrationSucceeds() {
-  TestChain t("alias_burn_on_success");
+// Mainnet 1.10.11 accepts a v10 alias registration that carries a key output of
+// at least ALIAS_REGISTRATION_FEE to any key: it checks the amount, never the
+// destination. A 1.11 node must apply the same registrations or it forks from
+// the mainnet history.
+void testV10AliasFeeIsCheckedByAmountOnly() {
+  TestChain t("alias_v10_fee");
   TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  uint32_t height = 100;
+  auto registerAtV10 = [&](const std::string& alias, uint64_t feeOutputAmount) {
+    TransactionOutput payment;
+    payment.amount = feeOutputAmount;
+    payment.target = KeyOutput{generateKeyPair().publicKey};
+    auto extra = aliasRegistrationExtra(registrationOwnedBy(alias, "owner-" + alias, 1));
+    auto block = VaultCoreTestAccess::blockWith(auntPolTx(2 * C, {payment}, extra), height++, BLOCK_MAJOR_VERSION_10);
+    VaultCoreTestAccess::bankBlock(t.chain, block);
+    return t.chain.getAliasByName(alias).has_value();
+  };
+  TEST(registerAtV10("paidfull", parameters::ALIAS_REGISTRATION_FEE));
+  TEST(registerAtV10("paidmore", parameters::ALIAS_REGISTRATION_FEE + 1));
+  TEST(!registerAtV10("paidless", parameters::ALIAS_REGISTRATION_FEE - 1));
+}
+
+void testRegistrationThatCannotApplyIsInvalid() {
+  TestChain t("alias_burn_on_success", true);
+  TEST(t.ok);
+  registrationOwnersOnTestnet = true;
   const uint64_t C = parameters::COIN;
   auto settles = [&](Blockchain::SettlementScratch& scratch, const std::vector<uint8_t>& extra, std::string& err) {
     AssetFlows flows;
@@ -3148,68 +3177,33 @@ void testAliasBurnOnlyWhenRegistrationSucceeds() {
   Blockchain::SettlementScratch afterPop;
   TEST(settles(afterPop, aliasRegistrationExtra(aliasRegistration("firenode", "owner-two")), err));
   TEST(settles(afterPop, aliasRegistrationExtra(aliasRegistration("another1", "owner-one")), err));
+  registrationOwnersOnTestnet = false;
 }
 
-// Owner decision 2026-11-12: re-mint burns are re-minted to the dev fund once a
-// quarter (every FCI_EPOCHS_PER_QUARTER epochs, from v11), in one coinbase
-// output, so no alias transaction pays the dev wallet. The re-mint is outside
-// the block reward and is reversed on pop.
-void testAliasBurnsRemintedQuarterly() {
+// Owner decision D1 (2026-12-01): nothing is re-minted until v12 has a payout
+// rule that needs no view secret. A quarter-boundary coinbase owes nothing,
+// whatever the counter of burns holds, and one without a re-mint output is valid.
+void testNothingIsRemintedAtTheQuarter() {
   TestChain t("alias_remint");
   TEST(t.ok);
-  const uint64_t fee = parameters::ALIAS_REGISTRATION_FEE;
+  const uint64_t burned = 5 * parameters::ALIAS_REGISTRATION_FEE;
   const uint32_t quarter = static_cast<uint32_t>(parameters::FCI_EPOCHS_PER_QUARTER *
                                                  VaultCoreTestAccess::epochDuration(t.chain));
-  auto registerAlias = [&](const std::string& name, uint32_t height) {
-    TransactionExtraAliasRegistration reg;
-    reg.alias = name;
-    reg.ownerAddress = "owner-address";
-    reg.aliasType = 1;
-    std::vector<uint8_t> extra;
-    addAliasToExtra(extra, reg);
-    addRemintBurnToExtra(extra, parameters::ALIAS_REGISTRATION_FEE);
-    auto block = VaultCoreTestAccess::blockWith(auntPolTx(2 * parameters::COIN, {keyOut(parameters::COIN / 2)}, extra),
-                                                height, BLOCK_MAJOR_VERSION_12);
-    return getObjectHash(block.transactions[1].tx) != NULL_HASH && VaultCoreTestAccess::pushTx(t.chain, block);
-  };
-  TEST(registerAlias("remint01", 100));
-  TEST(t.chain.remintDue(quarter, BLOCK_MAJOR_VERSION_11) == fee);
-  TEST(t.chain.remintDue(quarter + 1, BLOCK_MAJOR_VERSION_11) == 0);
-  TEST(t.chain.remintDue(quarter, BLOCK_MAJOR_VERSION_10) == 0);
+  VaultCoreTestAccess::setRemintBurned(t.chain, burned);
+  for (uint8_t version : {BLOCK_MAJOR_VERSION_10, BLOCK_MAJOR_VERSION_11, BLOCK_MAJOR_VERSION_12}) {
+    TEST(t.chain.remintDue(quarter, version) == 0);
+    TEST(t.chain.remintDue(2 * quarter, version) == 0);
+    TEST(t.chain.remintDue(quarter + 1, version) == 0);
+  }
 
-  VaultCoreTestAccess::recordRemint(t.chain, quarter, fee);
-  TEST(t.chain.getRemintedXfg() == fee);
-  TEST(t.chain.remintDue(2 * quarter, BLOCK_MAJOR_VERSION_11) == 0);
-  TEST(registerAlias("remint02", quarter + 5));
-  TEST(t.chain.remintDue(2 * quarter, BLOCK_MAJOR_VERSION_11) == fee);
-  VaultCoreTestAccess::unrecordRemint(t.chain, quarter);
-  TEST(t.chain.getRemintedXfg() == 0);
-  TEST(t.chain.remintDue(2 * quarter, BLOCK_MAJOR_VERSION_11) == 2 * fee);
-
-  // The template's coinbase ends with the re-mint, provably to the dev fund.
   AccountPublicAddress miner;
-  KeyPair minerSpend = generateKeyPair(), minerView = generateKeyPair();
-  miner.spendPublicKey = minerSpend.publicKey;
-  miner.viewPublicKey = minerView.publicKey;
+  miner.spendPublicKey = generateKeyPair().publicKey;
+  miner.viewPublicKey = generateKeyPair().publicKey;
   const uint64_t generated = t.chain.getCoinsInCirculation();
   Block b = boost::value_initialized<Block>();
   b.majorVersion = BLOCK_MAJOR_VERSION_1;
-  TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_1, 1, 0, generated, 0, 0, miner, b.baseTransaction,
-                                   BinaryArray(), 1, UINT64_MAX, 0, 2 * fee));
-  TEST(t.chain.coinbasePaysRemint(b.baseTransaction, 2 * fee));
-  TEST(!t.chain.coinbasePaysRemint(b.baseTransaction, fee));
-  TEST(VaultCoreTestAccess::validateCoinbase(t.chain, b, 1, generated, 2 * fee));
-
-  Block withoutRemint = boost::value_initialized<Block>();
-  withoutRemint.majorVersion = BLOCK_MAJOR_VERSION_1;
-  TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_1, 1, 0, generated, 0, 0, miner, withoutRemint.baseTransaction));
-  TEST(!t.chain.coinbasePaysRemint(withoutRemint.baseTransaction, 2 * fee));
-  TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, withoutRemint, 1, generated, 2 * fee));
-
-  // A re-mint to the miner's own address in the dev fund's place is refused.
-  Block toMiner = withoutRemint;
-  toMiner.baseTransaction.outputs.back().amount = 2 * fee;
-  TEST(!t.chain.coinbasePaysRemint(toMiner.baseTransaction, 2 * fee));
+  TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_1, 1, 0, generated, 0, 0, miner, b.baseTransaction));
+  TEST(VaultCoreTestAccess::validateCoinbase(t.chain, b, 1, generated));
 }
 
 // The epoch oracle reads 900 end-of-block spots. The history kept only
@@ -3242,7 +3236,7 @@ AccountPublicAddress newMinerAddress() {
 
 // Built the way core::get_block_template builds one, so pushBlock sees what a
 // node's own miner would hand it.
-Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool payRemint) {
+Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner) {
   Blockchain& chain = t.chain;
   const uint32_t height = chain.getCurrentBlockchainHeight();
   Block b = boost::value_initialized<Block>();
@@ -3255,15 +3249,13 @@ Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool pa
     b.parentBlock.minorVersion = BLOCK_MINOR_VERSION_0;
     b.parentBlock.transactionCount = 1;
   }
-  uint64_t remint = 0;
   if (b.majorVersion >= BLOCK_MAJOR_VERSION_11) {
     b.hearthState = chain.currentHearthState();
-    remint = payRemint ? chain.remintDue(height, b.majorVersion) : 0;
   }
   const uint64_t burned = chain.getBurnedXfgAtHeight(height - 1);
   TEST(t.currency.constructMinerTx(b.majorVersion, height, chain.getCurrentCumulativeBlocksizeLimit() / 2,
                                    chain.getCoinsInCirculation(), 0, 0, miner, b.baseTransaction,
-                                   BinaryArray(), 1, burned, 0, remint));
+                                   BinaryArray(), 1, burned, 0));
   return b;
 }
 
@@ -3288,7 +3280,7 @@ bool mineAndConnect(TestChain& t, Block b) {
 
 bool mineUpTo(TestChain& t, const AccountPublicAddress& miner, uint32_t nextHeight) {
   while (t.chain.getCurrentBlockchainHeight() < nextHeight) {
-    if (!mineAndConnect(t, nextBlockTemplate(t, miner, true))) return false;
+    if (!mineAndConnect(t, nextBlockTemplate(t, miner))) return false;
   }
   return true;
 }
@@ -3471,21 +3463,22 @@ void testBlockPopKeepsEarlierOutputs() {
 }
 
 // pushBlock itself must refuse a v11 block whose committed Hearth state is not
-// the chain's, and must enforce, record and on pop reverse the quarterly
-// re-mint. The helpers were tested alone; these blocks go through the node.
-void testBlockConnectEnforcesHearthStateAndRemint() {
+// the chain's. The quarter boundary owes no re-mint (owner decision D1): the
+// template's coinbase carries none, the block connects, nothing is recorded as
+// re-minted and a rollback and reconnect leave the counters alone.
+void testBlockConnectEnforcesHearthStateAndNoRemint() {
   TestChain t("block_connect", true);
   TEST(t.ok);
   const AccountPublicAddress miner = newMinerAddress();
   const uint32_t firstV11 = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
   TEST(mineUpTo(t, miner, firstV11));
 
-  Block forgedState = nextBlockTemplate(t, miner, true);
+  Block forgedState = nextBlockTemplate(t, miner);
   TEST(forgedState.majorVersion == BLOCK_MAJOR_VERSION_11);
   forgedState.hearthState.reserveXfg += 1;
   TEST(!mineAndConnect(t, forgedState));
   TEST(t.chain.getCurrentBlockchainHeight() == firstV11);
-  TEST(mineAndConnect(t, nextBlockTemplate(t, miner, true)));
+  TEST(mineAndConnect(t, nextBlockTemplate(t, miner)));
 
   const uint32_t quarter = static_cast<uint32_t>(
       parameters::FCI_EPOCHS_PER_QUARTER * parameters::TESTNET_EPOCH_DURATION_BLOCKS);
@@ -3494,19 +3487,17 @@ void testBlockConnectEnforcesHearthStateAndRemint() {
   TEST(quarterVersion == BLOCK_MAJOR_VERSION_11);
   const uint64_t burned = 3 * parameters::COIN;
   VaultCoreTestAccess::setRemintBurned(t.chain, burned);
-  TEST(t.chain.remintDue(quarter, quarterVersion) == burned);
+  TEST(t.chain.remintDue(quarter, quarterVersion) == 0);
 
-  TEST(!mineAndConnect(t, nextBlockTemplate(t, miner, false)));
-  TEST(t.chain.getCurrentBlockchainHeight() == quarter && t.chain.getRemintedXfg() == 0);
-  TEST(mineAndConnect(t, nextBlockTemplate(t, miner, true)));
-  TEST(t.chain.getRemintedXfg() == burned);
+  TEST(mineAndConnect(t, nextBlockTemplate(t, miner)));
+  TEST(t.chain.getCurrentBlockchainHeight() == quarter + 1);
+  TEST(t.chain.getRemintedXfg() == 0);
 
   TEST(t.chain.rollbackBlockchainTo(quarter - 1));
   TEST(t.chain.getCurrentBlockchainHeight() == quarter);
   TEST(t.chain.getRemintedXfg() == 0);
-  TEST(t.chain.remintDue(quarter, quarterVersion) == burned);
-  TEST(mineAndConnect(t, nextBlockTemplate(t, miner, true)));
-  TEST(t.chain.getRemintedXfg() == burned);
+  TEST(mineAndConnect(t, nextBlockTemplate(t, miner)));
+  TEST(t.chain.getRemintedXfg() == 0);
 }
 
 // The per-order address hash a wallet publishes must be the one the full key
@@ -3567,12 +3558,15 @@ void testLimitOrdersDueForWithdraw() {
   TEST(limitOrdersDueForWithdraw(history, 99).size() == 1);
 }
 
-void testMintNotPricedByRemintBurn() {
+void testMintNotPricedByWithheldBurns() {
   TestChain t("t3_mint_remint");
   TEST(t.ok);
   const uint64_t C = parameters::COIN;
   const auto& pool = t.chain.getAmmPool();
   VaultCoreTestAccess::recordSpots(t.chain, 0, 16, ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat));
+  VaultCoreTestAccess::addHeatRingMember(t.chain, 100 * C);
+  const uint64_t cdTerm = static_cast<uint32_t>(6 * VaultCoreTestAccess::epochDuration(t.chain));
+  const uint64_t cdFee = 2 * C;
   AssetFlows flows;
   uint64_t fee = 0;
   std::string err;
@@ -3582,19 +3576,42 @@ void testMintNotPricedByRemintBurn() {
     if (remint) addRemintBurnToExtra(extra, remint);
     Blockchain::SettlementScratch scratch;
     scratch.mintCapHeatLeft = hearthMintCapHeat(pool.reserveHeat);
-    const bool ok = t.chain.validateSettlement(
+    return t.chain.validateSettlement(
         settlementTx({burnDeclared + remint + C}, {commitmentOut(heatOut, parameters::HEAT_TERM)}, extra),
         100, scratch, flows, fee, err);
-    return ok;
+  };
+  auto settleWithCd = [&](uint64_t burnDeclared, uint64_t heatOut) {
+    std::vector<uint8_t> extra;
+    addHeatMintAuthToExtra(extra, burnDeclared, heatOut);
+    addCdCreationFeeToExtra(extra, cdFee);
+    Transaction tx = settlementTx({burnDeclared + cdFee + C},
+                                  {commitmentOut(heatOut, parameters::HEAT_TERM), commitmentOut(100 * C, static_cast<uint32_t>(cdTerm))},
+                                  extra);
+    TransactionInputCommitmentSpend heatIn{};
+    heatIn.amount = 100 * C;
+    heatIn.outputIndexes = {0};
+    tx.inputs.push_back(heatIn);
+    Blockchain::SettlementScratch scratch;
+    scratch.mintCapHeatLeft = hearthMintCapHeat(pool.reserveHeat);
+    return t.chain.validateSettlement(tx, 100, scratch, flows, fee, err);
   };
   TEST(settle(100 * C, 0, 12 * C));
   TEST(!settle(100 * C, 0, 18 * C));
-  TEST(settle(100 * C, 50 * C, 12 * C));
-  TEST(!settle(100 * C, 50 * C, 18 * C));
+  TEST(!settle(100 * C, 50 * C, 12 * C) && err == REMINT_BURN_INACTIVE_MESSAGE);
+  TEST(!settle(100 * C, 50 * C, 18 * C) && err == REMINT_BURN_INACTIVE_MESSAGE);
+
+  uint64_t lowest = 12 * C, highest = 18 * C;
+  while (highest - lowest > 1) {
+    const uint64_t middle = lowest + (highest - lowest) / 2;
+    (settle(100 * C, 0, middle) ? lowest : highest) = middle;
+  }
+  const uint64_t largestMint = lowest;
+  TEST(settleWithCd(100 * C, largestMint));
+  TEST(!settleWithCd(100 * C, largestMint + 1) && err.find("exceeds the burn") != std::string::npos);
 }
 
 int main() {
-  testMintNotPricedByRemintBurn();
+  testMintNotPricedByWithheldBurns();
   testCdInterestCompounding();
   testLegacyDepositWithdrawsForPrincipal();
   testCdInterestStopsAtMaturity();
@@ -3659,7 +3676,7 @@ int main() {
   testCdCreationFeeWithheldForAuntPol();
   testHearthStateCommittedByProofOfWork();
   testSpotHistoryCoversDeepestRollback();
-  testBlockConnectEnforcesHearthStateAndRemint();
+  testBlockConnectEnforcesHearthStateAndNoRemint();
   testLimitOrderAddressHashMatchesKeys();
   testRestingOrderListFollowsEveryChange();
   testRebuildCacheForgetsUnreplayedDeposits();
@@ -3673,15 +3690,16 @@ int main() {
   testCommitmentSpendConnectsOnce();
   testNodeDecoysAreRingValid();
   testLimitOrdersDueForWithdraw();
-  testAliasRegistrationFeeBurned();
+  testRemintBurnsAreRefused();
   testAuntPolCdCreationFeePushPop();
   testAuntPolMintPremiumPushPop();
   testAliasBurnTotalPushPop();
   testOrderbookBootstrapEndsAtTheNetworksHeight();
-  testAliasBurnOnlyWhenRegistrationSucceeds();
+  testV10AliasFeeIsCheckedByAmountOnly();
+  testRegistrationThatCannotApplyIsInvalid();
   testAliasTagsRefusedInV11Settlement();
   testAliasTagsNotAppliedByV11Block();
-  testAliasBurnsRemintedQuarterly();
+  testNothingIsRemintedAtTheQuarter();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

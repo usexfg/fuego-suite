@@ -1,3 +1,22 @@
+## v1.11.00 readiness: HEAT mint priced by its declared burn only (T3-01)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code orchestrator; finding by thread t3-review-consensus (Sonnet)
+**Status**: IN PROGRESS
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `validateSettlement` passed `xfgFee` to `validateMintAuth` after the CD creation fee and re-mint burn were withheld from it, so `scanMintTx` counted those XFG as mint burn: a mint carrying a re-mint burn B was priced on declared + B while B was also booked to `m_remintBurnedXfg`. The mint is now priced with `xfgFeeBeforeWithheldBurns` (the surplus after the declared mint sink only). Test `testMintNotPricedByRemintBurn` | orchestrator | 2026-12-01 | IN PROGRESS |
+| 2 | Adversarial fuego-guardian review of the fix | guardian thread | 2026-12-01 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | | |
+| Tests pass | | |
+| All tasks done | NO | |
+
+---
+
 ## Wallet order ids avoid the pool prefix; cache v24 for v11 aliases
 
 **Started**: 2026-11-27

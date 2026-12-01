@@ -8470,6 +8470,7 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
             std::to_string(flows.lpSink) + ")";
     return false;
   }
+  const uint64_t xfgFeeBeforeWithheldBurns = xfgFee;
 
   // CD creation fee: declared in its own tag, withheld whole from the miner's
   // XFG fee and credited whole to the AuntPoL XFG leg at settlement.
@@ -8562,7 +8563,7 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     // mint is priced by the XFG that is actually destroyed. Pricing it with
     // the minimum fee counted any fee above the minimum as burned too.
     uint64_t premiumHeat = 0;
-    if (!m_heatMintEngine.validateMintAuth(tx, xfgFee, price, a.xfgBurned,
+    if (!m_heatMintEngine.validateMintAuth(tx, xfgFeeBeforeWithheldBurns, price, a.xfgBurned,
                                            a.heatMinted,
                                            getBlockMajorVersionForHeight(height),
                                            premiumHeat)) {

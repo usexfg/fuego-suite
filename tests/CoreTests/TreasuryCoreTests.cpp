@@ -3567,11 +3567,6 @@ void testLimitOrdersDueForWithdraw() {
   TEST(limitOrdersDueForWithdraw(history, 99).size() == 1);
 }
 
-// t3 finding T3-01: validateSettlement subtracts the CD creation fee and the
-// re-mint burn from xfgFee before pricing a HEAT mint, so the mint is priced
-// by declared burn + re-mint burn. The same XFG is also counted in
-// m_remintBurnedXfg (re-minted later). A mint must be priced by its declared
-// burn alone.
 void testMintNotPricedByRemintBurn() {
   TestChain t("t3_mint_remint");
   TEST(t.ok);
@@ -3590,13 +3585,11 @@ void testMintNotPricedByRemintBurn() {
     const bool ok = t.chain.validateSettlement(
         settlementTx({burnDeclared + remint + C}, {commitmentOut(heatOut, parameters::HEAT_TERM)}, extra),
         100, scratch, flows, fee, err);
-    fprintf(stderr, "[T3-01] declared=%llu remint=%llu heat=%llu ok=%d err=%s\n",
-            (unsigned long long)burnDeclared, (unsigned long long)remint,
-            (unsigned long long)heatOut, ok, err.c_str());
     return ok;
   };
   TEST(settle(100 * C, 0, 12 * C));
   TEST(!settle(100 * C, 0, 18 * C));
+  TEST(settle(100 * C, 50 * C, 12 * C));
   TEST(!settle(100 * C, 50 * C, 18 * C));
 }
 

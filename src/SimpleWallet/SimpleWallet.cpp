@@ -4077,7 +4077,7 @@ bool simple_wallet::pool_info(const std::vector<std::string>& args) {
   success_msg_writer() << "  Bootstrap: protocol seed 8,000 XFG / 1,000 HEAT (8:1) at v11 fork, 144-block AMM-only phase";
   success_msg_writer() << "  Query daemon for live state: /amm_pool_info";
   success_msg_writer() << "  Add liquidity: add_liq <xfg> <heat>";
-  success_msg_writer() << "  Remove liquidity: remove_liq <lp_shares> <min_xfg> <min_heat>";
+  success_msg_writer() << "  Remove liquidity: remove_liq <lp_shares>";
   success_msg_writer() << "  Swap: swap <0|1> <amount> <min_output>";
   return true;
 }
@@ -4470,12 +4470,25 @@ bool simple_wallet::add_liq(const std::vector<std::string>& args) {
     return false;
   }
 
+  const uint64_t heatBalance = m_wallet->actualHeatBalance();
+  if (heatBalance < heatAmount) {
+    fail_msg_writer() << "Insufficient unlocked HEAT. Available: " << m_currency.formatAmount(heatBalance)
+                      << ", needed: " << m_currency.formatAmount(heatAmount);
+    return false;
+  }
+
   uint64_t mixIn = m_currency.isTestnet() ? 0 : CryptoNote::parameters::MIN_TX_MIXIN_SIZE;
 
   CryptoNote::WalletHelper::SendCompleteResultObserver sent;
   WalletHelper::IWalletRemoveObserverGuard removeGuard(*m_wallet, sent);
 
-  CryptoNote::TransactionId txId = m_wallet->lpAddV10(xfgAmount, heatAmount, lpShares, fee, mixIn);
+  CryptoNote::TransactionId txId = WALLET_INVALID_TRANSACTION_ID;
+  try {
+    txId = m_wallet->lpAddV10(xfgAmount, heatAmount, lpShares, fee, mixIn);
+  } catch (const std::system_error& e) {
+    fail_msg_writer() << "Add liquidity transaction failed: " << e.what();
+    return false;
+  }
 
   if (txId == WALLET_INVALID_TRANSACTION_ID) {
     fail_msg_writer() << "Add liquidity transaction failed";

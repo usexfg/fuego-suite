@@ -301,6 +301,7 @@ void WalletLegacy::doLoad(std::istream& source) {
     serializer.deserialize(source, m_password, cache);
 
     initSync();
+    cache = resubscribeSavedSubAddresses(cache);
 
     try {
       if (!cache.empty()) {
@@ -448,6 +449,7 @@ void WalletLegacy::doSave(std::ostream& destination, bool saveDetailed, bool sav
       m_transfersSync.save(stream);
       cache = stream.str();
     }
+    cache = prependSubAddressRegistry(cache);
 
     serializer.serialize(destination, m_password, saveDetailed, cache);
 
@@ -1627,6 +1629,27 @@ std::string WalletLegacy::registerSubAddress(uint32_t major, uint32_t minor, uin
     }
   }
 
+  m_blockchainSync.stop();
+
+  try {
+    SubAddressEntry entry = subscribeSubAddress(major, minor, version);
+    {
+      std::unique_lock<std::mutex> lock(m_cacheMutex);
+      m_subAddresses.push_back(entry);
+      if (m_sender) {
+        m_sender->addSubAddress(entry.keys, *entry.container);
+      }
+    }
+
+    m_blockchainSync.start(); //XXX: start can throw. what to do in this case?
+    return publishedSubAddressString(entry.keys.address.spendPublicKey, entry.publishedViewPublicKey, version);
+  } catch (...) {
+    m_blockchainSync.start();
+    throw;
+  }
+}
+
+WalletLegacy::SubAddressEntry WalletLegacy::subscribeSubAddress(uint32_t major, uint32_t minor, uint8_t version) {
   const AccountKeys& master = m_account.getAccountKeys();
   Crypto::SubAddressKeys subKeys = version == Crypto::SUBADDRESS_VERSION_V2
       ? Crypto::deriveSubAddressKeysV2(
@@ -1640,7 +1663,6 @@ std::string WalletLegacy::registerSubAddress(uint32_t major, uint32_t minor, uin
             &master.spendSecretKey,
             major, minor);
 
-  // Build AccountKeys for this sub-address.
   // Subscribed under the master view key so one consumer scans every address once;
   // the subaddress view key C only appears in the published address.
   AccountKeys subAccountKeys;
@@ -1656,36 +1678,64 @@ std::string WalletLegacy::registerSubAddress(uint32_t major, uint32_t minor, uin
   sub.syncStart.height = 0;
   sub.syncStart.timestamp = m_account.get_createtime() - ACCOUN_CREATE_TIME_ACCURACY;
 
-  // Stop blockchain synchronizer before adding subscription
-  m_blockchainSync.stop();
+  auto& subObject = m_transfersSync.addSubscription(sub);
+  subObject.addObserver(this);
 
-  try {
-    auto& subObject = m_transfersSync.addSubscription(sub);
-    ITransfersContainer* container = &subObject.getContainer();
-    subObject.addObserver(this);
+  SubAddressEntry entry;
+  entry.major     = major;
+  entry.minor     = minor;
+  entry.keys      = subAccountKeys;
+  entry.container = &subObject.getContainer();
+  entry.version   = version;
+  entry.publishedViewPublicKey = subKeys.viewPublicKey;
+  return entry;
+}
 
-    SubAddressEntry entry;
-    entry.major     = major;
-    entry.minor     = minor;
-    entry.keys      = subAccountKeys;
-    entry.container = container;
-    entry.version   = version;
-    entry.publishedViewPublicKey = subKeys.viewPublicKey;
-    {
-      std::unique_lock<std::mutex> lock(m_cacheMutex);
-      m_subAddresses.push_back(entry);
-      if (m_sender) {
-        m_sender->addSubAddress(subAccountKeys, *container);
-      }
-    }
+namespace {
+const char kSubAddressRegistryMagic[8] = {'F', 'G', 'S', 'U', 'B', 'R', 'G', '1'};
+}
 
-    m_blockchainSync.start(); //XXX: start can throw. what to do in this case?
-    return publishedSubAddressString(subKeys.spendPublicKey, subKeys.viewPublicKey, version);
-  } catch (...) {
-    // Ensure we restart the synchronizer even on error
-    m_blockchainSync.start();
-    throw;
+std::string WalletLegacy::prependSubAddressRegistry(const std::string& transfersState) const {
+  if (m_subAddresses.empty()) {
+    return transfersState;
   }
+  std::stringstream registry;
+  registry.write(kSubAddressRegistryMagic, sizeof(kSubAddressRegistryMagic));
+  const uint32_t count = static_cast<uint32_t>(m_subAddresses.size());
+  registry.write(reinterpret_cast<const char*>(&count), sizeof(count));
+  for (const auto& entry : m_subAddresses) {
+    registry.write(reinterpret_cast<const char*>(&entry.major), sizeof(entry.major));
+    registry.write(reinterpret_cast<const char*>(&entry.minor), sizeof(entry.minor));
+    registry.write(reinterpret_cast<const char*>(&entry.version), sizeof(entry.version));
+  }
+  return registry.str() + transfersState;
+}
+
+std::string WalletLegacy::resubscribeSavedSubAddresses(const std::string& cache) {
+  if (cache.compare(0, sizeof(kSubAddressRegistryMagic), kSubAddressRegistryMagic, sizeof(kSubAddressRegistryMagic)) != 0) {
+    return cache;
+  }
+  std::stringstream registry(cache);
+  registry.seekg(sizeof(kSubAddressRegistryMagic));
+  uint32_t count = 0;
+  registry.read(reinterpret_cast<char*>(&count), sizeof(count));
+  if (!registry) {
+    throw std::runtime_error("Saved sub-address registry is truncated");
+  }
+  for (uint32_t i = 0; i < count && registry; ++i) {
+    uint32_t major = 0, minor = 0;
+    uint8_t version = 0;
+    registry.read(reinterpret_cast<char*>(&major), sizeof(major));
+    registry.read(reinterpret_cast<char*>(&minor), sizeof(minor));
+    registry.read(reinterpret_cast<char*>(&version), sizeof(version));
+    if (!registry) {
+      throw std::runtime_error("Saved sub-address registry is truncated");
+    }
+    SubAddressEntry entry = subscribeSubAddress(major, minor, version);
+    m_subAddresses.push_back(entry);
+    m_sender->addSubAddress(entry.keys, *entry.container);
+  }
+  return cache.substr(static_cast<size_t>(registry.tellg()));
 }
 
 bool WalletLegacy::hasUnverifiedSubaddressOutputs(const Crypto::Hash& transactionHash) {

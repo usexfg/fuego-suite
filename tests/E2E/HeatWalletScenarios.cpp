@@ -528,6 +528,16 @@ TEST_F(HeatWalletScenario, LiquidityAddedThenRemovedReturnsToTheProvider) {
             provider.wallet.actualBalance() + provider.wallet.pendingBalance());
 }
 
+TEST_F(HeatWalletScenario, AddingLiquidityWithoutEnoughHeatThrowsASystemError) {
+  ScenarioWallet& provider = fundedActor(kActorFunding);
+  ASSERT_EQ(0u, heatOf(provider));
+  const ICore::AmmPoolInfo poolBefore = pool();
+  const uint64_t heatIn = parameters::COIN;
+  const uint64_t xfgIn = static_cast<uint64_t>(
+      (static_cast<uint128_t>(heatIn) * poolBefore.reserveXfg) / poolBefore.reserveHeat);
+  EXPECT_THROW(provider.wallet.lpAddV10(xfgIn, heatIn, 1, currency.minimumFee(), 0), std::system_error);
+}
+
 // A wallet saved and reopened shows the same XFG and HEAT without a rescan.
 TEST_F(HeatWalletScenario, ReopenedWalletKeepsItsHeat) {
   ScenarioWallet& holder = fundedActor(kActorFunding);
@@ -630,6 +640,72 @@ TEST_F(HeatWalletScenario, FunsaSubaddressReceivesAndSpendsXfgAndHeat) {
   EXPECT_EQ(senderHeatBefore + heatReturned, heatOf(sender));
   EXPECT_EQ(heatSent - heatReturned, heatOf(recipient));
   EXPECT_EQ(xfgSent - currency.minimumFee(), xfgOf(recipient));
+}
+
+TEST_F(HeatWalletScenario, FunsaHeldFundsStayInTheBalanceAfterTheWalletSendsFromItsMainAddress) {
+  ScenarioWallet& payer = fundedActor(kActorFunding);
+  ScenarioWallet& holder = addWallet();
+  const uint64_t minted = mintFor(payer, kMintBurnXfg);
+  const std::string funsa = holder.wallet.registerSubAddress(0, 1);
+  AccountPublicAddress funsaAddress;
+  AccountPublicAddress holderAddress = addressOf(holder);
+  bool isSubaddress = false;
+  ASSERT_TRUE(currency.parseAccountAddressString(funsa, funsaAddress, isSubaddress));
+
+  const uint64_t mainXfg = 100 * parameters::COIN;
+  Crypto::SecretKey transactionSecret;
+  WalletLegacyTransfer toMain{holder.wallet.getAddress(), static_cast<int64_t>(mainXfg)};
+  expectSent(payer, payer.wallet.sendTransaction(transactionSecret, toMain, currency.minimumFee(), "", 0));
+  confirm();
+  expectSent(payer, payer.wallet.sendHeatV10(holderAddress, minted / 10, currency.minimumFee(), 0, false));
+  confirm();
+
+  const uint64_t funsaXfg = 5 * parameters::COIN;
+  const uint64_t funsaHeat = minted / 20;
+  WalletLegacyTransfer toFunsa{funsa, static_cast<int64_t>(funsaXfg)};
+  expectSent(payer, payer.wallet.sendTransaction(transactionSecret, toFunsa, currency.minimumFee(), "", 0));
+  confirm();
+  expectSent(payer, payer.wallet.sendHeatV10(funsaAddress, funsaHeat, currency.minimumFee(), 0, true));
+  confirm();
+  ASSERT_EQ(mainXfg + funsaXfg, xfgOf(holder));
+  ASSERT_EQ(minted / 10 + funsaHeat, heatOf(holder));
+
+  const uint64_t xfgBack = 2 * parameters::COIN;
+  WalletLegacyTransfer toPayer{payer.wallet.getAddress(), static_cast<int64_t>(xfgBack)};
+  expectSent(holder, holder.wallet.sendTransaction(transactionSecret, toPayer, currency.minimumFee(), "", 4));
+  confirm();
+
+  EXPECT_EQ(mainXfg + funsaXfg - xfgBack - currency.minimumFee(), xfgOf(holder));
+  EXPECT_EQ(minted / 10 + funsaHeat, heatOf(holder));
+
+  std::stringstream saved;
+  {
+    WalletEvents saveEvents;
+    holder.wallet.addObserver(&saveEvents);
+    holder.wallet.save(saved, true, true);
+    ASSERT_TRUE(saveEvents.waitSaved());
+    holder.wallet.removeObserver(&saveEvents);
+  }
+  WalletLegacy reopened(currency, *inode, logger);
+  WalletEvents reopenedEvents;
+  reopened.addObserver(&reopenedEvents);
+  reopened.initAndLoad(saved, "scenario");
+  ASSERT_FALSE(reopenedEvents.waitInitialised());
+  ASSERT_EQ(funsa, reopened.registerSubAddress(0, 1));
+  const uint64_t expectedXfg = mainXfg + funsaXfg - xfgBack - currency.minimumFee();
+  const uint64_t expectedHeat = minted / 10 + funsaHeat;
+  const auto reopenedXfg = [&] { return reopened.actualBalance() + reopened.pendingBalance(); };
+  const auto reopenedHeat = [&] { return reopened.actualHeatBalance() + reopened.pendingHeatBalance(); };
+  EXPECT_TRUE(eventually([&] { return reopenedXfg() == expectedXfg && reopenedHeat() == expectedHeat; }));
+  EXPECT_EQ(expectedXfg, reopenedXfg());
+  EXPECT_EQ(expectedHeat, reopenedHeat());
+
+  reopened.reset();
+  EXPECT_TRUE(eventually([&] { return reopenedXfg() == expectedXfg && reopenedHeat() == expectedHeat; }));
+  EXPECT_EQ(expectedXfg, reopenedXfg());
+  EXPECT_EQ(expectedHeat, reopenedHeat());
+  reopened.removeObserver(&reopenedEvents);
+  reopened.shutdown();
 }
 
 // walletd (WalletGreen) on the scenario node. It runs on this thread's

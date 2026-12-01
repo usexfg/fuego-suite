@@ -1,3 +1,21 @@
+## v1.11.00 WalletLegacy: funsa subaddress funds survive a wallet reopen, add_liq reports insufficient HEAT (t12-walletlegacy)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t12-walletlegacy, Sonnet)
+**Status**: DONE except task 2 (consensus, owner)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | HIGH (t1 Step 10): a reopened WalletLegacy never saw funds a subaddress received before the save, because `TransfersSyncronizer::load` drops container states of subscriptions not registered yet while the consumer's scanned height is restored. The wallet cache now carries the registered subaddress indices (`prependSubAddressRegistry`) and `doLoad` subscribes them before the transfers state loads (`resubscribeSavedSubAddresses`); `reset` keeps them. Test `FunsaHeldFundsStayInTheBalanceAfterTheWalletSendsFromItsMainAddress` | t12-walletlegacy | 2026-12-01 | DONE |
+| 2 | MEDIUM (t1 Step 6): BUY order `proceeds_heat` (maker rebate) is not paid by the withdraw. `Blockchain.cpp` limit-withdraw flows pay `heatSource = amount` for BUY and the wallet pays exactly that; paying `proceedsHeat` is a consensus change | t12-walletlegacy | 2026-12-01 | STOPPED, reported to the owner |
+| 3 | LOW (t2 F2): `add_liq` checks the unlocked HEAT balance and catches the sender's `std::system_error` instead of terminating; `pool_info` help matches the one-argument `remove_liq`. Test `AddingLiquidityWithoutEnoughHeatThrowsASystemError` pins the exception the console now catches | t12-walletlegacy | 2026-12-01 | DONE |
+
+| Gate | Status |
+|------|--------|
+| Tests | `heat_e2e_tests` 24/24 (see /home/claude/out/t12-walletlegacy.md); `fire_wallet` builds |
+| Mutation checks | Task 1: skipping `resubscribeSavedSubAddresses` fails the new test (2 failures); restored, passes |
+| Signed | Claude, 2026-12-01 |
+
 ## v1.11.00 WalletGreen: serialized entry points, one withdraw per order, no phantom deposit fields (t10-walletgreen, T4-011)
 
 **Started**: 2026-12-01

@@ -266,6 +266,9 @@ public:
                                         const Crypto::PublicKey& viewPublicKey,
                                         uint8_t version) const;
   std::vector<SubAddressEntry> m_subAddresses;
+  SubAddressEntry subscribeSubAddress(uint32_t major, uint32_t minor, uint8_t version);
+  std::string prependSubAddressRegistry(const std::string& transfersState) const;
+  std::string resubscribeSavedSubAddresses(const std::string& cache);
 
   WalletUserTransactionsCache m_transactionsCache;
   std::unique_ptr<WalletTransactionSender> m_sender;

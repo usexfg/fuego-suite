@@ -1,3 +1,20 @@
+## mcp/fuego-mcp-server: npm audit fix (t6-release-hygiene)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (claude-sonnet-5-5)
+**Status**: DONE
+**Scope**: `mcp/fuego-mcp-server/package-lock.json` (and `package.json` only if the fix needs a range bump), no `--force`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `npm audit --json` before: 10 advisories (1 critical, 6 high, 2 moderate, 1 low) | Claude Code | 2026-12-01 | DONE |
+| 2 | `npm audit fix` (no `--force`), `npm run build`, `npm audit` after: 2 left (esbuild low via tsx devDependency; zod high, fix needs a semver-major bump, not applied). `npm run build` exit 0 | Claude Code | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | YES (`npm run build`, tsc exit 0) | Claude Code 2026-12-01 |
+| Tests pass | n/a (package has no test script) | |
+| All tasks done | YES | Claude Code 2026-12-01 |
 ## v1.11.00 dev fund: restore the 1.10.11 address and v10 alias fee rule, refuse re-mint burns until v12 (t7-devfund, owner decision D1)
 
 **Started**: 2026-12-01

@@ -1,0 +1,79 @@
+name: Swap e2e
+
+on:
+  workflow_dispatch:
+    inputs:
+      pairs:
+        description: "Comma-separated pair ids to run (empty = every ACTIVE pair), e.g. btc,eth,sol"
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 3 * * *"
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    name: Build swap e2e binaries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libboost-all-dev libssl-dev libicu-dev libjsoncpp-dev libsecp256k1-dev ninja-build ccache
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: swap-e2e-ccache-${{ github.sha }}
+          restore-keys: swap-e2e-ccache-
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DUSE_VENDORED_SECP256K1=OFF -G Ninja \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build -j$(nproc) --target TestnetDaemon SimpleWallet SwapDaemon
+          mkdir -p bin
+          cp build/src/testnetd build/src/fire_wallet build/src/xfg-swapd bin/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swap-e2e-bin
+          path: bin/
+          retention-days: 3
+
+  xfg-net:
+    name: XFG testnet probe
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: swap-e2e-bin
+          path: bin
+      - name: Install runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev libicu-dev libjsoncpp-dev libsecp256k1-dev
+      - name: Bring up the XFG testnet
+        run: |
+          chmod +x bin/*
+          scripts/swap-e2e/xfg-net.sh bin "$RUNNER_TEMP/e2e" up
+          cat "$RUNNER_TEMP/e2e/xfg.env"
+      - name: Wallet balances
+        if: always()
+        run: |
+          . "$RUNNER_TEMP/e2e/xfg.env"
+          for p in $ALICE_WALLET_RPC $BOB_WALLET_RPC; do
+            curl -sS -X POST http://127.0.0.1:$p/json_rpc -H 'Content-Type: application/json' \
+              -d '{"jsonrpc":"2.0","id":"0","method":"getbalance","params":{}}'; echo
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-xfg-net
+          path: ${{ runner.temp }}/e2e/*.log

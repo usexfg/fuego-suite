@@ -1,3 +1,21 @@
+## t8-guardian review tests (local, not pushed)
+
+**Started**: 2026-12-01
+**Agent**: t8-guardian thread (Sonnet)
+**Status**: DONE (CI to confirm)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Core tests for mint pricing variants, v10 alias transfer replay, double limit withdraw, Hearth XFG CD share accounting (`tests/CoreTests/TreasuryCoreTests.cpp`); no src change | t8-guardian | 2026-12-01 | IN PROGRESS |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | YES | |
+| Tests pass | 1235/1235 | |
+| All tasks done | NO | |
+
+---
+
 ## mcp/fuego-mcp-server: npm audit fix (t6-release-hygiene)
 
 **Started**: 2026-12-01
@@ -32,7 +50,7 @@
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | | |
+| Build compiles | YES | |
 | Tests pass | | |
 | All tasks done | NO | |
 
@@ -51,7 +69,7 @@
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | | |
+| Build compiles | YES | |
 | Tests pass | | |
 | All tasks done | NO | |
 

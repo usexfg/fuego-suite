@@ -1368,6 +1368,12 @@ public:
     return chain.m_limitDeposits.count(orderId) > 0;
   }
   static uint64_t cdFeeHeatFromXfg(const Blockchain& chain) { return chain.m_cdFeeHeatFromXfg; }
+  static std::string aliasTransferRejection(const Blockchain& chain, const TransactionExtraAliasTransfer& transfer, uint8_t v) {
+    return chain.aliasTransferRejection(transfer, v);
+  }
+  static std::string aliasReleaseRejection(const Blockchain& chain, const TransactionExtraAliasRelease& release, uint8_t v) {
+    return chain.aliasReleaseRejection(release, v);
+  }
   static bool auctionFillsSettle(const Blockchain& chain, const AuctionResult& auction) {
     return chain.auctionFillsSettle(auction);
   }
@@ -3610,6 +3616,230 @@ void testMintNotPricedByWithheldBurns() {
   TEST(!settleWithCd(100 * C, largestMint + 1) && err.find("exceeds the burn") != std::string::npos);
 }
 
+// ---- t8-guardian review tests ------------------------------------------------
+
+// (a) No variant of a mint transaction may be priced above its declared burn.
+void testT8MintNeverPricedAboveDeclaredBurn() {
+  const uint64_t C = parameters::COIN;
+  const uint64_t burn = 100 * C;
+  for (const bool testnet : {false, true}) {
+    TestChain t(testnet ? "t8_mint_tn" : "t8_mint_mn", testnet);
+    TEST(t.ok);
+    const auto& pool = t.chain.getAmmPool();
+    const uint32_t height = testnet ? 1100 : 100;  // testnet 1100 is v12, mainnet 100 as the t3 test
+    VaultCoreTestAccess::recordSpots(t.chain, 0, height, ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat));
+    VaultCoreTestAccess::addHeatRingMember(t.chain, 100 * C);
+    const uint64_t cdTerm = static_cast<uint32_t>(6 * VaultCoreTestAccess::epochDuration(t.chain));
+    const uint64_t price = VaultCoreTestAccess::oraclePriceBefore(t.chain, height);
+    const uint64_t upperBound = static_cast<uint64_t>(((uint128_t)burn * price) / C);
+    AssetFlows flows;
+    uint64_t fee = 0;
+    std::string err;
+    enum Variant { PLAIN, BIGFEE, CD, CD_OVERPAID, HEAT_IN_NO_CD, HEAT_IN_CHANGE };
+    auto settle = [&](Variant v, uint64_t heatOut) {
+      std::vector<uint8_t> extra;
+      addHeatMintAuthToExtra(extra, burn, heatOut);
+      Blockchain::SettlementScratch scratch;
+      scratch.mintCapHeatLeft = UINT64_MAX / 4;
+      Transaction tx;
+      const uint64_t cdFee = 2 * C;
+      if (v == PLAIN) {
+        tx = settlementTx({burn + C}, {commitmentOut(heatOut, parameters::HEAT_TERM)}, extra);
+      } else if (v == BIGFEE) {
+        tx = settlementTx({burn + 50 * C}, {commitmentOut(heatOut, parameters::HEAT_TERM)}, extra);
+      } else if (v == CD || v == CD_OVERPAID) {
+        const uint64_t declared = v == CD ? cdFee : 40 * C;
+        addCdCreationFeeToExtra(extra, declared);
+        tx = settlementTx({burn + declared + C},
+                          {commitmentOut(heatOut, parameters::HEAT_TERM), commitmentOut(100 * C, static_cast<uint32_t>(cdTerm))}, extra);
+        TransactionInputCommitmentSpend heatIn{};
+        heatIn.amount = 100 * C;
+        heatIn.outputIndexes = {0};
+        tx.inputs.push_back(heatIn);
+      } else if (v == HEAT_IN_NO_CD) {
+        tx = settlementTx({burn + C}, {commitmentOut(heatOut + 100 * C, parameters::HEAT_TERM)}, extra);
+        TransactionInputCommitmentSpend heatIn{};
+        heatIn.amount = 100 * C;
+        heatIn.outputIndexes = {0};
+        tx.inputs.push_back(heatIn);
+      } else {
+        tx = settlementTx({burn + C}, {commitmentOut(heatOut, parameters::HEAT_TERM), commitmentOut(100 * C, parameters::HEAT_TERM)}, extra);
+        TransactionInputCommitmentSpend heatIn{};
+        heatIn.amount = 100 * C;
+        heatIn.outputIndexes = {0};
+        tx.inputs.push_back(heatIn);
+      }
+      return t.chain.validateSettlement(tx, height, scratch, flows, fee, err);
+    };
+    auto largest = [&](Variant v) -> uint64_t {
+      uint64_t lo = 0, hi = 2 * upperBound + C;
+      if (!settle(v, C)) return 0;
+      lo = C;
+      while (hi - lo > 1) {
+        const uint64_t mid = lo + (hi - lo) / 2;
+        (settle(v, mid) ? lo : hi) = mid;
+      }
+      return lo;
+    };
+    const uint64_t plain = largest(PLAIN);
+    fprintf(stderr, "[T8a] testnet=%d price=%llu upperBound=%llu plain=%llu bigfee=%llu cd=%llu cdOverpaid=%llu heatInNoCd=%llu heatInChange=%llu\n",
+            testnet, (unsigned long long)price, (unsigned long long)upperBound, (unsigned long long)plain,
+            (unsigned long long)largest(BIGFEE), (unsigned long long)largest(CD), (unsigned long long)largest(CD_OVERPAID),
+            (unsigned long long)largest(HEAT_IN_NO_CD), (unsigned long long)largest(HEAT_IN_CHANGE));
+    TEST(plain > 0 && plain <= upperBound);
+    for (Variant v : {BIGFEE, CD, CD_OVERPAID, HEAT_IN_NO_CD, HEAT_IN_CHANGE}) {
+      const uint64_t m = largest(v);
+      TEST(m <= upperBound);
+      TEST(m <= plain);
+    }
+  }
+}
+
+// (b) Pre-v11 alias transfers: the signed destination hash must equal the hash of
+// the new owner address (this replays differently from 1.10.11, which applied the
+// hash of the address and ignored a differing signed hash).
+void testT8PreV11AliasTransferSignedHashMismatch() {
+  TestChain t("t8_alias_xfer");
+  TEST(t.ok);
+  Logging::LoggerGroup quiet;
+  Currency mainnet = CurrencyBuilder(quiet).currency();
+  AccountBase oldOwner, newOwner, third;
+  oldOwner.generate();
+  newOwner.generate();
+  third.generate();
+  const std::string alias = "abcdefgh";
+  TransactionExtraAliasRegistration reg;
+  reg.alias = alias;
+  reg.aliasHash = Crypto::cn_fast_hash(alias.data(), alias.size());
+  reg.ownerAddress = mainnet.accountAddressAsString(oldOwner.getAccountKeys().address);
+  reg.addressHash = aliasOwnerKeyHash(oldOwner);
+  reg.aliasType = 1;
+  TEST(VaultCoreTestAccess::indexAlias(t.chain, reg));
+
+  auto transferWith = [&](const Crypto::Hash& signedNewHash, const AccountBase& newAddressOwner) {
+    TransactionExtraAliasTransfer x;
+    x.alias = alias;
+    x.aliasHash = reg.aliasHash;
+    x.oldOwnerAddress = reg.ownerAddress;
+    x.newOwnerAddress = mainnet.accountAddressAsString(newAddressOwner.getAccountKeys().address);
+    x.newAddressHash = signedNewHash;
+    std::vector<uint8_t> pre(alias.begin(), alias.begin() + 8);
+    pre.insert(pre.end(), reg.addressHash.data, reg.addressHash.data + 32);
+    pre.insert(pre.end(), signedNewHash.data, signedNewHash.data + 32);
+    pre.push_back(0x01);
+    Crypto::Hash challenge;
+    Crypto::cn_fast_hash(pre.data(), pre.size(), challenge);
+    const AccountKeys& k = oldOwner.getAccountKeys();
+    Crypto::generate_signature(challenge, k.address.spendPublicKey, k.spendSecretKey, x.proof);
+    return VaultCoreTestAccess::aliasTransferRejection(t.chain, x, BLOCK_MAJOR_VERSION_10);
+  };
+  const std::string consistent = transferWith(aliasOwnerKeyHash(newOwner), newOwner);
+  const std::string mismatched = transferWith(aliasOwnerKeyHash(third), newOwner);
+  fprintf(stderr, "[T8b] v10 transfer consistent='%s' mismatched-signed-hash='%s'\n", consistent.c_str(), mismatched.c_str());
+  TEST(consistent.empty());
+  TEST(mismatched.find("signed destination hash") != std::string::npos);
+}
+
+// (c) Two withdraws of one limit order: same block and consecutive blocks.
+void testT8DoubleLimitWithdraw() {
+  TestChain t("t8_double_wd");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const uint32_t height = enterHearthAuctionPhase(t);
+  Crypto::PublicKey walletSpendPublic;
+  Crypto::SecretKey walletSpendSecret;
+  Crypto::generate_keys(walletSpendPublic, walletSpendSecret);
+  const Crypto::Hash orderId = hearthOrderId(200);
+  LimitOrderKeys keys = deriveLimitOrderKeys(walletSpendSecret, orderId);
+  VaultCoreTestAccess::addLimitDeposit(t.chain, orderId, 1, 5 * C, parameters::ORDER_PRICE_TICK, height - 1, &keys.addressHash);
+
+  const std::vector<TransactionOutput> payout = {keyOut(5 * C)};
+  const Crypto::Hash outputsHash = getLimitWithdrawOutputHash(payout);
+  Crypto::Signature proof;
+  Crypto::generate_signature(getLimitWithdrawAuthHash(orderId, keys.addressHash, outputsHash), keys.spendPublicKey,
+                             keys.spendSecretKey, proof);
+  std::vector<uint8_t> extra;
+  addLimitWithdrawToExtra(extra, orderId, keys.spendPublicKey, keys.viewPublicKey, outputsHash, proof);
+  auto withdrawTx = [&](uint8_t keyImageTag) {
+    Transaction tx = settlementTx({1 * C}, payout, extra);
+    boost::get<KeyInput>(tx.inputs[0]).keyImage.data[0] = keyImageTag;
+    return tx;
+  };
+  AssetFlows flows;
+  uint64_t fee = 0;
+  std::string err;
+
+  // Same block: one scratch across both transactions, as pushBlock holds it.
+  Blockchain::SettlementScratch blockScratch;
+  TEST(t.chain.validateSettlement(withdrawTx(1), height + 1, blockScratch, flows, fee, err));
+  const bool secondInSameBlock = t.chain.validateSettlement(withdrawTx(2), height + 1, blockScratch, flows, fee, err);
+  fprintf(stderr, "[T8c] same block second withdraw ok=%d err='%s'\n", secondInSameBlock, err.c_str());
+  TEST(!secondInSameBlock && err.find("already withdrawn in this block") != std::string::npos);
+
+  // Consecutive blocks: the first lands, the second must be refused.
+  auto first = VaultCoreTestAccess::blockWith(withdrawTx(1), height + 1, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, first));
+  Blockchain::SettlementScratch nextBlock;
+  const bool secondNextBlock = t.chain.validateSettlement(withdrawTx(2), height + 2, nextBlock, flows, fee, err);
+  fprintf(stderr, "[T8c] next block second withdraw ok=%d err='%s'\n", secondNextBlock, err.c_str());
+  TEST(!secondNextBlock && err.find("already-withdrawn") != std::string::npos);
+
+  // Without validation, apply is a silent no-op: validateSettlement is the only guard.
+  auto second = VaultCoreTestAccess::blockWith(withdrawTx(2), height + 2, BLOCK_MAJOR_VERSION_11);
+  const uint64_t pendingBefore = t.chain.getAmmPool().pendingXfg;
+  const bool applied = VaultCoreTestAccess::pushTx(t.chain, second);
+  fprintf(stderr, "[T8c] unvalidated apply of second withdraw returned %d, pendingXfg %llu -> %llu\n", applied,
+          (unsigned long long)pendingBefore, (unsigned long long)t.chain.getAmmPool().pendingXfg);
+  wipeLimitOrderSecret(keys);
+}
+
+// (d) The XFG-side CD share of a BUY_XFG fill: where it goes, and what the audit sees.
+void testT8HearthXfgCdShareAccounting() {
+  TestChain t("t8_xfg_share");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  uint32_t height = enterHearthAuctionPhase(t);
+  const auto& pool = t.chain.getAmmPool();
+  VaultCoreTestAccess::recordSpots(t.chain, height - 16, 16, ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat));
+  const Crypto::Hash orderId = hearthOrderId(210);
+  VaultCoreTestAccess::addLimitDeposit(t.chain, orderId, 0, 400 * C, C, height - 1);
+  const AmmPoolState before = t.chain.getAmmPool();
+  const Blockchain::PublicAuditSnapshot auditBefore = t.chain.getPublicAuditSnapshot();
+  VaultCoreTestAccess::runOrderbookBlock(t.chain, height);
+  const AmmPoolState after = t.chain.getAmmPool();
+  const Blockchain::PublicAuditSnapshot auditAfter = t.chain.getPublicAuditSnapshot();
+  const uint64_t proceeds = VaultCoreTestAccess::proceedsXfg(t.chain, orderId);
+  const uint64_t reserveDrop = before.reserveXfg - after.reserveXfg;
+  const uint64_t fromXfgHeat = VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain);
+  fprintf(stderr, "[T8d] reserveXfg drop=%llu proceedsXfg(taker)=%llu => leaves pool unpaired=%llu; heat-eq credited=%llu\n",
+          (unsigned long long)reserveDrop, (unsigned long long)proceeds,
+          (unsigned long long)(reserveDrop - proceeds), (unsigned long long)fromXfgHeat);
+  TEST(reserveDrop > proceeds);
+  fprintf(stderr, "[T8d] audit removed_from_circulation %llu->%llu EF %llu->%llu swfPending %llu->%llu cdYieldPendingXfg %llu->%llu\n",
+          (unsigned long long)auditBefore.xfgRemovedFromCirculation, (unsigned long long)auditAfter.xfgRemovedFromCirculation,
+          (unsigned long long)auditBefore.eternalFlameBurnTotal, (unsigned long long)auditAfter.eternalFlameBurnTotal,
+          (unsigned long long)auditBefore.swfCollateralPendingXfg, (unsigned long long)auditAfter.swfCollateralPendingXfg,
+          (unsigned long long)auditBefore.cdYieldPendingXfg, (unsigned long long)auditAfter.cdYieldPendingXfg);
+  TEST(auditAfter.xfgRemovedFromCirculation == auditBefore.xfgRemovedFromCirculation);
+  TEST(auditAfter.eternalFlameBurnTotal == auditBefore.eternalFlameBurnTotal);
+  TEST(auditAfter.swfCollateralPendingXfg == auditBefore.swfCollateralPendingXfg);
+  TEST(auditAfter.cdYieldPendingXfg == auditBefore.cdYieldPendingXfg);
+
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t boundary = (height / epoch + 1) * epoch;
+  const uint64_t supplyBefore = t.chain.getHeatSupply();
+  const uint64_t vaultBefore = auditAfter.cdApyPoolVaultHeat;
+  Block b;
+  b.majorVersion = BLOCK_MAJOR_VERSION_11;
+  TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, boundary));
+  const Blockchain::PublicAuditSnapshot auditEpoch = t.chain.getPublicAuditSnapshot();
+  fprintf(stderr, "[T8d] epoch: heatSupply +%llu, CD_APY_POOL vault +%llu, audit removed_from_circulation %llu->%llu\n",
+          (unsigned long long)(t.chain.getHeatSupply() - supplyBefore),
+          (unsigned long long)(auditEpoch.cdApyPoolVaultHeat - vaultBefore),
+          (unsigned long long)auditAfter.xfgRemovedFromCirculation, (unsigned long long)auditEpoch.xfgRemovedFromCirculation);
+  TEST(t.chain.getHeatSupply() - supplyBefore == fromXfgHeat);
+}
+
 int main() {
   testMintNotPricedByWithheldBurns();
   testCdInterestCompounding();
@@ -3700,6 +3930,10 @@ int main() {
   testAliasTagsRefusedInV11Settlement();
   testAliasTagsNotAppliedByV11Block();
   testNothingIsRemintedAtTheQuarter();
+  testT8MintNeverPricedAboveDeclaredBurn();
+  testT8PreV11AliasTransferSignedHashMismatch();
+  testT8DoubleLimitWithdraw();
+  testT8HearthXfgCdShareAccounting();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

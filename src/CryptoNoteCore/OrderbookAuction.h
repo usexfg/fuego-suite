@@ -23,7 +23,7 @@ struct AuctionOrder {
   Crypto::Hash orderId;
   uint64_t price;        // canonical: HEAT atomics per XFG atomic × COIN
   uint64_t volumeXfg;    // XFG atomics
-  uint32_t createdHeight;
+  uint32_t createdHeight; // deposit height; 0 marks a pool-generated order
   Crypto::Hash addressHash;
 };
 
@@ -49,7 +49,9 @@ struct AuctionResult {
 // Bids (BUY_XFG) sorted price-desc; asks (SELL_XFG) sorted price-asc.
 // prevPclear: last block's clearing price, used only for tie-breaks.
 // blockMajorVersion: selects the taker-fee split (parameters::hearthCdSharePct).
-// Pool-generated orders (0xF0 id prefix) are matched like any other maker.
+// Pool-generated orders (0xF0 id prefix) are matched like any other maker, but
+// sort behind user orders at an equal price: they are rebuilt each block, so
+// they carry no time priority.
 AuctionResult runAuction(const std::vector<AuctionOrder>& bids,
                          const std::vector<AuctionOrder>& asks,
                          uint64_t prevPclear,

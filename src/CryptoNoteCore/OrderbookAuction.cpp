@@ -22,16 +22,27 @@ bool lessByHash(const Crypto::Hash& a, const Crypto::Hash& b) {
   return memcmp(a.data, b.data, sizeof(a.data)) < 0;
 }
 
-// Price-time priority: better price first, then earlier deposit, then
-// orderId as the deterministic final tie-break.
+bool isPoolOrder(const AuctionOrder& o) {
+  return o.orderId.data[0] == POOL_ORDER_ID_PREFIX;
+}
+
+// Price-time priority: better price first, then user orders ahead of pool
+// depth-band makers, then earlier deposit, then orderId as the deterministic
+// final tie-break. Pool orders are regenerated from reserves every block, so
+// their createdHeight=0 is a marker rather than an age: it must not read as
+// permanent time priority over a resting user deposit.
 bool bidBefore(const AuctionOrder& a, const AuctionOrder& b) {
   if (a.price != b.price) return a.price > b.price;
+  const bool aPool = isPoolOrder(a), bPool = isPoolOrder(b);
+  if (aPool != bPool) return !aPool;
   if (a.createdHeight != b.createdHeight) return a.createdHeight < b.createdHeight;
   return lessByHash(a.orderId, b.orderId);
 }
 
 bool askBefore(const AuctionOrder& a, const AuctionOrder& b) {
   if (a.price != b.price) return a.price < b.price;
+  const bool aPool = isPoolOrder(a), bPool = isPoolOrder(b);
+  if (aPool != bPool) return !aPool;
   if (a.createdHeight != b.createdHeight) return a.createdHeight < b.createdHeight;
   return lessByHash(a.orderId, b.orderId);
 }

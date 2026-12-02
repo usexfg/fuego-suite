@@ -180,6 +180,63 @@ void testOrdersMatchOnPriceTimePriority() {
   TEST(askFill == 100);
 }
 
+void testUserOrdersWinSamePriceTies() {
+  // Pool depth-band makers are rebuilt every block and carry createdHeight=0.
+  // That marker must not read as time priority: at an equal price a resting
+  // user order fills first and takes the maker rebate.
+  const Crypto::Hash poolId = makeHash(POOL_ORDER_ID_PREFIX);
+  const Crypto::Hash userBidId = makeHash(0x11);
+  const Crypto::Hash userAskId = makeHash(0x22);
+
+  auto fillOf = [](const AuctionResult& r, const Crypto::Hash& id) -> uint64_t {
+    uint64_t v = 0;
+    for (const auto& f : r.fills) {
+      if (memcmp(f.orderId.data, id.data, 32) == 0) v += f.fillXfg;
+    }
+    return v;
+  };
+
+  { // Bid side: bids aggregate 200, only 100 matches → the user bid fills.
+    std::vector<AuctionOrder> bids = {
+      bid(POOL_ORDER_ID_PREFIX, 2 * P, 100, 0),     // pool maker
+      bid(0x11, 2 * P, 100, 50),                    // user deposit
+    };
+    std::vector<AuctionOrder> asks = { ask(0x22, 2 * P, 100, 60) };
+    AuctionResult r = runAuctionV11(bids, asks, P);
+    TEST(r.crossed);
+    TEST(r.matchedVolume == 100);
+    TEST(fillOf(r, userBidId) == 100);
+    TEST(fillOf(r, poolId) == 0);
+  }
+
+  { // Ask side: asks aggregate 200, only 100 matches → the user ask fills.
+    std::vector<AuctionOrder> bids = { bid(0x33, 2 * P, 100, 60) };
+    std::vector<AuctionOrder> asks = {
+      ask(POOL_ORDER_ID_PREFIX, 2 * P, 100, 0),     // pool maker
+      ask(0x22, 2 * P, 100, 50),                    // user deposit
+    };
+    AuctionResult r = runAuctionV11(bids, asks, P);
+    TEST(r.crossed);
+    TEST(r.matchedVolume == 100);
+    TEST(fillOf(r, userAskId) == 100);
+    TEST(fillOf(r, poolId) == 0);
+  }
+
+  { // Price priority still dominates: a better-priced pool maker fills ahead
+    // of a worse-priced user order.
+    std::vector<AuctionOrder> bids = {
+      bid(POOL_ORDER_ID_PREFIX, 3 * P, 100, 0),     // pool maker at a better price
+      bid(0x11, 2 * P, 100, 50),                    // user deposit, lower price
+    };
+    std::vector<AuctionOrder> asks = { ask(0x22, 3 * P, 50, 60) };
+    AuctionResult r = runAuctionV11(bids, asks, P);
+    TEST(r.crossed);
+    TEST(r.matchedVolume == 50);
+    TEST(fillOf(r, poolId) == 50);
+    TEST(fillOf(r, userBidId) == 0);
+  }
+}
+
 void testFeeConservation() {
   // Taker side pays the full 1%: Σ fee = Σ cd (accumulator) + Σ reb (rebate
   // pool); the maker side receives exactly the pool. Conservation across sides.
@@ -347,6 +404,7 @@ int main() {
   testTimePriorityRationing();
   testTieBreakImbalanceThenPrice();
   testOrdersMatchOnPriceTimePriority();
+  testUserOrdersWinSamePriceTies();
   testHeatConversionExact();
   testHeatBalanceAcrossSides();
   testFeeConservation();

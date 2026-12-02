@@ -59,7 +59,7 @@ The unusual parts worth calling out:
 
 - Books are built from resting deposits: `BUY_XFG` (HEAT budget) → bids; `SELL_XFG` (XFG) → asks. Prices are in canonical scale: HEAT atomics per XFG atomic × COIN (1e7).
 - Clearing price `p*` maximizes executed volume; ties break by imbalance, then proximity to the previous block's `P_clear`, then lower price.
-- Fills settle in price-time priority, rationing the larger side at `p*`.
+- Fills settle in price-time priority, rationing the larger side at `p*`. At an equal price, user deposits fill ahead of pool depth-band makers — the band is rebuilt every block, so it holds no time priority.
 - User-vs-user fills move escrow buckets only — **AMM reserves are untouched**. Pool depth-band fills (`orderId` prefix `0xF0`) **do** debit/credit `reserveXfg`/`reserveHeat`; those makers are the pool quoting its inventory, not a second book.
 
 ### 3.2 Fee model (1% taker, versioned split)

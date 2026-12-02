@@ -17,7 +17,7 @@ keywords: ["Hearth", "AMM", "orderbook", "XFG", "HEAT", "fuego"]
 The original gossiped in-band CLOB (unbacked orders) is **retired**. The live model uses **one pool inventory** two ways — not AMM *or* depth band:
 
 1. **User limits are transactions.** A limit order is a `TransactionExtraLimitDeposit` (SELL_XFG deposits XFG, BUY_XFG deposits HEAT into pending buckets). No gossip mempool of unbacked quotes.
-2. **Call auction first.** Each block, resting user deposits plus **pool depth-band makers** (`generatePoolOrders()`, 0xF0 ids, sized from `HEARTH_DEPTH_BAND_PCT` of reserves, spread 30–300 bps) cross at a max-volume clearing price. User-vs-user fills move escrow/proceeds. Pool-maker fills move `reserveXfg`/`reserveHeat`. User orders win same-price ties.
+2. **Call auction first.** Each block, resting user deposits plus **pool depth-band makers** (`generatePoolOrders()`, 0xF0 ids, sized from `HEARTH_DEPTH_BAND_PCT` of reserves, spread 30–300 bps) cross at a max-volume clearing price. User-vs-user fills move escrow/proceeds. Pool-maker fills move `reserveXfg`/`reserveHeat`. User orders win same-price ties (the depth band is rebuilt each block, so it carries no time priority).
 3. **AMM backstop second.** Unfilled user deposits whose limit is crossed by live spot (`ammGetSpotPrice` = HEAT/XFG × COIN) fill on the constant-product curve, volume-capped (`HEARTH_BACKSTOP_MAX_BPS`). Direct `ammSwap` txs also use this curve.
 4. **Partial fills and proceeds.** Fills consume part of a user deposit; proceeds (`proceedsXfg` / `proceedsHeat`) plus remainder are claimable via `TransactionExtraLimitWithdraw` (also the expiry return path).
 5. **Expiry is height-based.** Expired orders keep deposit + proceeds claimable and skip that block's auction/backstop.

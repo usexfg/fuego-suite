@@ -6,7 +6,7 @@ Release body for the GitHub release of 1.11.00. Full feature notes: `docs/releas
 
 **Upgrade every node.** Fuego 1.10.11 nodes carry two remote crashes. Any peer can stop a 1.10.11 daemon by gossiping a signed swap BID and a crossing ASK of the same amount: the relay order book erased past the end of its bid ladder. 1.11.00 fixes it. The second is audit finding H-1. Any P2P peer or mempool submission could send a transaction that spends the same key image twice. It passed the input check, then the connect-path rollback threw an uncaught `boost::bad_get` and the daemon terminated. 1.11.00 rejects such a transaction before it reaches the connect path, wraps the connect call in a barrier, and tracks exactly what it inserted so a failed connect rolls back cleanly.
 
-**First start rebuilds the block cache.** The cache archive version moved from 10 (1.10.11) to 25. A node that finds another version ignores the cache and rebuilds it from the chain database. Expect the first start to take longer than later starts. Do not delete the blockchain data files.
+**First start rebuilds the block cache.** The cache archive version moved from 10 (1.10.11) to 27. A node that finds another version ignores the cache and rebuilds it from the chain database. Expect the first start to take longer than later starts. Do not delete the blockchain data files.
 
 **Testnet wipe.** The BUY maker rebate is now paid as HEAT on withdraw from v11. Testnet blocks that withdrew a BUY order without its rebate are invalid under this rule, so every testnet node must delete its testnet data and resync from genesis.
 

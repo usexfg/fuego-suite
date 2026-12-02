@@ -35,8 +35,11 @@
 #include "Common/MemoryInputStream.h"
 #include "Common/VectorOutputStream.h"
 
+#ifndef _WIN32
 #include <sys/resource.h>
+#endif
 #include <algorithm>
+#include <optional>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -4523,6 +4526,16 @@ void testTwapPopAcrossEmptyPoolBlock() {
 // A cache file is local but not trusted: a count far above the rollback history, or a
 // count that promises more entries than the stream holds, must be refused without
 // allocating for the claim.
+#ifndef _WIN32
+std::optional<long> peakResidentKilobytes() {
+  struct rusage usage;
+  getrusage(RUSAGE_SELF, &usage);
+  return usage.ru_maxrss;
+}
+#else
+std::optional<long> peakResidentKilobytes() { return std::nullopt; }
+#endif
+
 void testRollbackDequesRejectHugeCounts() {
   TestChain t("t21_cache_bounds", true);
   TEST(t.ok);
@@ -4541,19 +4554,18 @@ void testRollbackDequesRejectHugeCounts() {
     return bytes;
   };
 
-  struct rusage usageBefore, usageAfter;
-  getrusage(RUSAGE_SELF, &usageBefore);
+  const auto peakBefore = peakResidentKilobytes();
   bool threw = false;
   try {
     VaultCoreTestAccess::loadRollbackDeques(t.chain, claimOnly(60000000));
   } catch (const std::exception&) {
     threw = true;
   }
-  getrusage(RUSAGE_SELF, &usageAfter);
-  const long grewKb = usageAfter.ru_maxrss - usageBefore.ru_maxrss;
-  fprintf(stderr, "[T21b] 60M-entry claim: threw=%d peak RSS growth=%ld KB\n", int(threw), grewKb);
+  const auto peakAfter = peakResidentKilobytes();
   TEST(threw);
-  TEST(grewKb < 100 * 1024);
+  if (peakBefore && peakAfter) {
+    TEST(*peakAfter - *peakBefore < 100 * 1024);
+  }
 
   threw = false;
   try {

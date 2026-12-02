@@ -357,6 +357,13 @@ void CommitmentIndex::storeEpochReport(const EpochReport& report) {
   }
 }
 
+void CommitmentIndex::popEpochReport(uint64_t epochNumber) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  if (!m_epochReports.empty() && m_epochReports.back().epochNumber == epochNumber) {
+    m_epochReports.pop_back();
+  }
+}
+
 std::optional<EpochReport> CommitmentIndex::getEpochReport(uint64_t epochNumber) const {
   std::lock_guard<std::mutex> lock(m_mutex);
   for (auto it = m_epochReports.rbegin(); it != m_epochReports.rend(); ++it) {

@@ -6447,6 +6447,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
       m_currentEpochSwapFees += contribution;
       m_totalSwapFeesCollected -= contribution;
       m_commitmentIndex.popEpochFeeRate();
+      m_commitmentIndex.popEpochReport(poppedHeight / epochDuration);
       
       // Reverse treasury distribution. treasuryShare is routed to
       // m_treasuryLpPendingXfg, not m_treasuryBalance — reverse the right counter.

@@ -4379,6 +4379,7 @@ void realBlocksPopAndRepush(const char* tag, bool crossingOrders) {
   const StateFields before = VaultCoreTestAccess::stateFields(t.chain);
   const auto depthsBefore = VaultCoreTestAccess::rollbackDepths(t.chain);
   const std::string beforeBrief = VaultCoreTestAccess::brief(t.chain);
+  const auto latestReportBefore = t.chain.getCommitmentIndex().getLatestEpochReport();
 
   const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
   const uint32_t count = (epoch - base % epoch) + 4;
@@ -4389,14 +4390,52 @@ void realBlocksPopAndRepush(const char* tag, bool crossingOrders) {
   fprintf(stderr, "[T17a] before: %s\n[T17a] after : %s\n", beforeBrief.c_str(), VaultCoreTestAccess::brief(t.chain).c_str());
   TEST(!sameState("t17a_sanity_push_changes_state", before, afterFirst));
 
+  const uint64_t boundaryEpoch = (base / epoch) + 1;
+  TEST(t.chain.getCommitmentIndex().getEpochReport(boundaryEpoch).has_value());
+
   TEST(t.chain.rollbackBlockchainTo(base - 1));
   TEST(t.chain.getCurrentBlockchainHeight() == base);
-  TEST(sameState("t17a_pop", before, VaultCoreTestAccess::stateFields(t.chain)));
+  TEST(sameState("t17a_pop", before, VaultCoreTestAccess::stateFields(t.chain), "m_commitmentIndex"));
+  TEST(t.chain.getCommitmentIndex().getLatestEpochReport().has_value() == latestReportBefore.has_value());
+  TEST(!latestReportBefore || t.chain.getCommitmentIndex().getLatestEpochReport()->epochNumber == latestReportBefore->epochNumber);
   TEST(VaultCoreTestAccess::rollbackDepths(t.chain) == depthsBefore);
+  TEST(!t.chain.getCommitmentIndex().getEpochReport(boundaryEpoch).has_value());
 
   TEST(connectStored(t, run.blocks));
+  TEST(t.chain.getCommitmentIndex().getEpochReport(boundaryEpoch).has_value());
   TEST(t.chain.getCurrentBlockchainHeight() == base + count);
   TEST(sameState("t17a_repush", afterFirst, VaultCoreTestAccess::stateFields(t.chain)));
+}
+
+void testPopEpochReportKeepsCapEviction() {
+  Logging::LoggerGroup nullLog;
+  Currency currency = CurrencyBuilder(nullLog).currency();
+  CommitmentIndex index(currency);
+  const uint64_t reportCap = 10;
+  const uint64_t epochs = reportCap + 2;
+  for (uint64_t epoch = 1; epoch <= epochs; ++epoch) {
+    EpochReport report;
+    report.epochNumber = epoch;
+    index.storeEpochReport(report);
+  }
+  TEST(!index.getEpochReport(1).has_value());
+  TEST(!index.getEpochReport(2).has_value());
+  TEST(index.getEpochReport(3).has_value());
+
+  index.popEpochReport(epochs - 1);
+  TEST(index.getEpochReport(epochs).has_value());
+  index.popEpochReport(epochs);
+  TEST(!index.getEpochReport(epochs).has_value());
+  TEST(index.getLatestEpochReport()->epochNumber == epochs - 1);
+  TEST(!index.getEpochReport(2).has_value());
+
+  EpochReport repushed;
+  repushed.epochNumber = epochs;
+  index.storeEpochReport(repushed);
+  TEST(index.getLatestEpochReport()->epochNumber == epochs);
+  TEST(index.getEpochReport(epochs - 1).has_value());
+  TEST(index.getEpochReport(3).has_value());
+  TEST(!index.getEpochReport(2).has_value());
 }
 
 void testT17RealBlocksPopAndRepush() {
@@ -4411,6 +4450,7 @@ void testT17RealBlocksPopAndRepush() {
 bool restartThenPop(const char* tag, bool restoreDeques) {
   StateFields before, afterPush;
   VaultCoreTestAccess::RollbackDeques deques;
+  std::optional<EpochReport> latestReportBefore;
   uint32_t base = 0, count = 0;
   const AccountPublicAddress miner = newMinerAddress();
   {
@@ -4421,6 +4461,7 @@ bool restartThenPop(const char* tag, bool restoreDeques) {
     TEST(mineUpTo(t, miner, base));
     seedHearthState(t, base, false);
     before = VaultCoreTestAccess::stateFields(t.chain);
+    latestReportBefore = t.chain.getCommitmentIndex().getLatestEpochReport();
     const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
     count = (epoch - base % epoch) + 4;
     MinedRun run = mineVoting(t, miner, count, 2000);
@@ -4443,7 +4484,9 @@ bool restartThenPop(const char* tag, bool restoreDeques) {
   TEST(restarted.chain.rollbackBlockchainTo(base - 1));
   TEST(restarted.chain.getCurrentBlockchainHeight() == base);
   const bool popRestoredState = sameState(restoreDeques ? "t17b_pop_after_restart_deques_restored" : "t17b_pop_after_restart", before,
-                                          VaultCoreTestAccess::stateFields(restarted.chain));
+                                          VaultCoreTestAccess::stateFields(restarted.chain), "m_commitmentIndex") &&
+                                restarted.chain.getCommitmentIndex().getLatestEpochReport().has_value() == latestReportBefore.has_value() &&
+                                (!latestReportBefore || restarted.chain.getCommitmentIndex().getLatestEpochReport()->epochNumber == latestReportBefore->epochNumber);
   const auto beforeRebuild = VaultCoreTestAccess::copyDeques(restarted.chain);
   restarted.chain.rebuildCache();
   const auto rebuilt = VaultCoreTestAccess::copyDeques(restarted.chain);
@@ -4821,6 +4864,7 @@ int main() {
   testFeeShareCountersSurviveTheBlockCache();
   testFeeShareCountersResetOnRebuild();
   testT17RealBlocksPopAndRepush();
+  testPopEpochReportKeepsCapEviction();
   testT17PopAfterCleanRestart();
   testT17TxPushPopRestoresState();
   testT17OracleManipulationCost();

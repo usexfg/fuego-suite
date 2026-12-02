@@ -135,6 +135,7 @@ public:
 
 
   void storeEpochReport(const EpochReport& report);
+  void popEpochReport(uint64_t epochNumber);
   std::optional<EpochReport> getEpochReport(uint64_t epochNumber) const;
   std::optional<EpochReport> getLatestEpochReport() const;
 

@@ -8,7 +8,7 @@
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | F3: `BlockCacheSerializer` stores and loads `m_blockSwapFeeContributions`, `m_blockEpochDistributions`, `m_blockTwapContributions`, `m_blockLpRemoveAmounts`; `CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` 25 -> 26 (a v25 cache is rebuilt by replay, which refills the deques) | t18-rollback-cache | 2026-12-02 | DONE |
-| 2 | F1: popping an epoch-boundary block removes the epoch report it stored | t18-rollback-cache | 2026-12-02 | TODO |
+| 2 | F1: popping an epoch-boundary block removes the epoch report it stored (`CommitmentIndex::popEpochReport`); a report the 10-report cap already evicted is not restored | t18-rollback-cache | 2026-12-02 | DONE |
 | 3 | F2: popping a block restores `m_vaultUtxoCounter` | t18-rollback-cache | 2026-12-02 | TODO |
 | 4 | Confirm no change to `hearthState`, block validity or fee/mint rules on a node that never restarted | t18-rollback-cache | 2026-12-02 | TODO |
 

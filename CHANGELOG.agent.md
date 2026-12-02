@@ -1,3 +1,25 @@
+## v1.11.00 Rollback state survives a clean restart; epoch report and vault counter are undone by pop (t18-rollback-cache)
+
+**Started**: 2026-12-02
+**Agent**: Claude Code (thread t18-rollback-cache, Sonnet)
+**Status**: IN PROGRESS
+**Authority**: owner-approved fix scope (t17 findings F3 HIGH, F1 LOW, F2 INFO); consensus-adjacent, no validity or fee rule changes
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | F3: `BlockCacheSerializer` stores and loads `m_blockSwapFeeContributions`, `m_blockEpochDistributions`, `m_blockTwapContributions`, `m_blockLpRemoveAmounts`; `CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` 25 -> 26 (a v25 cache is rebuilt by replay, which refills the deques) | t18-rollback-cache | 2026-12-02 | DONE |
+| 2 | F1: popping an epoch-boundary block removes the epoch report it stored | t18-rollback-cache | 2026-12-02 | TODO |
+| 3 | F2: popping a block restores `m_vaultUtxoCounter` | t18-rollback-cache | 2026-12-02 | TODO |
+| 4 | Confirm no change to `hearthState`, block validity or fee/mint rules on a node that never restarted | t18-rollback-cache | 2026-12-02 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | | |
+| Tests pass | | |
+| All tasks done | | |
+
+---
+
 ## v1.11.00 BUY maker rebate paid as HEAT on withdraw (t14-buy-rebate)
 
 **Started**: 2026-12-01

@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 25  // v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 26  // v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -627,6 +627,8 @@ public:
         }
       }
 
+      serializeRollbackDeques(s);
+
       m_bs.serializeOrderbookState(s);
 
     auto dur = std::chrono::steady_clock::now() - start;
@@ -634,6 +636,33 @@ public:
     logger(INFO) << "Serialization time: " << std::chrono::duration_cast<std::chrono::milliseconds>(dur).count() << "ms";
 
     m_loaded = true;
+  }
+
+  template <typename Entry>
+  static void serializeDeque(ISerializer& s, std::deque<Entry>& entries, Common::StringView name) {
+    std::vector<Entry> flat(entries.begin(), entries.end());
+    s(flat, name);
+    if (s.type() == ISerializer::INPUT) {
+      entries.assign(flat.begin(), flat.end());
+    }
+  }
+
+  void serializeRollbackDeques(ISerializer& s) {
+    serializeDeque(s, m_bs.m_blockSwapFeeContributions, "block_swap_fee_contributions");
+    serializeDeque(s, m_bs.m_blockEpochDistributions, "block_epoch_distributions");
+    serializeDeque(s, m_bs.m_blockLpRemoveAmounts, "block_lp_remove_amounts");
+
+    std::vector<std::pair<uint64_t, uint64_t>> twapContributions;
+    for (const auto& contribution : m_bs.m_blockTwapContributions) {
+      twapContributions.emplace_back(static_cast<uint64_t>(contribution), static_cast<uint64_t>(contribution >> 64));
+    }
+    s(twapContributions, "block_twap_contributions");
+    if (s.type() == ISerializer::INPUT) {
+      m_bs.m_blockTwapContributions.clear();
+      for (const auto& parts : twapContributions) {
+        m_bs.m_blockTwapContributions.push_back((static_cast<uint128_t>(parts.second) << 64) | parts.first);
+      }
+    }
   }
 
   bool loaded() const {

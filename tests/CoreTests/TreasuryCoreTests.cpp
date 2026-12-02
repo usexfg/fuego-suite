@@ -1573,6 +1573,12 @@ public:
   static RollbackDeques copyDeques(const Blockchain& c) {
     return {c.m_blockSwapFeeContributions, c.m_blockEpochDistributions, c.m_blockTwapContributions, c.m_blockLpRemoveAmounts};
   }
+  static bool sameDeques(const RollbackDeques& a, const RollbackDeques& b) {
+    return a.swapFee == b.swapFee && a.epochDist == b.epochDist && a.twap == b.twap && a.lpRemove == b.lpRemove;
+  }
+  static void recordLpRemoval(Blockchain& c, uint32_t height, uint64_t xfg, uint64_t heat) {
+    c.m_blockLpRemoveAmounts.push_back({height, {{xfg, heat}}});
+  }
   static void injectDeques(Blockchain& c, const RollbackDeques& d) {
     c.m_blockSwapFeeContributions = d.swapFee;
     c.m_blockEpochDistributions = d.epochDist;
@@ -4420,6 +4426,7 @@ bool restartThenPop(const char* tag, bool restoreDeques) {
     MinedRun run = mineVoting(t, miner, count, 2000);
     TEST(run.ok);
     afterPush = VaultCoreTestAccess::stateFields(t.chain);
+    VaultCoreTestAccess::recordLpRemoval(t.chain, base, 7, 11);
     deques = VaultCoreTestAccess::copyDeques(t.chain);
     TEST(t.chain.deinit());
   }
@@ -4431,11 +4438,19 @@ bool restartThenPop(const char* tag, bool restoreDeques) {
           VaultCoreTestAccess::copyDeques(restarted.chain).swapFee.size(), VaultCoreTestAccess::copyDeques(restarted.chain).epochDist.size(),
           VaultCoreTestAccess::copyDeques(restarted.chain).twap.size());
   TEST(sameState("t17b_load_roundtrip", afterPush, VaultCoreTestAccess::stateFields(restarted.chain)));
+  TEST(VaultCoreTestAccess::sameDeques(deques, VaultCoreTestAccess::copyDeques(restarted.chain)));
   if (restoreDeques) VaultCoreTestAccess::injectDeques(restarted.chain, deques);
   TEST(restarted.chain.rollbackBlockchainTo(base - 1));
   TEST(restarted.chain.getCurrentBlockchainHeight() == base);
-  return sameState(restoreDeques ? "t17b_pop_after_restart_deques_restored" : "t17b_pop_after_restart", before,
-                   VaultCoreTestAccess::stateFields(restarted.chain));
+  const bool popRestoredState = sameState(restoreDeques ? "t17b_pop_after_restart_deques_restored" : "t17b_pop_after_restart", before,
+                                          VaultCoreTestAccess::stateFields(restarted.chain));
+  const auto beforeRebuild = VaultCoreTestAccess::copyDeques(restarted.chain);
+  restarted.chain.rebuildCache();
+  const auto rebuilt = VaultCoreTestAccess::copyDeques(restarted.chain);
+  TEST(rebuilt.swapFee.size() == beforeRebuild.swapFee.size());
+  TEST(rebuilt.epochDist == beforeRebuild.epochDist);
+  TEST(rebuilt.twap == beforeRebuild.twap);
+  return popRestoredState;
 }
 
 void testT17PopAfterCleanRestart() {

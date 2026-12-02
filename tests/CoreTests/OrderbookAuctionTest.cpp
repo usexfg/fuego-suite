@@ -181,19 +181,24 @@ void testOrdersMatchOnPriceTimePriority() {
 }
 
 void testUserOrdersWinSamePriceTies() {
-  // Pool depth-band makers are rebuilt every block and carry createdHeight=0.
-  // That marker must not read as time priority: at an equal price a resting
-  // user order fills first and takes the maker rebate.
+  // Pool depth-band makers are recycled from reserves and carry
+  // createdHeight=0. That marker must not read as time priority: at an equal
+  // price a resting user order fills first. The tie is on the rationed (taker)
+  // side, so the user fill pays the 1% taker fee the pool fill would have paid;
+  // clearing price and matched volume are unchanged.
   const Crypto::Hash poolId = makeHash(POOL_ORDER_ID_PREFIX);
   const Crypto::Hash userBidId = makeHash(0x11);
   const Crypto::Hash userAskId = makeHash(0x22);
 
-  auto fillOf = [](const AuctionResult& r, const Crypto::Hash& id) -> uint64_t {
-    uint64_t v = 0;
+  auto fillFor = [](const AuctionResult& r, const Crypto::Hash& id) -> const AuctionFill* {
     for (const auto& f : r.fills) {
-      if (memcmp(f.orderId.data, id.data, 32) == 0) v += f.fillXfg;
+      if (memcmp(f.orderId.data, id.data, 32) == 0) return &f;
     }
-    return v;
+    return nullptr;
+  };
+  auto fillOf = [&](const AuctionResult& r, const Crypto::Hash& id) -> uint64_t {
+    const AuctionFill* f = fillFor(r, id);
+    return f ? f->fillXfg : 0;
   };
 
   { // Bid side: bids aggregate 200, only 100 matches → the user bid fills.
@@ -207,6 +212,10 @@ void testUserOrdersWinSamePriceTies() {
     TEST(r.matchedVolume == 100);
     TEST(fillOf(r, userBidId) == 100);
     TEST(fillOf(r, poolId) == 0);
+    // 100 XFG at 2×COIN = 200 HEAT; the 1% taker fee is 2 HEAT.
+    TEST(r.hasTaker && r.takerIsBid);
+    const AuctionFill* f = fillFor(r, userBidId);
+    TEST(f != nullptr && f->cdFeeHeat + f->rebateHeat == 2);
   }
 
   { // Ask side: asks aggregate 200, only 100 matches → the user ask fills.
@@ -220,20 +229,76 @@ void testUserOrdersWinSamePriceTies() {
     TEST(r.matchedVolume == 100);
     TEST(fillOf(r, userAskId) == 100);
     TEST(fillOf(r, poolId) == 0);
+    TEST(r.hasTaker && !r.takerIsBid);
+    const AuctionFill* f = fillFor(r, userAskId);
+    TEST(f != nullptr && f->cdFeeHeat + f->rebateHeat == 2);
   }
 
-  { // Price priority still dominates: a better-priced pool maker fills ahead
-    // of a worse-priced user order.
+  { // Price priority still dominates when both orders are eligible: the pool
+    // bid's better price earns it the fill before the user bid at p*.
     std::vector<AuctionOrder> bids = {
       bid(POOL_ORDER_ID_PREFIX, 3 * P, 100, 0),     // pool maker at a better price
-      bid(0x11, 2 * P, 100, 50),                    // user deposit, lower price
+      bid(0x11, 2 * P, 100, 50),                    // user deposit at p*
     };
-    std::vector<AuctionOrder> asks = { ask(0x22, 3 * P, 50, 60) };
+    std::vector<AuctionOrder> asks = { ask(0x22, 2 * P, 150, 60) };
+    // p=2P: bidVol 200, askVol 150 → vol 150; p=3P: bidVol 100, askVol 150 → vol 100.
     AuctionResult r = runAuctionV11(bids, asks, P);
     TEST(r.crossed);
-    TEST(r.matchedVolume == 50);
+    TEST(r.clearingPrice == 2 * P);
+    TEST(r.matchedVolume == 150);
+    TEST(fillOf(r, poolId) == 100);
+    TEST(fillOf(r, userBidId) == 50);
+  }
+
+  { // Mixed groups: every user bid at p* fills before any pool bid, and time
+    // order still decides within each group.
+    AuctionOrder poolA = bid(POOL_ORDER_ID_PREFIX, 2 * P, 40, 0);
+    poolA.orderId.data[1] = 0x44;                   // pool, earlier hash
+    AuctionOrder poolB = bid(POOL_ORDER_ID_PREFIX, 2 * P, 40, 0);
+    poolB.orderId.data[1] = 0x45;                   // pool, later hash
+    std::vector<AuctionOrder> bids = {
+      poolA,
+      bid(0x11, 2 * P, 40, 50),                     // user, earlier deposit
+      bid(0x12, 2 * P, 40, 60),                     // user, later deposit
+      poolB,
+    };
+    std::vector<AuctionOrder> asks = { ask(0x22, 2 * P, 100, 70) };
+    AuctionResult r = runAuctionV11(bids, asks, P);
+    TEST(r.crossed);
+    TEST(r.matchedVolume == 100);
+    TEST(fillOf(r, makeHash(0x11)) == 40);
+    TEST(fillOf(r, makeHash(0x12)) == 40);
+    TEST(fillOf(r, poolA.orderId) == 20);
+    TEST(fillOf(r, poolB.orderId) == 0);
+  }
+
+  { // Tie on the non-rationed (maker) side: both orders fill in full and no
+    // fee is charged, because neither side is rationed.
+    std::vector<AuctionOrder> bids = {
+      bid(POOL_ORDER_ID_PREFIX, 2 * P, 50, 0),
+      bid(0x11, 2 * P, 50, 50),
+    };
+    std::vector<AuctionOrder> asks = { ask(0x22, 2 * P, 100, 60) };
+    AuctionResult r = runAuctionV11(bids, asks, P);
+    TEST(r.crossed);
+    TEST(r.matchedVolume == 100);
     TEST(fillOf(r, poolId) == 50);
-    TEST(fillOf(r, userBidId) == 0);
+    TEST(fillOf(r, userBidId) == 50);
+    TEST(!r.hasTaker);
+    bool noFee = true;
+    for (const auto& f : r.fills) noFee = noFee && f.cdFeeHeat == 0 && f.rebateHeat == 0;
+    TEST(noFee);
+  }
+
+  { // Pool-only crossing book: the tie-break must not drop pool makers when no
+    // user order is present.
+    AuctionOrder poolBid = bid(POOL_ORDER_ID_PREFIX, 3 * P, 100, 0);
+    AuctionOrder poolAsk = ask(POOL_ORDER_ID_PREFIX, 2 * P, 100, 0);
+    poolAsk.orderId.data[1] = 0x01;
+    AuctionResult r = runAuctionV11({poolBid}, {poolAsk}, P);
+    TEST(r.crossed);
+    TEST(r.matchedVolume == 100);
+    TEST(r.fills.size() == 2);
   }
 }
 

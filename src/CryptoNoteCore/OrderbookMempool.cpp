@@ -13,6 +13,7 @@
 
 #include "OrderbookMempool.h"
 #include "OrderbookTypes.h"
+#include "OrderbookAuction.h"
 #include "CryptoNoteConfig.h"
 
 #include <algorithm>
@@ -29,7 +30,7 @@ bool OrderbookMempool::addOrder(const Order& order) {
 
   if (m_orders.size() >= m_maxOrdersTotal) return false;
   if (order.amount == 0 || order.price == 0) return false;
-  if (order.orderId.data[0] == 0xF0) return false; // reserved for pool-generated orders
+  if (isPoolOrderId(order.orderId)) return false; // reserved for pool-generated orders
 
   SenderKey sk{order.addressHash};
   auto it = m_senderCounts.find(sk);

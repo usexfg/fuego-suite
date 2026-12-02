@@ -6246,18 +6246,23 @@ Start date: 2026-12-02
 1. `OrderbookAuction.cpp`: `bidBefore`/`askBefore` demote 0xF0 pool orders below user orders at an equal price; time and hash still order within each group. — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
 2. `testUserOrdersWinSamePriceTies`: bid-side and ask-side rationing, plus a better-priced pool maker still filling first. — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
 3. Docs: `docs/features/hearth/README.mdx` and `how-hearth-works.mdx` now state the rule and why the band holds no time priority. — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
+4. Comment accuracy: test comment, header and docs no longer claim the user "takes the maker rebate" (the tie is on the taker side, which pays the fee) and no longer say the band is rebuilt every block (regeneration is trigger-gated). — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
+5. Centralized the prefix test as `isPoolOrderId()` (`OrderbookAuction.h`) and used it in the settlement dispatch, limit-deposit admission, mempool rejection and band generator. — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
+6. Test coverage: mixed groups, a tie on the non-rationed maker side (no taker), a pool-only crossing book, and taker-fee assertions; mutation-checked against the old comparator. — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
 
 ## Notes
-- Pool orders are rebuilt from reserves every block and carry `createdHeight=0`. Sorting ascending by height read that marker as "oldest", giving a recycled order permanent priority over a resting deposit. Only the marginal fill and the maker rebate move; clearing price and matched volume are unchanged.
-- Only the rationed side rations at `p*`; the other side fills in full, so a same-price tie can only change who fills at the margin. When that tie is on the taker side, the user fill now pays the 1% taker fee a pool fill would have paid; the maker side is unaffected. Exact collisions with a band tier are rare (tiers step by `spread/10`), so the practical cost is small.
-- `0xF0` is already the settlement discriminator (`Blockchain.cpp` fill branch, `OrderbookMempool` rejection, withdraw guard), so no struct or wire change.
+- Pool orders are recycled from reserves on the orchestrator's trigger schedule (price/reserve/consumption triggers, at most `MAX_BLOCKS_WITHOUT_REGEN = 10` blocks apart) and carry `createdHeight=0`. Sorting ascending by height read that marker as "oldest", giving a recycled order permanent priority over a resting deposit. Only the marginal fill moves; clearing price and matched volume are unchanged, and the maker rebate is invariant because the fill that replaces a pool fill pays the same 1% taker fee.
+- Only the rationed side rations at `p*`; the other side fills in full, so a same-price tie can only change who fills at the margin. Exact collisions are reachable (band tiers land on the 1e5 tick for several common spread settings), so a user can deliberately place at a tier price; the cost is bounded by the 1% fee on the marginal fill.
+- Clearing price and matched volume are invariant within `runAuction`. The same-block AMM backstop is not strictly invariant: a pool fill moves `reserve*` while a user fill moves `pending*`, so the curve the backstop sees can differ slightly. Block totals stay conserved.
+- `0xF0` is the settlement discriminator (`Blockchain.cpp` fill branch, `OrderbookMempool` rejection, limit-deposit admission guard). The predicate is now `isPoolOrderId()` in `OrderbookAuction.h`; the fill record still uses its explicit `isPoolFill` flag so reversal never trusts an attacker-supplied orderId.
+- Docs also corrected the maker/CD split in the README comparison table, which showed the v12 split as if it were v11.
 - Consensus-affecting on replay, but v11 is not live on mainnet (1,032,254 vs 1,111,111). Testnet activated at block 25: any historical block that rationed between a pool and a user order at exactly the same price will not replay identically, so testnet needs a resync from genesis.
 
 ## Sign-off
 | Gate | Status |
 |---|---|
 | Build compiles | PASS (`cmake --build build -j4`) |
-| Tests pass | PASS (`test_orderbook_auction` 78/78; `ctest -E "test_sol_e2e\|test_xmr_live_e2e"` 56/56) |
+| Tests pass | PASS (`test_orderbook_auction` 98/98, mutation-checked; `test_hearth_amm` 35/35; `ctest -E "test_sol_e2e\|test_xmr_live_e2e"` 57/57) |
 | All tasks done | DONE |
 
 # Change: pool depth-band orders carry a defined auction price

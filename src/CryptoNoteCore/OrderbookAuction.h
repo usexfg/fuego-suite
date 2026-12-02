@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Fuego Developers
 //
 // Per-block call auction over tx-extra-backed limit deposits.
-// Matches user-vs-user at a single clearing price that maximizes executed
-// volume (exchange opening-auction rules), with deterministic tie-breaks and
-// price-time priority. Pure integer math; no pool involvement — price discovery
-// comes from the crossing of committed orders, not from the AMM ratio.
+// Matches at a single clearing price that maximizes executed volume (exchange
+// opening-auction rules), with deterministic tie-breaks and price-time
+// priority. Pure integer math: price discovery comes from the crossing of
+// committed orders, not from the AMM ratio. Pool depth-band makers participate
+// as makers; the AMM curve is only the post-auction backstop.
 
 #pragma once
 
@@ -18,6 +19,13 @@ namespace CryptoNote {
 // both the auction and settlement validation agree on one value; a user deposit
 // carrying this prefix would be dispatched to the pool-as-maker branch.
 constexpr uint8_t POOL_ORDER_ID_PREFIX = 0xF0;
+
+// Single source of truth for the reserved-prefix test. A deposit's orderId is
+// attacker-supplied, so admission (validateSettlement), gossip
+// (OrderbookMempool) and settlement dispatch must all agree on this predicate.
+inline bool isPoolOrderId(const Crypto::Hash& orderId) {
+  return orderId.data[0] == POOL_ORDER_ID_PREFIX;
+}
 
 struct AuctionOrder {
   Crypto::Hash orderId;
@@ -50,8 +58,9 @@ struct AuctionResult {
 // prevPclear: last block's clearing price, used only for tie-breaks.
 // blockMajorVersion: selects the taker-fee split (parameters::hearthCdSharePct).
 // Pool-generated orders (0xF0 id prefix) are matched like any other maker, but
-// sort behind user orders at an equal price: they are rebuilt each block, so
-// they carry no time priority.
+// sort behind user orders at an equal price: the orchestrator regenerates the
+// band from reserves on a trigger schedule, so createdHeight=0 is a marker, not
+// an age, and must not read as permanent time priority.
 AuctionResult runAuction(const std::vector<AuctionOrder>& bids,
                          const std::vector<AuctionOrder>& asks,
                          uint64_t prevPclear,

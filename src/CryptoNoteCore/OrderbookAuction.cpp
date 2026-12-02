@@ -23,14 +23,14 @@ bool lessByHash(const Crypto::Hash& a, const Crypto::Hash& b) {
 }
 
 bool isPoolOrder(const AuctionOrder& o) {
-  return o.orderId.data[0] == POOL_ORDER_ID_PREFIX;
+  return isPoolOrderId(o.orderId);
 }
 
 // Price-time priority: better price first, then user orders ahead of pool
 // depth-band makers, then earlier deposit, then orderId as the deterministic
-// final tie-break. Pool orders are regenerated from reserves every block, so
-// their createdHeight=0 is a marker rather than an age: it must not read as
-// permanent time priority over a resting user deposit.
+// final tie-break. The band is recycled from reserves on the orchestrator's
+// schedule, so its createdHeight=0 is a marker rather than an age: it must not
+// read as permanent time priority over a resting user deposit.
 bool bidBefore(const AuctionOrder& a, const AuctionOrder& b) {
   if (a.price != b.price) return a.price > b.price;
   const bool aPool = isPoolOrder(a), bPool = isPoolOrder(b);

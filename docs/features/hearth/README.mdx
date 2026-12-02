@@ -19,15 +19,15 @@ Three properties define it:
 | Price source | AMM curve (reserve ratio) | Two-sided auction of committed user orders **plus** pool depth-band makers |
 | User orders | Often swaps-only, or off-chain signed orders | On-chain tx-extra deposits — backed, signed, deterministic |
 | Execution | Continuous per-tx | Batch, once per block, one clearing price |
-| Maker compensation | Often none | 30% of the 1% taker fee rebated to makers |
-| Protocol revenue | Fee to treasury/liquidity | 70% of the 1% taker fee → HEAT CD yield pool |
+| Maker compensation | Often none | 70% of the 1% taker fee rebated to makers at v11; 30% from v12 |
+| Protocol revenue | Fee to treasury/liquidity | 30% of the 1% taker fee → HEAT CD yield pool at v11; 70% from v12 |
 | LP mechanics | Single-sided often allowed | Balanced-only (no dilution), fair pro-rata shares |
 | Manipulation surface | Sandwich attacks on mempool ordering | Batch clearing — one price per block, no ordering races; min price tick; per-order claim keys |
 | Backing | Reserves only | User orders escrowed; pool makers backed by the same AMM reserves used for swaps/backstop |
 
 The unusual parts worth calling out:
 
-- **Price-time priority on a privacy chain.** The auction orders fills by price, then by deposit block height, then by order hash — a fair queue that never needs to know who is behind an order.
+- **Price-time priority on a privacy chain.** The auction orders fills by price, then user orders ahead of pool depth-band makers at an equal price, then deposit block height, then order hash — a fair queue that never needs to know who is behind an order.
 - **Orders are not bound to your address.** Every limit order escrows its funds under its own claim key, derived from the wallet spend secret and the order id, so two orders from the same wallet carry no shared public identifier and the set of open orders cannot be enumerated from an address. Hearth publishes what the auction needs — side, size, limit price, expiry — and nothing that maps an order back to the wallet that placed it.
 - **Market orders leave no resting record.** A market order is an ordinary RingCT transaction that fills immediately; it creates no book entry, no claim key, and no order history to correlate.
 - **The mint price reads the pool, not the book.** The HEAT mint TWAP is an 8-block average of the constant-product spot, so the auction's clearing price is reported but never prices money creation — a tiny crossed pair cannot manufacture a mint price.
@@ -59,7 +59,7 @@ The unusual parts worth calling out:
 
 - Books are built from resting deposits: `BUY_XFG` (HEAT budget) → bids; `SELL_XFG` (XFG) → asks. Prices are in canonical scale: HEAT atomics per XFG atomic × COIN (1e7).
 - Clearing price `p*` maximizes executed volume; ties break by imbalance, then proximity to the previous block's `P_clear`, then lower price.
-- Fills settle in price-time priority, rationing the larger side at `p*`. At an equal price, user deposits fill ahead of pool depth-band makers — the band is rebuilt every block, so it holds no time priority.
+- Fills settle in price-time priority, rationing the larger side at `p*`. At an equal price, user deposits fill ahead of pool depth-band makers — the band is recycled from pool reserves on the orchestrator's trigger schedule, so it holds no time priority.
 - User-vs-user fills move escrow buckets only — **AMM reserves are untouched**. Pool depth-band fills (`orderId` prefix `0xF0`) **do** debit/credit `reserveXfg`/`reserveHeat`; those makers are the pool quoting its inventory, not a second book.
 
 ### 3.2 Fee model (1% taker, versioned split)

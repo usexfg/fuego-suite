@@ -4451,7 +4451,7 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
       for (const auto& fill : auction.fills) {
         // Pool fills: orders with 0xF0 prefix are pool-generated, not backed
         // by m_limitDeposits.  The pool provides one asset, receives the other.
-        if (fill.orderId.data[0] == 0xF0) {
+        if (isPoolOrderId(fill.orderId)) {
           uint64_t xfgMoved = 0;
           uint64_t heatDebit = 0;
           if (fill.side == 1) {
@@ -8186,7 +8186,7 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     // moves real reserves without debiting the order's escrow — an unbounded
     // pool drain. Mirrors OrderbookMempool::addOrder, which only guards the
     // gossip path and is never reached by a tx-extra deposit.
-    if (d.orderId.data[0] == POOL_ORDER_ID_PREFIX) {
+    if (isPoolOrderId(d.orderId)) {
       error = "limit deposit: orderId uses the reserved pool prefix";
       return false;
     }

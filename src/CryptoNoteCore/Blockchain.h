@@ -190,6 +190,14 @@ namespace CryptoNote {
     // at, and the rate fee shares are valued at, in block `height`.
     uint64_t hearthOraclePriceBefore(uint32_t height) const;
 
+    struct HearthOracleMedians {
+      uint64_t shortWindow;
+      uint64_t epoch;
+    };
+    // The two medians hearthOraclePriceBefore takes the lower of (both 0 below
+    // two blocks); the AuntPoL pairing gate requires the pool spot near both.
+    HearthOracleMedians hearthOracleMediansBefore(uint32_t height) const;
+
     struct OrderbookLevel {
       uint64_t price;
       uint64_t depth;

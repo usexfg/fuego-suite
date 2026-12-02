@@ -1,3 +1,24 @@
+## v1.11.00 AuntPoL pairs only when the pool is near both oracle medians (t23-auntpol-gate)
+
+**Started**: 2026-12-02
+**Agent**: Claude Code (thread t23-auntpol-gate, Sonnet)
+**Status**: IN PROGRESS
+**Authority**: owner decision 2026-12-02 (AuntPoL must not pair at a distorted price); consensus change from v11
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Consensus: `hearthOracleMediansBefore` returns the 8-block and epoch medians; `hearthOraclePriceBefore` is their minimum; the AuntPoL gate requires the pool spot within `HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS` of both. Skipped legs carry over as before. | t23 | 2026-12-02 | IN PROGRESS |
+| 2 | Tests: DOWN 4-block hold at 5/20/40% no longer pairs, honest spot pairs, UP hold pairs only once the epoch median follows; mutation per check; t20 harness leg loss after the fix | t23 | 2026-12-02 | TODO |
+| 3 | Docs: AGENTS.md, RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md, V11_LAUNCH_TODO.md item 11 | t23 | 2026-12-02 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | | |
+| Tests pass | | |
+| All tasks done | | |
+
+---
+
 ## Reorg deeper than the undo history is refused
 
 **Started**: 2026-12-02

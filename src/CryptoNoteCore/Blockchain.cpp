@@ -4605,12 +4605,16 @@ uint64_t CryptoNote::Blockchain::getRollingTwap() const {
 namespace {
 
 // AuntPoL deposits at the pool ratio. Depositing while the pool is pushed away
-// from the oracle hands the pusher the difference when it reverts, so the
-// epoch's pairing waits for the next epoch instead.
-bool spotNearOracle(uint64_t spot, uint64_t oracle) {
-  if (oracle == 0) return false;
-  const uint64_t gap = spot > oracle ? spot - oracle : oracle - spot;
-  return (uint128_t)gap * 10000 <= (uint128_t)oracle * parameters::HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS;
+// from either oracle median hands the pusher the difference when it reverts, so
+// the epoch's pairing waits for the next epoch instead.
+bool spotNearPrice(uint64_t spot, uint64_t price) {
+  if (price == 0) return false;
+  const uint64_t gap = spot > price ? spot - price : price - spot;
+  return (uint128_t)gap * 10000 <= (uint128_t)price * parameters::HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS;
+}
+
+bool spotNearBothOracleMedians(uint64_t spot, const CryptoNote::Blockchain::HearthOracleMedians& medians) {
+  return spotNearPrice(spot, medians.shortWindow) && spotNearPrice(spot, medians.epoch);
 }
 
 uint64_t lowerMedian(std::vector<uint64_t> prices) {
@@ -4625,17 +4629,22 @@ uint64_t lowerMedian(std::vector<uint64_t> prices) {
 // end-of-block spot over the last 8 blocks and over the last epoch. A mean of
 // 8 let a few blocks of pushed price set what a mint pays; raising a median of
 // an epoch means holding the pool off-market for half of it.
-uint64_t CryptoNote::Blockchain::hearthOraclePriceBefore(uint32_t height) const {
+CryptoNote::Blockchain::HearthOracleMedians CryptoNote::Blockchain::hearthOracleMediansBefore(uint32_t height) const {
   const uint64_t longWindow = m_currency.isTestnet()
       ? parameters::TESTNET_EPOCH_DURATION_BLOCKS : parameters::EPOCH_DURATION_BLOCKS;
   std::vector<uint64_t> recent;
   for (auto it = m_blockSpotHistory.rbegin(); it != m_blockSpotHistory.rend() && recent.size() < longWindow; ++it) {
     if (it->first < height) recent.push_back(it->second);
   }
-  if (recent.size() < 2) return 0;
+  if (recent.size() < 2) return {0, 0};
   const size_t shortCount = std::min<size_t>(recent.size(), parameters::HEARTH_ORACLE_SHORT_WINDOW);
   const uint64_t shortMedian = lowerMedian(std::vector<uint64_t>(recent.begin(), recent.begin() + shortCount));
-  return std::min(shortMedian, lowerMedian(std::move(recent)));
+  return {shortMedian, lowerMedian(std::move(recent))};
+}
+
+uint64_t CryptoNote::Blockchain::hearthOraclePriceBefore(uint32_t height) const {
+  const HearthOracleMedians medians = hearthOracleMediansBefore(height);
+  return std::min(medians.shortWindow, medians.epoch);
 }
 
 std::vector<CryptoNote::Blockchain::OrderbookLevel> CryptoNote::Blockchain::getOrderbookBidCurve(uint32_t maxLevels) const {
@@ -5801,7 +5810,8 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       if (!m_ammPool.isEmpty() && m_ammPool.totalLpShares > 0 &&
           availXfg > 0 && availHeat > 0 &&
           m_ammPool.reserveXfg > 0 && m_ammPool.reserveHeat > 0 &&
-          spotNearOracle(ammGetSpotPrice(m_ammPool.reserveXfg, m_ammPool.reserveHeat), epochRate)) {
+          spotNearBothOracleMedians(ammGetSpotPrice(m_ammPool.reserveXfg, m_ammPool.reserveHeat),
+                                    hearthOracleMediansBefore(newHeight))) {
         // x/h = reserveXfg/reserveHeat → x = h × reserveXfg / reserveHeat.
         uint64_t hFromX = static_cast<uint64_t>(
             ((uint128_t)availXfg * m_ammPool.reserveHeat) / m_ammPool.reserveXfg);

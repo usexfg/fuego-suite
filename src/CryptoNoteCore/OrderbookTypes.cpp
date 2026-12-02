@@ -15,6 +15,7 @@
 #include "crypto/hash.h"
 #include "CryptoNoteTools.h"
 #include "CryptoNoteConfig.h"
+#include "OrderbookAuction.h"
 #include "Common/Int128.h"
 #include "../Serialization/SerializationOverloads.h"
 
@@ -49,7 +50,7 @@ std::vector<Order> generatePoolOrders(const PoolOrderParams& params) {
 
   auto makePoolId = [&](int tier, uint8_t side, uint64_t price) -> Crypto::Hash {
     // Deterministic but unique ID: hash of (P_clear || reserveXfg || reserveHeat || tier || side || price)
-    // Prefix 0xF0 marks pool-generated; aggressive collision rejection in addOrder().
+    // Prefix marks pool-generated; aggressive collision rejection in addOrder().
     uint8_t seed[56];
     for (int i = 0; i < 8; i++) {
       seed[i]      = static_cast<uint8_t>((params.P_clear      >> (8*i)) & 0xFF);
@@ -61,7 +62,7 @@ std::vector<Order> generatePoolOrders(const PoolOrderParams& params) {
     }
     Crypto::Hash id;
     Crypto::cn_fast_hash(seed, sizeof(seed), id);
-    id.data[0] = 0xF0;
+    id.data[0] = POOL_ORDER_ID_PREFIX;
     return id;
   };
 
@@ -74,10 +75,14 @@ std::vector<Order> generatePoolOrders(const PoolOrderParams& params) {
     uint64_t tierAmount = std::min(chunkSize, remainingSell);
     if (tierAmount == 0) break;
 
-    Order o;
+    Order o{};
     o.side = 1;
     o.amount = tierAmount;
     o.price = sellPrice;
+    // Blockchain::processOrderbookForBlock prices the auction order from
+    // targetPrice, so it must mirror price. Leaving it unset read indeterminate
+    // stack bytes as the clearing price.
+    o.targetPrice = sellPrice;
     o.expiration = 0;
     o.addressHash = Crypto::Hash{};
     o.orderId = makePoolId(tier, 1, sellPrice);
@@ -96,10 +101,11 @@ std::vector<Order> generatePoolOrders(const PoolOrderParams& params) {
     uint64_t tierAmount = std::min(chunkSize, remainingBuy);
     if (tierAmount == 0 || bidPrice == 0) break;
 
-    Order o;
+    Order o{};
     o.side = 0;
     o.amount = tierAmount;
     o.price = bidPrice;
+    o.targetPrice = bidPrice; // auction price; see the sell tier above
     o.expiration = 0;
     o.addressHash = Crypto::Hash{};
     o.orderId = makePoolId(10 + tier, 0, bidPrice);

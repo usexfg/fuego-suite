@@ -6259,3 +6259,26 @@ Start date: 2026-12-02
 | Build compiles | PASS (`cmake --build build -j4`) |
 | Tests pass | PASS (`test_orderbook_auction` 78/78; `ctest -E "test_sol_e2e\|test_xmr_live_e2e"` 56/56) |
 | All tasks done | DONE |
+
+# Change: pool depth-band orders carry a defined auction price
+
+Feature: `generatePoolOrders()` now sets `targetPrice` on every generated maker instead of leaving it indeterminate.
+Start date: 2026-12-02
+
+## Task list
+
+1. `src/CryptoNoteCore/OrderbookTypes.cpp`: value-initialize each `Order` and set `targetPrice` to the tier price in both band loops; stamp ids with `POOL_ORDER_ID_PREFIX`. — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
+2. Regression test `testPoolOrdersCarryTargetPrice` in `tests/CoreTests/HearthAmmTests.cpp`; mutation-checked by deleting the assignment (34/35, one assertion fails). — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
+3. Replace the stale `testSelfTradeStillBlocked` (asserted the retired self-trade pass, failed 30/31) with `testSamePartyOrdersClear`, and register `test_hearth_amm` in `_TEST_DAEMON_TARGETS` so ctest actually runs it. — owner: deepseek-v4.1-flash-free — date: 2026-12-02 — status: DONE
+
+## Notes
+- `Blockchain::processOrderbookForBlock` prices each injected band order from `poolOrd.targetPrice`. `Order o;` never set that field, so the auction read indeterminate stack bytes — non-deterministic across builds, and a consensus divergence once v11 activates. The `targetPrice != 0` filter in `getOutOfBandOrders` could also drop band orders unpredictably.
+- Not live: v11 activates at height 1,111,111; mainnet is ~1,032,254, so no historical block is affected.
+- `test_hearth_amm` was compiled but absent from the ctest target list, so CI never ran it. Registering it exposed the stale self-trade assertion; both are fixed here (35/35).
+
+## Sign-off
+| Gate | Status |
+|---|---|
+| Build compiles | PASS (`cmake --build build -j4`) |
+| Tests pass | PASS (`test_hearth_amm` 35/35; `test_orderbook_auction` 78/78; `ctest -E "test_sol_e2e\|test_xmr_live_e2e"` 57/57) |
+| All tasks done | DONE |

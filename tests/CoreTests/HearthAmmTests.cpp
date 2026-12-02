@@ -9,7 +9,7 @@
 //   02  pool orders share one zeroed addressHash, so self-trade exclusion read
 //       the two-sided market maker as one party and dropped a whole side.
 //       These complement tests/CoreTests/OrderbookAuctionTest.cpp, which covers
-//       rationing, tie-breaks and user-vs-user self-trade exclusion.
+//       rationing, tie-breaks and claim-key independence.
 //   03  OrderbookMatcher accumulated VWAP with a Q64.64 shift after prices had
 //       moved to COIN scale, collapsing P_clear to zero.
 
@@ -20,6 +20,7 @@
 
 #include "CryptoNoteCore/AmmPool.h"
 #include "CryptoNoteCore/OrderbookAuction.h"
+#include "CryptoNoteCore/OrderbookTypes.h"
 #include "CryptoNoteConfig.h"
 #include "Common/Int128.h"
 
@@ -213,23 +214,49 @@ static void testPoolTwoSidedQuoting() {
         "an unfillable pool quote on the far side changes nothing");
 }
 
-static void testSelfTradeStillBlocked() {
-  std::cout << "\nAuction: genuine self-trade stays excluded\n";
+static void testSamePartyOrdersClear() {
+  std::cout << "\nAuction: orders carry no party identity\n";
   const uint64_t P = 2 * COIN;
   Crypto::Hash sameParty = mkHash(0xBB);
+  // Each order carries its own claim key; the auction compares price, pool
+  // status, height and orderId only, so two orders sharing a key clear like
+  // any other crossing pair.
   std::vector<AuctionOrder> bids{ mkOrder(mkHash(0x01), 0, 10 * COIN, 100 * COIN, 5, sameParty) };
   std::vector<AuctionOrder> asks{ mkOrder(mkHash(0x02), 1, 1 * COIN, 100 * COIN, 6, sameParty) };
   AuctionResult r = runAuctionV11(bids, asks, P);
-  CHECK(!r.crossed, "one address crossing itself produces no fills");
+  CHECK(r.crossed, "two orders sharing a claim key clear normally");
+  CHECK(r.matchedVolume == 100 * COIN, "the shared-key pair fills its full crossing volume");
 
-  // Exempting pool orders removes them from the self-trade net, so the spread
-  // in generatePoolOrders is what keeps the pool from trading with itself:
+  // The band's own spread is what keeps the pool from crossing itself:
   // bids sit at P_clear - spread/2 and asks at P_clear + spread/2.
   Crypto::Hash pool{};
   std::vector<AuctionOrder> pb{ mkOrder(mkHash(0xF0, 0x01), 0, P - COIN / 20, 100 * COIN, 0, pool) };
   std::vector<AuctionOrder> pa{ mkOrder(mkHash(0xF0, 0x02), 1, P + COIN / 20, 100 * COIN, 0, pool) };
   AuctionResult pr = runAuctionV11(pb, pa, P);
   CHECK(!pr.crossed, "a well-formed pool band (bid < ask) never self-crosses");
+}
+
+static void testPoolOrdersCarryTargetPrice() {
+  std::cout << "\nPool band: generated orders carry an auction price\n";
+  PoolOrderParams params{};
+  params.P_clear = 2 * COIN;
+  params.bandPct = 5;
+  params.reserveXfg = 1000 * COIN;
+  params.reserveHeat = 2000 * COIN;
+  params.spreadBps = 100;
+
+  std::vector<Order> orders = generatePoolOrders(params);
+  CHECK(!orders.empty(), "a funded pool generates depth-band orders");
+
+  bool priced = true, prefixed = true;
+  for (const auto& o : orders) {
+    priced = priced && o.price != 0 && o.targetPrice == o.price;
+    prefixed = prefixed && o.orderId.data[0] == POOL_ORDER_ID_PREFIX;
+  }
+  // processOrderbookForBlock prices the auction order from targetPrice. It must
+  // mirror price; an unset field reads indeterminate stack bytes as P_clear.
+  CHECK(priced, "every generated order prices the auction off its own limit");
+  CHECK(prefixed, "every generated order carries the pool prefix");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -312,7 +339,8 @@ int main() {
   testLpRemoveRoundTrip();
   testLpMintBurnSymmetry();
   testPoolTwoSidedQuoting();
-  testSelfTradeStillBlocked();
+  testSamePartyOrdersClear();
+  testPoolOrdersCarryTargetPrice();
   testConservation();
   testDeterminism();
   testNoCrossWhenSpread();

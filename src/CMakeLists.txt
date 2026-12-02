@@ -1107,6 +1107,7 @@ set(_TEST_DAEMON_TARGETS
     XmrClaimAdaptorTests
     test_orderbook
     test_orderbook_auction
+    test_hearth_amm
     core_tests
     test_orderbook_phase3
     test_orderbook_phase5

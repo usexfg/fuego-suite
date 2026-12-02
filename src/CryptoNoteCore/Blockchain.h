@@ -81,6 +81,10 @@ namespace CryptoNote {
 
   class Blockchain : public CryptoNote::ITransactionValidator {
   public:
+    static bool reorgDepthWithinUndoHistory(size_t chainHeight, size_t splitHeight) {
+      return splitHeight <= chainHeight && chainHeight - splitHeight <= MAX_ROLLBACK_HISTORY;
+    }
+
     Blockchain(const Currency &currency, tx_memory_pool &tx_pool, Logging::ILogger &logger, bool blockchainIndexesEnabled, bool blockchainAutosaveEnabled);
 
     bool addObserver(IBlockchainStorageObserver* observer);

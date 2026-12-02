@@ -1874,6 +1874,12 @@ bool CryptoNote::Blockchain::switch_to_alternative_blockchain(std::list<blocks_e
     return false;
   }
 
+  if (!reorgDepthWithinUndoHistory(m_blocks.size(), split_height)) {
+    logger(ERROR, BRIGHT_RED) << "switch_to_alternative_blockchain: split at height " << split_height
+                              << " is deeper than the " << MAX_ROLLBACK_HISTORY << " blocks of undo history, rejected";
+    return false;
+  }
+
    //-------------------------------------------------------------------------------------------------
   // For longer reorgs, check if the timestamps are probable - if they aren't the diff algo has failed
   // This check is meant to detect an offline bypass of timestamp < time() + ftl check

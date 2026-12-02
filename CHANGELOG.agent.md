@@ -1,3 +1,21 @@
+## Reorg deeper than the undo history is refused
+
+**Started**: 2026-12-02
+**Agent**: Claude Code orchestrator
+**Status**: DONE (CI to confirm)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Undo records (orderbook snapshots, epoch snapshots, alias undo, and since t21 the swap-fee, epoch-distribution, TWAP, LP-removal and vault-counter records) keep `MAX_ROLLBACK_HISTORY` (1000) blocks; a deeper pop skipped reversals silently. `switch_to_alternative_blockchain` now refuses a split deeper than that (`Blockchain::reorgDepthWithinUndoHistory`). Test `testReorgDeeperThanUndoHistoryIsRefused` (depth 1000 allowed, 1001 refused, split above tip refused). Wiring into the switch path verified by reading; no alt-chain harness | orchestrator | 2026-12-02 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | local Release | orchestrator 2026-12-02 |
+| Tests pass | core_tests (see run) | orchestrator 2026-12-02 |
+| All tasks done | YES | orchestrator 2026-12-02 |
+
+---
+
 ## v1.11.00 TWAP rollback records keyed by height; rollback deques capped and bounded on load; snapshot fields initialised (t21-guardian)
 
 **Started**: 2026-12-02

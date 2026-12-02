@@ -3793,6 +3793,13 @@ void testLimitOrdersDueForWithdraw() {
   TEST(limitOrdersDueForWithdraw(history, 99).size() == 1);
 }
 
+void testReorgDeeperThanUndoHistoryIsRefused() {
+  TEST(Blockchain::reorgDepthWithinUndoHistory(2000, 1000));
+  TEST(Blockchain::reorgDepthWithinUndoHistory(2000, 2000));
+  TEST(!Blockchain::reorgDepthWithinUndoHistory(2001, 1000));
+  TEST(!Blockchain::reorgDepthWithinUndoHistory(5, 10));
+}
+
 void testMintNotPricedByWithheldBurns() {
   TestChain t("t3_mint_remint");
   TEST(t.ok);
@@ -4977,6 +4984,7 @@ void testT17AliasUndoThroughPopBlock() {
 
 int main() {
   testMintNotPricedByWithheldBurns();
+  testReorgDeeperThanUndoHistoryIsRefused();
   testCdInterestCompounding();
   testLegacyDepositWithdrawsForPrincipal();
   testCdInterestStopsAtMaturity();

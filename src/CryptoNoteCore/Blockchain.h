@@ -812,6 +812,7 @@ namespace CryptoNote {
 
     // Per-block swap-fee contribution tracking — used by popBlock to undo epoch accumulator.
     std::deque<uint64_t> m_blockSwapFeeContributions;
+    std::deque<uint64_t> m_blockVaultUtxoCounters;
     std::deque<std::pair<uint64_t, uint64_t>> m_blockEpochDistributions;  // <treasuryShare, rolloverShare>
     // Per-block TWAP contribution tracking — used by popBlock to undo non-boundary block TWAP accumulation.
     std::deque<uint128_t> m_blockTwapContributions;

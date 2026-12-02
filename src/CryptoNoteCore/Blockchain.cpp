@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 26  // v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 26  // v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -651,6 +651,7 @@ public:
     serializeDeque(s, m_bs.m_blockSwapFeeContributions, "block_swap_fee_contributions");
     serializeDeque(s, m_bs.m_blockEpochDistributions, "block_epoch_distributions");
     serializeDeque(s, m_bs.m_blockLpRemoveAmounts, "block_lp_remove_amounts");
+    serializeDeque(s, m_bs.m_blockVaultUtxoCounters, "block_vault_utxo_counters");
 
     std::vector<std::pair<uint64_t, uint64_t>> twapContributions;
     for (const auto& contribution : m_bs.m_blockTwapContributions) {
@@ -1469,6 +1470,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_aliasIndex.reset();
     m_aliasUndoLog.clear();
     m_blockEpochDistributions.clear();
+    m_blockVaultUtxoCounters.clear();
     m_limitDeposits.clear();
     rebuildLimitOrderIndex();
 
@@ -6110,6 +6112,8 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     m_blockEpochDistributions.push_back({0, 0});  // No distribution on non-epoch blocks
   }
 
+  m_blockVaultUtxoCounters.push_back(m_vaultUtxoCounter);
+
   processFciBlock(block, height, static_cast<uint32_t>(epochDuration));
   return true;
 }
@@ -6511,6 +6515,11 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
   // Remove vault UTXOs created by the popped block at ANY height (epoch-boundary
   // mints and W-3 claim change UTXOs both index above the popped height).
   m_vault.removeAboveIndex(uint64_t(poppedHeight) << 32);
+
+  if (!m_blockVaultUtxoCounters.empty()) {
+    m_blockVaultUtxoCounters.pop_back();
+    m_vaultUtxoCounter = m_blockVaultUtxoCounters.empty() ? 0 : m_blockVaultUtxoCounters.back();
+  }
 
   restoreOrderbookSnapshotFor(poppedHeight);
 

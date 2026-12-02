@@ -1511,7 +1511,12 @@ public:
     {
       std::vector<uint32_t> heights;
       std::vector<Blockchain::EpochStateSnapshot> snaps;
-      for (const auto& kv : chain.m_epochSnapshots) { heights.push_back(kv.first); snaps.push_back(kv.second); }
+      for (const auto& kv : chain.m_epochSnapshots) {
+        heights.push_back(kv.first);
+        snaps.push_back(kv.second);
+        snaps.back().vaultUtxoCount = 0;
+        snaps.back().vaultSpentCount = 0;
+      }
       blob("m_epochSnapshots.heights", heights);
       blob("m_epochSnapshots.snaps", snaps);
     }

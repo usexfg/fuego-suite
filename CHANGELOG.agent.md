@@ -2,21 +2,21 @@
 
 **Started**: 2026-12-02
 **Agent**: Claude Code (thread t18-rollback-cache, Sonnet)
-**Status**: IN PROGRESS
+**Status**: DONE (findings outside the approved scope are in the thread report)
 **Authority**: owner-approved fix scope (t17 findings F3 HIGH, F1 LOW, F2 INFO); consensus-adjacent, no validity or fee rule changes
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | F3: `BlockCacheSerializer` stores and loads `m_blockSwapFeeContributions`, `m_blockEpochDistributions`, `m_blockTwapContributions`, `m_blockLpRemoveAmounts`; `CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` 25 -> 26 (a v25 cache is rebuilt by replay, which refills the deques) | t18-rollback-cache | 2026-12-02 | DONE |
 | 2 | F1: popping an epoch-boundary block removes the epoch report it stored (`CommitmentIndex::popEpochReport`); a report the 10-report cap already evicted is not restored | t18-rollback-cache | 2026-12-02 | DONE |
-| 3 | F2: popping a block restores `m_vaultUtxoCounter` | t18-rollback-cache | 2026-12-02 | TODO |
-| 4 | Confirm no change to `hearthState`, block validity or fee/mint rules on a node that never restarted | t18-rollback-cache | 2026-12-02 | TODO |
+| 3 | F2: popping a block restores `m_vaultUtxoCounter` from a per-block counter deque (`m_blockVaultUtxoCounters`, cached in archive version 26) | t18-rollback-cache | 2026-12-02 | DONE |
+| 4 | Confirm no change to `hearthState`, block validity or fee/mint rules on a node that never restarted: pushes only append to the new deque; the two pop-time restores touch the vault counter and the RPC-only epoch report list | t18-rollback-cache | 2026-12-02 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | | |
-| Tests pass | | |
-| All tasks done | | |
+| Build compiles | YES (ninja core_tests -j2; full ninja -j2) | t18-rollback-cache 2026-12-02 |
+| Tests pass | YES (core_tests 1954/1954; red baseline 1919/1925; one mutation per fix fails the new checks) | t18-rollback-cache 2026-12-02 |
+| All tasks done | YES | t18-rollback-cache 2026-12-02 |
 
 ---
 

@@ -542,37 +542,37 @@ namespace CryptoNote {
 
     // Stores epoch-level state before processing for popBlock reversal
     struct EpochStateSnapshot {
-      uint64_t heatSupply;
-      uint64_t heatOnDeposit;
-      uint64_t heatCdFeePool;
-      uint64_t cdYieldPool;
-      uint64_t cdReserve;
-      uint64_t treasuryBalance;
-      uint64_t treasuryHeatReserve;
-      uint64_t treasuryXfgReserve;
-      uint64_t treasuryLpReserve;
-      uint64_t protocolLpShares;
-      uint64_t treasuryLpYield;
-      uint64_t bootstrapRepaymentVault;
-      uint64_t swfBurnedXfgPendingHeat;
-      uint64_t twapAccumulatorLo;
-      uint64_t twapAccumulatorHi;
-      uint64_t twapBlockCount;
-      uint64_t ammReserveXfg;
-      uint64_t ammReserveHeat;
-      uint64_t ammTotalLpShares;
-      uint64_t vaultUtxoCount;
-      uint64_t vaultSpentCount;
-      uint64_t treasurySwapFeeXfg;
-      uint64_t treasuryLpPendingXfg;
-      uint64_t swfHeatBalance;
-      uint64_t feePoolBalance;
-      uint64_t cdHearthFeeAccumulator;
+      uint64_t heatSupply = 0;
+      uint64_t heatOnDeposit = 0;
+      uint64_t heatCdFeePool = 0;
+      uint64_t cdYieldPool = 0;
+      uint64_t cdReserve = 0;
+      uint64_t treasuryBalance = 0;
+      uint64_t treasuryHeatReserve = 0;
+      uint64_t treasuryXfgReserve = 0;
+      uint64_t treasuryLpReserve = 0;
+      uint64_t protocolLpShares = 0;
+      uint64_t treasuryLpYield = 0;
+      uint64_t bootstrapRepaymentVault = 0;
+      uint64_t swfBurnedXfgPendingHeat = 0;
+      uint64_t twapAccumulatorLo = 0;
+      uint64_t twapAccumulatorHi = 0;
+      uint64_t twapBlockCount = 0;
+      uint64_t ammReserveXfg = 0;
+      uint64_t ammReserveHeat = 0;
+      uint64_t ammTotalLpShares = 0;
+      uint64_t vaultUtxoCount = 0;
+      uint64_t vaultSpentCount = 0;
+      uint64_t treasurySwapFeeXfg = 0;
+      uint64_t treasuryLpPendingXfg = 0;
+      uint64_t swfHeatBalance = 0;
+      uint64_t feePoolBalance = 0;
+      uint64_t cdHearthFeeAccumulator = 0;
       uint64_t cdFeeHeatFromXfg = 0;
       uint64_t cdFeeHeatIssued = 0;
-      bool bootstrapRepaid;
-      uint64_t bonusVaultBalance;
-      uint64_t bonusVaultPendingXfg;
+      bool bootstrapRepaid = false;
+      uint64_t bonusVaultBalance = 0;
+      uint64_t bonusVaultPendingXfg = 0;
 
       void serialize(ISerializer& s) {
         s(heatSupply, "heat_supply"); s(heatOnDeposit, "heat_on_deposit");
@@ -742,6 +742,13 @@ namespace CryptoNote {
     static constexpr size_t MAX_ROLLBACK_HISTORY = 1000;
     static constexpr size_t BLOCK_SPOT_HISTORY_DEPTH =
         MAX_ROLLBACK_HISTORY + CryptoNote::parameters::EPOCH_DURATION_BLOCKS;
+    template <typename Deque>
+    static void trimToRollbackHistory(Deque& entries) {
+      while (entries.size() > MAX_ROLLBACK_HISTORY) entries.pop_front();
+    }
+    template <typename Entry>
+    void serializeRollbackDeque(ISerializer& s, std::deque<Entry>& entries, Common::StringView name);
+    void serializeRollbackDeques(ISerializer& s);
     void recordBlockSpot(uint32_t height, uint64_t spot);
     void dropBlockSpot(uint32_t height);
 
@@ -815,7 +822,7 @@ namespace CryptoNote {
     std::deque<uint64_t> m_blockVaultUtxoCounters;
     std::deque<std::pair<uint64_t, uint64_t>> m_blockEpochDistributions;  // <treasuryShare, rolloverShare>
     // Per-block TWAP contribution tracking — used by popBlock to undo non-boundary block TWAP accumulation.
-    std::deque<uint128_t> m_blockTwapContributions;
+    std::deque<std::pair<uint32_t, uint128_t>> m_blockTwapContributions;
     // Epoch state snapshots for popBlock reversal
     std::deque<std::pair<uint32_t, EpochStateSnapshot>> m_epochSnapshots;
 

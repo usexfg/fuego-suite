@@ -1,3 +1,24 @@
+## v1.11.00 TWAP rollback records keyed by height; rollback deques capped and bounded on load; snapshot fields initialised (t21-guardian)
+
+**Started**: 2026-12-02
+**Agent**: Claude Code (thread t21-guardian, Sonnet)
+**Status**: DONE
+**Authority**: owner-approved fixes (t21 brief): TWAP alignment is consensus (oracle/mint price)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Consensus: `m_blockTwapContributions` holds (height, contribution) and `popBlock` pops only the entry of the popped height. Before, a v11 block with an empty Hearth pool pushed nothing but its pop removed the previous block's contribution, so the TWAP (mint oracle price) of a node that reorged across it differed from a node that did not | t21-guardian | 2026-12-02 | DONE |
+| 2 | Cache load reads each rollback deque entry by entry and refuses a count above `MAX_ROLLBACK_HISTORY` or above the block count before reading (a 60M-entry claim grew peak memory by 457 MB, a 10G-entry claim asks for tens of GB); `serializeRollbackDeques` moves from `BlockCacheSerializer` into `Blockchain` | t21-guardian | 2026-12-02 | DONE |
+| 3 | The five deques (swap-fee, epoch distribution, vault counter, TWAP, LP removal) are trimmed from the front to `MAX_ROLLBACK_HISTORY` (1000) when pushed and bounded on load; a pop at that depth restores exactly, a pop deeper finds the records evicted and skips the reversal (as the epoch-snapshot, fill and alias records already do) | t21-guardian | 2026-12-02 | DONE |
+| 4 | `EpochStateSnapshot` fields default to 0/false (`vaultUtxoCount`, `vaultSpentCount` were never assigned and were written to the cache uninitialised); nothing reads them | t21-guardian | 2026-12-02 | DONE |
+| 5 | `CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` 26 -> 27 (TWAP entries carry the height; a v26 cache is rebuilt by replay) | t21-guardian | 2026-12-02 | DONE |
+
+| Sign-off | Status | By |
+|----------|--------|----|
+| Build compiles | YES (ninja core_tests -j2) | t21-guardian 2026-12-02 |
+| Tests pass | YES (core_tests all pass; each fix has a mutation that fails the new checks) | t21-guardian 2026-12-02 |
+| All tasks done | YES | t21-guardian 2026-12-02 |
+
 ## v1.11.00 Rollback state survives a clean restart; epoch report and vault counter are undone by pop (t18-rollback-cache)
 
 **Started**: 2026-12-02

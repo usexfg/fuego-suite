@@ -35,6 +35,7 @@
 #include "Common/MemoryInputStream.h"
 #include "Common/VectorOutputStream.h"
 
+#include <sys/resource.h>
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -1514,8 +1515,6 @@ public:
       for (const auto& kv : chain.m_epochSnapshots) {
         heights.push_back(kv.first);
         snaps.push_back(kv.second);
-        snaps.back().vaultUtxoCount = 0;
-        snaps.back().vaultSpentCount = 0;
       }
       blob("m_epochSnapshots.heights", heights);
       blob("m_epochSnapshots.snaps", snaps);
@@ -1572,14 +1571,15 @@ public:
   struct RollbackDeques {
     std::deque<uint64_t> swapFee;
     std::deque<std::pair<uint64_t, uint64_t>> epochDist;
-    std::deque<uint128_t> twap;
+    std::deque<std::pair<uint32_t, uint128_t>> twap;
     std::deque<std::pair<uint32_t, std::vector<std::pair<uint64_t, uint64_t>>>> lpRemove;
+    std::deque<uint64_t> vaultCounters;
   };
   static RollbackDeques copyDeques(const Blockchain& c) {
-    return {c.m_blockSwapFeeContributions, c.m_blockEpochDistributions, c.m_blockTwapContributions, c.m_blockLpRemoveAmounts};
+    return {c.m_blockSwapFeeContributions, c.m_blockEpochDistributions, c.m_blockTwapContributions, c.m_blockLpRemoveAmounts, c.m_blockVaultUtxoCounters};
   }
   static bool sameDeques(const RollbackDeques& a, const RollbackDeques& b) {
-    return a.swapFee == b.swapFee && a.epochDist == b.epochDist && a.twap == b.twap && a.lpRemove == b.lpRemove;
+    return a.swapFee == b.swapFee && a.epochDist == b.epochDist && a.twap == b.twap && a.lpRemove == b.lpRemove && a.vaultCounters == b.vaultCounters;
   }
   static void recordLpRemoval(Blockchain& c, uint32_t height, uint64_t xfg, uint64_t heat) {
     c.m_blockLpRemoveAmounts.push_back({height, {{xfg, heat}}});
@@ -1589,6 +1589,7 @@ public:
     c.m_blockEpochDistributions = d.epochDist;
     c.m_blockTwapContributions = d.twap;
     c.m_blockLpRemoveAmounts = d.lpRemove;
+    c.m_blockVaultUtxoCounters = d.vaultCounters;
   }
   static void setReserves(Blockchain& c, uint64_t xfg, uint64_t heat) { c.m_ammPool.reserveXfg = xfg; c.m_ammPool.reserveHeat = heat; }
   static void clearSpots(Blockchain& c) { c.m_blockSpotHistory.clear(); }
@@ -1598,6 +1599,25 @@ public:
   static uint64_t twapAccumulatorLow(const Blockchain& c) { return static_cast<uint64_t>(c.m_twapAccumulator); }
   static uint64_t twapBlockCount(const Blockchain& c) { return c.m_twapBlockCount; }
   static size_t depositCount(const Blockchain& c) { return c.m_limitDeposits.size(); }
+  static void loadRollbackDeques(Blockchain& chain, const std::vector<uint8_t>& bytes) {
+    Common::MemoryInputStream in(bytes.data(), bytes.size());
+    BinaryInputStreamSerializer s(in);
+    chain.serializeRollbackDeques(s);
+  }
+  static std::vector<uint8_t> saveRollbackDeques(Blockchain& chain) {
+    std::vector<uint8_t> bytes;
+    Common::VectorOutputStream out(bytes);
+    BinaryOutputStreamSerializer s(out);
+    chain.serializeRollbackDeques(s);
+    return bytes;
+  }
+  static size_t vaultCounterDepth(const Blockchain& c) { return c.m_blockVaultUtxoCounters.size(); }
+  static void clearTwapContributions(Blockchain& c) { c.m_blockTwapContributions.clear(); }
+  static std::vector<std::pair<uint32_t, uint64_t>> twapEntries(const Blockchain& c) {
+    std::vector<std::pair<uint32_t, uint64_t>> entries;
+    for (const auto& e : c.m_blockTwapContributions) entries.emplace_back(e.first, static_cast<uint64_t>(e.second));
+    return entries;
+  }
   static void loadOrderbookState(Blockchain& chain, const std::vector<uint8_t>& bytes) {
     Common::MemoryInputStream in(bytes.data(), bytes.size());
     BinaryInputStreamSerializer s(in);
@@ -4443,6 +4463,197 @@ void testPopEpochReportKeepsCapEviction() {
   TEST(!index.getEpochReport(2).has_value());
 }
 
+
+// ---- t21 ------------------------------------------------------------------------
+
+// A v11 block with an empty Hearth pool adds no TWAP contribution, so popping it
+// must not take the contribution of the block before it.
+void testTwapPopAcrossEmptyPoolBlock() {
+  TestChain t("t21_twap_empty_pool", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t base = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks() + 3;
+  TEST(mineUpTo(t, miner, base));
+  const uint64_t accBeforeA = VaultCoreTestAccess::twapAccumulatorLow(t.chain);
+  const uint64_t countBeforeA = VaultCoreTestAccess::twapBlockCount(t.chain);
+
+  TEST(mineAndConnect(t, nextBlockTemplate(t, miner)));
+  const uint32_t heightA = t.chain.getCurrentBlockchainHeight() - 1;
+  const uint64_t accAfterA = VaultCoreTestAccess::twapAccumulatorLow(t.chain);
+  const uint64_t countAfterA = VaultCoreTestAccess::twapBlockCount(t.chain);
+  TEST(countAfterA == countBeforeA + 1);
+  TEST(accAfterA > accBeforeA);
+
+  const uint64_t poolXfg = VaultCoreTestAccess::ammReserveXfg(t.chain);
+  const uint64_t poolHeat = VaultCoreTestAccess::ammReserveHeat(t.chain);
+  VaultCoreTestAccess::setReserves(t.chain, 0, 0);
+  TEST(mineAndConnect(t, nextBlockTemplate(t, miner)));
+  const uint32_t heightB = t.chain.getCurrentBlockchainHeight() - 1;
+  TEST(VaultCoreTestAccess::twapBlockCount(t.chain) == countAfterA);
+  VaultCoreTestAccess::setReserves(t.chain, poolXfg, poolHeat);
+
+  TEST(mineAndConnect(t, nextBlockTemplate(t, miner)));
+  const uint32_t heightC = t.chain.getCurrentBlockchainHeight() - 1;
+  TEST(VaultCoreTestAccess::twapBlockCount(t.chain) == countAfterA + 1);
+
+  TEST(t.chain.rollbackBlockchainTo(heightB));
+  TEST(VaultCoreTestAccess::twapBlockCount(t.chain) == countAfterA);
+  TEST(VaultCoreTestAccess::twapAccumulatorLow(t.chain) == accAfterA);
+
+  TEST(t.chain.rollbackBlockchainTo(heightA));
+  fprintf(stderr, "[T21a] after popping the empty-pool block: count=%llu (expect %llu) acc=%llu (expect %llu)\n",
+          (unsigned long long)VaultCoreTestAccess::twapBlockCount(t.chain), (unsigned long long)countAfterA,
+          (unsigned long long)VaultCoreTestAccess::twapAccumulatorLow(t.chain), (unsigned long long)accAfterA);
+  TEST(VaultCoreTestAccess::twapBlockCount(t.chain) == countAfterA);
+  TEST(VaultCoreTestAccess::twapAccumulatorLow(t.chain) == accAfterA);
+
+  TEST(t.chain.rollbackBlockchainTo(base - 1));
+  TEST(VaultCoreTestAccess::twapBlockCount(t.chain) == countBeforeA);
+  TEST(VaultCoreTestAccess::twapAccumulatorLow(t.chain) == accBeforeA);
+  (void)heightC;
+}
+
+// A cache file is local but not trusted: a count far above the rollback history, or a
+// count that promises more entries than the stream holds, must be refused without
+// allocating for the claim.
+void testRollbackDequesRejectHugeCounts() {
+  TestChain t("t21_cache_bounds", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  TEST(mineUpTo(t, miner, t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks() + 6));
+  const auto liveBefore = VaultCoreTestAccess::copyDeques(t.chain);
+  TEST(!liveBefore.swapFee.empty());
+
+  auto claimOnly = [](size_t count, size_t entries = 0) {
+    std::vector<uint8_t> bytes;
+    Common::VectorOutputStream out(bytes);
+    BinaryOutputStreamSerializer s(out);
+    s.beginArray(count, "block_swap_fee_contributions");
+    uint64_t zero = 0;
+    for (size_t i = 0; i < entries; ++i) s(zero, "");
+    return bytes;
+  };
+
+  struct rusage usageBefore, usageAfter;
+  getrusage(RUSAGE_SELF, &usageBefore);
+  bool threw = false;
+  try {
+    VaultCoreTestAccess::loadRollbackDeques(t.chain, claimOnly(60000000));
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  getrusage(RUSAGE_SELF, &usageAfter);
+  const long grewKb = usageAfter.ru_maxrss - usageBefore.ru_maxrss;
+  fprintf(stderr, "[T21b] 60M-entry claim: threw=%d peak RSS growth=%ld KB\n", int(threw), grewKb);
+  TEST(threw);
+  TEST(grewKb < 100 * 1024);
+
+  threw = false;
+  try {
+    VaultCoreTestAccess::loadRollbackDeques(t.chain, claimOnly(VaultCoreTestAccess::maxRollbackHistory() + 1, VaultCoreTestAccess::maxRollbackHistory() + 1));
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  TEST(threw);
+
+  threw = false;
+  try {
+    VaultCoreTestAccess::loadRollbackDeques(t.chain, claimOnly(t.chain.getCurrentBlockchainHeight() + 1, t.chain.getCurrentBlockchainHeight() + 1));
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  TEST(threw);
+  TEST(VaultCoreTestAccess::sameDeques(liveBefore, VaultCoreTestAccess::copyDeques(t.chain)));
+
+  const std::vector<uint8_t> saved = VaultCoreTestAccess::saveRollbackDeques(t.chain);
+  VaultCoreTestAccess::loadRollbackDeques(t.chain, saved);
+  TEST(VaultCoreTestAccess::sameDeques(liveBefore, VaultCoreTestAccess::copyDeques(t.chain)));
+}
+
+// Two caches of one chain are byte for byte equal, and a rebuilt chain holds the same
+// state field for field (its file differs in the iteration order of the output hash maps).
+void testCacheBytesAreDeterministic() {
+  TestChain t("t21_cache_bytes", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t start = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks();
+  TEST(mineUpTo(t, miner, (start / epoch + 2) * epoch + 2));
+  const std::vector<uint8_t> first = VaultCoreTestAccess::stateBytes(t.chain);
+  const std::vector<uint8_t> second = VaultCoreTestAccess::stateBytes(t.chain);
+  TEST(!first.empty());
+  TEST(first == second);
+  const StateFields liveFields = VaultCoreTestAccess::stateFields(t.chain);
+  const auto liveDeques = VaultCoreTestAccess::copyDeques(t.chain);
+  TEST(liveDeques.vaultCounters.size() == t.chain.getCurrentBlockchainHeight());
+  t.chain.rebuildCache();
+  TEST(VaultCoreTestAccess::sameDeques(liveDeques, VaultCoreTestAccess::copyDeques(t.chain)));
+  TEST(sameState("t21_rebuild_matches_live", liveFields, VaultCoreTestAccess::stateFields(t.chain)));
+  const std::vector<uint8_t> rebuilt = VaultCoreTestAccess::stateBytes(t.chain);
+  TEST(first.size() == rebuilt.size());
+}
+
+// The rollback deques hold at most MAX_ROLLBACK_HISTORY entries. A pop at exactly that
+// depth restores the state; a pop one block deeper finds its records evicted and skips
+// the reversal, as every other capped record does.
+void testRollbackDequesCapAtHistoryDepth() {
+  TestChain t("t21_cap", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const size_t cap = VaultCoreTestAccess::maxRollbackHistory();
+  const uint32_t base = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks() + 3;
+  TEST(mineUpTo(t, miner, base));
+  const uint32_t extra = 12;
+  StateFields atCapBoundary;
+  uint32_t capBoundaryHeight = 0;
+  for (uint32_t i = 0; i < cap + extra; ++i) {
+    if (i == extra) {
+      atCapBoundary = VaultCoreTestAccess::stateFields(t.chain);
+      capBoundaryHeight = t.chain.getCurrentBlockchainHeight();
+    }
+    TEST(mineAndConnect(t, nextBlockTemplate(t, miner)));
+  }
+  const auto depths = VaultCoreTestAccess::rollbackDepths(t.chain);
+  fprintf(stderr, "[T21d] depths after %zu blocks: swapFee=%zu epochDist=%zu twap=%zu lpRemove=%zu vaultCounters=%zu cap=%zu\n",
+          cap + extra, depths.swapFee, depths.epochDist, depths.twap, depths.lpRemove, VaultCoreTestAccess::vaultCounterDepth(t.chain), cap);
+  TEST(depths.swapFee == cap && depths.epochDist == cap && depths.twap == cap);
+  TEST(VaultCoreTestAccess::vaultCounterDepth(t.chain) == cap);
+
+  TEST(t.chain.rollbackBlockchainTo(capBoundaryHeight - 1));
+  TEST(t.chain.getCurrentBlockchainHeight() == capBoundaryHeight);
+  auto withoutEvictable = [](StateFields fields) {
+    fields.erase(std::remove_if(fields.begin(), fields.end(), [](const auto& f) { return f.first == "orderbookState" || f.first == "m_commitmentIndex"; }), fields.end());
+    return fields;
+  };
+  TEST(sameState("t21_pop_at_cap", withoutEvictable(atCapBoundary), withoutEvictable(VaultCoreTestAccess::stateFields(t.chain))));
+  const auto emptied = VaultCoreTestAccess::rollbackDepths(t.chain);
+  TEST(emptied.swapFee == 0 && emptied.epochDist == 0 && emptied.twap == 0);
+  TEST(VaultCoreTestAccess::vaultCounterDepth(t.chain) == 0);
+
+  TEST(t.chain.rollbackBlockchainTo(capBoundaryHeight - 2));
+  const auto beyond = VaultCoreTestAccess::rollbackDepths(t.chain);
+  TEST(beyond.swapFee == 0 && beyond.epochDist == 0 && beyond.twap == 0);
+  TEST(VaultCoreTestAccess::vaultCounterDepth(t.chain) == 0);
+  TEST(t.chain.getCurrentBlockchainHeight() == capBoundaryHeight - 1);
+
+  const std::vector<uint8_t> saved = VaultCoreTestAccess::saveRollbackDeques(t.chain);
+  VaultCoreTestAccess::loadRollbackDeques(t.chain, saved);
+}
+
+// A cache written at the cap loads back to the same deques.
+void testCacheRoundTripAtCap() {
+  TestChain t("t21_oversized", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const size_t cap = VaultCoreTestAccess::maxRollbackHistory();
+  TEST(mineUpTo(t, miner, t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks() + 3));
+  TEST(mineUpTo(t, miner, t.chain.getCurrentBlockchainHeight() + cap + 5));
+  const auto live = VaultCoreTestAccess::copyDeques(t.chain);
+  const std::vector<uint8_t> saved = VaultCoreTestAccess::saveRollbackDeques(t.chain);
+  VaultCoreTestAccess::loadRollbackDeques(t.chain, saved);
+  TEST(VaultCoreTestAccess::sameDeques(live, VaultCoreTestAccess::copyDeques(t.chain)));
+}
+
 void testT17RealBlocksPopAndRepush() {
   realBlocksPopAndRepush("t17_real_orders", true);
   realBlocksPopAndRepush("t17_real_auntpol", false);
@@ -4869,6 +5080,11 @@ int main() {
   testFeeShareCountersSurviveTheBlockCache();
   testFeeShareCountersResetOnRebuild();
   testT17RealBlocksPopAndRepush();
+  testTwapPopAcrossEmptyPoolBlock();
+  testRollbackDequesRejectHugeCounts();
+  testCacheBytesAreDeterministic();
+  testRollbackDequesCapAtHistoryDepth();
+  testCacheRoundTripAtCap();
   testPopEpochReportKeepsCapEviction();
   testT17PopAfterCleanRestart();
   testT17TxPushPopRestoresState();

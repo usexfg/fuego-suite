@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 26  // v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 27  // v27: the rollback deques are capped at the rollback history depth and the TWAP contributions carry their block height; a v26 cache is rebuilt. v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -627,7 +627,7 @@ public:
         }
       }
 
-      serializeRollbackDeques(s);
+      m_bs.serializeRollbackDeques(s);
 
       m_bs.serializeOrderbookState(s);
 
@@ -636,34 +636,6 @@ public:
     logger(INFO) << "Serialization time: " << std::chrono::duration_cast<std::chrono::milliseconds>(dur).count() << "ms";
 
     m_loaded = true;
-  }
-
-  template <typename Entry>
-  static void serializeDeque(ISerializer& s, std::deque<Entry>& entries, Common::StringView name) {
-    std::vector<Entry> flat(entries.begin(), entries.end());
-    s(flat, name);
-    if (s.type() == ISerializer::INPUT) {
-      entries.assign(flat.begin(), flat.end());
-    }
-  }
-
-  void serializeRollbackDeques(ISerializer& s) {
-    serializeDeque(s, m_bs.m_blockSwapFeeContributions, "block_swap_fee_contributions");
-    serializeDeque(s, m_bs.m_blockEpochDistributions, "block_epoch_distributions");
-    serializeDeque(s, m_bs.m_blockLpRemoveAmounts, "block_lp_remove_amounts");
-    serializeDeque(s, m_bs.m_blockVaultUtxoCounters, "block_vault_utxo_counters");
-
-    std::vector<std::pair<uint64_t, uint64_t>> twapContributions;
-    for (const auto& contribution : m_bs.m_blockTwapContributions) {
-      twapContributions.emplace_back(static_cast<uint64_t>(contribution), static_cast<uint64_t>(contribution >> 64));
-    }
-    s(twapContributions, "block_twap_contributions");
-    if (s.type() == ISerializer::INPUT) {
-      m_bs.m_blockTwapContributions.clear();
-      for (const auto& parts : twapContributions) {
-        m_bs.m_blockTwapContributions.push_back((static_cast<uint128_t>(parts.second) << 64) | parts.first);
-      }
-    }
   }
 
   bool loaded() const {
@@ -6113,6 +6085,9 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
   }
 
   m_blockVaultUtxoCounters.push_back(m_vaultUtxoCounter);
+  trimToRollbackHistory(m_blockSwapFeeContributions);
+  trimToRollbackHistory(m_blockEpochDistributions);
+  trimToRollbackHistory(m_blockVaultUtxoCounters);
 
   processFciBlock(block, height, static_cast<uint32_t>(epochDuration));
   return true;
@@ -6175,6 +6150,91 @@ void CryptoNote::Blockchain::rollbackFciBlock(uint32_t poppedHeight) {
   m_fuegoCostIndex.removeCoinbaseVote(m_blocks.back().bl.baseTransaction.extra);
 }
 
+namespace {
+
+struct TwapCacheEntry {
+  uint32_t height = 0;
+  uint64_t low = 0;
+  uint64_t high = 0;
+
+  void serialize(ISerializer& s) {
+    s(height, "height");
+    s(low, "low");
+    s(high, "high");
+  }
+};
+
+struct LpRemoveCacheEntry {
+  uint32_t height = 0;
+  std::vector<std::pair<uint64_t, uint64_t>> amounts;
+
+  void serialize(ISerializer& s) {
+    s(height, "height");
+    size_t count = amounts.size();
+    s.beginArray(count, "amounts");
+    if (s.type() == ISerializer::INPUT) {
+      amounts.clear();
+      for (size_t i = 0; i < count; ++i) {
+        std::pair<uint64_t, uint64_t> amount;
+        s(amount, "");
+        amounts.push_back(amount);
+      }
+    } else {
+      for (auto& amount : amounts) s(amount, "");
+    }
+    s.endArray();
+  }
+};
+
+}  // namespace
+
+template <typename Entry>
+void CryptoNote::Blockchain::serializeRollbackDeque(ISerializer& s, std::deque<Entry>& entries, Common::StringView name) {
+  size_t count = entries.size();
+  s.beginArray(count, name);
+  if (s.type() == ISerializer::INPUT) {
+    if (count > MAX_ROLLBACK_HISTORY || count > m_blocks.size()) {
+      throw std::runtime_error("Invalid rollback history cache");
+    }
+    std::deque<Entry> loaded;
+    for (size_t i = 0; i < count; ++i) {
+      Entry entry{};
+      s(entry, "");
+      loaded.push_back(std::move(entry));
+    }
+    entries = std::move(loaded);
+  } else {
+    for (auto& entry : entries) s(entry, "");
+  }
+  s.endArray();
+}
+
+void CryptoNote::Blockchain::serializeRollbackDeques(ISerializer& s) {
+  serializeRollbackDeque(s, m_blockSwapFeeContributions, "block_swap_fee_contributions");
+  serializeRollbackDeque(s, m_blockEpochDistributions, "block_epoch_distributions");
+  serializeRollbackDeque(s, m_blockVaultUtxoCounters, "block_vault_utxo_counters");
+
+  std::deque<LpRemoveCacheEntry> lpRemovals;
+  for (const auto& removal : m_blockLpRemoveAmounts) lpRemovals.push_back({removal.first, removal.second});
+  serializeRollbackDeque(s, lpRemovals, "block_lp_remove_amounts");
+
+  std::deque<TwapCacheEntry> twapContributions;
+  for (const auto& contribution : m_blockTwapContributions) {
+    twapContributions.push_back({contribution.first, static_cast<uint64_t>(contribution.second),
+                                 static_cast<uint64_t>(contribution.second >> 64)});
+  }
+  serializeRollbackDeque(s, twapContributions, "block_twap_contributions");
+
+  if (s.type() == ISerializer::INPUT) {
+    m_blockLpRemoveAmounts.clear();
+    for (auto& removal : lpRemovals) m_blockLpRemoveAmounts.emplace_back(removal.height, std::move(removal.amounts));
+    m_blockTwapContributions.clear();
+    for (const auto& entry : twapContributions) {
+      m_blockTwapContributions.emplace_back(entry.height, (static_cast<uint128_t>(entry.high) << 64) | entry.low);
+    }
+  }
+}
+
 void CryptoNote::Blockchain::recordBlockSpot(uint32_t height, uint64_t spot) {
   static_assert(parameters::TESTNET_EPOCH_DURATION_BLOCKS <= parameters::EPOCH_DURATION_BLOCKS,
                 "BLOCK_SPOT_HISTORY_DEPTH covers the longer epoch");
@@ -6198,7 +6258,8 @@ void CryptoNote::Blockchain::accumulateTwap(const Block& block, uint32_t height)
     // V11+: canonical price scale (HEAT/XFG × COIN), stored raw.
     m_twapAccumulator += (uint128_t)spotPrice;
     m_twapBlockCount++;
-    m_blockTwapContributions.push_back((uint128_t)spotPrice);
+    m_blockTwapContributions.emplace_back(height, (uint128_t)spotPrice);
+    trimToRollbackHistory(m_blockTwapContributions);
 
     // The mint oracle (see hearthOraclePriceBefore). Use the live AMM spot, not
     // the user-controlled call-auction clearing price; otherwise tiny crossed
@@ -6526,13 +6587,13 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
   // Reverse per-block TWAP contribution.
   // Epoch-boundary blocks: snapshot already restored correct accumulator — just pop the deque.
   // Non-boundary blocks: subtract the contribution from accumulator.
-  if (!m_blockTwapContributions.empty()) {
+  if (!m_blockTwapContributions.empty() && m_blockTwapContributions.back().first == poppedHeight) {
     uint64_t epochDuration = m_currency.isTestnet()
         ? CryptoNote::parameters::TESTNET_EPOCH_DURATION_BLOCKS
         : CryptoNote::parameters::EPOCH_DURATION_BLOCKS;
     bool isEpochBoundary = (poppedHeight > 0 && poppedHeight % epochDuration == 0);
     if (!isEpochBoundary) {
-      uint128_t q64 = m_blockTwapContributions.back();
+      uint128_t q64 = m_blockTwapContributions.back().second;
       if (m_twapAccumulator >= q64 && m_twapBlockCount > 0) {
         m_twapAccumulator -= q64;
         m_twapBlockCount--;
@@ -7168,6 +7229,7 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
         if (m_blockLpRemoveAmounts.empty() ||
             m_blockLpRemoveAmounts.back().first != block.height) {
           m_blockLpRemoveAmounts.push_back({block.height, {}});
+          trimToRollbackHistory(m_blockLpRemoveAmounts);
         }
         m_blockLpRemoveAmounts.back().second.push_back({amountXfg, amountHeat});
         logger(INFO) << "LP remove settled (auth): -" << m_currency.formatAmount(amountXfg)

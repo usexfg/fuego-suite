@@ -1,3 +1,24 @@
+## CI: weekly mainnet replay and nightly three-node testnet scenarios (t25-ci-replay-nightly)
+
+**Started**: 2026-12-02
+**Agent**: Claude Code (thread t25-ci-replay-nightly, Sonnet)
+**Status**: DONE (first hosted runs pending; workflows are never dispatched from here)
+**Scope**: CI only, no consensus code
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `.github/workflows/mainnet-replay.yml` (dispatch plus weekly cron): builds `fuegod`, syncs mainnet for `sync_minutes` (default 240) into a data directory kept in `actions/cache@v4` keyed by ISO week and run id, then `scripts/replay-assert.sh` fails on "Block verification failed", "rejected", "Cache rebuild replay failed" or a height that did not increase, and prints the reached height. Assertion script run locally against a log with and without each pattern and with equal heights; the mainnet sync itself cannot reach peers from the dev container and was not run | t25 | 2026-12-02 | DONE |
+| 2 | `.github/workflows/testnet-nightly.yml` (dispatch plus nightly cron) runs `scripts/testnet-scenarios.sh`: three loopback testnet nodes, two walletd instances and one fire_wallet; XFG send, HEAT mint, Hearth swap, LP add (fire_wallet, walletd has no LP method), limit order place/fill/withdraw, partition with reorg (the longer side carries the transfer, so the shorter side lacks no transactions), third node from genesis, cache-delete restart; top hash, `hearth_state_hash`, `/get_public_audit`, `/heat_metrics`, `/amm_pool_info` compared across nodes after each step. Ran end to end locally; a mutated copy that perturbs node 2 exits 1; every child process is killed by a trap on success, failure and SIGTERM | t25 | 2026-12-02 | DONE |
+| 3 | actionlint (go install) clean on both workflows; a mutated reference to an unknown step output is rejected | t25 | 2026-12-02 | DONE |
+
+| Sign-off | Status | By |
+|----------|--------|----|
+| Build compiles | YES (ninja fuegod fire_wallet unified, Release, ccache) | t25 2026-12-02 |
+| Tests pass | YES (testnet-scenarios.sh end to end; replay-assert.sh with and without error lines) | t25 2026-12-02 |
+| All tasks done | YES | t25 2026-12-02 |
+
+---
+
 ## v1.11.00 AuntPoL pairs only when the pool is near both oracle medians (t23-auntpol-gate)
 
 **Started**: 2026-12-02

@@ -1,0 +1,42 @@
+name: Testnet nightly
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 2 * * *"
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  scenarios:
+    name: Three-node testnet scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake libboost-all-dev libssl-dev libicu-dev libjsoncpp-dev libsecp256k1-dev ninja-build jq
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DUSE_VENDORED_SECP256K1=OFF -G Ninja
+          cmake --build build -j"$(nproc)" --target fuegod fire_wallet unified
+
+      - name: Run the scenarios
+        env:
+          TMPDIR: ${{ runner.temp }}
+          KEEP_WORK: "1"
+        run: scripts/testnet-scenarios.sh build/src
+
+      - name: Keep the node and wallet logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testnet-scenario-logs
+          path: ${{ runner.temp }}/testnet-scenarios.*/logs

@@ -2,20 +2,20 @@
 
 **Started**: 2026-12-02
 **Agent**: Claude Code (thread t23-auntpol-gate, Sonnet)
-**Status**: IN PROGRESS
+**Status**: DONE
 **Authority**: owner decision 2026-12-02 (AuntPoL must not pair at a distorted price); consensus change from v11
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | Consensus: `hearthOracleMediansBefore` returns the 8-block and epoch medians; `hearthOraclePriceBefore` is their minimum; the AuntPoL gate requires the pool spot within `HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS` of both. Skipped legs carry over as before. | t23 | 2026-12-02 | IN PROGRESS |
-| 2 | Tests: DOWN 4-block hold at 5/20/40% no longer pairs, honest spot pairs, UP hold pairs only once the epoch median follows; mutation per check; t20 harness leg loss after the fix | t23 | 2026-12-02 | TODO |
-| 3 | Docs: AGENTS.md, RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md, V11_LAUNCH_TODO.md item 11 | t23 | 2026-12-02 | TODO |
+| 1 | Consensus: `hearthOracleMediansBefore` returns the 8-block and epoch medians; `hearthOraclePriceBefore` is their minimum; the AuntPoL gate requires the pool spot within `HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS` of both. Skipped legs carry over as before. | t23 | 2026-12-02 | DONE |
+| 2 | Tests: DOWN 4-block hold at 5/20/40% no longer pairs, honest spot pairs, UP hold pairs only once the epoch median follows; mutation per check; t20 harness leg loss after the fix (0.00 at 5/10/20/40%) | t23 | 2026-12-02 | DONE |
+| 3 | Docs: AGENTS.md, RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md, V11_LAUNCH_TODO.md item 11 | t23 | 2026-12-02 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | | |
-| Tests pass | | |
-| All tasks done | | |
+| Build compiles | local Release, core_tests + heat_mint_engine_tests | t23 2026-12-02 |
+| Tests pass | core_tests 5621/5621, heat_mint_engine_tests 20/20 | t23 2026-12-02 |
+| All tasks done | YES | t23 2026-12-02 |
 
 ---
 

@@ -14,7 +14,7 @@ Release body for the GitHub release of 1.11.00. Full feature notes: `docs/releas
 
 ## What is in v1.11.00
 
-- HEAT flatcoin, minted by burning XFG at the Hearth pool TWAP price, with a 1% mint premium that funds both AuntPoL legs.
+- HEAT flatcoin, minted by burning XFG at the Hearth pool TWAP price, with a 1% mint premium that funds both AuntPoL legs. AuntPoL pairs only when the pool spot is within 2% of both the 8-block and the epoch median price.
 - Hearth exchange: per-block call auction plus constant-product AMM, limit orders, balanced LP deposits, 1% taker fee.
 - Fuego Cost Index: miner basket votes are recorded; the hearthstone re-base and FCI block rewards start at v12.
 - Public audit API (`/get_public_audit`) and `/heat_metrics`.

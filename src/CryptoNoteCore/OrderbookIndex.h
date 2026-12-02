@@ -48,7 +48,7 @@ struct OrderEntry {
   uint64_t amount;
   uint64_t targetPrice;
   uint32_t expiration;
-  Crypto::Hash addressHash; // cn_fast_hash(spendKey||viewKey)
+  Crypto::Hash addressHash; // per-order claim key; zeroed for pool orders
   uint32_t blockHeight;
 };
 

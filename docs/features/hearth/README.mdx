@@ -22,14 +22,15 @@ Three properties define it:
 | Maker compensation | Often none | 30% of the 1% taker fee rebated to makers |
 | Protocol revenue | Fee to treasury/liquidity | 70% of the 1% taker fee → HEAT CD yield pool |
 | LP mechanics | Single-sided often allowed | Balanced-only (no dilution), fair pro-rata shares |
-| Manipulation surface | Sandwich attacks on mempool ordering | Batch VWAP-free clearing; self-trade exclusion; min price tick; fee-gated sybil |
+| Manipulation surface | Sandwich attacks on mempool ordering | Batch clearing — one price per block, no ordering races; min price tick; per-order claim keys |
 | Backing | Reserves only | User orders escrowed; pool makers backed by the same AMM reserves used for swaps/backstop |
 
 The unusual parts worth calling out:
 
-- **Price-time priority on a privacy chain.** The auction orders fills by price, then by deposit block height, then by order hash — a fair queue without revealing the owner (the owner is only an `addressHash`, a hash of spend+view keys).
-- **Self-trade exclusion by construction.** A key may participate on only one side of the auction per block (its latest order's side wins), closing the trivial wash-trade path without KYC.
-- **The mint price reads discovered prices.** The HEAT mint TWAP is fed from `P_clear` (the auction's last price), falling back to the pool ratio only during bootstrap. Money creation is priced by what people actually paid, not by an inventory curve.
+- **Price-time priority on a privacy chain.** The auction orders fills by price, then by deposit block height, then by order hash — a fair queue that never needs to know who is behind an order.
+- **Orders are not bound to your address.** Every limit order escrows its funds under its own claim key, derived from the wallet spend secret and the order id, so two orders from the same wallet carry no shared public identifier and the set of open orders cannot be enumerated from an address. Hearth publishes what the auction needs — side, size, limit price, expiry — and nothing that maps an order back to the wallet that placed it.
+- **Market orders leave no resting record.** A market order is an ordinary RingCT transaction that fills immediately; it creates no book entry, no claim key, and no order history to correlate.
+- **The mint price reads the pool, not the book.** The HEAT mint TWAP is an 8-block average of the constant-product spot, so the auction's clearing price is reported but never prices money creation — a tiny crossed pair cannot manufacture a mint price.
 - **A treasury that is a market maker.** The Treasury LP Manager takes protocol fee income in both assets, pairs them at the pool ratio, and deposits as the protocol's own LP position — compounding, and driving bootstrap repayment by an owned-reserves check in both legs.
 
 ## 3. Architecture
@@ -51,7 +52,7 @@ The unusual parts worth calling out:
               P_clear = max-volume clearing price
                                 │
                                 ▼
-                    mint TWAP ← P_clear (rolling 8-block)
+                    mint TWAP ← AMM spot (rolling 8-block)
 ```
 
 ### 3.1 Call auction
@@ -111,7 +112,7 @@ The unusual parts worth calling out:
 
 | File | Purpose |
 |---|---|
-| `src/CryptoNoteCore/OrderbookAuction.{h,cpp}` | Call-auction matcher (clearing price, priority, self-trade, fees) |
+| `src/CryptoNoteCore/OrderbookAuction.{h,cpp}` | Call-auction matcher (clearing price, priority, fees) |
 | `src/CryptoNoteCore/Blockchain.cpp` | `processOrderbookForBlock`, settlement, rollback, treasury epoch work |
 | `src/CryptoNoteCore/AmmPool.{h,cpp}` | Constant-product math, LP shares, spot price |
 | `src/CryptoNoteCore/OrderbookMempool.*` | User + pool depth-band orders; pool makers execute in the auction |

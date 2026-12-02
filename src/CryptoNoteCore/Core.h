@@ -302,6 +302,8 @@ namespace CryptoNote {
     };
     OrderbookState getOrderbookState(uint32_t depth) const;
 
+    // Curve quote: `amount` is HEAT in for side 0 (BUY_XFG), XFG in for side 1
+    // (SELL_XFG); `estimatedFill` is the asset received. No stored price is read.
     struct OrderbookEstimate {
       uint64_t estimatedFill;
       uint64_t hearthFill;

@@ -161,19 +161,23 @@ void testTieBreakImbalanceThenPrice() {
   TEST(r.matchedVolume == 100);
 }
 
-void testSelfTradeExclusion() {
-  // Same addressHash on both sides — only the side of the LATEST order survives.
-  std::vector<AuctionOrder> bids = { bid(1, 2 * P, 100, 10, 7) };   // hash 7, height 10
-  std::vector<AuctionOrder> asks = { ask(2, 1 * P, 100, 20, 7) };   // hash 7, height 20 (later, ask side)
+void testOrdersMatchOnPriceTimePriority() {
+  // Matching is price-time priority over the order set. Two orders carrying the
+  // same claim key are simply two orders and clear like any other crossing pair.
+  std::vector<AuctionOrder> bids = { bid(1, 2 * P, 100, 10, 7) };
+  std::vector<AuctionOrder> asks = { ask(2, 1 * P, 100, 20, 7) };
   AuctionResult r = runAuctionV11(bids, asks, P);
-  // Latest order is the ask → the hash keeps ONLY asks → no bids → no crossing.
-  TEST(!r.crossed);
-
-  // Reverse: latest is the bid → keeps bids only → no crossing.
-  std::vector<AuctionOrder> bids2 = { bid(3, 2 * P, 100, 30, 8) };
-  std::vector<AuctionOrder> asks2 = { ask(4, 1 * P, 100, 20, 8) };
-  AuctionResult r2 = runAuctionV11(bids2, asks2, P);
-  TEST(!r2.crossed);
+  TEST(r.crossed);
+  TEST(r.matchedVolume == 100);
+  // p=1P and p=2P both give volume 100 and zero imbalance; prev-price proximity
+  // (prevPclear = 1P) selects 1P.
+  TEST(r.clearingPrice == P);
+  uint64_t bidFill = 0, askFill = 0;
+  for (const auto& f : r.fills) {
+    if (f.side == 0) bidFill += f.fillXfg; else askFill += f.fillXfg;
+  }
+  TEST(bidFill == 100);
+  TEST(askFill == 100);
 }
 
 void testFeeConservation() {
@@ -342,7 +346,7 @@ int main() {
   testOverFillRegression();
   testTimePriorityRationing();
   testTieBreakImbalanceThenPrice();
-  testSelfTradeExclusion();
+  testOrdersMatchOnPriceTimePriority();
   testHeatConversionExact();
   testHeatBalanceAcrossSides();
   testFeeConservation();

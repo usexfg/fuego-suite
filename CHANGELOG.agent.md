@@ -6189,7 +6189,7 @@ Start date: 2026-11-27
 Feature: keep pre-claim-key Hearth limit deposits withdrawable forever, and stop the `/get_limit_orders` rename.
 Start date: 2026-11-30
 
-## Task list
+## Tasks
 1. Add `ownsLimitDeposit` (TransactionExtra.h/.cpp): accept a withdraw if the proof names the stored claim key, or if the deposit was created before `UPGRADE_HEIGHT_V11` and the proof names the wallet spend/view keys whose hash is stored. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
 2. Use the rule in both consensus sites: `validateSettlement` (Blockchain.cpp:8215) and the `pushTransaction` apply path. Signature and outputsHash checks unchanged. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
 3. Restore the `address_hash` field name in `COMMAND_RPC_GET_LIMIT_ORDERS::LimitOrderInfo` and its two assignment sites, keeping the claim-key semantics. No RPC consumer breaks. — owner: deepseek-v4.1-flash-free — date: 2026-11-30 — status: DONE
@@ -6207,4 +6207,31 @@ Start date: 2026-11-30
 |---|---|
 | Build compiles | PASS (`cmake --build build -j2`; pre-existing warnings only) |
 | Tests pass | PASS (`ctest -E "test_sol_e2e\|test_xmr_live_e2e"`; 56/56; `limit_order_claim_key_tests` 6/6) |
+| All tasks done | DONE |
+
+# Change: remove self-trade pass, promote order privacy, curve-price market quotes
+
+Feature: self-trade exclusion is gone as a control; docs promote Hearth order privacy; the market-order quote prices off the AMM curve, not a stored price.
+Start date: 2026-11-30
+
+## Task list
+
+1. Delete the self-trade pass in `runAuction`; drop `laterOrder` and `<map>`. DONE
+2. Update `OrderbookAuction.h` comments: no self-trade wording. DONE
+3. Auction test renamed to `testOrdersMatchOnPriceTimePriority`. DONE
+4. Public Hearth docs: self-trade wording deleted, not replaced with any statement about the absence of a defense; order-privacy text added to `README.md`, `docs/features/hearth/README.mdx`, `docs/features/hearth/how-hearth-works.mdx`. DONE
+5. `getOrderbookEstimate` now quotes off the constant-product curve (`ammSwapNetOutput`, `ammGetSpotPrice`); no read of `g_orderbookLastClearingPrice`. `amount` is the input asset, `estimatedFill` the output asset. DONE
+6. False doc claims corrected: mint TWAP reads the AMM spot, not `P_clear`; README "batch-clears at VWAP" changed to one clearing price per block. DONE
+
+## Notes
+- AMM swap execution was already curve-priced in `validateSettlement`; `marketBuyV13`/`marketSellV13` route through `makeAmmSwapV10Request`. The only pricing path reading `g_orderbookLastClearingPrice` was the dead quote function. No consensus change.
+- `AuctionOrder::addressHash` is retained in the struct but no longer read by `runAuction`.
+- `TransactionExtraMarketBuyAuth`/`MarketSellAuth` remain vestigial: nothing constructs them and `validateSettlement` treats them as plain balance transfers.
+- Observed, not changed: pool orders carry `createdHeight=0`, and the auction sorts ascending by height, so pool makers win same-price ties. That contradicts `docs/features/hearth/how-hearth-works.mdx` and AGENTS.md ("user orders win same-price ties"). Flagged for a decision.
+
+## Sign-off
+| Gate | Status |
+|---|---|
+| Build compiles | PASS (`cmake --build build -j4`) |
+| Tests pass | PASS (`ctest -E "test_sol_e2e\|test_xmr_live_e2e"`; 56/56, plus targeted `test_orderbook*` + `limit_order_claim_key_tests` 5/5) |
 | All tasks done | DONE |

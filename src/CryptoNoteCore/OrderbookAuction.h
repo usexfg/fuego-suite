@@ -2,10 +2,9 @@
 //
 // Per-block call auction over tx-extra-backed limit deposits.
 // Matches user-vs-user at a single clearing price that maximizes executed
-// volume (exchange opening-auction rules), with deterministic tie-breaks,
-// price-time priority, and same-key self-trade exclusion. Pure integer math;
-// no pool involvement — price discovery comes from the crossing of committed
-// orders, not from the AMM ratio.
+// volume (exchange opening-auction rules), with deterministic tie-breaks and
+// price-time priority. Pure integer math; no pool involvement — price discovery
+// comes from the crossing of committed orders, not from the AMM ratio.
 
 #pragma once
 
@@ -50,8 +49,7 @@ struct AuctionResult {
 // Bids (BUY_XFG) sorted price-desc; asks (SELL_XFG) sorted price-asc.
 // prevPclear: last block's clearing price, used only for tie-breaks.
 // blockMajorVersion: selects the taker-fee split (parameters::hearthCdSharePct).
-// Pool-generated orders (0xF0 id prefix) carry a zeroed key and are exempt from
-// self-trade exclusion. Production user keys are order-specific claim keys.
+// Pool-generated orders (0xF0 id prefix) are matched like any other maker.
 AuctionResult runAuction(const std::vector<AuctionOrder>& bids,
                          const std::vector<AuctionOrder>& asks,
                          uint64_t prevPclear,

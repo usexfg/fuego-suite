@@ -54,6 +54,12 @@ On auction fills the taker is the rationed side; the maker side receives the reb
 
 ## Privacy
 
+Hearth is an on-chain market, but an order does not carry your identity:
+
+- **Limit orders are keyed per order.** Each deposit escrows under its own claim key, derived from your wallet spend secret and the order id. Two orders from the same wallet share no public identifier, and the set of open orders cannot be enumerated from an address — the address never appears in the deposit.
+- **Market orders leave no resting record.** They are ordinary RingCT transactions that fill immediately against the pool: no book entry, no claim key, no order history to correlate.
+- **Only what the auction needs is public.** Side, size, limit price and expiry are visible because the clearing price is computed from them. Who placed the order is not.
+
 LP and commitment-style positions use the chain’s commitment / privacy primitives. Exact share sizes are not meant to be public account balances like a CEX.
 
 ## Related

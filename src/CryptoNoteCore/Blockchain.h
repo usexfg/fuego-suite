@@ -176,12 +176,16 @@ namespace CryptoNote {
     std::vector<OrderbookLevel> getOrderbookAskCurve(uint32_t maxLevels) const;
     uint32_t getOrderbookNumMatches() const;
 
+    // Market-order quote from the AMM curve — the venue the order executes on.
+    // `amount` is the input asset: HEAT for side 0 (BUY_XFG), XFG for side 1
+    // (SELL_XFG). `estimatedFill` is the output asset: XFG or HEAT. The quote is
+    // the same function consensus applies to a swap, so no stored price enters.
     struct OrderbookEstimate {
       uint64_t estimatedFill;
-      uint64_t hearthFill;
-      uint64_t orderbookFill;
-      uint64_t worstCasePrice;
-      uint32_t levelsConsumed;
+      uint64_t hearthFill;      // always 0 — the pool is the counterparty
+      uint64_t orderbookFill;   // always 0 — no discrete book leg
+      uint64_t worstCasePrice;  // curve spot after the fill (HEAT/XFG × COIN)
+      uint32_t levelsConsumed;  // always 0 — continuous curve, not a ladder
     };
     OrderbookEstimate getOrderbookEstimate(uint8_t side, uint64_t amount) const;
     AssetBalance getTransactionInputAssetAmounts(const Transaction& tx, uint32_t height) const;

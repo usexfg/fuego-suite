@@ -4252,38 +4252,30 @@ CryptoNote::Blockchain::OrderbookEstimate CryptoNote::Blockchain::getOrderbookEs
   OrderbookEstimate est = {0, 0, 0, 0, 0};
   if (amount == 0) return est;
 
-  uint64_t P_clear = g_orderbookLastClearingPrice;
-  MarketOrderExecutor executor(MAX_MARKET_PRICE_DEVIATION_PCT);
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  if (m_ammPool.isEmpty()) return est;
 
-  // Build temporary OrderbookIndex from mempool for the estimator
-  OrderbookIndex snapshot(m_current_block_cumul_sz_limit);
-  for (const auto& level : g_orderbookMempool.getBidCurve(50)) {
-    OrderEntry e;
-    e.price = level.price; e.amount = level.depth;
-    e.side = 0; e.expiration = 0; e.blockHeight = 0;
-    memset(e.orderId.data, 0, sizeof(e.orderId.data));
-    snapshot.addOrder(e);
-  }
-  for (const auto& level : g_orderbookMempool.getAskCurve(50)) {
-    OrderEntry e;
-    e.price = level.price; e.amount = level.depth;
-    e.side = 1; e.expiration = 0; e.blockHeight = 0;
-    memset(e.orderId.data, 0xFF, sizeof(e.orderId.data));
-    snapshot.addOrder(e);
-  }
+  // The pool is the counterparty a market order executes against, so the quote
+  // is the same curve consensus applies to a swap. Nothing here reads a stored
+  // price: there is no number to move, only a fill to simulate.
+  //   side 0 (BUY_XFG):  amount = HEAT paid, quote = XFG received
+  //   side 1 (SELL_XFG): amount = XFG sold, quote = HEAT received
+  const bool buyXfg = side == 0;
+  const uint64_t reserveIn  = buyXfg ? m_ammPool.reserveHeat : m_ammPool.reserveXfg;
+  const uint64_t reserveOut = buyXfg ? m_ammPool.reserveXfg  : m_ammPool.reserveHeat;
+  const uint64_t netOut = ammSwapNetOutput(amount, reserveIn, reserveOut);
 
-  MarketOrderResult result;
-  if (side == 0) {
-    result = executor.executeMarketBuy(amount, 0, P_clear, snapshot);
-  } else {
-    result = executor.executeMarketSell(amount, 0, P_clear, snapshot);
-  }
-
-  est.estimatedFill = result.filledAmount;
-  est.hearthFill = result.filledAmount;
+  est.estimatedFill = netOut;
+  est.hearthFill = 0;       // no book leg — the pool is the counterparty
   est.orderbookFill = 0;
-  est.worstCasePrice = result.maxPriceDeviation;
-  est.levelsConsumed = result.levelsConsumed;
+  est.levelsConsumed = 0;   // continuous curve, not a discrete price ladder
+
+  // Price after the fill: what the next unit would cost at the new reserves.
+  const uint64_t xfgAfter  = buyXfg ? m_ammPool.reserveXfg - netOut
+                                    : m_ammPool.reserveXfg + amount;
+  const uint64_t heatAfter = buyXfg ? m_ammPool.reserveHeat + amount
+                                    : m_ammPool.reserveHeat - netOut;
+  est.worstCasePrice = ammGetSpotPrice(xfgAfter, heatAfter);
   return est;
 }
 
@@ -4434,9 +4426,8 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
         auctionBids.push_back(o);
       }
     }
-    // Inject pool-generated orders as real makers in the auction.  Pool orders
-    // have 0xF0 prefix IDs, zeroed addressHash, and createdHeight=0 so they
-    // lose tie-breaks against user orders at the same price (user first).
+    // Inject pool-generated orders as real makers in the auction. Pool orders
+    // are identified by their 0xF0 prefix and carry createdHeight=0.
     for (const auto& poolOrd : g_orderbookMempool.getAllPoolOrders()) {
       CryptoNote::AuctionOrder o;
       o.orderId = poolOrd.orderId;
@@ -4719,8 +4710,8 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
   }
 
   if (!m_ammPool.isEmpty() && m_ammPool.reserveHeat > 0) {
-    // V11+: discovered price — the call-auction clearing price (last-price
-    // semantics, bootstrap-seeded from the pool ratio). Mint TWAP reads this.
+    // Reported P_clear, not a pricing input: the HEAT mint TWAP reads the pool
+    // spot history (accumulateTwap), so the clearing price cannot set it.
     block.hearthPoolRatio = g_orderbookLastClearingPrice;
   }
 }

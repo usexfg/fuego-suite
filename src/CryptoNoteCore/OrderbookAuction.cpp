@@ -9,7 +9,6 @@
 #include "Common/Int128.h"
 
 #include <algorithm>
-#include <map>
 #include <cstring>
 
 namespace CryptoNote {
@@ -37,12 +36,6 @@ bool askBefore(const AuctionOrder& a, const AuctionOrder& b) {
   return lessByHash(a.orderId, b.orderId);
 }
 
-bool laterOrder(const AuctionOrder& a, const AuctionOrder& b) {
-  // "Later" for self-trade exclusion: higher height; ties by hash order.
-  if (a.createdHeight != b.createdHeight) return a.createdHeight > b.createdHeight;
-  return lessByHash(b.orderId, a.orderId);
-}
-
 } // anonymous namespace
 
 AuctionResult runAuction(const std::vector<AuctionOrder>& bidsIn,
@@ -53,44 +46,10 @@ AuctionResult runAuction(const std::vector<AuctionOrder>& bidsIn,
 
   if (bidsIn.empty() || asksIn.empty()) return result;
 
-  // Self-trade exclusion keys on the order claim key. Production per-order keys
-  // do not expose a stable wallet identity; same-wallet self-trade exclusion
-  // would require a separate anonymous mechanism.
-  std::vector<AuctionOrder> bids, asks;
-  {
-    struct HashState {
-      bool has = false;
-      AuctionOrder latest;
-      bool latestIsAsk = false;
-    };
-    struct HashCmp {
-      bool operator()(const Crypto::Hash& a, const Crypto::Hash& b) const {
-        return lessByHash(a, b);
-      }
-    };
-    std::map<Crypto::Hash, HashState, HashCmp> states;
-    auto findState = [&](const Crypto::Hash& h) -> HashState& { return states[h]; };
-    auto isPool = [](const AuctionOrder& o) { return o.orderId.data[0] == POOL_ORDER_ID_PREFIX; };
-    for (const auto& o : bidsIn) {
-      if (isPool(o)) continue;
-      auto& st = findState(o.addressHash);
-      if (!st.has || laterOrder(o, st.latest)) { st.latest = o; st.latestIsAsk = false; st.has = true; }
-    }
-    for (const auto& o : asksIn) {
-      if (isPool(o)) continue;
-      auto& st = findState(o.addressHash);
-      if (!st.has || laterOrder(o, st.latest)) { st.latest = o; st.latestIsAsk = true; st.has = true; }
-    }
-    auto keepsBids = [&](const Crypto::Hash& h) -> bool {
-      auto it = states.find(h); return it == states.end() ? true : !it->second.latestIsAsk;
-    };
-    auto keepsAsks = [&](const Crypto::Hash& h) -> bool {
-      auto it = states.find(h); return it == states.end() ? true : it->second.latestIsAsk;
-    };
-    for (const auto& o : bidsIn) if (isPool(o) || keepsBids(o.addressHash)) bids.push_back(o);
-    for (const auto& o : asksIn) if (isPool(o) || keepsAsks(o.addressHash)) asks.push_back(o);
-    if (bids.empty() || asks.empty()) return result;
-  }
+  // Each order carries its own claim key, so the auction has no wallet identity
+  // to compare. Orders are matched on price-time priority alone.
+  std::vector<AuctionOrder> bids = bidsIn;
+  std::vector<AuctionOrder> asks = asksIn;
 
   std::sort(bids.begin(), bids.end(), bidBefore);
   std::sort(asks.begin(), asks.end(), askBefore);

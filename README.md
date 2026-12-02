@@ -23,7 +23,7 @@ Based on the CryptoNote protocol.
 | **Core** | Sub-addresses | Multiple addresses from single seed; integrated (v1) wallets |
 | **Core** | Fire Aliases | 8 characters ONLY, on-chain '@' aliases for fire addresses; (@fuegoxfg for development) integrated with ecosystem wallets |
 | **Assets** | ΗΞΔŦ flatcoin | XFG-colored coin pegged to purchasing power by rate of inflation on 1 USD since Q1 2009 value ⩰ $1.58 / Minted only by burning XFG at TWAP of Hearth's price / Launch ratio 10 : 1 |
-| **Assets** | Hearth Floor | Block-discrete on-chain exchange with limit order matching & adaptive-spread pool swap; batch-clears at VWAP |
+| **Assets** | Hearth Floor | Block-discrete on-chain exchange with limit order matching & adaptive-spread pool swap; one clearing price per block |
 | **Assets** | Certificates of Deposit | ΗΞΔŦ-denominated time-locked deposits earning yield from protocol fees |
 | **Swaps** | Atomic Swaps | Cross-chain XFG swaps via COMIT protocol with PTLC/HTLC adaptor signatures |
 | **Swaps** | ЅШ𑫛𑫒**❋**XFG | Integrated TUI, Go-based swap engine with inter-chain fee routing |
@@ -190,6 +190,7 @@ Navigate with arrow keys or j/k, select with Enter, quit with q or Ctrl+C.
 - Peg target $1.58 USD; mint premium **1%** of the burn (`HEAT_MINT_PREMIUM_BPS = 100`) — a haircut inside the burn that funds both AuntPoL legs (withheld XFG → XFG leg, the HEAT it buys → HEAT leg); PI controller removed
 - Protocol buys or mints ΗΞΔŦ for CD yield payments (structural demand, protocol pays 0% fee)
 - On-chain Hearth: constant-product AMM (swaps + backstop) plus pool depth-band makers in the per-block call auction (`HEARTH_DEPTH_BAND_PCT` of reserves, adaptive spread)
+- Hearth order privacy: each limit order escrows under its own claim key (wallet spend secret + order id), so orders share no public identifier and cannot be enumerated from an address; market orders fill immediately and leave no resting order record
 - Pool reserves tracked (as a whole) on-chain with unspendable pool keys
 
 ### Protocol Earnings 

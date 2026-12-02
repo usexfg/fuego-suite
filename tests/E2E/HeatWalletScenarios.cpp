@@ -750,6 +750,7 @@ public:
   }
 
   uint64_t xfg() const { return api.getActualBalance() + api.getPendingBalance(); }
+  uint64_t unlockedXfg() const { return api.getActualBalance(); }
   uint64_t heat() const { return api.getUnlockedHeatBalance() + api.getLockedHeatBalance(); }
 
   System::Dispatcher dispatcher;
@@ -780,6 +781,15 @@ protected:
   void confirmWith(GreenScenarioWallet& green) {
     confirm();
     ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
+  }
+
+  void mineUntilUnlockedXfg(GreenScenarioWallet& green, uint64_t needed) {
+    const uint32_t maximumExtraBlocks = 20;
+    for (uint32_t mined = 0; green.unlockedXfg() < needed && mined < maximumExtraBlocks; ++mined) {
+      ASSERT_TRUE(mineBlocks(minerAddress, 1));
+      ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
+    }
+    ASSERT_GE(green.unlockedXfg(), needed);
   }
 
   Crypto::Hash hashOf(const std::string& hex) {
@@ -896,6 +906,7 @@ TEST_F(WalletdScenario, BuyMakerRebateIsPaidAsHeatOnWithdraw) {
   ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
   ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
 
+  mineUntilUnlockedXfg(green, currency.minimumFee());
   const uint64_t buyEscrow = green.heat() / 20;
   std::string buyPlacement;
   green.wallet.placeLimitOrderV13(0, buyEscrow, poolPriceTimes(110), nodeHeight() + 200, currency.minimumFee(), 0,
@@ -908,6 +919,7 @@ TEST_F(WalletdScenario, BuyMakerRebateIsPaidAsHeatOnWithdraw) {
   const ICore::LimitOrderEntry filled = nodeOrder(buyId);
   ASSERT_GT(filled.proceedsHeat, 0u) << "the BUY maker was credited a rebate";
 
+  mineUntilUnlockedXfg(green, currency.minimumFee());
   const uint64_t xfgBefore = green.xfg();
   const uint64_t heatBefore = green.heat();
   std::string withdrawal;

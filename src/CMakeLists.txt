@@ -1228,6 +1228,7 @@ if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux" OR APPLE AND NOT ANDROID)
   target_link_libraries(SwapDaemon PRIVATE -lresolv)
   target_link_libraries(test_swap_state_machine_spv PRIVATE -lresolv)
   target_link_libraries(test_afk_fill_result PRIVATE -lresolv)
+  target_link_libraries(test_swap_offer_relay_pairs PRIVATE -lresolv)
   # core_tests builds a real Blockchain (rebuildCache regression), which links
   # the DNS checkpoint lookup.
   target_link_libraries(core_tests PRIVATE -lresolv)

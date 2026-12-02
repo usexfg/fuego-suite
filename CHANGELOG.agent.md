@@ -1,3 +1,27 @@
+## v1.11.00 BUY maker rebate paid as HEAT on withdraw (t14-buy-rebate)
+
+**Started**: 2026-12-01
+**Agent**: Claude Code (thread t14-buy-rebate, Sonnet)
+**Status**: DONE (testnet activation: owner decision pending, see task 4)
+**Authority**: owner decision 2026-12-01 (consensus change: a BUY withdraw pays the order's `proceedsHeat`)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Consensus: `validateSettlement` BUY withdraw `heatSource = remaining escrow + proceedsHeat`; SELL checked for a stranded XFG rebate; apply and undo leave `proceedsHeat` on the order so a pop restores it | t14-buy-rebate | 2026-12-01 | DONE |
+| 2 | `WalletLegacy` and `WalletGreen` build and index the HEAT rebate output | t14-buy-rebate | 2026-12-01 | DONE |
+| 3 | Core tests and heat_e2e scenarios with mutations | t14-buy-rebate | 2026-12-01 | DONE |
+| 4 | Testnet compatibility statement (activation height or wipe) | t14-buy-rebate | 2026-12-01 | DONE |
+| 5 | `AGENTS.md` Hearth section and `RELEASE_NOTES_V11.md` | t14-buy-rebate | 2026-12-01 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | YES (ninja core_tests heat_e2e_tests fire_wallet) | t14-buy-rebate 2026-12-01 |
+| Tests pass | YES (core_tests 1292/1292; heat_e2e_tests 29/29 under unshare -rn; orderbook and mint tests) | t14-buy-rebate 2026-12-01 |
+| All tasks done | YES (task 4 is a statement; the activation choice is the owner's) | t14-buy-rebate 2026-12-01 |
+
+
+---
+
 ## v1.11.00 release pipeline: build provenance, macOS Intel build, pinned Windows Boost installer, release body (t19-release-pipeline)
 
 **Started**: 2026-12-01

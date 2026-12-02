@@ -1240,6 +1240,11 @@ public:
     chain.indexLimitOrder(orderId);
     (side == 1 ? chain.m_ammPool.pendingXfg : chain.m_ammPool.pendingHeat) += amount;
   }
+  static void creditProceeds(Blockchain& chain, const Crypto::Hash& orderId, uint64_t xfg, uint64_t heat) {
+    auto& dep = chain.m_limitDeposits.at(orderId);
+    dep.proceedsXfg += xfg;
+    dep.proceedsHeat += heat;
+  }
   static uint64_t proceedsHeat(const Blockchain& chain, const Crypto::Hash& orderId) {
     return chain.m_limitDeposits.at(orderId).proceedsHeat;
   }
@@ -3807,6 +3812,96 @@ void testT8DoubleLimitWithdraw() {
   wipeLimitOrderSecret(keys);
 }
 
+// A BUY maker's auction rebate is credited to the order's HEAT proceeds, so the
+// withdraw must pay it with the escrow left and the XFG proceeds.
+struct BuyWithdrawFixture {
+  static constexpr uint64_t escrow = 5 * parameters::COIN;
+  static constexpr uint64_t proceedsXfg = 2 * parameters::COIN;
+  static constexpr uint64_t rebateHeat = 25353;
+  TestChain chain;
+  uint32_t height = 0;
+  Crypto::Hash orderId = hearthOrderId(220);
+  LimitOrderKeys keys;
+
+  BuyWithdrawFixture() : chain("buy_rebate_withdraw") {
+    Crypto::PublicKey walletSpendPublic;
+    Crypto::SecretKey walletSpendSecret;
+    Crypto::generate_keys(walletSpendPublic, walletSpendSecret);
+    height = enterHearthAuctionPhase(chain);
+    keys = deriveLimitOrderKeys(walletSpendSecret, orderId);
+    VaultCoreTestAccess::addLimitDeposit(chain.chain, orderId, 0, escrow, parameters::COIN, height - 1, &keys.addressHash);
+    VaultCoreTestAccess::creditProceeds(chain.chain, orderId, proceedsXfg, rebateHeat);
+  }
+  ~BuyWithdrawFixture() { wipeLimitOrderSecret(keys); }
+
+  Transaction withdrawPaying(const std::vector<TransactionOutput>& payout) const {
+    const Crypto::Hash outputsHash = getLimitWithdrawOutputHash(payout);
+    Crypto::Signature proof;
+    Crypto::generate_signature(getLimitWithdrawAuthHash(orderId, keys.addressHash, outputsHash), keys.spendPublicKey,
+                               keys.spendSecretKey, proof);
+    std::vector<uint8_t> extra;
+    addLimitWithdrawToExtra(extra, orderId, keys.spendPublicKey, keys.viewPublicKey, outputsHash, proof);
+    return settlementTx({1 * parameters::COIN}, payout, extra);
+  }
+  std::vector<TransactionOutput> fullPayout() const {
+    return {commitmentOut(escrow, parameters::HEAT_TERM), keyOut(proceedsXfg),
+            commitmentOut(rebateHeat, parameters::HEAT_TERM)};
+  }
+  bool validates(const Transaction& tx, std::string& error) {
+    AssetFlows flows;
+    uint64_t fee = 0;
+    Blockchain::SettlementScratch scratch;
+    return chain.chain.validateSettlement(tx, height + 1, scratch, flows, fee, error);
+  }
+};
+
+void testBuyWithdrawPaysTheMakerRebateInHeat() {
+  BuyWithdrawFixture f;
+  TEST(f.chain.ok);
+  std::string error;
+  TEST(f.validates(f.withdrawPaying(f.fullPayout()), error));
+  TEST(error.empty());
+}
+
+void testBuyWithdrawWithoutTheRebateOutputIsRejected() {
+  BuyWithdrawFixture f;
+  TEST(f.chain.ok);
+  std::string error;
+  const std::vector<TransactionOutput> withoutRebate = {commitmentOut(f.escrow, parameters::HEAT_TERM),
+                                                        keyOut(f.proceedsXfg)};
+  TEST(!f.validates(f.withdrawPaying(withoutRebate), error));
+  TEST(error.find("per-asset balance violation") != std::string::npos);
+  const std::vector<TransactionOutput> shortRebate = {commitmentOut(f.escrow, parameters::HEAT_TERM),
+                                                      keyOut(f.proceedsXfg),
+                                                      commitmentOut(f.rebateHeat - 1, parameters::HEAT_TERM)};
+  error.clear();
+  TEST(!f.validates(f.withdrawPaying(shortRebate), error));
+  const std::vector<TransactionOutput> extraRebate = {commitmentOut(f.escrow, parameters::HEAT_TERM),
+                                                      keyOut(f.proceedsXfg),
+                                                      commitmentOut(f.rebateHeat + 1, parameters::HEAT_TERM)};
+  error.clear();
+  TEST(!f.validates(f.withdrawPaying(extraRebate), error));
+}
+
+void testBuyWithdrawPopRestoresTheOrderAndTheRebate() {
+  BuyWithdrawFixture f;
+  TEST(f.chain.ok);
+  const uint64_t heatSupply = f.chain.chain.getHeatSupply();
+  const AmmPoolState poolBefore = f.chain.chain.getAmmPool();
+  auto block = VaultCoreTestAccess::blockWith(f.withdrawPaying(f.fullPayout()), f.height + 1, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(f.chain.chain, block));
+  TEST(!VaultCoreTestAccess::isResting(f.chain.chain, f.orderId));
+  TEST(f.chain.chain.getHeatSupply() == heatSupply);
+  TEST(f.chain.chain.getAmmPool().pendingHeat == poolBefore.pendingHeat - f.escrow);
+  VaultCoreTestAccess::popTx(f.chain.chain, block);
+  TEST(VaultCoreTestAccess::isResting(f.chain.chain, f.orderId));
+  TEST(VaultCoreTestAccess::escrowLeft(f.chain.chain, f.orderId) == f.escrow);
+  TEST(VaultCoreTestAccess::proceedsXfg(f.chain.chain, f.orderId) == f.proceedsXfg);
+  TEST(VaultCoreTestAccess::proceedsHeat(f.chain.chain, f.orderId) == f.rebateHeat);
+  TEST(f.chain.chain.getHeatSupply() == heatSupply);
+  TEST(f.chain.chain.getAmmPool().pendingHeat == poolBefore.pendingHeat);
+}
+
 // (d) The XFG-side CD share of a BUY_XFG fill: where it goes, and what the audit sees.
 void testT8HearthXfgCdShareAccounting() {
   TestChain t("t8_xfg_share");
@@ -4085,6 +4180,9 @@ int main() {
   testT8MintNeverPricedAboveDeclaredBurn();
   testT8PreV11AliasTransferSignedHashMismatch();
   testT8DoubleLimitWithdraw();
+  testBuyWithdrawPaysTheMakerRebateInHeat();
+  testBuyWithdrawWithoutTheRebateOutputIsRejected();
+  testBuyWithdrawPopRestoresTheOrderAndTheRebate();
   testT8HearthXfgCdShareAccounting();
   testFeeShareCountersAfterFillAndEpoch();
   testFeeShareSupplyIdentity();

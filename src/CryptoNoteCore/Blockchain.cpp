@@ -8395,6 +8395,10 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
       flows.heatSource = withdrawnOrder->proceedsHeat;
     } else {
       flows.heatSource = withdrawnOrder->amount;
+      if (!addChecked(flows.heatSource, withdrawnOrder->proceedsHeat)) {
+        error = "limit withdraw: escrow and HEAT rebate overflow";
+        return false;
+      }
       flows.xfgSource = withdrawnOrder->proceedsXfg;
     }
   } else if (kind == typeid(TransactionExtraLpAddAuth)) {

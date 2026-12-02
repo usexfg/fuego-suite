@@ -2436,12 +2436,13 @@ namespace CryptoNote
           addHeatCommitmentOutput(context->v11WithdrawProceedsHeat);
         }
       } else {
-        // BUY_XFG: return XFG fill proceeds plus the remaining HEAT deposit.
+        // BUY_XFG: return XFG fill proceeds plus the remaining HEAT deposit and the maker rebate.
         if (context->v11WithdrawProceedsXfg > 0) {
           transaction->addOutput(context->v11WithdrawProceedsXfg, m_keys.address);
         }
-        if (context->v11WithdrawAmount > 0) {
-          addHeatCommitmentOutput(context->v11WithdrawAmount);
+        const uint64_t heatPayout = getSumWithOverflowCheck(context->v11WithdrawAmount, context->v11WithdrawProceedsHeat);
+        if (heatPayout > 0) {
+          addHeatCommitmentOutput(heatPayout);
         }
       }
 

@@ -6,7 +6,7 @@
 | **Block Version** | `BLOCK_MAJOR_VERSION_11` |
 | **Activation Height** | 1,111,111 |
 | **Release Version** | v1.11.00 |
-| **Testnet Activation** | Block 30 (v12 at block 1000; CDs from block 1001). Testnet relaunched 2026-11-19: every node must wipe its testnet data |
+| **Testnet Activation** | Block 30 (v12 at block 1000; CDs from block 1001). Testnet relaunched 2026-11-19; 1.11.00 needs another wipe (BUY maker rebate paid on withdraw from v11): every node must delete its testnet data |
 | **Previous** | v1.10.11 (Wildfire fork, activation height 1,003,000) |
 | **Next** | v1.12.00 SILENTFIRE (height 2,666,666) — HEAT CDs + unified outputs |
 
@@ -34,6 +34,11 @@ treasury-vault drain primitive.
 - User limits are tx-extra-backed `TransactionExtraLimitDeposit` commitments (no
   gossip, no unbacked orders). Partial fills credit `proceedsXfg`/`proceedsHeat`,
   claimable via `TransactionExtraLimitWithdraw`.
+- A BUY withdraw pays the HEAT escrow left, the XFG proceeds and the HEAT maker
+  rebate (`proceedsHeat`). Earlier builds paid only the first two and left the
+  rebate stranded on the order. The rebate was already counted in the HEAT
+  supply when the fill credited it, so the withdraw mints nothing. A SELL has no
+  XFG rebate.
 - Per block after bootstrap: regenerate pool depth-band orders, run the call
   auction (user deposits + pool makers), then fill leftover user deposits on
   the AMM curve (`HEARTH_BACKSTOP_MAX_BPS` cap).
@@ -185,7 +190,7 @@ A feature with no scenario is listed as a gap.
 | HEAT mint, send, reopen, rescan | `MintedHeatReachesTheWalletAndTheSupply`, `SentHeatArrivesInTheOtherWallet`, `ReopenedWalletKeepsItsHeat`, `ResetWalletRescansToTheSameBalances` |
 | Hearth buy, sell, quote | `BoughtHeatArrivesFromThePool`, `SoldHeatPaysXfgFromThePool`, `BuysAndSellsHeatAtTheQuote` |
 | LP add and remove | `LiquidityAddedThenRemovedReturnsToTheProvider` |
-| Limit orders: fill, stop, expiry, withdraw | `SellXfgOrderFillsAndWithdrawPaysTheProceeds`, `BuyXfgOrderFillsAndWithdrawPaysTheProceeds`, `StoppedOrderIsAutoWithdrawn`, `ExpiredOrderIsAutoWithdrawn`, `LimitOrdersFillStopAndWithdraw` |
+| Limit orders: fill, stop, expiry, withdraw | `SellXfgOrderFillsAndWithdrawPaysTheProceeds`, `BuyXfgOrderFillsAndWithdrawPaysTheProceeds`, `BuyMakerRebateIsPaidAsHeatOnWithdraw` (both wallets), `StoppedOrderIsAutoWithdrawn`, `ExpiredOrderIsAutoWithdrawn`, `LimitOrdersFillStopAndWithdraw` |
 | funsa subaddress | `FunsaSubaddressReceivesAndSpendsXfgAndHeat` (both wallets), `WalletdHeatToFunsaReadsLikeAnyPayment`, `FunsaHeldXfgPaysForMintSwapAndOrders` |
 | Dev donation and quarterly re-mint | `DevDonationIsBurned`, `DevDonationIsBurnedAndRemintedAtTheQuarter` |
 | Aliases | `RegisteredAliasResolvesToItsSubaddress`, `RacingAliasRegistrationsBurnOnlyForTheWinner`, `WalletdAliasIsOwnedByAFreshSubaddress` |

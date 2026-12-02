@@ -8,6 +8,8 @@ Release body for the GitHub release of 1.11.00. Full feature notes: `docs/releas
 
 **First start rebuilds the block cache.** The cache archive version moved from 10 (1.10.11) to 25. A node that finds another version ignores the cache and rebuilds it from the chain database. Expect the first start to take longer than later starts. Do not delete the blockchain data files.
 
+**Testnet wipe.** The BUY maker rebate is now paid as HEAT on withdraw from v11. Testnet blocks that withdrew a BUY order without its rebate are invalid under this rule, so every testnet node must delete its testnet data and resync from genesis.
+
 **Activation.** Mainnet block version 11 activates at height 1,111,111. Upgrade before that height. Testnet runs v11 from block 30 and v12 from block 1000. The testnet was relaunched on 2026-11-19: every testnet node deletes its `testnet_*` blockchain, index, cache and pool files before starting the new binary.
 
 ## What is in v1.11.00
@@ -36,7 +38,6 @@ Each item has an entry in `CHANGELOG.agent.md`.
 
 ## Known limits
 
-- BUY limit orders: the maker rebate credited to `proceeds_heat` is not paid by the withdraw transaction in this build. Owner decision pending on the consensus change.
 - Feature to scenario gaps are listed in `RELEASE_NOTES_V11.md`: FCI, AuntPoL, the Hearth fee split and the audit API have no end-to-end scenario, and the 80/20 atomic swap split has no test found by name.
 
 ## Verify your download

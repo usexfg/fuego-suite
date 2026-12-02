@@ -879,6 +879,45 @@ TEST_F(WalletdScenario, LimitOrdersFillStopAndWithdraw) {
   EXPECT_EQ(0u, autoWithdrawEndedOrders(*green)) << "a withdrawn order is not withdrawn again";
 }
 
+// walletd BUY order that rests while a larger SELL crosses it is the auction's
+// maker; its withdraw pays the rebate in HEAT with the escrow and XFG proceeds.
+TEST_F(WalletdScenario, BuyMakerRebateIsPaidAsHeatOnWithdraw) {
+  ScenarioWallet& seller = fundedActor(kActorFunding);
+  GreenScenarioWallet green(currency, *inode, logger, dataDir + "/walletd-buy.wallet");
+  Crypto::SecretKey transactionSecret;
+  WalletLegacyTransfer funding{green.address, static_cast<int64_t>(300 * parameters::COIN)};
+  expectSent(seller, seller.wallet.sendTransaction(transactionSecret, funding, currency.minimumFee(), "", 0));
+  confirmWith(green);
+  const uint64_t burned = 50 * parameters::COIN;
+  const uint64_t heatOut = quoteSwapOutput(*inode, 0, burned);
+  std::string swap;
+  green.wallet.ammSwapV10(0, burned, heatOut, heatOut, currency.minimumFee(), 0, swap);
+  confirmWith(green);
+  ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
+  ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
+
+  const uint64_t buyEscrow = green.heat() / 20;
+  std::string buyPlacement;
+  green.wallet.placeLimitOrderV13(0, buyEscrow, poolPriceTimes(110), nodeHeight() + 200, currency.minimumFee(), 0,
+                                  buyPlacement);
+  const TransactionId sellPlacement =
+      seller.wallet.placeOrderV13(1, 200 * parameters::COIN, poolPriceTimes(90), nodeHeight() + 200, currency.minimumFee(), 0);
+  expectSent(seller, sellPlacement);
+  confirmWith(green);
+  const Crypto::Hash buyId = placedOrderId(buyPlacement);
+  const ICore::LimitOrderEntry filled = nodeOrder(buyId);
+  ASSERT_GT(filled.proceedsHeat, 0u) << "the BUY maker was credited a rebate";
+
+  const uint64_t xfgBefore = green.xfg();
+  const uint64_t heatBefore = green.heat();
+  std::string withdrawal;
+  green.wallet.cancelLimitOrderV13(buyId, currency.minimumFee(), 0, withdrawal, false);
+  confirmWith(green);
+  EXPECT_TRUE(nodeOrder(buyId).withdrawn);
+  EXPECT_EQ(heatBefore + filled.amount + filled.proceedsHeat, green.heat());
+  EXPECT_EQ(xfgBefore + filled.proceedsXfg - currency.minimumFee(), green.xfg());
+}
+
 // walletd dev_donate refuses until the v12 re-mint payout rule lands: nothing is burned.
 TEST_F(WalletdScenario, DevDonationIsRefused) {
   const uint64_t funding = 100 * parameters::COIN;
@@ -1176,6 +1215,37 @@ TEST_F(HeatWalletScenario, BuyXfgOrderFillsAndWithdrawPaysTheProceeds) {
   EXPECT_TRUE(nodeOrder(orderId).withdrawn);
   EXPECT_EQ(minted - escrow + filled.amount + filled.proceedsHeat, heatOf(buyer));
   EXPECT_EQ(xfgBefore + filled.proceedsXfg - currency.minimumFee(), xfgOf(buyer));
+}
+
+// A BUY order that rests while a SELL crosses it is the auction's maker and is
+// credited the taker's rebate in HEAT; its withdraw pays that rebate with the
+// remaining escrow and the XFG proceeds.
+TEST_F(HeatWalletScenario, BuyMakerRebateIsPaidAsHeatOnWithdraw) {
+  ScenarioWallet& trader = fundedActor(kActorFunding);
+  const uint64_t minted = mintFor(trader, kMintBurnXfg);
+  ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
+  ASSERT_TRUE(syncAll());
+  const uint64_t buyEscrow = minted / 20;
+  const uint64_t sellEscrow = 200 * parameters::COIN;
+  const TransactionId buyPlacement = trader.wallet.placeOrderV13(0, buyEscrow, poolPriceTimes(110), nodeHeight() + 200, currency.minimumFee(), 0);
+  expectSent(trader, buyPlacement);
+  const TransactionId sellPlacement = trader.wallet.placeOrderV13(1, sellEscrow, poolPriceTimes(90), nodeHeight() + 200, currency.minimumFee(), 0);
+  expectSent(trader, sellPlacement);
+  confirm();
+  const Crypto::Hash buyId = placedOrderId(trader, buyPlacement);
+  const ICore::LimitOrderEntry filled = nodeOrder(buyId);
+  ASSERT_GT(filled.proceedsHeat, 0u) << "the BUY maker was credited a rebate";
+
+  const Crypto::Hash sellId = placedOrderId(trader, sellPlacement);
+  expectSent(trader, trader.wallet.cancelOrderV13(sellId, currency.minimumFee(), 0, false));
+  confirm();
+  const uint64_t xfgBefore = xfgOf(trader);
+  const uint64_t heatBefore = heatOf(trader);
+  expectSent(trader, trader.wallet.cancelOrderV13(buyId, currency.minimumFee(), 0, false));
+  confirm();
+  EXPECT_TRUE(nodeOrder(buyId).withdrawn);
+  EXPECT_EQ(heatBefore + filled.amount + filled.proceedsHeat, heatOf(trader));
+  EXPECT_EQ(xfgBefore + filled.proceedsXfg - currency.minimumFee(), xfgOf(trader));
 }
 
 // A stopped order no longer fills; the auto-withdraw finds it and returns its escrow.

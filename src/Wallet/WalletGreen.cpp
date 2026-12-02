@@ -1904,8 +1904,12 @@ namespace CryptoNote
       if (orderProceedsXfg > 0) {
         transaction->addOutput(orderProceedsXfg, standardDerivationAddressFor(*ownerWallet));
       }
-      if (orderAmount > 0) {
-        addHeatCommitmentOutput(orderAmount);
+      const uint64_t heatPayout = orderAmount + orderProceedsHeat;
+      if (heatPayout < orderAmount) {
+        throw std::system_error(make_error_code(error::SUM_OVERFLOW), "Limit order HEAT payout overflows");
+      }
+      if (heatPayout > 0) {
+        addHeatCommitmentOutput(heatPayout);
       }
     }
 

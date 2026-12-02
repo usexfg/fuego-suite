@@ -2303,6 +2303,60 @@ void testAuntPolSkipsPushedPool() {
   TEST(t.chain.getTreasuryLpPendingXfg() == 80 * C);
 }
 
+namespace {
+
+struct PairingScenario {
+  uint32_t heldBlocks;
+  int heldBps;
+  int spotAtEpochBps;
+};
+
+uint64_t priceMovedByBps(uint64_t price, int bps) {
+  return static_cast<uint64_t>((uint128_t)price * (10000 + bps) / 10000);
+}
+
+void setPoolSpot(TestChain& t, uint64_t spot) {
+  const uint64_t xfg = t.chain.getAmmPool().reserveXfg;
+  VaultCoreTestAccess::setReserves(t.chain, xfg, static_cast<uint64_t>((uint128_t)xfg * spot / parameters::COIN));
+}
+
+bool auntPolPairsAfter(const PairingScenario& scenario) {
+  TestChain t("auntpol_gate");
+  TEST(t.ok);
+  const uint64_t fairSpot = ammGetSpotPrice(t.chain.getAmmPool().reserveXfg, t.chain.getAmmPool().reserveHeat);
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  setPoolSpot(t, priceMovedByBps(fairSpot, scenario.heldBps));
+  const uint64_t heldSpot = ammGetSpotPrice(t.chain.getAmmPool().reserveXfg, t.chain.getAmmPool().reserveHeat);
+  VaultCoreTestAccess::recordSpots(t.chain, 0, epoch - scenario.heldBlocks, fairSpot);
+  VaultCoreTestAccess::recordSpots(t.chain, epoch - scenario.heldBlocks, scenario.heldBlocks, heldSpot);
+  setPoolSpot(t, priceMovedByBps(fairSpot, scenario.spotAtEpochBps));
+  VaultCoreTestAccess::setAuntPolLegs(t.chain, 80 * parameters::COIN, 12 * parameters::COIN);
+  Block b;
+  b.majorVersion = BLOCK_MAJOR_VERSION_11;
+  TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, epoch));
+  return t.chain.getProtocolLpShares() > 0;
+}
+
+}  // namespace
+
+// The oracle is the lower of an 8-block and an epoch median, so holding the
+// pool down for 4 blocks moves it. The pairing gate must still see the epoch
+// median and the 8-block median separately.
+void testAuntPolPairsOnlyNearBothMedians() {
+  const uint32_t shortWindowBlocks = parameters::HEARTH_ORACLE_SHORT_WINDOW;
+  TEST(auntPolPairsAfter({0, 0, 0}));
+  TEST(auntPolPairsAfter({4, -150, -150}));
+  for (int downBps : {-500, -2000, -4000}) {
+    TEST(!auntPolPairsAfter({4, downBps, downBps}));
+    TEST(!auntPolPairsAfter({shortWindowBlocks, downBps, downBps}));
+  }
+  TEST(!auntPolPairsAfter({shortWindowBlocks, 2000, 2000}));
+  TEST(!auntPolPairsAfter({450, 2000, 2000}));
+  TEST(auntPolPairsAfter({451, 2000, 2000}));
+  TEST(!auntPolPairsAfter({shortWindowBlocks, 2000, 0}));
+  TEST(!auntPolPairsAfter({shortWindowBlocks, -2000, 0}));
+}
+
 // Audit 2026-11-11 H2: the backstop cap was 5× auction volume, so crossing
 // one's own orders lifted it without bound. It is now at most 5% of the XFG
 // reserve per block whatever the auction did.
@@ -5051,6 +5105,7 @@ int main() {
   testHearthOracleResistsShortPump();
   testHearthMintCapPerBlock();
   testAuntPolSkipsPushedPool();
+  testAuntPolPairsOnlyNearBothMedians();
   testHearthBackstopBoundedByReserves();
   testLimitDepositBounds();
   testWithdrawnDepositsPrunedAndRestored();

@@ -444,6 +444,8 @@ const uint64_t HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS =
 const uint64_t HEARTH_ORACLE_SHORT_WINDOW = 8; // blocks in the short median
 const uint64_t HEARTH_CD_FEE_PURCHASE_BAND_BPS =
     333; // the XFG CD fee share buys pool HEAT only while HEAT stays within 3.33% (in XFG) of the dearest oracle median
+const uint64_t HEARTH_CD_FEE_MINT_SPOT_FLOOR_BPS =
+    333; // the unbought XFG CD fee share is burned and minted only while the pre-buy pool spot is no more than 3.33% below the oracle; otherwise it carries
 const uint64_t CD_CREATION_FEE_MIN_BPS = 25;  // 0.25% for a CD_MIN_EPOCHS (~1 month) CD
 const uint64_t CD_CREATION_FEE_MAX_BPS = 100; // 1% for a CD_MAX_EPOCHS (~1 year) CD
 const uint64_t LIMIT_ORDER_MIN_XFG = COIN;          // smallest SELL_XFG deposit (1 XFG)

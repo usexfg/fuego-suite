@@ -4639,6 +4639,19 @@ struct CdFeeBuy {
   uint64_t heatBought = 0;
 };
 
+bool cdFeePoolSpot(uint64_t reserveXfg, uint64_t reserveHeat, uint64_t& spot) {
+  if (reserveXfg == 0 || reserveHeat == 0) return false;
+  const uint128_t scaled = (uint128_t)reserveHeat * parameters::COIN / reserveXfg;
+  if (scaled > UINT64_MAX) return false;
+  spot = static_cast<uint64_t>(scaled);
+  return true;
+}
+
+bool heatDearerThanMintFloor(uint64_t spot, uint64_t oracle) {
+  return (uint128_t)spot * 10000 <
+         (uint128_t)oracle * (10000 - parameters::HEARTH_CD_FEE_MINT_SPOT_FLOOR_BPS);
+}
+
 bool heatWithinPurchaseBand(uint64_t spot, uint64_t dearestMedianSpot) {
   return (uint128_t)spot * (10000 + parameters::HEARTH_CD_FEE_PURCHASE_BAND_BPS) >=
          (uint128_t)dearestMedianSpot * 10000;
@@ -4685,30 +4698,42 @@ bool CryptoNote::Blockchain::settleCdFeeShare(uint64_t epochShareXfg, uint32_t h
 
   const HearthOracleMedians medians = hearthOracleMediansBefore(height);
   const uint64_t oracle = std::min(medians.shortWindow, medians.epoch);
-  const bool poolPriced = !m_ammPool.isEmpty() && m_ammPool.reserveXfg > 0 && m_ammPool.reserveHeat > 0;
+  uint64_t spot = 0;
+  const bool poolPriced = !m_ammPool.isEmpty() && cdFeePoolSpot(m_ammPool.reserveXfg, m_ammPool.reserveHeat, spot);
   CdFeeBuy buy;
   uint64_t burnedXfg = 0;
   uint64_t heatMinted = 0;
   if (pendingXfg > 0 && poolPriced && oracle > 0) {
-    const uint64_t spot = ammGetSpotPrice(m_ammPool.reserveXfg, m_ammPool.reserveHeat);
     buy = cdFeeBuyUpToBand(pendingXfg, m_ammPool.reserveXfg, m_ammPool.reserveHeat,
                            std::max(medians.shortWindow, medians.epoch));
     const uint64_t remainderXfg = pendingXfg - buy.xfgSpent;
-    const uint128_t minted = ((uint128_t)remainderXfg * std::min(oracle, spot)) / parameters::COIN;
-    if (minted > UINT64_MAX) {
-      logger(ERROR, BRIGHT_RED) << "CD fee mint overflow detected";
-      return false;
-    }
-    if (minted > 0) {
-      burnedXfg = remainderXfg;
-      heatMinted = static_cast<uint64_t>(minted);
+    if (!heatDearerThanMintFloor(spot, oracle)) {
+      const uint128_t minted = ((uint128_t)remainderXfg * std::min(oracle, spot)) / parameters::COIN;
+      if (minted > UINT64_MAX) {
+        logger(ERROR, BRIGHT_RED) << "CD fee mint overflow detected";
+        return false;
+      }
+      if (minted > 0) {
+        burnedXfg = remainderXfg;
+        heatMinted = static_cast<uint64_t>(minted);
+      }
     }
   }
 
   const uint64_t efShare = (burnedXfg * parameters::MINT_BURN_EF_PCT) / 100;
-  const uint64_t swfShare = (burnedXfg * parameters::MINT_BURN_TREASURY_PCT) / 100;
+  const uint64_t swfShare = burnedXfg - efShare;
+  const uint64_t settledHeat = buy.heatBought + heatMinted;
   if (m_swfBurnedXfgPendingHeat > UINT64_MAX - swfShare || m_heatSupply > UINT64_MAX - heatMinted) {
     logger(ERROR, BRIGHT_RED) << "CD fee burn or mint overflow detected";
+    return false;
+  }
+  if (settledHeat > UINT64_MAX - m_ammPool.cdHearthFeeAccumulator) {
+    logger(ERROR, BRIGHT_RED) << "CD yield mint overflow";
+    return false;
+  }
+  const uint64_t settledHeatWithAccumulator = settledHeat + m_ammPool.cdHearthFeeAccumulator;
+  if (settledHeatWithAccumulator > 0 && m_feePoolBalance > UINT64_MAX - settledHeatWithAccumulator) {
+    logger(ERROR, BRIGHT_RED) << "Fee pool overflow detected";
     return false;
   }
 
@@ -4746,7 +4771,19 @@ bool CryptoNote::Blockchain::settleCdFeeShare(uint64_t epochShareXfg, uint32_t h
 }
 
 void CryptoNote::Blockchain::reverseCdFeeSettlementFor(uint32_t poppedHeight) {
-  if (m_blockCdFeeSettlements.empty() || m_blockCdFeeSettlements.back().height != poppedHeight) return;
+  if (m_blockCdFeeSettlements.empty() || m_blockCdFeeSettlements.back().height != poppedHeight) {
+    const uint64_t epochDuration = m_currency.isTestnet()
+        ? parameters::TESTNET_EPOCH_DURATION_BLOCKS : parameters::EPOCH_DURATION_BLOCKS;
+    const bool closesEpoch = poppedHeight > 0 && poppedHeight % epochDuration == 0;
+    const bool isV11Block = !m_blocks.empty() && m_blocks.back().height == poppedHeight &&
+                            m_blocks.back().bl.majorVersion >= BLOCK_MAJOR_VERSION_11;
+    if (closesEpoch && isV11Block) {
+      logger(ERROR, BRIGHT_RED)
+        << "popBlock: CD fee settlement record missing or evicted for epoch close at height "
+        << poppedHeight << " — pool and fee counters may diverge (reorg deeper than rollback history)";
+    }
+    return;
+  }
   const CdFeeSettlementRecord record = m_blockCdFeeSettlements.back();
   m_blockCdFeeSettlements.pop_back();
   m_cdFeeXfgPendingEpoch = record.pendingBefore;
@@ -5755,6 +5792,59 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       }
     }
 
+    // v11+ AuntPoL pairing runs before the CD fee settlement: it is gated on the
+    // pool spot being near both oracle medians, and the settlement's purchase
+    // moves the spot out of that gate. Pop reverses in the opposite order.
+    if (block.majorVersion >= BLOCK_MAJOR_VERSION_11) {
+      // v11: the mint premium funds both legs — its withheld XFG in
+      // m_treasuryLpPendingXfg, the HEAT it buys in m_treasuryHeatReserve.
+      // v12+: the CD creation fee funds the XFG leg and the premium only the
+      // HEAT leg. The SWF is never spent to pair AuntPoL.
+      const uint64_t availXfg = m_treasuryLpPendingXfg;
+      const uint64_t availHeat = m_treasuryHeatReserve;
+      uint64_t depositXfg = 0;
+      uint64_t depositHeat = 0;
+      if (!m_ammPool.isEmpty() && m_ammPool.totalLpShares > 0 &&
+          availXfg > 0 && availHeat > 0 &&
+          m_ammPool.reserveXfg > 0 && m_ammPool.reserveHeat > 0 &&
+          spotNearBothOracleMedians(ammGetSpotPrice(m_ammPool.reserveXfg, m_ammPool.reserveHeat),
+                                    hearthOracleMediansBefore(newHeight))) {
+        // x/h = reserveXfg/reserveHeat → x = h × reserveXfg / reserveHeat.
+        uint64_t hFromX = static_cast<uint64_t>(
+            ((uint128_t)availXfg * m_ammPool.reserveHeat) / m_ammPool.reserveXfg);
+        if (hFromX <= availHeat) {
+          depositXfg = availXfg;                 // XFG-limited
+          depositHeat = hFromX;
+        } else {
+          depositHeat = availHeat;               // HEAT-limited
+          depositXfg = static_cast<uint64_t>(
+              ((uint128_t)availHeat * m_ammPool.reserveXfg) / m_ammPool.reserveHeat);
+        }
+        if (depositXfg > 0 && depositHeat > 0) {
+          uint64_t shares = ammMintLpShares(depositXfg, depositHeat,
+              m_ammPool.totalLpShares, m_ammPool.reserveXfg, m_ammPool.reserveHeat);
+          if (shares > 0) {
+            m_ammPool.reserveXfg += depositXfg;
+            m_ammPool.reserveHeat += depositHeat;
+            m_ammPool.totalLpShares += shares;
+            m_protocolLpShares += shares;
+            m_treasuryLpPendingXfg -= depositXfg;
+            m_treasuryHeatReserve -= depositHeat;
+            m_treasuryLpReserve += depositXfg;
+            uint64_t lpVIdx = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
+            m_vault.addUtxo(lpVIdx, depositXfg, AssetType::XFG,
+                            VaultPartition::LP_RESERVE, blockHash,
+                            m_vaultKeys.viewPub);
+            logger(INFO) << "Treasury LP Manager: +" << m_currency.formatAmount(depositXfg)
+                         << " XFG + " << m_currency.formatAmount(depositHeat)
+                         << " HEAT (ratio-paired) → " << shares << " protocol LP shares";
+          }
+        }
+      }
+      // shares == 0 or unpaired excess: counters carry to the next epoch
+      // (never silently dropped).
+    }
+
     uint64_t regularCdShare = cdShare;
     uint64_t regularCdShareHeat = regularCdShare;
     CdFeeSettlement cdFeeSettled;
@@ -5875,55 +5965,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     // carries to the next epoch until the other side catches up. Yield
     // compounds inside the reserves and counts toward bootstrap repayment
     // via getTreasuryLpValue() (both legs, actual amounts).
-    if (block.majorVersion >= BLOCK_MAJOR_VERSION_11) {
-      // v11: the mint premium funds both legs — its withheld XFG in
-      // m_treasuryLpPendingXfg, the HEAT it buys in m_treasuryHeatReserve.
-      // v12+: the CD creation fee funds the XFG leg and the premium only the
-      // HEAT leg. The SWF is never spent to pair AuntPoL.
-      const uint64_t availXfg = m_treasuryLpPendingXfg;
-      const uint64_t availHeat = m_treasuryHeatReserve;
-      uint64_t depositXfg = 0;
-      uint64_t depositHeat = 0;
-      if (!m_ammPool.isEmpty() && m_ammPool.totalLpShares > 0 &&
-          availXfg > 0 && availHeat > 0 &&
-          m_ammPool.reserveXfg > 0 && m_ammPool.reserveHeat > 0 &&
-          spotNearBothOracleMedians(ammGetSpotPrice(m_ammPool.reserveXfg, m_ammPool.reserveHeat),
-                                    hearthOracleMediansBefore(newHeight))) {
-        // x/h = reserveXfg/reserveHeat → x = h × reserveXfg / reserveHeat.
-        uint64_t hFromX = static_cast<uint64_t>(
-            ((uint128_t)availXfg * m_ammPool.reserveHeat) / m_ammPool.reserveXfg);
-        if (hFromX <= availHeat) {
-          depositXfg = availXfg;                 // XFG-limited
-          depositHeat = hFromX;
-        } else {
-          depositHeat = availHeat;               // HEAT-limited
-          depositXfg = static_cast<uint64_t>(
-              ((uint128_t)availHeat * m_ammPool.reserveXfg) / m_ammPool.reserveHeat);
-        }
-        if (depositXfg > 0 && depositHeat > 0) {
-          uint64_t shares = ammMintLpShares(depositXfg, depositHeat,
-              m_ammPool.totalLpShares, m_ammPool.reserveXfg, m_ammPool.reserveHeat);
-          if (shares > 0) {
-            m_ammPool.reserveXfg += depositXfg;
-            m_ammPool.reserveHeat += depositHeat;
-            m_ammPool.totalLpShares += shares;
-            m_protocolLpShares += shares;
-            m_treasuryLpPendingXfg -= depositXfg;
-            m_treasuryHeatReserve -= depositHeat;
-            m_treasuryLpReserve += depositXfg;
-            uint64_t lpVIdx = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
-            m_vault.addUtxo(lpVIdx, depositXfg, AssetType::XFG,
-                            VaultPartition::LP_RESERVE, blockHash,
-                            m_vaultKeys.viewPub);
-            logger(INFO) << "Treasury LP Manager: +" << m_currency.formatAmount(depositXfg)
-                         << " XFG + " << m_currency.formatAmount(depositHeat)
-                         << " HEAT (ratio-paired) → " << shares << " protocol LP shares";
-          }
-        }
-      }
-      // shares == 0 or unpaired excess: counters carry to the next epoch
-      // (never silently dropped).
-    } else {
+    if (block.majorVersion < BLOCK_MAJOR_VERSION_11) {
       // Legacy pre-v11: half-convert XFG to HEAT at pool rate for a balanced
       // deposit (bit-identical to baseline).
       if (m_treasuryLpPendingXfg > 0 && !m_ammPool.isEmpty()
@@ -6038,17 +6080,9 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       }
     } else {
       const uint64_t cdYieldHeat = cdFeeSettled.heatBought + cdFeeSettled.heatMinted;
-      if (cdYieldHeat > UINT64_MAX - m_ammPool.cdHearthFeeAccumulator) {
-        logger(ERROR, BRIGHT_RED) << "CD yield mint overflow";
-        return false;
-      }
       const uint64_t cdYieldHeatWithAccumulator = cdYieldHeat + m_ammPool.cdHearthFeeAccumulator;
       if (cdYieldHeatWithAccumulator > 0) {
         m_heatCdFeePool += cdYieldHeatWithAccumulator;
-        if (m_feePoolBalance > UINT64_MAX - cdYieldHeatWithAccumulator) {
-          logger(ERROR, BRIGHT_RED) << "Fee pool overflow detected";
-          return false;
-        }
         m_feePoolBalance += cdYieldHeatWithAccumulator;
         uint64_t vI = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
         m_vault.addUtxo(vI, cdYieldHeatWithAccumulator, AssetType::HEAT,

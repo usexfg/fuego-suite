@@ -1,3 +1,32 @@
+## Hearth: CD fee settlement hardening, v11+ only (t30b)
+
+**Feature name**: F1 mint spot floor, F2 AuntPoL before settlement, F3 exact EF/SWF split, F4 missing-record pop log, F5 degenerate pool unpriced, F6 validate before mutate
+**Agent**: Claude Code (thread t30b, Sonnet)
+**Start date**: 2026-12-03
+**Consensus impact**: v11+ epoch closes only; pre-v11 code paths untouched. Vault UTXO index order inside an epoch close changes (AuntPoL LP_RESERVE UTXO now precedes the CD_APY_POOL UTXO).
+**Assumptions**: (1) F1 compares the pre-buy spot P with oracle O = min(short, epoch median); a carried remainder keeps the buy untouched (a buy can only start when P*10333 >= M*10000, which F1's trigger P < 0.9667*O already excludes, so the carry only removes burn and mint). (2) F5 reserve floor: no reserve-level minimum-liquidity constant exists. The only one is the function-local `MIN_LIQUIDITY = 1000` in `ammMintLpShares` (AmmPool.cpp:112), an LP-share lock-up on first mint, not a reserve threshold. Not reused, nothing invented: only the 128-bit ratio guard is implemented. (3) F6: the two v11 overflow checks that ran after settlement moved into `settleCdFeeShare` before its first mutation; AuntPoL (now first) still mutates before settlement can refuse, and the settlement overflow guards are uint64 states that real balances cannot reach. (4) F4 logs only when the popped block is a v11+ epoch close.
+**Evidence**: see commit messages and the final report of this thread (core_tests log /home/claude/out/t30b-run3.log).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Cherry-pick 52580f68 (e2e flake fix) | t30b | 2026-12-03 | DONE |
+| 2 | F1: HEARTH_CD_FEE_MINT_SPOT_FLOOR_BPS = 333; remainder carries when P*10000 < O*(10000-333) | t30b | 2026-12-03 | DONE |
+| 3 | F2: AuntPoL pairing runs before settleCdFeeShare; pop/rebuild reviewed | t30b | 2026-12-03 | DONE |
+| 4 | F3: swf = burned - ef in settleCdFeeShare | t30b | 2026-12-03 | DONE |
+| 5 | F4: ERROR log for missing settlement record at an epoch close | t30b | 2026-12-03 | DONE |
+| 6 | F5: spot guard (128-bit ratio); reserve floor not done, no constant exists | t30b | 2026-12-03 | PARTIAL |
+| 7 | F6: settlement overflow checks before mutation | t30b | 2026-12-03 | DONE |
+| 8 | Tests, mutations, heat_e2e x3, full build | t30b | 2026-12-03 | SEE REPORT |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE | t30b |
+| Tests pass | DONE | t30b |
+| All tasks done | PARTIAL (F5 reserve floor) | t30b |
+
+
+---
+
 ## tests: legacy BuyMakerRebate SELL came from the wallet whose BUY had just locked its change (t31)
 
 **Feature name**: HeatWalletScenario.BuyMakerRebateIsPaidAsHeatOnWithdraw the SELL comes from a second funded wallet and each placement waits on unlocked XFG

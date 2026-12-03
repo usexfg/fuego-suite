@@ -326,6 +326,18 @@ protected:
     ASSERT_TRUE(syncAll());
   }
 
+  // A wallet's change stays locked for a few blocks and its input selection may
+  // spend any one output, so the unlocked balance can be far below the total.
+  // Mine, bounded, until the wallet is synced to the tip and holds `needed` unlocked.
+  void mineUntilUnlocked(ScenarioWallet& actor, uint64_t needed) {
+    const uint32_t maximumExtraBlocks = 20;
+    for (uint32_t mined = 0; actor.wallet.actualBalance() < needed && mined < maximumExtraBlocks; ++mined) {
+      ASSERT_TRUE(mineBlocks(minerAddress, 1));
+      ASSERT_TRUE(syncAll());
+    }
+    ASSERT_GE(actor.wallet.actualBalance(), needed) << "unlocked XFG within " << maximumExtraBlocks << " extra blocks";
+  }
+
   // A miner wallet mines into v11; an actor wallet receives XFG from it, so the
   // actor's balances change only through the operation under test.
   ScenarioWallet& fundedActor(uint64_t xfg) {
@@ -1234,23 +1246,32 @@ TEST_F(HeatWalletScenario, BuyXfgOrderFillsAndWithdrawPaysTheProceeds) {
 // remaining escrow and the XFG proceeds.
 TEST_F(HeatWalletScenario, BuyMakerRebateIsPaidAsHeatOnWithdraw) {
   ScenarioWallet& trader = fundedActor(kActorFunding);
+  const uint64_t sellEscrow = 200 * parameters::COIN;
+  ScenarioWallet& seller = addWallet();
+  Crypto::SecretKey transactionSecret;
+  WalletLegacyTransfer sellerFunding{seller.wallet.getAddress(), static_cast<int64_t>(sellEscrow + 10 * parameters::COIN)};
+  expectSent(trader, trader.wallet.sendTransaction(transactionSecret, sellerFunding, currency.minimumFee(), "", 0));
+  confirm();
   const uint64_t minted = mintFor(trader, kMintBurnXfg);
   ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
   ASSERT_TRUE(syncAll());
   const uint64_t buyEscrow = minted / 20;
-  const uint64_t sellEscrow = 200 * parameters::COIN;
+  mineUntilUnlocked(trader, currency.minimumFee());
+  mineUntilUnlocked(seller, sellEscrow + currency.minimumFee());
   const TransactionId buyPlacement = trader.wallet.placeOrderV13(0, buyEscrow, poolPriceTimes(110), nodeHeight() + 200, currency.minimumFee(), 0);
   expectSent(trader, buyPlacement);
-  const TransactionId sellPlacement = trader.wallet.placeOrderV13(1, sellEscrow, poolPriceTimes(90), nodeHeight() + 200, currency.minimumFee(), 0);
-  expectSent(trader, sellPlacement);
+  const TransactionId sellPlacement = seller.wallet.placeOrderV13(1, sellEscrow, poolPriceTimes(90), nodeHeight() + 200, currency.minimumFee(), 0);
+  expectSent(seller, sellPlacement);
   confirm();
   const Crypto::Hash buyId = placedOrderId(trader, buyPlacement);
   const ICore::LimitOrderEntry filled = nodeOrder(buyId);
   ASSERT_GT(filled.proceedsHeat, 0u) << "the BUY maker was credited a rebate";
 
-  const Crypto::Hash sellId = placedOrderId(trader, sellPlacement);
-  expectSent(trader, trader.wallet.cancelOrderV13(sellId, currency.minimumFee(), 0, false));
+  const Crypto::Hash sellId = placedOrderId(seller, sellPlacement);
+  mineUntilUnlocked(seller, currency.minimumFee());
+  expectSent(seller, seller.wallet.cancelOrderV13(sellId, currency.minimumFee(), 0, false));
   confirm();
+  mineUntilUnlocked(trader, currency.minimumFee());
   const uint64_t xfgBefore = xfgOf(trader);
   const uint64_t heatBefore = heatOf(trader);
   expectSent(trader, trader.wallet.cancelOrderV13(buyId, currency.minimumFee(), 0, false));

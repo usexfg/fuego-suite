@@ -1,3 +1,26 @@
+## tests: legacy BuyMakerRebate SELL came from the wallet whose BUY had just locked its change (t31)
+
+**Feature name**: HeatWalletScenario.BuyMakerRebateIsPaidAsHeatOnWithdraw the SELL comes from a second funded wallet and each placement waits on unlocked XFG
+**Agent**: Claude Code (thread t31, Sonnet)
+**Start date**: 2026-12-03
+**Assumptions**: the flaky test is the console-wallet `HeatWalletScenario` variant (the `WalletdScenario` variant passed 84 isolated runs); the BUY and SELL must reach the same block (confirming the BUY first left proceedsHeat at 0, measured 40 of 40 runs), so waiting on the BUY's change is not an option; test code only, no product bug (change outputs staying locked is by design).
+**Evidence**: 1 in 12 isolated runs threw `Insufficient funds` from the SELL `placeOrderV13`: actual=99.9992 XFG, pending=199.9992 XFG, SELL needs 200.0008. The BUY's fee selection (random shuffle in `selectTransfersToSend`, WalletTransactionSender.cpp:1322) spent a 200 XFG output, its change was still pending.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Reproduce with temporary diagnostics around each wallet call (removed) | t31 | 2026-12-03 | DONE |
+| 2 | `mineUntilUnlocked(actor, needed)`: mine with a 20-block budget until synced and unlocked >= needed; used before each placement and cancel; the SELL is placed by a second wallet funded by the trader (as the walletd variant does) so the BUY's locked change cannot starve it | t31 | 2026-12-03 | DONE |
+| 3 | 40 consecutive isolated passes, then 3 full `heat_e2e_tests` runs (29 tests each) | t31 | 2026-12-03 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE | t31 |
+| Tests pass | DONE | t31 |
+| All tasks done | DONE | t31 |
+
+
+---
+
 ## v1.11.00 CD fee share: buy HEAT up to the 3.33% band, mint the rest (t30-cd-fee-buy-then-mint)
 
 **Feature name**: the XFG share of swap and Hearth fees is held as one pending counter, then bought from the pool up to a price band and minted beyond it

@@ -5253,6 +5253,20 @@ void testCdFeeCloseCarriesPendingWithoutOracleOrPool() {
   TEST(f.t.chain.getCdFeeXfgBoughtHeatTotal() == pending);
 }
 
+void testCdFeeCloseCarriesPendingWhenTheMintWouldBeZero() {
+  CdFeeClose f("t30_zero_mint");
+  f.setPool(8000 * T30_COIN, 1);
+  const uint64_t pending = 100 * T30_COIN;
+  f.setPending(pending);
+  const CloseView before = viewOf(f.t.chain);
+  TEST(f.spot() == 0);
+  TEST(f.close());
+  const CloseView after = viewOf(f.t.chain);
+  TEST(after.pending == pending);
+  TEST(after.totalBurned == before.totalBurned && after.supply == before.supply);
+  TEST(after.reserveXfg == before.reserveXfg && after.reserveHeat == before.reserveHeat);
+}
+
 void testCdFeeSwapFeeShareJoinsThePendingXfg() {
   CdFeeClose f("t30_swap_fee_share");
   const uint64_t swapFees = 3000 * T30_COIN;
@@ -5651,6 +5665,7 @@ int main() {
   testCdFeeMintUsesTheOracleWhenTheSpotIsPushedUp();
   testCdFeeBurnSplitIsExactForEvenAndOddAmounts();
   testCdFeeCloseCarriesPendingWithoutOracleOrPool();
+  testCdFeeCloseCarriesPendingWhenTheMintWouldBeZero();
   testCdFeeSwapFeeShareJoinsThePendingXfg();
   testCdFeeEpochRateCountsBoughtMintedAndHeatSideHeat();
   testCdFeeCloseKeepsXfgAndHeatLedgersBalanced();

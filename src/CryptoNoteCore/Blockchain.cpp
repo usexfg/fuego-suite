@@ -8424,12 +8424,6 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
   return snap;
 }
 
-void CryptoNote::Blockchain::addSwapFee(uint64_t amount) {
-  if (amount == 0) return;
-  m_currentEpochSwapFees += amount;
-  m_totalSwapFeesCollected += amount;
-}
-
 CryptoNote::CdClaimEstimate CryptoNote::Blockchain::estimateCdClaim(
     uint64_t amount, uint32_t creationHeight, uint32_t currentHeight, uint32_t term) const {
   std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);

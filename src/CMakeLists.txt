@@ -777,6 +777,18 @@ target_link_libraries(core_tests PRIVATE
 target_include_directories(core_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
 
+# /addswapfee retired: an authenticated call leaves consensus state alone
+add_executable(add_swap_fee_retired_tests
+    ../tests/UnitTests/AddSwapFeeRetiredTest.cpp)
+target_link_libraries(add_swap_fee_retired_tests PRIVATE
+    CryptoNoteCore P2P Rpc CryptoNoteCore Crypto Common Logging System Http InProcessNode
+    upnpc-static BlockchainExplorer FuegoI2P ${Boost_LIBRARIES} Serialization ${JSONCPP_LIBRARIES})
+target_include_directories(add_swap_fee_retired_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/src)
+if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
+  target_link_libraries(add_swap_fee_retired_tests PRIVATE -lresolv)
+endif ()
+
 # Orderbook unit tests (Phase 1: matching engine + data structures)
 add_executable(test_orderbook
     ../tests/CoreTests/OrderbookTest.cpp)

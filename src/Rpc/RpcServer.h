@@ -39,6 +39,7 @@ class ICryptoNoteProtocolQuery;
 class SwapOfferRelay;
 
 class RpcServer : public HttpServer {
+  friend class RpcServerTestAccess;
 public:
   RpcServer(System::Dispatcher& dispatcher, Logging::ILogger& log, core& c, NodeServer& p2p, const ICryptoNoteProtocolQuery& protocolQuery);
   ~RpcServer();

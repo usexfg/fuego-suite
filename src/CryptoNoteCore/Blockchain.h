@@ -327,7 +327,6 @@ namespace CryptoNote {
     };
     PublicAuditSnapshot getPublicAuditSnapshot();
 
-    void addSwapFee(uint64_t amount);
     uint64_t getTreasuryBalance() const { return m_treasuryBalance; }
     const VaultUtxoSet& getVault() const { return m_vault; }
     uint64_t getSwfBalance() const { return m_swfBurnedXfgPendingHeat; }

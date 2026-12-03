@@ -3231,12 +3231,8 @@ bool RpcServer::on_get_limit_orders(const COMMAND_RPC_GET_LIMIT_ORDERS::request&
 
 bool RpcServer::on_add_swap_fee(const COMMAND_RPC_ADD_SWAP_FEE::request& req,
                                  COMMAND_RPC_ADD_SWAP_FEE::response& res) {
-  if (req.amount == 0 || req.amount > 100000000000000ULL) {
-    res.status = "Invalid fee amount";
-    return false;
-  }
-  m_core.addSwapFee(req.amount);
-  res.status = CORE_RPC_STATUS_OK;
+  (void)req;
+  res.status = "retired: swap fees are derived from blocks";
   return true;
 }
 

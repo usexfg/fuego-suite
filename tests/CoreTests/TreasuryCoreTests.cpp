@@ -20,6 +20,7 @@
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/FuegoCostIndex.h"
 #include "Treasury/VaultUtxoSet.h"
+#include "Treasury/VaultKeys.h"
 #include "Common/Int128.h"
 #include "Common/FixedPoint.h"
 #include "Logging/LoggerGroup.h"
@@ -5720,6 +5721,117 @@ void testCdFeeAuditReportsEveryCounter() {
   TEST(audit.xfgRemovedFromCirculation >= audit.cdFeeXfgBurnedMintedTotal);
 }
 
+TransactionOutput keyOutTo(uint64_t amount, const Crypto::PublicKey& key) {
+  KeyOutput target{};
+  target.key = key;
+  TransactionOutput out;
+  out.amount = amount;
+  out.target = target;
+  return out;
+}
+
+Transaction swapEscrowSpendTx(uint64_t escrowAmount, uint8_t mode, uint64_t outputAmount) {
+  Transaction tx{};
+  TransactionInputSwapEscrow in{};
+  in.amount = escrowAmount;
+  in.mode = mode;
+  tx.inputs.push_back(in);
+  tx.outputs.push_back(keyOut(outputAmount));
+  return tx;
+}
+
+struct SwapEscrowSettlement {
+  TestChain chain;
+  uint64_t fee = 0;
+  std::string error;
+  explicit SwapEscrowSettlement(const std::string& tag) : chain(tag) {}
+  bool settles(const Transaction& tx) {
+    Blockchain::SettlementScratch scratch;
+    AssetFlows flows;
+    return chain.chain.validateSettlement(tx, 1, scratch, flows, fee, error);
+  }
+};
+
+void testSwapEscrowClaimWithholdsTwoPercentFromTheMiner() {
+  SwapEscrowSettlement s("escrowclaim");
+  TEST(s.chain.ok);
+  const uint64_t amount = 100 * parameters::COIN;
+  const uint64_t minerFee = 1000;
+  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_CLAIM, false);
+  TEST(protocolFee == 2 * parameters::COIN);
+  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee - minerFee)));
+  TEST(s.fee == minerFee);
+  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee + 1)));
+  TEST(s.error.find("protocol fee") != std::string::npos);
+}
+
+void testSwapEscrowRefundWithholdsOnePercentFromTheMiner() {
+  SwapEscrowSettlement s("escrowrefund");
+  TEST(s.chain.ok);
+  const uint64_t amount = 100 * parameters::COIN;
+  const uint64_t minerFee = 1000;
+  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_REFUND, false);
+  TEST(protocolFee == 1 * parameters::COIN);
+  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - protocolFee - minerFee)));
+  TEST(s.fee == minerFee);
+  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - protocolFee + 1)));
+}
+
+void testSwapEscrowSurplusExactlyTheProtocolFeeLeavesTheMinerNothing() {
+  SwapEscrowSettlement s("escrowexact");
+  TEST(s.chain.ok);
+  const uint64_t amount = 100 * parameters::COIN;
+  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_CLAIM, false);
+  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee)));
+  TEST(s.fee == 0);
+}
+
+void testSwapEscrowSpendMustBeTheOnlyInputWithNoSettlementTag() {
+  SwapEscrowSettlement s("escrowshape");
+  TEST(s.chain.ok);
+  const uint64_t C = parameters::COIN;
+  const uint64_t amount = 100 * C;
+  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_CLAIM, false);
+
+  Transaction withExtraInput = swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee);
+  KeyInput extra{};
+  extra.amount = 5 * C;
+  withExtraInput.inputs.push_back(extra);
+  withExtraInput.outputs.push_back(keyOut(5 * C));
+  TEST(!s.settles(withExtraInput));
+
+  Transaction withTag = swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee - 1 * C);
+  addTreasuryFundToExtra(withTag.extra, 0, 1 * C);
+  TEST(!s.settles(withTag));
+
+  Transaction withCdFee = swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee - 1 * C);
+  TEST(addCdCreationFeeToExtra(withCdFee.extra, 1 * C));
+  TEST(!s.settles(withCdFee));
+}
+
+void testVaultKeyOutputsAreRefusedFromV11() {
+  TestChain t("vaultkeyban");
+  TEST(t.ok);
+  const VaultKeypair vault = deriveVaultKeys(t.currency.genesisBlockHash());
+  const uint32_t height = VaultCoreTestAccess::m_currency_upgrade_height_v11(t.chain) + 1;
+  for (const Crypto::PublicKey& key : {vault.spendPub, vault.viewPub}) {
+    Transaction tx{};
+    tx.inputs.push_back(BaseInput{0});
+    tx.outputs.push_back(keyOutTo(1, key));
+    TEST(!VaultCoreTestAccess::txOutputsValid(t.chain, tx, height, BLOCK_MAJOR_VERSION_11));
+    TEST(VaultCoreTestAccess::txOutputsValid(t.chain, tx, height - 1, BLOCK_MAJOR_VERSION_10));
+  }
+}
+
+void testPreV11SettlementIgnoresTheSwapEscrowFeeRule() {
+  TestChain t("escrowprev11");
+  TEST(t.ok);
+  const uint64_t amount = 100 * parameters::COIN;
+  uint64_t fee = 0;
+  TEST(t.chain.checkTransactionSettlement(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - 7), fee));
+  TEST(fee == 7);
+}
+
 int main() {
   testMintNotPricedByWithheldBurns();
   testReorgDeeperThanUndoHistoryIsRefused();
@@ -5866,6 +5978,12 @@ int main() {
   testT17TxPushPopRestoresState();
   testT17OracleManipulationCost();
   testT17AliasUndoThroughPopBlock();
+  testSwapEscrowClaimWithholdsTwoPercentFromTheMiner();
+  testSwapEscrowRefundWithholdsOnePercentFromTheMiner();
+  testSwapEscrowSurplusExactlyTheProtocolFeeLeavesTheMinerNothing();
+  testSwapEscrowSpendMustBeTheOnlyInputWithNoSettlementTag();
+  testVaultKeyOutputsAreRefusedFromV11();
+  testPreV11SettlementIgnoresTheSwapEscrowFeeRule();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

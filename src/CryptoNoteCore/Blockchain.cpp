@@ -242,6 +242,38 @@ uint64_t aliasRegistrationFees(const std::vector<CryptoNote::TransactionExtraFie
   return burn;
 }
 
+bool carriesSwapEscrowInput(const CryptoNote::Transaction& tx) {
+  return std::any_of(tx.inputs.begin(), tx.inputs.end(), [](const CryptoNote::TransactionInput& in) {
+    return in.type() == typeid(CryptoNote::TransactionInputSwapEscrow);
+  });
+}
+
+// An escrow spend is one input and no tag, so its surplus is not shared with
+// any other withheld amount. The protocol fee comes out of the surplus and is
+// never paid to the miner.
+bool withholdSwapEscrowProtocolFee(const CryptoNote::Transaction& tx,
+                                   const std::vector<CryptoNote::TransactionExtraField>& fields,
+                                   bool testnet, uint64_t& xfgFee, std::string& error) {
+  using namespace CryptoNote;
+  if (!carriesSwapEscrowInput(tx)) return true;
+  if (tx.inputs.size() != 1) {
+    error = "swap escrow spend: must be the transaction's only input";
+    return false;
+  }
+  if (std::any_of(fields.begin(), fields.end(), isHeatwaveTag)) {
+    error = "swap escrow spend: carries a settlement tag";
+    return false;
+  }
+  const auto& escrow = boost::get<TransactionInputSwapEscrow>(tx.inputs.front());
+  const uint64_t protocolFee = swapEscrowProtocolFee(escrow.amount, escrow.mode, testnet);
+  if (xfgFee < protocolFee) {
+    error = "swap escrow spend: surplus below the protocol fee " + std::to_string(protocolFee);
+    return false;
+  }
+  xfgFee -= protocolFee;
+  return true;
+}
+
 bool carriesAliasTag(const std::vector<CryptoNote::TransactionExtraField>& fields) {
   using namespace CryptoNote;
   return std::any_of(fields.begin(), fields.end(), [](const TransactionExtraField& f) {
@@ -3616,7 +3648,16 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
   const uint8_t majorVersion = blockMajorVersion != 0
       ? blockMajorVersion
       : getBlockMajorVersionForHeight(height);
+  const auto paysRawVaultKey = [this](const TransactionOutput& out) {
+    if (out.target.type() != typeid(KeyOutput)) return false;
+    const Crypto::PublicKey& key = ::boost::get<KeyOutput>(out.target).key;
+    return key == m_vaultKeys.spendPub || key == m_vaultKeys.viewPub;
+  };
   for (TransactionOutput out : tx.outputs) {
+    if (majorVersion >= BLOCK_MAJOR_VERSION_11 && paysRawVaultKey(out)) {
+      logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " pays a raw treasury vault key";
+      return false;
+    }
     if (out.target.type() == typeid(TransactionOutputCommitment)) {
       // v11+: commitment-output terms must be one of the recognized classes —
       // zero (plain HEAT), a CD term within [min, max], HEAT_TERM (mint), or a
@@ -8617,6 +8658,10 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     return false;
   }
   const uint64_t xfgFeeBeforeWithheldBurns = xfgFee;
+
+  if (!withholdSwapEscrowProtocolFee(tx, fields, m_currency.isTestnet(), xfgFee, error)) {
+    return false;
+  }
 
   // CD creation fee: declared in its own tag, withheld whole from the miner's
   // XFG fee and credited whole to the AuntPoL XFG leg at settlement.

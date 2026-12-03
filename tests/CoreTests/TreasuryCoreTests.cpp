@@ -23,6 +23,7 @@
 #include "Common/Int128.h"
 #include "Common/FixedPoint.h"
 #include "Logging/LoggerGroup.h"
+#include "Logging/StreamLogger.h"
 #include "CryptoNoteCore/Blockchain.h"
 #include "Rpc/CoreRpcServerCommandsDefinitions.h"
 #include "CryptoNoteCore/Core.h"
@@ -37,6 +38,7 @@
 #include "Common/VectorOutputStream.h"
 
 #ifndef _WIN32
+#include <sstream>
 #include <sys/resource.h>
 #endif
 #include <algorithm>
@@ -4729,6 +4731,57 @@ void testCacheRoundTripAtCap() {
   TEST(VaultCoreTestAccess::sameDeques(live, VaultCoreTestAccess::copyDeques(t.chain)));
 }
 
+void testCdFeeAuntPolPairsThenSettlementBuysAndPopRestores() {
+  TestChain t("t30b_auntpol_real", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t base = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks() + 3;
+  TEST(mineUpTo(t, miner, base));
+  seedHearthState(t, base, false);
+  const StateFields before = VaultCoreTestAccess::stateFields(t.chain);
+  const uint64_t sharesBefore = t.chain.getProtocolLpShares();
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t count = (epoch - base % epoch) + 4;
+  MinedRun run = mineVoting(t, miner, count, 1000);
+  TEST(run.ok);
+  const StateFields afterFirst = VaultCoreTestAccess::stateFields(t.chain);
+  TEST(t.chain.getProtocolLpShares() > sharesBefore);
+  TEST(t.chain.getCdFeeHeatBoughtTotal() > 0 && t.chain.getCdFeeHeatMintedTotal() > 0);
+  TEST(t.chain.getTreasuryLpPendingXfg() < 80 * parameters::COIN);
+  TEST(t.chain.rollbackBlockchainTo(base - 1));
+  TEST(sameState("t30b_auntpol_pop", before, VaultCoreTestAccess::stateFields(t.chain), "m_commitmentIndex"));
+  TEST(t.chain.getProtocolLpShares() == sharesBefore);
+  TEST(connectStored(t, run.blocks));
+  TEST(sameState("t30b_auntpol_repush", afterFirst, VaultCoreTestAccess::stateFields(t.chain)));
+}
+
+void testCdFeePopLogsAMissingRecordAtAnEpochClose() {
+  TestChain t("t30b_missing_record", true);
+  TEST(t.ok);
+  std::ostringstream logText;
+  Logging::StreamLogger errorLog(logText, Logging::ERROR);
+  t.log.addLogger(errorLog);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t firstV11 = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + t.currency.bootstrapBlocks() + 3;
+  const uint32_t boundary = (firstV11 / epoch + 1) * epoch;
+  TEST(mineUpTo(t, miner, boundary + 1));
+  TEST(!VaultCoreTestAccess::settlementRecords(t.chain).empty());
+  const std::string marker = "settlement record missing or evicted";
+
+  TEST(t.chain.rollbackBlockchainTo(boundary - 1));
+  TEST(logText.str().find(marker) == std::string::npos);
+  TEST(mineUpTo(t, miner, boundary + 1));
+  VaultCoreTestAccess::fillSettlementRecords(t.chain, 0);
+  logText.str("");
+  TEST(t.chain.rollbackBlockchainTo(boundary - 1));
+  TEST(logText.str().find(marker) != std::string::npos);
+
+  logText.str("");
+  TEST(t.chain.rollbackBlockchainTo(boundary - 2));
+  TEST(logText.str().find(marker) == std::string::npos);
+}
+
 void testT17RealBlocksPopAndRepush() {
   realBlocksPopAndRepush("t17_real_orders", true);
   realBlocksPopAndRepush("t17_real_auntpol", false);
@@ -5166,7 +5219,7 @@ void testCdFeeCloseStopsAtTheBandAndMintsTheRest() {
 
 void testCdFeeCloseMintsEverythingWhenHeatIsAlreadyDear() {
   CdFeeClose f("t30_dear");
-  f.history(2 * T30_FAIR_SPOT, 2 * T30_FAIR_SPOT);
+  f.history(T30_FAIR_SPOT * 101 / 100, T30_FAIR_SPOT * 104 / 100);
   const uint64_t pending = 100 * T30_COIN;
   f.setPending(pending);
   const CloseView before = viewOf(f.t.chain);
@@ -5182,14 +5235,14 @@ void testCdFeeCloseMintsEverythingWhenHeatIsAlreadyDear() {
 
 void testCdFeeMintNeverExceedsWhatTheSpotAllows() {
   CdFeeClose f("t30_push_oracle");
-  f.history(3 * T30_FAIR_SPOT, 3 * T30_FAIR_SPOT);
+  f.history(T30_FAIR_SPOT * 103 / 100, T30_FAIR_SPOT * 105 / 100);
   const uint64_t pending = 100 * T30_COIN;
   f.setPending(pending);
   const uint64_t supplyBefore = f.t.chain.getHeatSupply();
   TEST(f.close());
   const uint64_t minted = f.t.chain.getHeatSupply() - supplyBefore;
   TEST(minted == mintedAt(pending, T30_FAIR_SPOT));
-  TEST(minted < mintedAt(pending, 3 * T30_FAIR_SPOT));
+  TEST(minted < mintedAt(pending, T30_FAIR_SPOT * 103 / 100));
 }
 
 void testCdFeeBandReferenceIsTheDearerOfTheTwoMedians() {
@@ -5228,18 +5281,118 @@ void testCdFeeMintUsesTheOracleWhenTheSpotIsPushedUp() {
 void testCdFeeBurnSplitIsExactForEvenAndOddAmounts() {
   for (const uint64_t pending : {UINT64_C(123456780000), UINT64_C(123456780001)}) {
     CdFeeClose f("t30_burn_split");
-    f.history(2 * T30_FAIR_SPOT, 2 * T30_FAIR_SPOT);
+    f.history(T30_FAIR_SPOT * 101 / 100, T30_FAIR_SPOT * 104 / 100);
     f.setPending(pending);
     const CloseView before = viewOf(f.t.chain);
     TEST(f.close());
     const CloseView after = viewOf(f.t.chain);
     const uint64_t ef = pending * parameters::MINT_BURN_EF_PCT / 100;
-    const uint64_t swf = pending * parameters::MINT_BURN_TREASURY_PCT / 100;
+    const uint64_t swf = pending - ef;
     TEST(after.totalBurned - before.totalBurned == pending);
     TEST(after.eternalFlame - before.eternalFlame == ef);
     TEST(after.swfPending - before.swfPending == swf);
-    TEST(ef + swf == pending - (pending % 2));
+    TEST(ef + swf == pending);
+    TEST((after.eternalFlame - before.eternalFlame) + (after.swfPending - before.swfPending) ==
+         after.totalBurned - before.totalBurned);
+    TEST(swf == ef + pending % 2);
   }
+}
+
+void testCdFeeCarriesTheRemainderWhenHeatIsDearAtTheClose() {
+  CdFeeClose f("t30_floor_half");
+  f.history(2 * T30_FAIR_SPOT, 2 * T30_FAIR_SPOT);
+  const uint64_t pending = 2000 * T30_COIN;
+  f.setPending(pending);
+  const CloseView before = viewOf(f.t.chain);
+  TEST(f.close());
+  CloseView after = viewOf(f.t.chain);
+  TEST(after.pending == pending);
+  TEST(after.totalBurned == before.totalBurned && after.eternalFlame == before.eternalFlame);
+  TEST(after.swfPending == before.swfPending && after.supply == before.supply);
+  TEST(after.reserveXfg == before.reserveXfg && after.reserveHeat == before.reserveHeat);
+  TEST(after.vaultHeat == before.vaultHeat);
+  TEST(f.t.chain.getCdFeeXfgBurnedMintedTotal() == 0 && f.t.chain.getCdFeeHeatMintedTotal() == 0);
+  TEST(VaultCoreTestAccess::settlementRecords(f.t.chain).back()[4] == 0);
+
+  f.history(T30_FAIR_SPOT, T30_FAIR_SPOT);
+  TEST(f.closeAt(f.boundary + static_cast<uint32_t>(f.epoch)));
+  after = viewOf(f.t.chain);
+  TEST(after.pending == 0);
+  const uint64_t bought = f.t.chain.getCdFeeXfgBoughtHeatTotal();
+  TEST(bought > 0 && bought < pending);
+  TEST(after.supply - before.supply == mintedAt(pending - bought, T30_FAIR_SPOT));
+  TEST(after.totalBurned - before.totalBurned == pending - bought);
+}
+
+void testCdFeeMintFloorBoundaryIsExact() {
+  TEST(parameters::HEARTH_CD_FEE_MINT_SPOT_FLOOR_BPS == 333);
+  const uint64_t unit = 130;
+  const uint64_t oracle = 10000 * unit;
+  const uint64_t floorSpot = (10000 - parameters::HEARTH_CD_FEE_MINT_SPOT_FLOOR_BPS) * unit;
+  TEST((uint128_t)floorSpot * 10000 == (uint128_t)oracle * (10000 - parameters::HEARTH_CD_FEE_MINT_SPOT_FLOOR_BPS));
+  for (const int64_t offset : {-1, 0, 1}) {
+    CdFeeClose f("t30_floor_edge");
+    const uint64_t spot = floorSpot + offset;
+    f.setPool(8000 * T30_COIN, 8000 * spot);
+    TEST(f.spot() == spot);
+    f.history(oracle, oracle);
+    const uint64_t pending = 100 * T30_COIN;
+    f.setPending(pending);
+    const CloseView before = viewOf(f.t.chain);
+    TEST(f.close());
+    const CloseView after = viewOf(f.t.chain);
+    TEST(after.reserveXfg == before.reserveXfg);
+    if (offset < 0) {
+      TEST(after.pending == pending);
+      TEST(after.supply == before.supply && after.totalBurned == before.totalBurned);
+    } else {
+      TEST(after.pending == 0);
+      TEST(after.supply - before.supply == mintedAt(pending, spot));
+      TEST(after.totalBurned - before.totalBurned == pending);
+    }
+  }
+}
+
+void testCdFeeDegeneratePoolIsUnpriced() {
+  const uint64_t pending = 100 * T30_COIN;
+  const uint64_t overflowHeat = UINT64_MAX / T30_COIN + 3;
+  for (const uint64_t reserveXfg : {UINT64_C(1), UINT64_C(2)}) {
+    CdFeeClose f("t30_degenerate");
+    f.setPool(reserveXfg, overflowHeat * reserveXfg);
+    TEST((uint128_t)(overflowHeat * reserveXfg) * T30_COIN / reserveXfg > UINT64_MAX);
+    f.setPending(pending);
+    const CloseView before = viewOf(f.t.chain);
+    TEST(f.close());
+    const CloseView after = viewOf(f.t.chain);
+    TEST(after.pending == pending);
+    TEST(after.supply == before.supply && after.totalBurned == before.totalBurned);
+    TEST(after.reserveXfg == before.reserveXfg && after.reserveHeat == before.reserveHeat);
+  }
+}
+
+void testCdFeeAuntPolPairsBeforeTheBuyMovesTheSpot() {
+  CdFeeClose f("t30_auntpol_order");
+  const uint64_t legXfg = 80 * T30_COIN, legHeat = 12 * T30_COIN;
+  const uint64_t pairedHeat = legXfg / 8;
+  VaultCoreTestAccess::setAuntPolLegs(f.t.chain, legXfg, legHeat);
+  const uint64_t pending = 2000 * T30_COIN;
+  f.setPending(pending);
+  const CloseView before = viewOf(f.t.chain);
+  TEST(f.t.chain.getProtocolLpShares() == 0);
+  TEST(f.close());
+  const CloseView after = viewOf(f.t.chain);
+  const uint64_t bought = f.t.chain.getCdFeeXfgBoughtHeatTotal();
+  const uint64_t heatBought = f.t.chain.getCdFeeHeatBoughtTotal();
+  TEST(bought > 0 && bought < pending);
+  TEST(f.t.chain.getCdFeeHeatMintedTotal() > 0);
+  TEST(f.t.chain.getProtocolLpShares() > 0);
+  TEST(f.t.chain.getTreasuryLpPendingXfg() == 0);
+  TEST(f.t.chain.getTreasuryHeatReserve() == legHeat - pairedHeat);
+  TEST(after.reserveXfg == before.reserveXfg + legXfg + bought);
+  TEST(after.reserveHeat == before.reserveHeat + pairedHeat - heatBought);
+  const auto records = VaultCoreTestAccess::settlementRecords(f.t.chain);
+  TEST(records.back()[8] == before.reserveXfg + legXfg);
+  TEST(records.back()[9] == before.reserveHeat + pairedHeat);
 }
 
 void testCdFeeCloseCarriesPendingWithoutOracleOrPool() {
@@ -5388,9 +5541,9 @@ void testCdFeeUpPushedOracleNoLongerMintsAtTheOraclePrice() {
   f.setPending(pending);
   const uint64_t supplyBefore = f.t.chain.getHeatSupply();
   TEST(f.close());
-  const uint64_t minted = f.t.chain.getHeatSupply() - supplyBefore;
-  TEST(minted == mintedAt(pending, T30_FAIR_SPOT));
-  TEST(minted < mintedAt(pending, pushedOracle));
+  TEST(f.t.chain.getHeatSupply() == supplyBefore);
+  TEST(f.t.chain.getCdFeeHeatMintedTotal() == 0);
+  TEST(f.t.chain.getCdFeeXfgPendingEpoch() == pending);
   TEST(f.t.chain.getCdFeeHeatBoughtTotal() == 0);
 }
 
@@ -5680,6 +5833,10 @@ int main() {
   testCdFeeBandReferenceIsTheDearerOfTheTwoMedians();
   testCdFeeMintUsesTheOracleWhenTheSpotIsPushedUp();
   testCdFeeBurnSplitIsExactForEvenAndOddAmounts();
+  testCdFeeCarriesTheRemainderWhenHeatIsDearAtTheClose();
+  testCdFeeMintFloorBoundaryIsExact();
+  testCdFeeDegeneratePoolIsUnpriced();
+  testCdFeeAuntPolPairsBeforeTheBuyMovesTheSpot();
   testCdFeeCloseCarriesPendingWithoutOracleOrPool();
   testCdFeeCloseCarriesPendingWhenTheMintWouldBeZero();
   testCdFeeSwapFeeShareJoinsThePendingXfg();
@@ -5697,6 +5854,8 @@ int main() {
   testCdFeePreV11BlocksLeaveTheNewStateAlone();
   testCdFeeAuditReportsEveryCounter();
   testT17RealBlocksPopAndRepush();
+  testCdFeePopLogsAMissingRecordAtAnEpochClose();
+  testCdFeeAuntPolPairsThenSettlementBuysAndPopRestores();
   testTwapPopAcrossEmptyPoolBlock();
   testRollbackDequesRejectHugeCounts();
   testCacheBytesAreDeterministic();

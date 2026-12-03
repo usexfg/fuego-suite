@@ -6170,11 +6170,12 @@ Start date: 2026-11-27
 5. Adjust matching comments for per-order identity; document self-trade exclusion no longer possible on stable identity. — owner: model — date: 2026-11-27 — status: DONE
 6. Add regression tests: two orders from same wallet have different claim keys; cancellation derives same key; wallet key cannot sign; no public stable address; withdraw addressData no longer hashes wallet+view. — owner: model — date: 2026-11-27 — status: DONE
 7. Build + run relevant tests. — owner: model — date: 2026-11-27 — status: DONE
+8. Wallet-origination self-trade preflight was prototyped and then removed: self-trade is not preventable without adding linkable on-chain data, and failing closed on the order-list RPC blocked order placement outright. Hearth order privacy is the deliberate trade-off. The underlying `/get_limit_orders` request-defaults bug (indeterminate `active_only`/`limit`/`offset`) was fixed at the struct. — owner: model — date: 2026-12-03 — status: DONE
 
 ## Risks / protocol
 - Consensus wire semantic change on addressHash/claim field. Requires coordinated upgrade; not a local-only patch. Existing stable-addressHash history is not rewritten.
 - Per-order key removes stable wallet linkage but NOT public amounts, price, orderId, funding correlation, or RingCT amount privacy for Hearth itself.
-- Current self-trade exclusion keyed on stable addressHash cannot remain; anonymous self-trade exclusion needs separate ZK design. Do not claim full anti-wash.
+- Consensus cannot anonymously enforce same-wallet self-trade exclusion, so no self-trade defence is attempted; orders are per-order and unlinkable to a wallet.
 - Tracking wallet cannot cancel because it cannot derive claimSecret.
 
 ## Sign-off
@@ -6286,4 +6287,39 @@ Start date: 2026-12-02
 |---|---|
 | Build compiles | PASS (`cmake --build build -j4`) |
 | Tests pass | PASS (`test_hearth_amm` 35/35; `test_orderbook_auction` 78/78; `ctest -E "test_sol_e2e\|test_xmr_live_e2e"` 57/57) |
+| All tasks done | DONE |
+
+# Change: pool-fill settlement, auction settleability, withdraw pruning, orderbook cache persistence
+
+Feature: pool depth-band fills settle with the same fee terms as any other maker, the auction refuses to run a block it cannot settle, withdrawn deposits are reclaimable, and the orderbook's consensus state survives a daemon restart.
+Start date: 2026-12-01
+
+## Task list
+
+1. `poolFillHeatFlow()` in `OrderbookAuction.h` is the single arithmetic for a pool fill: maker sell gains `heat + rebate`, maker buy pays `heat - rebate`, taker sell gains `heat - cdFee - rebate`, taker buy pays `heat + cdFee + rebate`; `cdFeeHeat` goes to `cdHearthFeeAccumulator`, never the reserve. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+2. Forward settlement fills a `std::set<Hash> poolOrderIds` while injecting band orders and dispatches on membership, never on the forgeable `0xF0` prefix; the fill record stores an explicit `isPoolFill` for reversal. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+3. `popBlock` inverts a pool fill through the same `poolFillHeatFlow()` helper (`intoPool` flipped) and guards deposit-escrow mutations with `!rec.isPoolFill`. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+4. Auction settleability pre-pass: if any matched pool fill exceeds the reserves at settlement time, the whole auction is skipped for the block. Per-fill skipping paid the user counterparty without taking the pool leg. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+5. `m_limitWithdrawHeights` records the height each deposit's withdrawal settled; entries older than `MAX_ROLLBACK_HISTORY` are pruned so a withdrawn orderId cannot collide with a reused one. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+6. Wallet orderId generation redraws when the random id lands on the reserved `0xF0` prefix (`WalletGreen` deposit and send paths, `WalletTransactionSender`) instead of failing ~1/256 sends. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+7. New `src/CryptoNoteCore/OrderbookCacheState.h`; `captureOrderbookState`/`applyOrderbookState` persist pool orders, price history, `lastRegenPclear`, bootstrap flag/remaining, `P_clear`, match count, regen counters, prior-regen reserves and `poolBandFilledLastBlock`, appended after `limit_withdraw_heights`. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+8. Cache load validates every cached pool order (≤20, side ≤1, amount/price/targetPrice > 0, prefix, unique ids) before mutating any global, so a bad cache throws and `rebuildCache()` replays; a v11+ tail with missing state likewise throws, a pre-v11 tail is tolerated. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+9. `m_limitDeposits` load sanitizer drops pool-prefixed or side>1 entries and subtracts their remaining amount from `pendingXfg`/`pendingHeat`. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+10. `COMMAND_RPC_GET_LIMIT_ORDERS::request` members defaulted (`active_only=false`, `limit=0`, `offset=0`); `NodeRpcProxy::getLimitDeposits` sets them explicitly. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+11. Tests `testPoolFillHeatFlow` (all four side/taker combinations plus conservation) and `testOrderbookCacheStateRoundTrip`; full suite run. — owner: deepseek-v4.1-flash-free — date: 2026-12-03 — status: DONE
+
+## Notes
+- Fee conservation: taker outflow equals `heat + cdFee + rebate`, the maker receives `heat + rebate`, the accumulator receives `cdFee`, and the rebates allocate by floor-difference so they sum to the pool's rebate budget. Reversal is the exact inverse.
+- The pool band is protocol inventory but not protocol-owned reserves: LP funds back the pool, and a pool fill moves `reserveXfg`/`reserveHeat`, which is why it must go through the maker/taker fee terms rather than the backstop path.
+- `lastRegenXfgReserve`/`lastRegenHeatReserve` are pre-existing dead members (written, never read); accessors added during this work were removed rather than persisted.
+- `m_blockOrderFills` and `m_orderbookSnapshots` remain memory-only. A reorg immediately after a restart still cannot restore those, unchanged from before; the cache does not claim otherwise.
+- `BlockCacheSerializer::load` catches exceptions, so a throw from the new state simply forces `rebuildCache()`.
+- Consensus state changes replay identically from genesis. v11 is not live on mainnet (1,032,254 vs 1,111,111); testnet activated at block 25, so a testnet resync is required if any historical block exercised the previous pool-fill accounting.
+- Excluded from the run: `test_sol_e2e`, `test_xmr_live_e2e` (network), `test_price_status` (network-dependent, flaky).
+
+## Sign-off
+| Gate | Status |
+|---|---|
+| Build compiles | PASS (`make -j$(sysctl -n hw.ncpu)`) |
+| Tests pass | PASS (`test_orderbook_auction` 174/174, `test_hearth_amm` 35/35, `ctest -E "test_sol_e2e\|test_xmr_live_e2e\|test_price_status"` 56/56) |
 | All tasks done | DONE |

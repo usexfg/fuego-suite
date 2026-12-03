@@ -45,6 +45,7 @@
 #include "Common/Int128.h"
 #include "CryptoNoteCore/Account.h"
 #include "CryptoNoteCore/AmmPool.h"
+#include "CryptoNoteCore/OrderbookAuction.h"
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -1658,6 +1659,11 @@ namespace CryptoNote
     if (amount == 0 || targetPrice == 0 || side > 1) {
       throw std::system_error(make_error_code(error::WRONG_PARAMETERS));
     }
+
+    // Self-trade is not prevented at origination: order identity is
+    // per-order and anonymous, so a wallet cannot be distinguished from any
+    // other counterparty without adding linkable on-chain data. Hearth order
+    // privacy is the deliberate trade-off.
     fee = m_currency.minimumFee();
     if (targetPrice % parameters::ORDER_PRICE_TICK != 0) {
       throw std::system_error(make_error_code(error::WRONG_PARAMETERS), "Limit price must be a multiple of the price tick");
@@ -1684,7 +1690,11 @@ namespace CryptoNote
       const Deposit firstDeposit = m_deposits.get<RandomAccessIndex>()[heatDepositIds[0]];
       const auto &owner = getWalletRecord(getTransactionTransfer(firstDeposit.creatingTransactionId, 0).address);
       Crypto::Hash orderId{};
-      Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+      // 0xF0 is reserved for pool-generated orders; a deposit carrying it is
+      // rejected by consensus, so draw again instead of failing ~1/256 sends.
+      do {
+        Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+      } while (CryptoNote::isPoolOrderId(orderId));
       Crypto::PublicKey claimPublicKey{};
       Crypto::SecretKey claimSecret{};
       Crypto::Hash claimPublicKeyStorage{};
@@ -1732,7 +1742,11 @@ namespace CryptoNote
     transaction->setUnlockTime(0);
 
     Crypto::Hash orderId{};
-    Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+    // 0xF0 is reserved for pool-generated orders; a deposit carrying it is
+    // rejected by consensus, so draw again instead of failing ~1/256 sends.
+    do {
+      Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+    } while (CryptoNote::isPoolOrderId(orderId));
     Crypto::PublicKey claimPublicKey{};
     Crypto::SecretKey claimSecret{};
     Crypto::Hash claimPublicKeyStorage{};

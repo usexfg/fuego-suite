@@ -27,6 +27,40 @@ inline bool isPoolOrderId(const Crypto::Hash& orderId) {
   return orderId.data[0] == POOL_ORDER_ID_PREFIX;
 }
 
+// HEAT that one pool fill moves into (intoPool) or out of the reserve.
+// Pool inventory is a maker/taker like any other order, so the auction's fee
+// terms apply to it unchanged: a maker sell earns the price plus its rebate, a
+// maker buy pays the price net of the rebate, and the rationed taker side pays
+// the whole 1% fee on top (buy) or has it withheld from the proceeds (sell).
+// cdFeeHeat is deliberately excluded: it settles into the CD accumulator, not
+// the reserve. Blockchain settlement and popBlock reversal both use this, so
+// the two cannot disagree about how much HEAT moved.
+struct PoolHeatFlow {
+  uint64_t amount = 0;    // HEAT atoms
+  bool intoPool = false;  // true: reserveHeat += amount; false: reserveHeat -= amount
+};
+
+inline PoolHeatFlow poolFillHeatFlow(uint8_t side, bool isTaker,
+                                     uint64_t heat,
+                                     uint64_t cdFeeHeat, uint64_t rebateHeat) {
+  PoolHeatFlow flow;
+  const uint64_t fee = cdFeeHeat > UINT64_MAX - rebateHeat
+      ? UINT64_MAX : cdFeeHeat + rebateHeat;
+  if (side == 1) {
+    // Pool ask: XFG leaves the pool, HEAT enters it.
+    flow.intoPool = true;
+    flow.amount = isTaker
+        ? (heat > fee ? heat - fee : 0)
+        : (heat > UINT64_MAX - rebateHeat ? UINT64_MAX : heat + rebateHeat);
+  } else {
+    // Pool bid: HEAT leaves the pool, XFG enters it.
+    flow.amount = isTaker
+        ? (heat > UINT64_MAX - fee ? UINT64_MAX : heat + fee)
+        : (heat > rebateHeat ? heat - rebateHeat : 0);
+  }
+  return flow;
+}
+
 struct AuctionOrder {
   Crypto::Hash orderId;
   uint64_t price;        // canonical: HEAT atomics per XFG atomic × COIN

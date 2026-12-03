@@ -20,6 +20,7 @@
 #include "crypto/crypto.h" //for rand()
 #include <iostream>
 #include "CryptoNoteCore/Account.h"
+#include "CryptoNoteCore/OrderbookAuction.h"
 #include "DynamicRingSize.h"
 #include "OSPEADDecoySelection.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
@@ -3130,6 +3131,9 @@ namespace CryptoNote
     throwIf(amount == 0, error::WRONG_AMOUNT);
     throwIf(side > 1, error::WRONG_AMOUNT);
 
+    // Self-trade is not prevented at origination: order identity is per-order
+    // and anonymous, so a wallet cannot be distinguished from any other
+    // counterparty without adding linkable on-chain data.
     uint64_t neededMoney = getSumWithOverflowCheck(amount, fee);
     std::shared_ptr<SendTransactionContext> context = std::make_shared<SendTransactionContext>();
     context->dustPolicy.dustThreshold = m_currency.defaultDustThreshold();
@@ -3138,9 +3142,12 @@ namespace CryptoNote
     context->foundMoney = selectTransfersToSend(neededMoney, false, context->dustPolicy.dustThreshold, context->selectedTransfers);
     throwIf(context->foundMoney < neededMoney, error::WRONG_AMOUNT);
 
-    // Generate random orderId
+    // Generate random orderId. 0xF0 is reserved for pool-generated orders and
+    // is rejected on admission, so redraw rather than failing ~1/256 sends.
     Crypto::Hash orderId;
-    Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+    do {
+      Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+    } while (CryptoNote::isPoolOrderId(orderId));
 
     // Limit deposits always go to the pool commit key (one-sided deposit)
     // The pool tracks pendingXfg/pendingHeat and uses m_limitDeposits map

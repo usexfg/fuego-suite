@@ -3,8 +3,14 @@
 // Unit tests for the per-block call auction (OrderbookAuction).
 
 #include "CryptoNoteCore/OrderbookAuction.h"
+#include "CryptoNoteCore/OrderbookCacheState.h"
 #include "CryptoNoteConfig.h"
 #include "Common/Int128.h"
+#include "Common/MemoryInputStream.h"
+#include "Common/VectorOutputStream.h"
+#include "Serialization/BinaryInputStreamSerializer.h"
+#include "Serialization/BinaryOutputStreamSerializer.h"
+#include "Serialization/SerializationOverloads.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -461,6 +467,156 @@ void testFeeSplitFlipsAtV12() {
   TEST(cdV12 <= (cdV12 + rebV12) * 70 / 100 + 2);
 }
 
+void testPoolFillHeatFlow() {
+  // Pool inventory settles on the same terms as a user order. These pin the
+  // four maker/taker × bid/ask combinations the settlement branch must mirror.
+  { PoolHeatFlow f = poolFillHeatFlow(1, false, 1000, 0, 7);
+    TEST(f.intoPool && f.amount == 1007); }
+  { PoolHeatFlow f = poolFillHeatFlow(0, false, 1000, 0, 7);
+    TEST(!f.intoPool && f.amount == 993); }
+  { PoolHeatFlow f = poolFillHeatFlow(1, true, 1000, 3, 7);
+    TEST(f.intoPool && f.amount == 990); }
+  { PoolHeatFlow f = poolFillHeatFlow(0, true, 1000, 3, 7);
+    TEST(!f.intoPool && f.amount == 1010); }
+  // Defensive clamps: a malformed fee/rebate larger than the fill must clamp,
+  // never underflow or wrap the reserve leg.
+  { PoolHeatFlow f = poolFillHeatFlow(1, true, 10, 30, 30);
+    TEST(f.intoPool && f.amount == 0); }
+  { PoolHeatFlow f = poolFillHeatFlow(0, false, 10, 0, 30);
+    TEST(!f.intoPool && f.amount == 0); }
+
+  // End-to-end conservation against runAuction's own fee assignment: the pool's
+  // net HEAT change plus the user counterparty's must be exactly offset by the
+  // CD accumulator. A pool fill that ignores its rebate (or its taker fee)
+  // breaks this identity, which is what the settlement bug did.
+  auto checkPair = [&](uint8_t version, bool poolIsBid, bool poolIsTaker, const char* label) {
+    const uint64_t price = 2 * P;
+    std::vector<AuctionOrder> bids, asks;
+    // Two orders cross at the same price and 100 XFG matches. The side whose
+    // order was larger than the match is rationed, so it is the taker; the
+    // smaller order fills in full and is the maker.
+    const uint64_t poolVol = poolIsTaker ? 200 : 100;
+    const uint64_t userVol = poolIsTaker ? 100 : 200;
+    if (poolIsBid) {
+      bids.push_back(bid(POOL_ORDER_ID_PREFIX, price, poolVol, 0));
+      asks.push_back(ask(0x22, price, userVol, 50, 22));
+    } else {
+      bids.push_back(bid(0x11, price, userVol, 50, 11));
+      asks.push_back(ask(POOL_ORDER_ID_PREFIX, price, poolVol, 0));
+    }
+    AuctionResult r = runAuction(bids, asks, P, version);
+    TEST(r.crossed);
+    TEST(r.matchedVolume == 100);
+    TEST(r.hasTaker);
+
+    int64_t poolDelta = 0, userDelta = 0, cdDelta = 0;
+    bool sawPool = false, sawUser = false;
+    for (const auto& f : r.fills) {
+      const bool taker = r.hasTaker && (f.side == (r.takerIsBid ? 0 : 1));
+      const bool isPool = isPoolOrderId(f.orderId);
+      if (isPool) {
+        sawPool = true;
+        PoolHeatFlow flow = poolFillHeatFlow(f.side, taker, f.heat, f.cdFeeHeat, f.rebateHeat);
+        TEST(flow.intoPool == (f.side == 1));
+        poolDelta += flow.intoPool ? (int64_t)flow.amount : -(int64_t)flow.amount;
+      } else {
+        sawUser = true;
+        uint64_t amount;
+        if (f.side == 1) {
+          amount = taker ? (f.heat - f.cdFeeHeat - f.rebateHeat) : (f.heat + f.rebateHeat);
+          userDelta += (int64_t)amount;
+        } else {
+          amount = taker ? (f.heat + f.cdFeeHeat + f.rebateHeat) : (f.heat - f.rebateHeat);
+          userDelta -= (int64_t)amount;
+        }
+      }
+      cdDelta += (int64_t)f.cdFeeHeat;
+    }
+    TEST(sawPool && sawUser);
+    if (poolDelta + userDelta + cdDelta != 0) {
+      fprintf(stderr, "FAIL: pool conservation [%s] pool=%lld user=%lld cd=%lld\n",
+              label, (long long)poolDelta, (long long)userDelta, (long long)cdDelta);
+      TEST(false);
+    } else {
+      TEST(true);
+    }
+  };
+
+  checkPair(BLOCK_MAJOR_VERSION_11, true,  false, "v11 pool bid maker");
+  checkPair(BLOCK_MAJOR_VERSION_11, true,  true,  "v11 pool bid taker");
+  checkPair(BLOCK_MAJOR_VERSION_11, false, false, "v11 pool ask maker");
+  checkPair(BLOCK_MAJOR_VERSION_11, false, true,  "v11 pool ask taker");
+  checkPair(BLOCK_MAJOR_VERSION_12, true,  false, "v12 pool bid maker");
+  checkPair(BLOCK_MAJOR_VERSION_12, true,  true,  "v12 pool bid taker");
+  checkPair(BLOCK_MAJOR_VERSION_12, false, false, "v12 pool ask maker");
+  checkPair(BLOCK_MAJOR_VERSION_12, false, true,  "v12 pool ask taker");
+}
+
+// The cache stores the orderbook's consensus state (P_clear seed, bootstrap
+// flags, orchestrator history and the resting band). A round-trip that drops
+// or reorders any of it makes a restarted node compute a different auction
+// than a node that never stopped, so pin the whole structure.
+void testOrderbookCacheStateRoundTrip() {
+  CachedOrderbookState original;
+  original.isInBootstrap = false;
+  original.bootstrapBlocksRemaining = 7;
+  original.lastClearingPrice = 158 * parameters::COIN;
+  original.lastNumMatches = 3;
+  original.blocksSinceLastPoolRegen = 5;
+  original.priorPoolRegenPclear = 123456;
+  original.priorPoolXfgReserve = 7000;
+  original.priorPoolHeatReserve = 8000;
+  original.poolBandFilledLastBlock = 11;
+  original.priceHistory = {10, 20, 30, 40};
+  original.lastRegenPclear = 99;
+  for (uint8_t i = 0; i < 2; ++i) {
+    CachedPoolOrder o;
+    o.side = i;
+    o.amount = 1000 + i;
+    o.price = 500 + i;
+    o.targetPrice = 500 + i;
+    o.orderId = makeHash(static_cast<uint8_t>(POOL_ORDER_ID_PREFIX));
+    o.orderId.data[1] = i;
+    original.poolOrders.push_back(o);
+  }
+
+  std::vector<uint8_t> blob;
+  {
+    Common::VectorOutputStream out(blob);
+    BinaryOutputStreamSerializer writer(out);
+    writer(original, "orderbook_state");
+  }
+
+  CachedOrderbookState restored;
+  {
+    Common::MemoryInputStream in(blob.data(), blob.size());
+    BinaryInputStreamSerializer reader(in);
+    reader(restored, "orderbook_state");
+  }
+
+  TEST(restored.isInBootstrap == original.isInBootstrap);
+  TEST(restored.bootstrapBlocksRemaining == original.bootstrapBlocksRemaining);
+  TEST(restored.lastClearingPrice == original.lastClearingPrice);
+  TEST(restored.lastNumMatches == original.lastNumMatches);
+  TEST(restored.blocksSinceLastPoolRegen == original.blocksSinceLastPoolRegen);
+  TEST(restored.priorPoolRegenPclear == original.priorPoolRegenPclear);
+  TEST(restored.priorPoolXfgReserve == original.priorPoolXfgReserve);
+  TEST(restored.priorPoolHeatReserve == original.priorPoolHeatReserve);
+  TEST(restored.poolBandFilledLastBlock == original.poolBandFilledLastBlock);
+  TEST(restored.priceHistory == original.priceHistory);
+  TEST(restored.lastRegenPclear == original.lastRegenPclear);
+  TEST(restored.poolOrders.size() == original.poolOrders.size());
+  for (size_t i = 0; i < restored.poolOrders.size(); ++i) {
+    TEST(restored.poolOrders[i].side == original.poolOrders[i].side);
+    TEST(restored.poolOrders[i].amount == original.poolOrders[i].amount);
+    TEST(restored.poolOrders[i].price == original.poolOrders[i].price);
+    TEST(restored.poolOrders[i].targetPrice == original.poolOrders[i].targetPrice);
+    TEST(memcmp(restored.poolOrders[i].orderId.data,
+                original.poolOrders[i].orderId.data,
+                sizeof(Crypto::Hash::data)) == 0);
+  }
+}
+
 int main() {
   testNoCrossing();
   testBasicCrossingMaxVolume();
@@ -476,6 +632,8 @@ int main() {
   testFeeAskTakerAndTie();
   testFeeSplitFlipsAtV12();
   testPrevPclearTieBreak();
+  testPoolFillHeatFlow();
+  testOrderbookCacheStateRoundTrip();
   fprintf(stderr, "=== Auction Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

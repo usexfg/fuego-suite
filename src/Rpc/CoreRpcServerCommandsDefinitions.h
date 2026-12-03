@@ -1263,9 +1263,12 @@ struct COMMAND_RPC_CANCEL_LIMIT_ORDER {
 };
 struct COMMAND_RPC_GET_LIMIT_ORDERS {
   struct request {
-    bool active_only;
-    uint32_t limit;
-    uint32_t offset;
+    // Defaults matter: the server treats active_only as "hide withdrawn and
+    // expired rows", and limit==0 as "no cap". Callers that only fill in some
+    // fields (or none) must not inherit indeterminate values.
+    bool active_only = false;
+    uint32_t limit = 0;
+    uint32_t offset = 0;
     void serialize(ISerializer &s) {
       KV_MEMBER(active_only)
       KV_MEMBER(limit)

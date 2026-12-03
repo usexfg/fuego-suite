@@ -864,6 +864,9 @@ uint64_t NodeRpcProxy::getHearthTwap() {
 
 std::error_code NodeRpcProxy::getLimitDeposits(std::vector<INode::LimitDepositRpcEntry>& deposits) {
   COMMAND_RPC_GET_LIMIT_ORDERS::request req;
+  req.active_only = false;
+  req.limit = 0;
+  req.offset = 0;
   COMMAND_RPC_GET_LIMIT_ORDERS::response res;
   std::error_code ec = jsonCommand("/get_limit_orders", req, res);
   if (ec) return ec;

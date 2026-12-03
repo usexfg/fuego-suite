@@ -45,6 +45,7 @@
 #include "OrderbookMempool.h"
 #include "OrderbookAuction.h"
 #include "OrderbookTypes.h"
+#include "OrderbookCacheState.h"
 #include "MarketOrderExecutor.h"
 #include "PoolOrderOrchestrator.h"
 #include "parallel_hashmap/phmap_dump.h"
@@ -274,6 +275,20 @@ void serialize(Blockchain::LimitDepositInfo& value, ISerializer& s) {
   s(value.expired, "expired");
 }
 
+// Resting pool depth-band orders are consensus state. They are generated from
+// the pool at one height and then rest for up to MAX_BLOCKS_WITHOUT_REGEN
+// blocks, during which trades shrink the reserves. Rebuilding them on restart
+// quotes a different band (and different order ids) for the same block.
+//
+// CachedOrderbookState (see OrderbookCacheState.h) holds the rest of the
+// orderbook's consensus state: P_clear seeds runAuction(), the bootstrap flag
+// gates the auction and the backstop, and the pool orders are injected as
+// real makers. Captured and restored by the helpers below.
+namespace {
+void captureOrderbookState(CachedOrderbookState& state);
+void applyOrderbookState(const CachedOrderbookState& state);
+}
+
 class BlockCacheSerializer {
 
 public:
@@ -454,6 +469,35 @@ public:
         }
       }
 
+      if (s.type() == ISerializer::INPUT) {
+        // A cached orderId must never be able to select the pool settlement
+        // branch. Reserved-prefix ids are rejected on admission, so any here
+        // come from a corrupt, forged or hand-edited cache: drop them (and
+        // their escrow from the pending float) rather than trust the prefix.
+        size_t droppedDeposits = 0;
+        for (auto it = m_bs.m_limitDeposits.begin(); it != m_bs.m_limitDeposits.end(); ) {
+          const bool badSide = it->second.side > 1;
+          if (isPoolOrderId(it->first) || badSide) {
+            const uint64_t escrow = it->second.amount;
+            if (it->second.side == 1) {
+              m_bs.m_ammPool.pendingXfg = m_bs.m_ammPool.pendingXfg >= escrow
+                  ? m_bs.m_ammPool.pendingXfg - escrow : 0;
+            } else {
+              m_bs.m_ammPool.pendingHeat = m_bs.m_ammPool.pendingHeat >= escrow
+                  ? m_bs.m_ammPool.pendingHeat - escrow : 0;
+            }
+            it = m_bs.m_limitDeposits.erase(it);
+            ++droppedDeposits;
+          } else {
+            ++it;
+          }
+        }
+        if (droppedDeposits > 0) {
+          logger(WARNING) << "Dropped " << droppedDeposits
+                          << " cached limit deposit(s) with invalid order state";
+        }
+      }
+
       // Alias registry: without persistence, every registered/released/
       // transferred alias was wiped on every normal daemon restart (only
       // rebuildCache(), which runs on cache-load failure, ever repopulated
@@ -530,6 +574,68 @@ public:
         m_bs.m_aliasUndoLog.clear();
         for (size_t i = 0; i < aliasUndoHeights.size(); ++i) {
           m_bs.m_aliasUndoLog.emplace_back(aliasUndoHeights[i], std::move(aliasUndoOps[i]));
+        }
+      }
+
+      // Withdrawal heights, used to reclaim withdrawn limit deposits once the
+      // withdrawal is outside the rollback window. Truly last in the archive:
+      // a cache written before this field was added (HEAD's v16 layout ends at
+      // alias_undo_ops) hits EOF here and simply keeps every entry — an empty
+      // map means no pruning, never lost funds.
+      try {
+        s(m_bs.m_limitWithdrawHeights, "limit_withdraw_heights");
+      } catch (std::exception&) {
+        if (s.type() == ISerializer::INPUT) {
+          m_bs.m_limitWithdrawHeights.clear();
+        } else {
+          throw;
+        }
+      }
+
+      if (s.type() == ISerializer::INPUT) {
+        // Heights whose deposit is gone, or no longer withdrawn, are stale: a
+        // later withdrawal records its own height.
+        for (auto it = m_bs.m_limitWithdrawHeights.begin();
+             it != m_bs.m_limitWithdrawHeights.end(); ) {
+          auto depIt = m_bs.m_limitDeposits.find(it->first);
+          if (depIt == m_bs.m_limitDeposits.end() || !depIt->second.withdrawn) {
+            it = m_bs.m_limitWithdrawHeights.erase(it);
+          } else {
+            ++it;
+          }
+        }
+      }
+
+      // Orderbook consensus state (see CachedOrderbookState). Last in the
+      // archive: a cache written before this field existed hits EOF here.
+      // That is only harmless while no block has run the auction — below v11
+      // every node's state is still the defaults. On a v11+ chain the defaults
+      // quote a different band than the rest of the network, so fail the load
+      // and let rebuildCache() replay the chain instead of diverging.
+      {
+        CachedOrderbookState orderbookState;
+        if (s.type() != ISerializer::INPUT) {
+          captureOrderbookState(orderbookState);
+        }
+        bool orderbookStateLoaded = true;
+        try {
+          s(orderbookState, "orderbook_state");
+        } catch (std::exception&) {
+          if (s.type() != ISerializer::INPUT) {
+            throw;
+          }
+          orderbookStateLoaded = false;
+        }
+        if (s.type() == ISerializer::INPUT) {
+          const bool tailRanOrderbook =
+              !m_bs.m_blocks.empty() &&
+              m_bs.m_blocks.back().bl.majorVersion >= BLOCK_MAJOR_VERSION_11;
+          if (orderbookStateLoaded) {
+            applyOrderbookState(orderbookState);
+          } else if (tailRanOrderbook) {
+            throw std::runtime_error(
+                "Cache is missing orderbook state for a v11+ chain");
+          }
         }
       }
 
@@ -709,6 +815,80 @@ namespace {
   uint64_t g_priorPoolXfgReserve = 0;
   uint64_t g_priorPoolHeatReserve = 0;
   uint64_t g_poolBandFilledLastBlock = 0;
+
+void captureOrderbookState(CachedOrderbookState& state) {
+  state.isInBootstrap = g_orderbookIsInBootstrap;
+  state.bootstrapBlocksRemaining = g_orderbookBootstrapBlocksRemaining;
+  state.lastClearingPrice = g_orderbookLastClearingPrice;
+  state.lastNumMatches = g_orderbookLastNumMatches;
+  state.blocksSinceLastPoolRegen = g_blocksSinceLastPoolRegen;
+  state.priorPoolRegenPclear = g_priorPoolRegenPclear;
+  state.priorPoolXfgReserve = g_priorPoolXfgReserve;
+  state.priorPoolHeatReserve = g_priorPoolHeatReserve;
+  state.poolBandFilledLastBlock = g_poolBandFilledLastBlock;
+  state.priceHistory.assign(g_poolOrchestrator.priceHistory().begin(),
+                            g_poolOrchestrator.priceHistory().end());
+  state.lastRegenPclear = g_poolOrchestrator.lastRegenPclear();
+
+  state.poolOrders.clear();
+  for (const auto& order : g_orderbookMempool.getAllPoolOrders()) {
+    CachedPoolOrder cached;
+    cached.side = order.side;
+    cached.amount = order.amount;
+    cached.price = order.price;
+    cached.targetPrice = order.targetPrice;
+    cached.orderId = order.orderId;
+    state.poolOrders.push_back(cached);
+  }
+}
+
+void applyOrderbookState(const CachedOrderbookState& state) {
+  // Pool fills move the reserves and are never paid out of user escrow, while
+  // settlement dispatches on membership in the injected set rather than on
+  // the orderId prefix. A cached id without the reserved prefix could
+  // therefore stand in for a user deposit, and a duplicate id would insert
+  // twice into the depth index. A cache written by this code cannot contain
+  // either; treat it as corrupt and let the caller replay instead.
+  constexpr size_t MAX_POOL_ORDERS = 20; // 10 ask tiers + 10 bid tiers
+  if (state.poolOrders.size() > MAX_POOL_ORDERS) {
+    throw std::runtime_error("Cache has too many pool orders");
+  }
+  std::set<std::string> seenIds;
+  std::vector<Order> orders;
+  orders.reserve(state.poolOrders.size());
+  for (const auto& cached : state.poolOrders) {
+    if (cached.side > 1 || cached.amount == 0 || cached.price == 0 ||
+        cached.targetPrice == 0 || !isPoolOrderId(cached.orderId) ||
+        !seenIds.insert(std::string(
+                            reinterpret_cast<const char*>(cached.orderId.data),
+                            sizeof(cached.orderId.data))).second) {
+      throw std::runtime_error("Invalid pool order in cache");
+    }
+    Order order{};
+    order.side = cached.side;
+    order.amount = cached.amount;
+    order.price = cached.price;
+    order.targetPrice = cached.targetPrice;
+    order.orderId = cached.orderId;
+    orders.push_back(order);
+  }
+
+  g_orderbookMempool.setPoolOrders(orders);
+  g_orderbookIsInBootstrap = state.isInBootstrap;
+  g_orderbookBootstrapBlocksRemaining = state.bootstrapBlocksRemaining;
+  g_orderbookLastClearingPrice = state.lastClearingPrice;
+  g_orderbookLastNumMatches = state.lastNumMatches;
+  g_blocksSinceLastPoolRegen = state.blocksSinceLastPoolRegen;
+  g_priorPoolRegenPclear = state.priorPoolRegenPclear;
+  g_priorPoolXfgReserve = state.priorPoolXfgReserve;
+  g_priorPoolHeatReserve = state.priorPoolHeatReserve;
+  g_poolBandFilledLastBlock = state.poolBandFilledLastBlock;
+  g_poolOrchestrator = PoolOrderOrchestrator();
+  std::deque<uint64_t> priceHistory(state.priceHistory.begin(),
+                                    state.priceHistory.end());
+  g_poolOrchestrator.restorePriceHistory(std::move(priceHistory));
+  g_poolOrchestrator.restoreLastRegenPclear(state.lastRegenPclear);
+}
 
 } // namespace
 
@@ -1149,6 +1329,8 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_vaultUtxoCounter = 0;
     m_vaultSpentByTx.clear();
     m_mintPremiumHeatByTx.clear();
+    m_limitDeposits.clear();
+    m_limitWithdrawHeights.clear();
     m_blockOrderFills.clear();
     m_blockLpRemoveAmounts.clear();
     m_epochSnapshots.clear();
@@ -4291,6 +4473,23 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
   if (height < m_currency.upgradeHeight(BLOCK_MAJOR_VERSION_11))
     return;
 
+  // Reclaim withdrawn deposits once their withdrawal is safely outside the
+  // rollback window. Every withdrawal is tracked in m_limitWithdrawHeights, so
+  // an entry is only dropped when a reorg can no longer reach the withdraw tx
+  // that closed it. An entry with no recorded height (cache from an older
+  // binary) is kept forever rather than risk a pop finding it missing.
+  for (auto it = m_limitWithdrawHeights.begin(); it != m_limitWithdrawHeights.end(); ) {
+    if (height > it->second && height - it->second > MAX_ROLLBACK_HISTORY) {
+      auto depIt = m_limitDeposits.find(it->first);
+      if (depIt != m_limitDeposits.end() && depIt->second.withdrawn) {
+        m_limitDeposits.erase(depIt);
+      }
+      it = m_limitWithdrawHeights.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
   // Save pre-block orderbook snapshot for popBlock rollback
   {
     OrderbookRollbackSnapshot snap;
@@ -4428,6 +4627,13 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
     }
     // Inject pool-generated orders as real makers in the auction. Pool orders
     // are identified by their 0xF0 prefix and carry createdHeight=0.
+    //
+    // Settlement dispatches on this explicit membership set, never on the
+    // prefix itself. orderId is attacker-supplied in TransactionExtraLimitDeposit
+    // (transaction validation rejects the prefix, but state loaded from disk
+    // must not be able to steer a user order into the pool-as-counterparty
+    // branch), so only orders this function actually injected are pool fills.
+    std::set<Crypto::Hash, HashLess> poolOrderIds;
     for (const auto& poolOrd : g_orderbookMempool.getAllPoolOrders()) {
       CryptoNote::AuctionOrder o;
       o.orderId = poolOrd.orderId;
@@ -4435,6 +4641,7 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
       o.volumeXfg = poolOrd.amount;
       o.createdHeight = 0;
       o.addressHash = Crypto::Hash{};
+      poolOrderIds.insert(poolOrd.orderId);
       if (poolOrd.side == 0) { // BUY_XFG → bid
         auctionBids.push_back(o);
       } else {                 // SELL_XFG → ask
@@ -4444,36 +4651,93 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
     CryptoNote::AuctionResult auction =
         runAuction(auctionBids, auctionAsks, g_orderbookLastClearingPrice,
                    block.majorVersion);
-    if (auction.crossed && auction.matchedVolume > 0) {
+
+    // A pool order is generated from reserves and then rests for up to
+    // MAX_BLOCKS_WITHOUT_REGEN blocks, during which backstop trades and pool
+    // fills shrink those reserves. So a band order can be larger than what the
+    // pool holds by the time it fills. Decide settleability for the WHOLE
+    // auction before moving anything: the per-fill `continue` below skips only
+    // the pool leg, while the order it matched is still paid out of the user's
+    // escrow — that mints the counterparty asset from nothing. Dropping the
+    // whole auction when it cannot clear all-or-nothing is deterministic and
+    // leaves the user orders to the curve-priced backstop.
+    bool poolFillsSettleable = true;
+    {
+      uint64_t simXfg = m_ammPool.reserveXfg;
+      uint64_t simHeat = m_ammPool.reserveHeat;
+      for (const auto& fill : auction.fills) {
+        if (!poolOrderIds.count(fill.orderId)) continue;
+        const bool isTaker = auction.hasTaker &&
+            (fill.side == (auction.takerIsBid ? 0 : 1));
+        const PoolHeatFlow flow = poolFillHeatFlow(
+            fill.side, isTaker, fill.heat, fill.cdFeeHeat, fill.rebateHeat);
+        if (flow.intoPool) {
+          if (simXfg < fill.fillXfg) { poolFillsSettleable = false; break; }
+          simXfg -= fill.fillXfg;
+          simHeat = (simHeat > UINT64_MAX - flow.amount)
+              ? UINT64_MAX : simHeat + flow.amount;
+        } else {
+          if (simHeat < flow.amount) { poolFillsSettleable = false; break; }
+          simHeat -= flow.amount;
+          simXfg = (simXfg > UINT64_MAX - fill.fillXfg)
+              ? UINT64_MAX : simXfg + fill.fillXfg;
+        }
+      }
+    }
+    if (!poolFillsSettleable) {
+      logger(WARNING) << "Hearth auction skipped at height " << height
+                      << ": stale pool depth band exceeds reserves";
+    }
+
+    if (auction.crossed && auction.matchedVolume > 0 && poolFillsSettleable) {
       auctionMatchedVolume = auction.matchedVolume;
       // P_clear = the discovered price (last-price semantics, bootstrap-seeded).
       g_orderbookLastClearingPrice = auction.clearingPrice;
       for (const auto& fill : auction.fills) {
-        // Pool fills: orders with 0xF0 prefix are pool-generated, not backed
-        // by m_limitDeposits.  The pool provides one asset, receives the other.
-        if (isPoolOrderId(fill.orderId)) {
-          uint64_t xfgMoved = 0;
-          uint64_t heatDebit = 0;
-          if (fill.side == 1) {
-            // Seller (pool is maker): XFG leaves pool, HEAT enters pool
-            xfgMoved = fill.fillXfg;
-            heatDebit = fill.heat;
-            if (m_ammPool.reserveXfg < xfgMoved) continue;
+        // Pool fills: orders injected from the pool depth band, not backed by
+        // m_limitDeposits. The pool provides one asset and receives the other,
+        // and settles on exactly the auction's terms (taker fee or maker
+        // rebate, whichever side it landed on). Skipping the rebate here used
+        // to destroy it; skipping the taker fee minted unbacked HEAT.
+        if (poolOrderIds.count(fill.orderId)) {
+          uint64_t xfgMoved = fill.fillXfg;
+          const bool isTaker = auction.hasTaker &&
+              (fill.side == (auction.takerIsBid ? 0 : 1));
+          const PoolHeatFlow heatFlow = poolFillHeatFlow(
+              fill.side, isTaker, fill.heat, fill.cdFeeHeat, fill.rebateHeat);
+          if (heatFlow.intoPool) {
+            // Pool ask: XFG leaves the reserve, HEAT enters it.
+            if (m_ammPool.reserveXfg < xfgMoved) {
+              logger(ERROR, BRIGHT_RED)
+                  << "Hearth pool fill exceeded reserveXfg after the "
+                     "settleability pre-pass; skipping pool leg";
+              continue;
+            }
             // Pool inventory lives in reserve*, never in pending*. pendingXfg /
             // pendingHeat are the limit-order escrow float (see the deposit
             // path and the backstop, which both draw fills from dep.amount).
             // Crediting pool inventory here commingled the two and let pool
             // trading starve a user's withdrawal at the pending-reserve gate.
             m_ammPool.reserveXfg -= xfgMoved;
-            m_ammPool.reserveHeat += heatDebit;
+            m_ammPool.reserveHeat = (m_ammPool.reserveHeat > UINT64_MAX - heatFlow.amount)
+                ? UINT64_MAX : m_ammPool.reserveHeat + heatFlow.amount;
           } else {
-            // Buyer (pool is maker): HEAT leaves pool, XFG enters pool
-            xfgMoved = fill.fillXfg;
-            heatDebit = fill.heat;
-            if (m_ammPool.reserveHeat < heatDebit) continue;
-            m_ammPool.reserveHeat -= heatDebit;
-            m_ammPool.reserveXfg += xfgMoved;
+            // Pool bid: HEAT leaves the reserve, XFG enters it.
+            if (m_ammPool.reserveHeat < heatFlow.amount) {
+              logger(ERROR, BRIGHT_RED)
+                  << "Hearth pool fill exceeded reserveHeat after the "
+                     "settleability pre-pass; skipping pool leg";
+              continue;
+            }
+            m_ammPool.reserveHeat -= heatFlow.amount;
+            m_ammPool.reserveXfg = (m_ammPool.reserveXfg > UINT64_MAX - xfgMoved)
+                ? UINT64_MAX : m_ammPool.reserveXfg + xfgMoved;
           }
+          // Band consumption drives the orchestrator's regeneration trigger
+          // and wider spread; it is measured in XFG on both sides.
+          g_poolBandFilledLastBlock =
+            (g_poolBandFilledLastBlock > UINT64_MAX - xfgMoved)
+              ? UINT64_MAX : g_poolBandFilledLastBlock + xfgMoved;
           if (fill.cdFeeHeat > 0) {
             m_ammPool.cdHearthFeeAccumulator =
               (m_ammPool.cdHearthFeeAccumulator > UINT64_MAX - fill.cdFeeHeat)
@@ -4483,13 +4747,14 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
           rec.orderId = fill.orderId;
           rec.side = fill.side;
           rec.xfg = xfgMoved;
-          rec.heat = heatDebit;
+          // The HEAT the reserve actually gained or lost, rebate/fee included.
+          // popBlock reverses exactly this, keeping the pair bit-exact.
+          rec.heat = heatFlow.amount;
           rec.feeHeat = fill.cdFeeHeat;
           rec.isAuction = true;
           rec.isPoolFill = true;
-          // Honour the auction's own taker side rather than hardcoding: this
-          // fill's direction determines whether the pool paid or received.
-          rec.isTaker = auction.hasTaker && (fill.side == (auction.takerIsBid ? 0 : 1));
+          rec.isTaker = isTaker;
+          rec.rebateHeat = fill.rebateHeat;
           rec.priceHeat = fill.heat;
           fillsThisBlock.push_back(rec);
           block.orderbookNumMatches++;
@@ -5998,15 +6263,16 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
         if (!rec.isPoolFill) m_ammPool.pendingXfg += rec.xfg;
         uint64_t heatPaid = 0;
         if (rec.isPoolFill) {
-          // Pool-as-maker sell. Forward: reserveXfg -= x ; reserveHeat += heat.
-          // Nothing touched pending* (it is the limit-order escrow float), so
-          // leave it alone. Omitting this restore permanently desynchronised the
-          // AMM from a node that never saw the orphaned fill, and
-          // validateSettlement gates tx validity on these reserves.
+          // Pool-as-counterparty sell. Forward: reserveXfg -= x ; reserveHeat
+          // += rec.heat, where rec.heat is the net HEAT the pool received
+          // (price minus the taker fee, or plus the maker rebate). Undo both.
+          // The old code re-added rec.heat, double-crediting the orphaned
+          // fill's proceeds and permanently desynchronising the AMM from a
+          // node that never saw it.
           m_ammPool.reserveXfg = (m_ammPool.reserveXfg > UINT64_MAX - rec.xfg)
               ? UINT64_MAX : m_ammPool.reserveXfg + rec.xfg;
-          m_ammPool.reserveHeat = (m_ammPool.reserveHeat > UINT64_MAX - rec.heat)
-              ? UINT64_MAX : m_ammPool.reserveHeat + rec.heat;
+          m_ammPool.reserveHeat = (m_ammPool.reserveHeat > rec.heat)
+              ? m_ammPool.reserveHeat - rec.heat : 0;
           if (rec.feeHeat > 0 && m_ammPool.cdHearthFeeAccumulator >= rec.feeHeat)
             m_ammPool.cdHearthFeeAccumulator -= rec.feeHeat;
         } else if (!rec.isAuction) {
@@ -6026,7 +6292,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
           if (rec.feeHeat > 0 && m_ammPool.cdHearthFeeAccumulator >= rec.feeHeat)
             m_ammPool.cdHearthFeeAccumulator -= rec.feeHeat;
         }
-        if (depIt != m_limitDeposits.end()) {
+        if (!rec.isPoolFill && depIt != m_limitDeposits.end()) {
           depIt->second.amount += rec.xfg;
           if (rec.isAuction) {
             uint64_t credit = rec.isTaker
@@ -6040,8 +6306,10 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
       } else {
         if (!rec.isPoolFill) m_ammPool.pendingHeat += rec.heat;
         if (rec.isPoolFill) {
-          // Pool-as-maker buy. Forward: reserveHeat -= heat ; reserveXfg += x.
-          // pending* untouched by the pool path — same reasoning as the sell.
+          // Pool-as-counterparty buy. Forward: reserveHeat -= rec.heat (the net
+          // HEAT cost, price minus the maker rebate or plus the taker fee) and
+          // reserveXfg += x. pending* is untouched by the pool path — same
+          // reasoning as the sell.
           m_ammPool.reserveHeat = (m_ammPool.reserveHeat > UINT64_MAX - rec.heat)
               ? UINT64_MAX : m_ammPool.reserveHeat + rec.heat;
           m_ammPool.reserveXfg = (m_ammPool.reserveXfg < rec.xfg)
@@ -6059,7 +6327,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
           if (rec.feeHeat > 0 && m_ammPool.cdHearthFeeAccumulator >= rec.feeHeat)
             m_ammPool.cdHearthFeeAccumulator -= rec.feeHeat;
         }
-        if (depIt != m_limitDeposits.end()) {
+        if (!rec.isPoolFill && depIt != m_limitDeposits.end()) {
           depIt->second.amount += rec.heat;
           depIt->second.proceedsXfg -= rec.netXfg;
           if (rec.isAuction && !rec.isTaker && rec.rebateHeat > 0) {
@@ -6911,6 +7179,7 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
             }
             depIt->second.withdrawnAmount = depIt->second.amount;
             depIt->second.withdrawn = true;
+            m_limitWithdrawHeights[wd.orderId] = block.height;
             g_orderbookMempool.cancelOrder(wd.orderId);
           }
         }
@@ -7328,6 +7597,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
             m_ammPool.pendingHeat -= deposited;
         }
         m_limitDeposits.erase(dep.orderId);
+        m_limitWithdrawHeights.erase(dep.orderId);
       } else if (field.type() == typeid(TransactionExtraLimitWithdraw)) {
         const auto& wd = boost::get<TransactionExtraLimitWithdraw>(field);
         auto depIt = m_limitDeposits.find(wd.orderId);
@@ -7350,6 +7620,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
           }
           depIt->second.withdrawnAmount = 0;
           depIt->second.withdrawn = false;
+          m_limitWithdrawHeights.erase(wd.orderId);
         }
       }
     }

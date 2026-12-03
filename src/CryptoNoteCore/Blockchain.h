@@ -672,6 +672,13 @@ namespace CryptoNote {
     };
     std::map<Crypto::Hash, LimitDepositInfo, HashLess> m_limitDeposits;
 
+    // Height at which each deposit's withdrawal was settled. Withdrawn entries
+    // are terminal and only rollback can reopen them, so once the withdrawal is
+    // older than MAX_ROLLBACK_HISTORY the entry can be reclaimed. Tracked
+    // separately (rather than a field on LimitDepositInfo) so caches written by
+    // older binaries still load: an empty map simply means no entry is pruned.
+    std::map<Crypto::Hash, uint32_t, HashLess> m_limitWithdrawHeights;
+
     // Rollback-history depth for per-block fill/epoch/orderbook records.
     // Testnet has no checkpoints, so reorg depth is unbounded there; keep the
     // window generous and rely on the loud eviction log in popBlock.
@@ -682,15 +689,20 @@ namespace CryptoNote {
       Crypto::Hash orderId;
       uint8_t side;
       uint64_t xfg;      // SELL: XFG filled; BUY: grossXfg pool paid out
-      uint64_t heat;     // SELL: grossHeat pool paid; BUY: heatCost user paid
+      // Escrow/reserve HEAT leg. User SELL: HEAT credited to proceeds (gross);
+      // user BUY: HEAT escrow removed (gross). Pool fill: the net HEAT the
+      // reserve gained (SELL) or paid (BUY), rebate/fee included — see
+      // poolFillHeatFlow(), which forward settlement and popBlock share.
+      uint64_t heat;
       uint64_t feeHeat;  // HEAT-denominated fee credited to accumulator
       uint64_t netXfg = 0; // BUY only: net XFG credited to proceeds
       bool newlyExpired = false;
       bool isAuction = false;  // call-auction fill (no pool/accumulator involvement)
-      // Set ONLY by the pool-as-maker path. This must be an explicit flag, not
-      // a check of orderId.data[0] == 0xF0: orderId is attacker-supplied in
+      // Set ONLY by the pool settlement path. This must be an explicit flag,
+      // not a check of orderId.data[0] == 0xF0: orderId is attacker-supplied in
       // TransactionExtraLimitDeposit, so the prefix is forgeable and would let
-      // a user order be mis-dispatched to the pool reversal branch.
+      // a user order be mis-dispatched to the pool reversal branch. Forward
+      // settlement dispatches on membership in the injected pool-order set.
       bool isPoolFill = false;
       bool isTaker = false;    // auction: this fill is on the fee-paying side
       uint64_t rebateHeat = 0; // auction maker fills: rebate credited to proceedsHeat

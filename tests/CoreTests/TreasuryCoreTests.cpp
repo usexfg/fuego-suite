@@ -1383,18 +1383,13 @@ public:
   static bool hasLimitDeposit(const Blockchain& chain, const Crypto::Hash& orderId) {
     return chain.m_limitDeposits.count(orderId) > 0;
   }
-  static uint64_t cdFeeHeatFromXfg(const Blockchain& chain) { return chain.m_cdFeeHeatFromXfg; }
-  static uint64_t cdFeeXfgConverted(const Blockchain& chain) { return chain.m_cdFeeXfgConverted; }
-  static uint64_t cdFeeHeatIssued(const Blockchain& chain) { return chain.m_cdFeeHeatIssued; }
-  static void setFeeShareCounters(Blockchain& chain, uint64_t xfgConverted, uint64_t heatIssued) {
-    chain.m_cdFeeXfgConverted = xfgConverted;
-    chain.m_cdFeeHeatIssued = heatIssued;
-  }
-  static void popBlockWithEpochSnapshot(Blockchain& chain, uint64_t heatIssuedBeforeEpoch) {
-    Blockchain::EpochStateSnapshot snapshot{};
-    snapshot.cdFeeHeatIssued = heatIssuedBeforeEpoch;
-    chain.m_epochSnapshots.push_back({0, snapshot});
-    chain.popBlock(chain.getTailId());
+  static uint64_t cdFeeXfgPending(const Blockchain& chain) { return chain.m_cdFeeXfgPendingEpoch; }
+  static void setCdFeeXfgPending(Blockchain& chain, uint64_t pending) { chain.m_cdFeeXfgPendingEpoch = pending; }
+  static void setCdFeeTotals(Blockchain& chain, uint64_t xfgBought, uint64_t heatBought, uint64_t xfgBurned, uint64_t heatMinted) {
+    chain.m_cdFeeXfgBoughtHeatTotal = xfgBought;
+    chain.m_cdFeeHeatBoughtTotal = heatBought;
+    chain.m_cdFeeXfgBurnedMintedTotal = xfgBurned;
+    chain.m_cdFeeHeatMintedTotal = heatMinted;
   }
   static std::string aliasTransferRejection(const Blockchain& chain, const TransactionExtraAliasTransfer& transfer, uint8_t v) {
     return chain.aliasTransferRejection(transfer, v);
@@ -1475,9 +1470,11 @@ public:
     T17_FIELD(m_vault);
     T17_FIELD(m_vaultUtxoCounter);
     T17_FIELD(m_heatSupply);
-    T17_FIELD(m_cdFeeHeatFromXfg);
-    T17_FIELD(m_cdFeeXfgConverted);
-    T17_FIELD(m_cdFeeHeatIssued);
+    T17_FIELD(m_cdFeeXfgPendingEpoch);
+    T17_FIELD(m_cdFeeXfgBoughtHeatTotal);
+    T17_FIELD(m_cdFeeHeatBoughtTotal);
+    T17_FIELD(m_cdFeeXfgBurnedMintedTotal);
+    T17_FIELD(m_cdFeeHeatMintedTotal);
     T17_FIELD(m_remintBurnedXfg);
     T17_FIELD(m_remintedXfg);
     T17_FIELD(m_remintByHeight);
@@ -1565,10 +1562,10 @@ public:
   }
   static std::string brief(const Blockchain& c) {
     char buf[512];
-    snprintf(buf, sizeof buf, "pendXfg=%llu heatRes=%llu protoShares=%llu lpRes=%llu heatSupply=%llu cdIssued=%llu conv=%llu reserveXfg=%llu reserveHeat=%llu deposits=%zu",
+    snprintf(buf, sizeof buf, "pendXfg=%llu heatRes=%llu protoShares=%llu lpRes=%llu heatSupply=%llu pending=%llu heatMinted=%llu reserveXfg=%llu reserveHeat=%llu deposits=%zu",
              (unsigned long long)c.m_treasuryLpPendingXfg, (unsigned long long)c.m_treasuryHeatReserve, (unsigned long long)c.m_protocolLpShares,
-             (unsigned long long)c.m_treasuryLpReserve, (unsigned long long)c.m_heatSupply, (unsigned long long)c.m_cdFeeHeatIssued,
-             (unsigned long long)c.m_cdFeeXfgConverted, (unsigned long long)c.m_ammPool.reserveXfg, (unsigned long long)c.m_ammPool.reserveHeat, c.m_limitDeposits.size());
+             (unsigned long long)c.m_treasuryLpReserve, (unsigned long long)c.m_heatSupply, (unsigned long long)c.m_cdFeeXfgPendingEpoch,
+             (unsigned long long)c.m_cdFeeHeatMintedTotal, (unsigned long long)c.m_ammPool.reserveXfg, (unsigned long long)c.m_ammPool.reserveHeat, c.m_limitDeposits.size());
     return buf;
   }
   struct RollbackDeques {
@@ -1598,7 +1595,7 @@ public:
   static void clearSpots(Blockchain& c) { c.m_blockSpotHistory.clear(); }
   static uint64_t currentEpochSwapFees(const Blockchain& c) { return c.m_currentEpochSwapFees; }
   static void setCurrentEpochSwapFees(Blockchain& c, uint64_t v) { c.m_currentEpochSwapFees = v; }
-  static void setCdFeeHeatFromXfg(Blockchain& c, uint64_t v) { c.m_cdFeeHeatFromXfg = v; c.m_ammPool.cdHearthFeeAccumulator += v; }
+  static void setCdFeeHeatInAccumulator(Blockchain& c, uint64_t v) { c.m_ammPool.cdHearthFeeAccumulator += v; }
   static uint64_t twapAccumulatorLow(const Blockchain& c) { return static_cast<uint64_t>(c.m_twapAccumulator); }
   static uint64_t twapBlockCount(const Blockchain& c) { return c.m_twapBlockCount; }
   static size_t depositCount(const Blockchain& c) { return c.m_limitDeposits.size(); }
@@ -2162,7 +2159,8 @@ void testHearthBuyFromPoolBandConservesHeat() {
 
   TEST(VaultCoreTestAccess::proceedsXfg(t.chain, id) > 0);
   const int64_t heatCreated = heatCreatedByBlock(before, after, 0, VaultCoreTestAccess::proceedsHeat(t.chain, id));
-  const int64_t xfgCreated = xfgCreatedByBlock(before, after, 0, VaultCoreTestAccess::proceedsXfg(t.chain, id));
+  const int64_t xfgCreated = xfgCreatedByBlock(before, after, 0, VaultCoreTestAccess::proceedsXfg(t.chain, id)) +
+                             static_cast<int64_t>(VaultCoreTestAccess::cdFeeXfgPending(t.chain));
   TEST(heatCreated <= 0 && heatCreated >= -HEARTH_ROUNDING_DUST);
   TEST(xfgCreated <= 0 && xfgCreated >= -HEARTH_ROUNDING_DUST);
   TEST(poolProduct(after) >= poolProduct(before));
@@ -2790,31 +2788,21 @@ void testLimitOrderKeysUnlinkable() {
   TEST(!withdrawSignedBy(walletSpendPublic, walletSpendSecret, keysA.viewPublicKey));
 }
 
-// Audit 2026-11-11 M3: the epoch added the whole CD fee accumulator to the
-// HEAT supply, though most of it was HEAT taken from escrow or reserves. Only
-// the part valued from XFG fees is new HEAT.
-void testHeatSupplyCountsOnlyXfgValuedFees() {
+void testHeatSupplyIgnoresHeatSideFeeAccumulator() {
   TestChain t("heat_supply");
   TEST(t.ok);
   uint32_t height = enterHearthAuctionPhase(t);
   const auto& pool = t.chain.getAmmPool();
   VaultCoreTestAccess::recordSpots(t.chain, height - 16, 16, ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat));
-  VaultCoreTestAccess::addLimitDeposit(t.chain, hearthOrderId(90), 0, 400 * parameters::COIN,
-                                       parameters::COIN, height - 1);
-  VaultCoreTestAccess::runOrderbookBlock(t.chain, height);
-  const uint64_t accumulator = t.chain.getAmmPool().cdHearthFeeAccumulator;
-  const uint64_t fromXfg = VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain);
-  TEST(fromXfg > 0 && accumulator > fromXfg);
-
+  VaultCoreTestAccess::setCdFeeHeatInAccumulator(t.chain, 5 * parameters::COIN);
   const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
   const uint32_t boundary = (height / epoch + 1) * epoch;
   const uint64_t supplyBefore = t.chain.getHeatSupply();
   Block b;
   b.majorVersion = BLOCK_MAJOR_VERSION_11;
   TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, boundary));
-  TEST(t.chain.getHeatSupply() - supplyBefore == fromXfg);
+  TEST(t.chain.getHeatSupply() == supplyBefore);
   TEST(t.chain.getAmmPool().cdHearthFeeAccumulator == 0);
-  TEST(VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain) == 0);
 }
 
 // Audit 2026-11-11 M2: auction settlement skipped a fill whose escrow or
@@ -4176,7 +4164,7 @@ void testBuyWithdrawPopRestoresTheOrderAndTheRebate() {
   TEST(f.chain.chain.getAmmPool().pendingHeat == poolBefore.pendingHeat);
 }
 
-// (d) The XFG-side CD share of a BUY_XFG fill: where it goes, and what the audit sees.
+// (d) The XFG-side CD share of a BUY_XFG fill: it leaves the pool reserve and waits as pending XFG.
 void testT8HearthXfgCdShareAccounting() {
   TestChain t("t8_xfg_share");
   TEST(t.ok);
@@ -4193,34 +4181,15 @@ void testT8HearthXfgCdShareAccounting() {
   const Blockchain::PublicAuditSnapshot auditAfter = t.chain.getPublicAuditSnapshot();
   const uint64_t proceeds = VaultCoreTestAccess::proceedsXfg(t.chain, orderId);
   const uint64_t reserveDrop = before.reserveXfg - after.reserveXfg;
-  const uint64_t fromXfgHeat = VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain);
-  fprintf(stderr, "[T8d] reserveXfg drop=%llu proceedsXfg(taker)=%llu => leaves pool unpaired=%llu; heat-eq credited=%llu\n",
-          (unsigned long long)reserveDrop, (unsigned long long)proceeds,
-          (unsigned long long)(reserveDrop - proceeds), (unsigned long long)fromXfgHeat);
   TEST(reserveDrop > proceeds);
-  fprintf(stderr, "[T8d] audit removed_from_circulation %llu->%llu EF %llu->%llu swfPending %llu->%llu cdYieldPendingXfg %llu->%llu\n",
-          (unsigned long long)auditBefore.xfgRemovedFromCirculation, (unsigned long long)auditAfter.xfgRemovedFromCirculation,
-          (unsigned long long)auditBefore.eternalFlameBurnTotal, (unsigned long long)auditAfter.eternalFlameBurnTotal,
-          (unsigned long long)auditBefore.swfCollateralPendingXfg, (unsigned long long)auditAfter.swfCollateralPendingXfg,
-          (unsigned long long)auditBefore.cdYieldPendingXfg, (unsigned long long)auditAfter.cdYieldPendingXfg);
-  TEST(auditAfter.xfgRemovedFromCirculation == auditBefore.xfgRemovedFromCirculation + (reserveDrop - proceeds));
+  TEST(VaultCoreTestAccess::cdFeeXfgPending(t.chain) == reserveDrop - proceeds);
+  TEST(auditAfter.cdFeeXfgPending == reserveDrop - proceeds);
+  const int64_t heatCreated = heatCreatedByBlock(before, after, 0, VaultCoreTestAccess::proceedsHeat(t.chain, orderId));
+  TEST(heatCreated <= 0 && heatCreated >= -HEARTH_ROUNDING_DUST);
+  TEST(auditAfter.xfgRemovedFromCirculation == auditBefore.xfgRemovedFromCirculation);
   TEST(auditAfter.eternalFlameBurnTotal == auditBefore.eternalFlameBurnTotal);
   TEST(auditAfter.swfCollateralPendingXfg == auditBefore.swfCollateralPendingXfg);
   TEST(auditAfter.cdYieldPendingXfg == auditBefore.cdYieldPendingXfg);
-
-  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
-  const uint32_t boundary = (height / epoch + 1) * epoch;
-  const uint64_t supplyBefore = t.chain.getHeatSupply();
-  const uint64_t vaultBefore = auditAfter.cdApyPoolVaultHeat;
-  Block b;
-  b.majorVersion = BLOCK_MAJOR_VERSION_11;
-  TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, boundary));
-  const Blockchain::PublicAuditSnapshot auditEpoch = t.chain.getPublicAuditSnapshot();
-  fprintf(stderr, "[T8d] epoch: heatSupply +%llu, CD_APY_POOL vault +%llu, audit removed_from_circulation %llu->%llu\n",
-          (unsigned long long)(t.chain.getHeatSupply() - supplyBefore),
-          (unsigned long long)(auditEpoch.cdApyPoolVaultHeat - vaultBefore),
-          (unsigned long long)auditAfter.xfgRemovedFromCirculation, (unsigned long long)auditEpoch.xfgRemovedFromCirculation);
-  TEST(t.chain.getHeatSupply() - supplyBefore == fromXfgHeat);
 }
 
 
@@ -4256,51 +4225,41 @@ void closeEpoch(TestChain& t, uint32_t afterHeight) {
   TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, (afterHeight / epoch + 1) * epoch));
 }
 
-void testFeeShareCountersAfterFillAndEpoch() {
-  TestChain t("t13_counters");
+void testFeeShareFillCreditsPendingOnly() {
+  TestChain t("t30_fill_accrual");
   TEST(t.ok);
+  const uint64_t supplyBefore = t.chain.getHeatSupply();
   const FeeShareFill fill = fillBuyXfgOrder(t, 213);
   const uint64_t xfgLeftPool = fill.poolBefore.reserveXfg - fill.poolAfter.reserveXfg;
-  const uint64_t converted = xfgLeftPool - fill.proceeds;
-  TEST(converted == 18249600);
-  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == converted);
-  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == 0);
-
-  const uint64_t heatEquivalent = VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain);
-  TEST(heatEquivalent == 2281200);
-  const uint64_t supplyBefore = t.chain.getHeatSupply();
-  closeEpoch(t, fill.height);
-  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == heatEquivalent);
-  TEST(t.chain.getHeatSupply() - supplyBefore == VaultCoreTestAccess::cdFeeHeatIssued(t.chain));
-  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == converted);
-
+  const uint64_t feeShare = xfgLeftPool - fill.proceeds;
+  TEST(feeShare == 18249600);
+  TEST(VaultCoreTestAccess::cdFeeXfgPending(t.chain) == feeShare);
+  const int64_t heatCreated = heatCreatedByBlock(fill.poolBefore, fill.poolAfter, 0, VaultCoreTestAccess::proceedsHeat(t.chain, fill.orderId));
+  TEST(heatCreated <= 0 && heatCreated >= -HEARTH_ROUNDING_DUST);
+  TEST(t.chain.getHeatSupply() == supplyBefore);
   const Blockchain::PublicAuditSnapshot audit = t.chain.getPublicAuditSnapshot();
-  TEST(audit.cdFeeXfgConvertedTotal == converted);
-  TEST(audit.cdFeeHeatIssuedTotal == heatEquivalent);
-  TEST(audit.xfgRemovedFromCirculation == t.chain.getTotalBurnedXfg() + converted);
-  TEST(t.chain.getCdFeeXfgConverted() == converted && t.chain.getCdFeeHeatIssued() == heatEquivalent);
+  TEST(audit.cdFeeXfgPending == feeShare);
+  TEST(audit.xfgRemovedFromCirculation == t.chain.getTotalBurnedXfg());
+  TEST(t.chain.getCdFeeXfgPendingEpoch() == feeShare);
 }
 
 void testFeeShareSupplyIdentity() {
   TestChain t("t13_identity");
   TEST(t.ok);
-  const Blockchain::PublicAuditSnapshot auditBefore = t.chain.getPublicAuditSnapshot();
   const FeeShareFill fill = fillBuyXfgOrder(t, 214);
-  const Blockchain::PublicAuditSnapshot auditAfter = t.chain.getPublicAuditSnapshot();
-  const uint64_t removedByFill = auditAfter.xfgRemovedFromCirculation - auditBefore.xfgRemovedFromCirculation;
   const int64_t xfgKeptByLedgers = xfgCreatedByBlock(fill.poolBefore, fill.poolAfter, 0, fill.proceeds);
-  TEST(removedByFill > 0);
-  TEST(xfgKeptByLedgers + static_cast<int64_t>(removedByFill) == 0);
+  const int64_t pending = static_cast<int64_t>(VaultCoreTestAccess::cdFeeXfgPending(t.chain));
+  TEST(pending > 0);
+  TEST(xfgKeptByLedgers + pending == 0);
 }
 
 void testFeeShareCountersReverseWithTheFill() {
   TestChain t("t13_reverse");
   TEST(t.ok);
   const FeeShareFill fill = fillBuyXfgOrder(t, 215);
-  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) > 0);
+  TEST(VaultCoreTestAccess::cdFeeXfgPending(t.chain) > 0);
   VaultCoreTestAccess::reverseOrderFills(t.chain, fill.height);
-  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == 0);
-  TEST(VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain) == 0);
+  TEST(VaultCoreTestAccess::cdFeeXfgPending(t.chain) == 0);
   TEST(t.chain.getAmmPool().reserveXfg == fill.poolBefore.reserveXfg);
 }
 
@@ -4319,22 +4278,15 @@ void testFeeShareCountersReverseWithTheSwap() {
   boost::get<KeyInput>(tx.inputs[0]).keyImage.data[0] = 7;
   auto block = VaultCoreTestAccess::blockWith(tx, height, BLOCK_MAJOR_VERSION_11);
   const uint64_t reserveBefore = pool.reserveXfg;
+  const uint64_t accumulatorBefore = pool.cdHearthFeeAccumulator;
   TEST(VaultCoreTestAccess::pushTx(t.chain, block));
-  const uint64_t converted = VaultCoreTestAccess::cdFeeXfgConverted(t.chain);
-  TEST(converted > 0);
-  TEST(reserveBefore - pool.reserveXfg == xfgOut + converted);
+  const uint64_t feeShare = VaultCoreTestAccess::cdFeeXfgPending(t.chain);
+  TEST(feeShare > 0);
+  TEST(reserveBefore - pool.reserveXfg == xfgOut + feeShare);
+  TEST(pool.cdHearthFeeAccumulator == accumulatorBefore);
   VaultCoreTestAccess::popTx(t.chain, block);
-  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == 0);
-  TEST(VaultCoreTestAccess::cdFeeHeatFromXfg(t.chain) == 0);
+  TEST(VaultCoreTestAccess::cdFeeXfgPending(t.chain) == 0);
   TEST(pool.reserveXfg == reserveBefore);
-}
-
-void testFeeShareIssuedHeatRestoredByEpochSnapshot() {
-  TestChain t("t13_epoch_pop");
-  TEST(t.ok);
-  VaultCoreTestAccess::setFeeShareCounters(t.chain, 900, 800);
-  VaultCoreTestAccess::popBlockWithEpochSnapshot(t.chain, 123);
-  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == 123);
 }
 
 void testFeeShareCountersSurviveTheBlockCache() {
@@ -4343,22 +4295,28 @@ void testFeeShareCountersSurviveTheBlockCache() {
     TestChain t(tag);
     TEST(t.ok);
     t.keepDirectory = true;
-    VaultCoreTestAccess::setFeeShareCounters(t.chain, 4242, 2424);
+    VaultCoreTestAccess::setCdFeeXfgPending(t.chain, 4242);
+    VaultCoreTestAccess::setCdFeeTotals(t.chain, 11, 22, 33, 44);
     TEST(t.chain.storeCache());
   }
   TestChain reopened(tag, false, true);
   TEST(reopened.ok);
-  TEST(VaultCoreTestAccess::cdFeeXfgConverted(reopened.chain) == 4242);
-  TEST(VaultCoreTestAccess::cdFeeHeatIssued(reopened.chain) == 2424);
+  TEST(VaultCoreTestAccess::cdFeeXfgPending(reopened.chain) == 4242);
+  TEST(reopened.chain.getCdFeeXfgBoughtHeatTotal() == 11);
+  TEST(reopened.chain.getCdFeeHeatBoughtTotal() == 22);
+  TEST(reopened.chain.getCdFeeXfgBurnedMintedTotal() == 33);
+  TEST(reopened.chain.getCdFeeHeatMintedTotal() == 44);
 }
 
 void testFeeShareCountersResetOnRebuild() {
   TestChain t("t13_rebuild");
   TEST(t.ok);
-  VaultCoreTestAccess::setFeeShareCounters(t.chain, 4242, 2424);
+  VaultCoreTestAccess::setCdFeeXfgPending(t.chain, 4242);
+  VaultCoreTestAccess::setCdFeeTotals(t.chain, 11, 22, 33, 44);
   t.chain.rebuildCache();
-  TEST(VaultCoreTestAccess::cdFeeXfgConverted(t.chain) == 0);
-  TEST(VaultCoreTestAccess::cdFeeHeatIssued(t.chain) == 0);
+  TEST(VaultCoreTestAccess::cdFeeXfgPending(t.chain) == 0);
+  TEST(t.chain.getCdFeeXfgBoughtHeatTotal() == 0 && t.chain.getCdFeeHeatBoughtTotal() == 0);
+  TEST(t.chain.getCdFeeXfgBurnedMintedTotal() == 0 && t.chain.getCdFeeHeatMintedTotal() == 0);
 }
 
 
@@ -4449,7 +4407,8 @@ void seedHearthState(TestChain& t, uint32_t height, bool crossing = true) {
   VaultCoreTestAccess::addLimitDeposit(t.chain, hearthOrderId(0x73), 1, 5 * C, parameters::ORDER_PRICE_TICK, 2);
   VaultCoreTestAccess::markWithdrawn(t.chain, hearthOrderId(0x73), 2);
   VaultCoreTestAccess::setAuntPolLegs(t.chain, 80 * C, 12 * C);
-  VaultCoreTestAccess::setCdFeeHeatFromXfg(t.chain, 3 * C);
+  VaultCoreTestAccess::setCdFeeHeatInAccumulator(t.chain, 3 * C);
+  VaultCoreTestAccess::setCdFeeXfgPending(t.chain, 2 * C);
   VaultCoreTestAccess::setCurrentEpochSwapFees(t.chain, 7 * C);
 }
 
@@ -5110,7 +5069,7 @@ int main() {
   testLimitDepositBounds();
   testWithdrawnDepositsPrunedAndRestored();
   testLimitOrderKeysUnlinkable();
-  testHeatSupplyCountsOnlyXfgValuedFees();
+  testHeatSupplyIgnoresHeatSideFeeAccumulator();
   testAuctionSettlesWholeOrNotAtAll();
   testLimitOrderCancelTag();
   testCdCreationFeeWithheldForAuntPol();
@@ -5147,11 +5106,10 @@ int main() {
   testBuyWithdrawWithoutTheRebateOutputIsRejected();
   testBuyWithdrawPopRestoresTheOrderAndTheRebate();
   testT8HearthXfgCdShareAccounting();
-  testFeeShareCountersAfterFillAndEpoch();
+  testFeeShareFillCreditsPendingOnly();
   testFeeShareSupplyIdentity();
   testFeeShareCountersReverseWithTheFill();
   testFeeShareCountersReverseWithTheSwap();
-  testFeeShareIssuedHeatRestoredByEpochSnapshot();
   testFeeShareCountersSurviveTheBlockCache();
   testFeeShareCountersResetOnRebuild();
   testT17RealBlocksPopAndRepush();

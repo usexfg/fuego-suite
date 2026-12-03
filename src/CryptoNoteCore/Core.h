@@ -247,8 +247,11 @@ namespace CryptoNote {
       uint64_t heatCdFeePool = 0;     // HⲶ∆T in CD fee pool (accrued, not yet distributed)
       uint64_t swfBurnedXfgPendingHeat = 0; // already-burned XFG awaiting SWF HEAT conversion (removed from circulating, not total supply)
       uint64_t remintBurnedXfg = 0;      // XFG destroyed by re-mint burns (TX_EXTRA_REMINT_BURN) from v11
-      uint64_t cdFeeXfgConverted = 0;  // XFG share of Hearth fees taken from the pool and converted to HEAT
-      uint64_t cdFeeHeatIssued = 0;    // HEAT minted at the epoch against it
+      uint64_t cdFeeXfgPending = 0;
+      uint64_t cdFeeXfgBoughtHeatTotal = 0;
+      uint64_t cdFeeHeatBoughtTotal = 0;
+      uint64_t cdFeeXfgBurnedMintedTotal = 0;
+      uint64_t cdFeeHeatMintedTotal = 0;
       uint64_t remintedXfg = 0;    // of which re-minted to the dev fund at quarter boundaries
       uint64_t redemptionPriceNum = 1;  // pool XFG/HⲶ∆T ratio numerator, scaled by COIN
       uint64_t redemptionPriceDenom = 10000000;

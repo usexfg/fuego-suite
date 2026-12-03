@@ -1,3 +1,29 @@
+## v1.11.00 CD fee share: buy HEAT up to the 3.33% band, mint the rest (t30-cd-fee-buy-then-mint)
+
+**Feature name**: the XFG share of swap and Hearth fees is held as one pending counter, then bought from the pool up to a price band and minted beyond it
+**Agent**: Claude Code (thread t30-cd-fee-buy-then-mint, Sonnet)
+**Start date**: 2026-12-03
+**Consensus impact**: v11+ blocks. Owner decision 2026-12-03 (option 3). Cache version 28.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Accrual: the XFG CD share of a BUY_XFG fill or a HEAT-to-XFG swap goes to `m_cdFeeXfgPendingEpoch`, not valued at the oracle, nothing added to `cdHearthFeeAccumulator`; `m_cdFeeHeatFromXfg`, `m_cdFeeXfgConverted`, `m_cdFeeHeatIssued` removed (nothing reads them outside the old audit fields) | t30 | 2026-12-03 | DONE |
+| 2 | Epoch close: the swap-fee CD share joins the pending XFG; buy on the curve up to the band, burn 50/50 and mint the rest at min(O, P) | t30 | 2026-12-03 | TODO |
+| 3 | Epoch fee rate numerator: HEAT bought + HEAT minted + HEAT-side accumulator | t30 | 2026-12-03 | TODO |
+| 4 | Per-epoch settlement record, restored on pop, cached, rebuilt by replay, trimmed to `MAX_ROLLBACK_HISTORY` with the bounded load | t30 | 2026-12-03 | TODO |
+| 5 | `/get_public_audit` and `/heat_metrics`: `cd_fee_xfg_pending`, `cd_fee_xfg_bought_heat_total`, `cd_fee_heat_bought_total`, `cd_fee_xfg_burned_minted_total`, `cd_fee_heat_minted_total`; the old `cd_fee_xfg_converted` and `cd_fee_heat_issued` fields are removed | t30 | 2026-12-03 | DONE |
+| 6 | Tests and mutation checks | t30 | 2026-12-03 | IN PROGRESS |
+| 7 | Docs | t30 | 2026-12-03 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | TODO | |
+| Tests pass | TODO | |
+| All tasks done | TODO | |
+
+
+---
+
 ## CI: weekly mainnet replay and nightly three-node testnet scenarios (t25-ci-replay-nightly)
 
 **Started**: 2026-12-02

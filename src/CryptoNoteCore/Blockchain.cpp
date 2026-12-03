@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 27  // v27: the rollback deques are capped at the rollback history depth and the TWAP contributions carry their block height; a v26 cache is rebuilt. v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 28  // v28: the XFG CD fee share is held as m_cdFeeXfgPendingEpoch and bought or minted at the epoch close; the cd_fee_xfg_converted, cd_fee_heat_issued and cd_fee_heat_from_xfg counters are gone, and a v27 cache is rebuilt. v27: the rollback deques are capped at the rollback history depth and the TWAP contributions carry their block height; a v26 cache is rebuilt. v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -112,32 +112,16 @@ uint64_t swapCdFeeOut(uint64_t output, uint8_t majorVersion) {
       ((uint128_t)fee * hearthCdSharePct(majorVersion)) / 100);
 }
 
-// The CD share enters cdHearthFeeAccumulator in HEAT. A HEAT→XFG swap's fee is
-// XFG, valued at the TWAP of the blocks before this one. At the post-swap spot
-// price, a swap that spiked the price credited many times the fee's worth to
-// CD yield — unbacked HEAT at the next epoch mint. With no TWAP yet the XFG
-// share stays in the reserves. The TWAP excludes the swap's own block, so a
-// reversal computes the same share.
 struct SwapCdShare {
-  uint64_t fromReserve = 0;  // leaves the output reserve
-  uint64_t heat = 0;         // credited to cdHearthFeeAccumulator
+  uint64_t fromReserve = 0;
+  uint64_t heat = 0;
+  uint64_t xfg = 0;
 };
 
-SwapCdShare swapCdShare(uint8_t direction, uint64_t output, uint64_t twap,
-                        uint8_t majorVersion) {
+SwapCdShare swapCdShare(uint8_t direction, uint64_t output, uint8_t majorVersion) {
   SwapCdShare share;
-  const uint64_t cdFeeOut = swapCdFeeOut(output, majorVersion);
-  if (direction == 0) {
-    share.fromReserve = cdFeeOut;
-    share.heat = cdFeeOut;
-    return share;
-  }
-  const uint128_t heat = ((uint128_t)cdFeeOut * twap) / parameters::COIN;
-  if (twap == 0 || heat > UINT64_MAX) {
-    return share;
-  }
-  share.fromReserve = cdFeeOut;
-  share.heat = static_cast<uint64_t>(heat);
+  share.fromReserve = swapCdFeeOut(output, majorVersion);
+  (direction == 0 ? share.heat : share.xfg) = share.fromReserve;
   return share;
 }
 
@@ -491,9 +475,11 @@ public:
 
       logger(INFO) << operation << "HEAT/AMM/PI state";
       s(m_bs.m_heatSupply, "heat_supply");
-      s(m_bs.m_cdFeeHeatFromXfg, "cd_fee_heat_from_xfg");
-      s(m_bs.m_cdFeeXfgConverted, "cd_fee_xfg_converted");
-      s(m_bs.m_cdFeeHeatIssued, "cd_fee_heat_issued");
+      s(m_bs.m_cdFeeXfgPendingEpoch, "cd_fee_xfg_pending_epoch");
+      s(m_bs.m_cdFeeXfgBoughtHeatTotal, "cd_fee_xfg_bought_heat_total");
+      s(m_bs.m_cdFeeHeatBoughtTotal, "cd_fee_heat_bought_total");
+      s(m_bs.m_cdFeeXfgBurnedMintedTotal, "cd_fee_xfg_burned_minted_total");
+      s(m_bs.m_cdFeeHeatMintedTotal, "cd_fee_heat_minted_total");
       s(m_bs.m_remintBurnedXfg, "remint_burned_xfg");
       s(m_bs.m_remintedXfg, "reminted_xfg");
       s(m_bs.m_remintByHeight, "remint_by_height");
@@ -1415,9 +1401,11 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_totalRolloverAccrued = 0;
     m_totalCdLocked = 0;
     m_heatSupply = 0;
-    m_cdFeeHeatFromXfg = 0;
-    m_cdFeeXfgConverted = 0;
-    m_cdFeeHeatIssued = 0;
+    m_cdFeeXfgPendingEpoch = 0;
+    m_cdFeeXfgBoughtHeatTotal = 0;
+    m_cdFeeHeatBoughtTotal = 0;
+    m_cdFeeXfgBurnedMintedTotal = 0;
+    m_cdFeeHeatMintedTotal = 0;
     m_remintBurnedXfg = 0;
     m_remintedXfg = 0;
     m_remintByHeight.clear();
@@ -1531,8 +1519,6 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
         preEpoch.ammTotalLpShares = m_ammPool.totalLpShares;
         preEpoch.feePoolBalance = m_feePoolBalance;
         preEpoch.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator;
-        preEpoch.cdFeeHeatFromXfg = m_cdFeeHeatFromXfg;
-        preEpoch.cdFeeHeatIssued = m_cdFeeHeatIssued;
         m_epochSnapshots.push_back({b, preEpoch});
       }
 
@@ -4064,8 +4050,6 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
       preEpoch.ammTotalLpShares = m_ammPool.totalLpShares;
       preEpoch.feePoolBalance = m_feePoolBalance;
       preEpoch.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator;
-      preEpoch.cdFeeHeatFromXfg = m_cdFeeHeatFromXfg;
-      preEpoch.cdFeeHeatIssued = m_cdFeeHeatIssued;
       m_epochSnapshots.push_back({height, preEpoch});
     }
   }
@@ -5038,20 +5022,8 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
         const uint64_t netXfg = static_cast<uint64_t>(
             ((uint128_t)grossXfg * (feeDiv - feeBps)) / feeDiv);
         const uint64_t feeXfg = grossXfg - netXfg;
-        // The XFG CD share enters the HEAT accumulator at the TWAP of earlier
-        // blocks, as a swap's does — once. It used to be added a second time,
-        // which the reversal never undid and the epoch mint turned into
-        // unbacked CD yield. With no TWAP yet it stays in the reserves.
-        const uint64_t twap = hearthOraclePriceBefore(height);
-        const uint64_t cdFeeXfg = twap == 0 ? 0 : static_cast<uint64_t>(
-            ((uint128_t)feeXfg * cdSharePct) / 100);
-        const uint64_t feeHeatEq = static_cast<uint64_t>(
-            ((uint128_t)cdFeeXfg * twap) / parameters::COIN);
-        m_ammPool.cdHearthFeeAccumulator =
-          (m_ammPool.cdHearthFeeAccumulator > UINT64_MAX - feeHeatEq)
-            ? UINT64_MAX : m_ammPool.cdHearthFeeAccumulator + feeHeatEq;
-        m_cdFeeHeatFromXfg += feeHeatEq;
-        m_cdFeeXfgConverted += cdFeeXfg;
+        const uint64_t cdFeeXfg = static_cast<uint64_t>(((uint128_t)feeXfg * cdSharePct) / 100);
+        m_cdFeeXfgPendingEpoch += cdFeeXfg;
 
         m_ammPool.pendingHeat -= heatCost;
         m_ammPool.reserveXfg -= (netXfg + cdFeeXfg);  // maker share of the fee stays with LPs
@@ -5064,7 +5036,6 @@ void CryptoNote::Blockchain::processOrderbookForBlock(Block& block, const std::v
         rec.side = 0;
         rec.xfg = netXfg + cdFeeXfg;
         rec.heat = heatCost;
-        rec.feeHeat = feeHeatEq;
         rec.netXfg = netXfg;
         fillsThisBlock.push_back(rec);
         block.orderbookNumMatches++;
@@ -6002,12 +5973,10 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           logger(ERROR, BRIGHT_RED) << "CD yield mint overflow";
           return false;
         }
-        const uint64_t heatFromXfgFees = std::min(m_cdFeeHeatFromXfg, m_ammPool.cdHearthFeeAccumulator);
-        const uint64_t newHeat = heatMinted + heatFromXfgFees;
+        const uint64_t newHeat = heatMinted;
         heatMinted += m_ammPool.cdHearthFeeAccumulator;
         if (heatMinted > 0 && m_heatSupply <= UINT64_MAX - heatMinted) {
           m_heatSupply += newHeat;
-          m_cdFeeHeatIssued += heatFromXfgFees;
           m_heatCdFeePool += heatMinted;
           // Credit fee pool so the F-001 caps allow CD interest claims.
           // Pool and claims are denominated in the same units (HEAT atomics).
@@ -6025,7 +5994,6 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           // the AuntPoL counters carry unpaired excess forward for the same
           // reason.
           m_ammPool.cdHearthFeeAccumulator = 0;
-          m_cdFeeHeatFromXfg = 0;
         }
       }
     }
@@ -6418,11 +6386,8 @@ void CryptoNote::Blockchain::reverseOrderFillsFor(uint32_t poppedHeight) {
           // Backstop fill.
           m_ammPool.reserveHeat -= rec.heat;
           m_ammPool.reserveXfg += rec.xfg;
-          if (m_ammPool.cdHearthFeeAccumulator >= rec.feeHeat)
-            m_ammPool.cdHearthFeeAccumulator -= rec.feeHeat;
-          m_cdFeeHeatFromXfg = m_cdFeeHeatFromXfg >= rec.feeHeat ? m_cdFeeHeatFromXfg - rec.feeHeat : 0;
           const uint64_t cdFeeXfg = rec.xfg - rec.netXfg;
-          m_cdFeeXfgConverted = m_cdFeeXfgConverted >= cdFeeXfg ? m_cdFeeXfgConverted - cdFeeXfg : 0;
+          m_cdFeeXfgPendingEpoch = m_cdFeeXfgPendingEpoch >= cdFeeXfg ? m_cdFeeXfgPendingEpoch - cdFeeXfg : 0;
         } else {
           // User order matched in the auction: escrow leg + proceeds only.
           if (rec.feeHeat > 0 && m_ammPool.cdHearthFeeAccumulator >= rec.feeHeat)
@@ -6579,8 +6544,6 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     m_ammPool.totalLpShares = snap.ammTotalLpShares;
     m_feePoolBalance = snap.feePoolBalance;
     m_ammPool.cdHearthFeeAccumulator = snap.cdHearthFeeAccumulator;
-    m_cdFeeHeatFromXfg = snap.cdFeeHeatFromXfg;
-    m_cdFeeHeatIssued = snap.cdFeeHeatIssued;
     m_vault.removeAboveIndex(uint64_t(poppedHeight) << 32);
     m_epochSnapshots.pop_back();
   } else if (!m_epochSnapshots.empty() && m_epochSnapshots.back().first < poppedHeight) {
@@ -7139,15 +7102,11 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
           const bool xfgIn = auth.direction == 0;
           uint64_t& reserveIn = xfgIn ? m_ammPool.reserveXfg : m_ammPool.reserveHeat;
           uint64_t& reserveOut = xfgIn ? m_ammPool.reserveHeat : m_ammPool.reserveXfg;
-          const SwapCdShare cd = swapCdShare(auth.direction, auth.outputAmount,
-                                             hearthOraclePriceBefore(block.height), block.bl.majorVersion);
+          const SwapCdShare cd = swapCdShare(auth.direction, auth.outputAmount, block.bl.majorVersion);
           reserveIn += auth.inputAmount;
           reserveOut -= auth.outputAmount + cd.fromReserve;
           m_ammPool.cdHearthFeeAccumulator += cd.heat;
-          if (!xfgIn) {
-            m_cdFeeHeatFromXfg += cd.heat;
-            m_cdFeeXfgConverted += cd.fromReserve;
-          }
+          m_cdFeeXfgPendingEpoch += cd.xfg;
           logger(INFO) << "AMM swap " << (xfgIn ? "XFG→HEAT" : "HEAT→XFG") << " settled: pool +"
                        << m_currency.formatAmount(auth.inputAmount) << ", -"
                        << m_currency.formatAmount(auth.outputAmount + cd.fromReserve)
@@ -7692,18 +7651,14 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
         // V11+: exact inverse of the settlement in pushTransaction — the same
         // TWAP (blocks below this one), so the same CD share.
         const bool xfgIn = auth.direction == 0;
-        const SwapCdShare cd = swapCdShare(auth.direction, auth.outputAmount,
-                                           hearthOraclePriceBefore(height), majorVersion);
+        const SwapCdShare cd = swapCdShare(auth.direction, auth.outputAmount, majorVersion);
         uint64_t& reserveIn = xfgIn ? m_ammPool.reserveXfg : m_ammPool.reserveHeat;
         uint64_t& reserveOut = xfgIn ? m_ammPool.reserveHeat : m_ammPool.reserveXfg;
         reserveIn = reserveIn >= auth.inputAmount ? reserveIn - auth.inputAmount : 0;
         reserveOut += auth.outputAmount + cd.fromReserve;
         m_ammPool.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator >= cd.heat
             ? m_ammPool.cdHearthFeeAccumulator - cd.heat : 0;
-        if (!xfgIn) {
-          m_cdFeeHeatFromXfg = m_cdFeeHeatFromXfg >= cd.heat ? m_cdFeeHeatFromXfg - cd.heat : 0;
-          m_cdFeeXfgConverted = m_cdFeeXfgConverted >= cd.fromReserve ? m_cdFeeXfgConverted - cd.fromReserve : 0;
-        }
+        m_cdFeeXfgPendingEpoch = m_cdFeeXfgPendingEpoch >= cd.xfg ? m_cdFeeXfgPendingEpoch - cd.xfg : 0;
         break;
       } else if (field.type() == typeid(TransactionExtraLpAddAuth)) {
         // Auth-only LP add reversal. The legacy-tag path that used to be handled
@@ -8282,9 +8237,12 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
     snap.snapshotBlockHash = m_blockIndex.getTailId();
   }
 
-  snap.cdFeeXfgConvertedTotal = m_cdFeeXfgConverted;
-  snap.cdFeeHeatIssuedTotal = m_cdFeeHeatIssued;
-  snap.xfgRemovedFromCirculation = m_bankingIndex.getTotalBurnedXfg() + m_cdFeeXfgConverted;
+  snap.cdFeeXfgPending = m_cdFeeXfgPendingEpoch;
+  snap.cdFeeXfgBoughtHeatTotal = m_cdFeeXfgBoughtHeatTotal;
+  snap.cdFeeHeatBoughtTotal = m_cdFeeHeatBoughtTotal;
+  snap.cdFeeXfgBurnedMintedTotal = m_cdFeeXfgBurnedMintedTotal;
+  snap.cdFeeHeatMintedTotal = m_cdFeeHeatMintedTotal;
+  snap.xfgRemovedFromCirculation = m_bankingIndex.getTotalBurnedXfg();
   snap.eternalFlameBurnTotal = m_bankingIndex.getBurnedXfgAmount();
   snap.swfCollateralPendingXfg = m_swfBurnedXfgPendingHeat;
   snap.swfXfgPermanentlyRetiredTotal = m_bankingIndex.getPermanentlyBurnedXfg();
@@ -8683,14 +8641,14 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
               std::to_string(a.minOutput) + ", " + std::to_string(net) + "] on the curve";
       return false;
     }
-    const SwapCdShare cd = swapCdShare(a.direction, a.outputAmount, hearthOraclePriceBefore(height),
-                                       getBlockMajorVersionForHeight(height));
+    const SwapCdShare cd = swapCdShare(a.direction, a.outputAmount, getBlockMajorVersionForHeight(height));
     if (reserveIn > UINT64_MAX - a.inputAmount || reserveOut < a.outputAmount ||
         reserveOut - a.outputAmount < cd.fromReserve) {
       error = "AMM swap: reserves cannot settle it";
       return false;
     }
-    if (m_ammPool.cdHearthFeeAccumulator > UINT64_MAX - cd.heat) {
+    if (m_ammPool.cdHearthFeeAccumulator > UINT64_MAX - cd.heat ||
+        m_cdFeeXfgPendingEpoch > UINT64_MAX - cd.xfg) {
       error = "AMM swap: CD fee accumulator overflow";
       return false;
     }

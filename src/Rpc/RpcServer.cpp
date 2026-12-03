@@ -2969,16 +2969,21 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
   res.snapshot_block_hash = Common::podToHex(snap.snapshotBlockHash);
 
   res.xfg_removed_from_circulation_total = atomic(snap.xfgRemovedFromCirculation);
-  res.cd_fee_xfg_converted_total = atomic(snap.cdFeeXfgConvertedTotal);
-  res.cd_fee_heat_issued_total = atomic(snap.cdFeeHeatIssuedTotal);
+  res.cd_fee_xfg_pending = atomic(snap.cdFeeXfgPending);
+  res.cd_fee_xfg_bought_heat_total = atomic(snap.cdFeeXfgBoughtHeatTotal);
+  res.cd_fee_heat_bought_total = atomic(snap.cdFeeHeatBoughtTotal);
+  res.cd_fee_xfg_burned_minted_total = atomic(snap.cdFeeXfgBurnedMintedTotal);
+  res.cd_fee_heat_minted_total = atomic(snap.cdFeeHeatMintedTotal);
   res.eternal_flame_burn_total_xfg = atomic(snap.eternalFlameBurnTotal);
   res.swf_xfg_permanently_retired_total = atomic(snap.swfXfgPermanentlyRetiredTotal);
 
   res.note_xfg_removed_from_circulation =
       "Total XFG removed from circulation: every XFG atom that has left spendable "
       "circulation, including Eternal Flame burns, fee conversions, XFG held as "
-      "pending SWF collateral, and the XFG share of Hearth fees converted to HEAT "
-      "(cd_fee_xfg_converted_total, issued as cd_fee_heat_issued_total). It is not a "
+      "pending SWF collateral, and the part of the XFG fee share that was burned to "
+      "mint HEAT (cd_fee_xfg_burned_minted_total, minting cd_fee_heat_minted_total). "
+      "XFG still waiting for the epoch close (cd_fee_xfg_pending) and XFG spent on "
+      "pool HEAT (cd_fee_xfg_bought_heat_total) stay in circulation. It is not a "
       "total-supply reduction and not a total destruction figure. The permanently "
       "retired amount is reported separately as swf_xfg_permanently_retired_total.";
   res.note_reconciliation =
@@ -3107,8 +3112,11 @@ bool RpcServer::on_get_heat_metrics(const COMMAND_RPC_GET_HEAT_METRICS::request&
   res.heat_supply = metrics.heatSupply;
   res.remint_burned_xfg = metrics.remintBurnedXfg;
   res.reminted_xfg = metrics.remintedXfg;
-  res.cd_fee_xfg_converted = metrics.cdFeeXfgConverted;
-  res.cd_fee_heat_issued = metrics.cdFeeHeatIssued;
+  res.cd_fee_xfg_pending = metrics.cdFeeXfgPending;
+  res.cd_fee_xfg_bought_heat_total = metrics.cdFeeXfgBoughtHeatTotal;
+  res.cd_fee_heat_bought_total = metrics.cdFeeHeatBoughtTotal;
+  res.cd_fee_xfg_burned_minted_total = metrics.cdFeeXfgBurnedMintedTotal;
+  res.cd_fee_heat_minted_total = metrics.cdFeeHeatMintedTotal;
   res.heat_on_deposit = metrics.heatOnDeposit;
   res.burned_xfg = metrics.burnedXfg;
   res.total_burned_xfg = metrics.totalBurnedXfg;

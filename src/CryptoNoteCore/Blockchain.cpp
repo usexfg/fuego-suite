@@ -4735,6 +4735,12 @@ bool CryptoNote::Blockchain::settleCdFeeShare(uint64_t epochShareXfg, uint32_t h
   record.heatMinted = heatMinted;
   m_blockCdFeeSettlements.push_back(record);
   trimToRollbackHistory(m_blockCdFeeSettlements);
+  logger(INFO) << "CD fee share (height " << height << "): " << m_currency.formatAmount(buy.xfgSpent)
+               << " XFG bought " << m_currency.formatAmount(buy.heatBought) << " HEAT | "
+               << m_currency.formatAmount(burnedXfg) << " XFG burned (" << m_currency.formatAmount(efShare)
+               << " → EF | " << m_currency.formatAmount(swfShare) << " → SWF) minted "
+               << m_currency.formatAmount(heatMinted) << " HEAT | "
+               << m_currency.formatAmount(m_cdFeeXfgPendingEpoch) << " XFG carried";
   settlement = {buy.heatBought, heatMinted};
   return true;
 }

@@ -12,7 +12,7 @@
 | 3 | Epoch fee rate numerator: HEAT bought + HEAT minted + HEAT-side accumulator; `m_cdYieldPool` takes no v11+ share | t30 | 2026-12-03 | DONE |
 | 4 | `m_blockCdFeeSettlements`: one record per v11+ epoch close, undone first in `popBlock`, cached through `serializeRollbackDeque` (cache version 28), rebuilt by replay, trimmed to `MAX_ROLLBACK_HISTORY` | t30 | 2026-12-03 | DONE |
 | 5 | `/get_public_audit` and `/heat_metrics`: `cd_fee_xfg_pending`, `cd_fee_xfg_bought_heat_total`, `cd_fee_heat_bought_total`, `cd_fee_xfg_burned_minted_total`, `cd_fee_heat_minted_total`; the old `cd_fee_xfg_converted` and `cd_fee_heat_issued` fields are removed | t30 | 2026-12-03 | DONE |
-| 6 | Tests and mutation checks | t30 | 2026-12-03 | IN PROGRESS |
+| 6 | Tests (accrual, band, mint, burn split, ledgers, pop, restart, rebuild, pre-v11) and 32 mutation checks, all killed | t30 | 2026-12-03 | DONE |
 | 7 | Docs: AGENTS.md (Protocol Earnings, Hearth), RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md (cache version 28), V11_LAUNCH_TODO.md item 11 | t30 | 2026-12-03 | DONE |
 
 | Gate | Status | Signed |

@@ -8,7 +8,7 @@ Release body for the GitHub release of 1.11.00. Full feature notes: `docs/releas
 
 **First start rebuilds the block cache.** The cache archive version moved from 10 (1.10.11) to 28. A node that finds another version ignores the cache and rebuilds it from the chain database. Expect the first start to take longer than later starts. Do not delete the blockchain data files.
 
-**Testnet wipe.** The BUY maker rebate is now paid as HEAT on withdraw from v11. Testnet blocks that withdrew a BUY order without its rebate are invalid under this rule, so every testnet node must delete its testnet data and resync from genesis.
+**Testnet wipe.** The BUY maker rebate is now paid as HEAT on withdraw from v11. Testnet blocks that withdrew a BUY order without its rebate are invalid under this rule, so every testnet node must delete its testnet data and resync from genesis. The XFG fee-share rule (buy pool HEAT up to the band, mint the rest) also changes the pool state a v11 epoch close and a v11 fee settlement produce, and each block carries that state, so the same wipe covers it.
 
 **Activation.** Mainnet block version 11 activates at height 1,111,111. Upgrade before that height. Testnet runs v11 from block 30 and v12 from block 1000. The testnet was relaunched on 2026-11-19: every testnet node deletes its `testnet_*` blockchain, index, cache and pool files before starting the new binary.
 

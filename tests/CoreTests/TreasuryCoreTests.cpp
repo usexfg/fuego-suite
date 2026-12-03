@@ -5192,6 +5192,21 @@ void testCdFeeMintNeverExceedsWhatTheSpotAllows() {
   TEST(minted < mintedAt(pending, 3 * T30_FAIR_SPOT));
 }
 
+void testCdFeeBandReferenceIsTheDearerOfTheTwoMedians() {
+  for (const bool shortMedianHigh : {false, true}) {
+    CdFeeClose f(shortMedianHigh ? "t30_ref_short" : "t30_ref_epoch");
+    const uint64_t high = T30_FAIR_SPOT * 6 / 5;
+    f.history(shortMedianHigh ? high : T30_FAIR_SPOT, shortMedianHigh ? T30_FAIR_SPOT : high);
+    const uint64_t pending = 100 * T30_COIN;
+    f.setPending(pending);
+    const CloseView before = viewOf(f.t.chain);
+    TEST(f.close());
+    const CloseView after = viewOf(f.t.chain);
+    TEST(after.reserveXfg == before.reserveXfg && after.reserveHeat == before.reserveHeat);
+    TEST(after.supply - before.supply == mintedAt(pending, T30_FAIR_SPOT));
+  }
+}
+
 void testCdFeeMintUsesTheOracleWhenTheSpotIsPushedUp() {
   CdFeeClose f("t30_push_spot");
   const uint64_t fairOracle = T30_FAIR_SPOT / 2;
@@ -5662,6 +5677,7 @@ int main() {
   testCdFeeCloseStopsAtTheBandAndMintsTheRest();
   testCdFeeCloseMintsEverythingWhenHeatIsAlreadyDear();
   testCdFeeMintNeverExceedsWhatTheSpotAllows();
+  testCdFeeBandReferenceIsTheDearerOfTheTwoMedians();
   testCdFeeMintUsesTheOracleWhenTheSpotIsPushedUp();
   testCdFeeBurnSplitIsExactForEvenAndOddAmounts();
   testCdFeeCloseCarriesPendingWithoutOracleOrPool();

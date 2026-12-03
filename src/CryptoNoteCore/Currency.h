@@ -623,4 +623,11 @@ public:
     Currency m_currency;
   };
 
+constexpr uint8_t SWAP_ESCROW_MODE_CLAIM = 0;
+constexpr uint8_t SWAP_ESCROW_MODE_REFUND = 1;
+
+// XFG withheld from a v11+ swap escrow spend: a claim pays the 1% initiation
+// and 1% claim fees, a refund pays 1%. Each percent is floored separately.
+uint64_t swapEscrowProtocolFee(uint64_t amount, uint8_t mode, bool testnet);
+
 } // namespace CryptoNote

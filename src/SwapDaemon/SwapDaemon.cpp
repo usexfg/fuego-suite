@@ -31,6 +31,7 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteConfig.h"
+#include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/SwapOfferRelay.h"
 #include "crypto/hash.h"
 #include "crypto/crypto.h"
@@ -2509,10 +2510,7 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
     m_logger(Logging::ERROR) << "  Cannot derive treasury key for protocol fee";
     return false;
   }
-  params.protocolFee = (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS)
-                     / CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;  // 1% initiation
-  params.protocolFee += (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS)
-                      / CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;  // 1% claim
+  params.protocolFee = SwapTxBuilder::claimProtocolFee(params, isTestnet());
   params.treasuryPubKey = treasuryKey;
 
   m_logger(Logging::INFO) << "  " << logContext << ". Building adapted escrow spend tx...";
@@ -3561,19 +3559,13 @@ bool isZeroSignature(const Crypto::Signature& sig) {
 Crypto::Hash SwapDaemon::claimSessionMessage(SwapParams& params) {
   const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
       ? params.peerSwapPubKey : params.ourSwapPubKey;
-  // 1% initiation + 1% claim (mirrors finalizeEscrowSpend).
-  const uint64_t protocolFee =
-      2 * (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-          CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
   Crypto::PublicKey treasuryKey;
   if (!getTreasuryPubKey(treasuryKey)) {
     return Crypto::Hash{};
   }
   CryptoNote::Transaction tx;
   Crypto::Hash prefix;
-  if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                protocolFee, treasuryKey,
-                                                tx, prefix)) {
+  if (!SwapTxBuilder::buildClaimTx(params, destinationKey, treasuryKey, isTestnet(), tx, prefix)) {
     return Crypto::Hash{};
   }
   return prefix;
@@ -3582,18 +3574,13 @@ Crypto::Hash SwapDaemon::claimSessionMessage(SwapParams& params) {
 Crypto::Hash SwapDaemon::deterministicClaimTxHash(SwapParams& params) {
   const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
       ? params.peerSwapPubKey : params.ourSwapPubKey;
-  const uint64_t protocolFee =
-      2 * (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-          CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
   Crypto::PublicKey treasuryKey;
   if (!getTreasuryPubKey(treasuryKey)) {
     return Crypto::Hash{};
   }
   CryptoNote::Transaction tx;
   Crypto::Hash prefix;
-  if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                protocolFee, treasuryKey,
-                                                tx, prefix)) {
+  if (!SwapTxBuilder::buildClaimTx(params, destinationKey, treasuryKey, isTestnet(), tx, prefix)) {
     return Crypto::Hash{};
   }
   return prefix;
@@ -3674,10 +3661,8 @@ bool SwapDaemon::broadcastEscrowClaimDirect(SwapStateMachine& sm) {
         ? params.peerSwapPubKey : params.ourSwapPubKey;
     CryptoNote::Transaction tx;
     Crypto::Hash prefixHash;
-    if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                  params.protocolFee,
-                                                  params.treasuryPubKey,
-                                                  tx, prefixHash)) {
+    if (!SwapTxBuilder::buildClaimTx(params, destinationKey, params.treasuryPubKey,
+                                     isTestnet(), tx, prefixHash)) {
       m_logger(Logging::ERROR) << "  Failed to build deterministic claim tx";
       return false;
     }
@@ -3721,8 +3706,7 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
   }
 
   const uint64_t refundFee =
-      (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
+      CryptoNote::swapEscrowProtocolFee(params.xfgAmount, CryptoNote::SWAP_ESCROW_MODE_REFUND, isTestnet());
 
   if (params.escrowRefundTxHex.empty()) {
     Crypto::PublicKey treasuryKey{};
@@ -3828,8 +3812,7 @@ bool SwapDaemon::cooperativeClaim(const SwapParams& params, CooperativeEscrowSpe
   spend.txType = "spend";
   spend.leader = SwapRole::ALICE;
   spend.terms.destinationKey = (params.role == SwapRole::BOB) ? params.peerSwapPubKey : params.ourSwapPubKey;
-  spend.terms.treasuryFee = 2 * ((params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-                                 CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR);
+  spend.terms.treasuryFee = SwapTxBuilder::claimProtocolFee(params, isTestnet());
   return getTreasuryPubKey(spend.terms.treasuryKey);
 }
 
@@ -3837,8 +3820,8 @@ bool SwapDaemon::cooperativeRefund(const SwapParams& params, CooperativeEscrowSp
   spend.txType = "refund";
   spend.leader = SwapRole::BOB;
   spend.terms.destinationKey = (params.role == SwapRole::BOB) ? params.ourSwapPubKey : params.peerSwapPubKey;
-  spend.terms.treasuryFee = (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-                            CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
+  spend.terms.treasuryFee =
+      CryptoNote::swapEscrowProtocolFee(params.xfgAmount, CryptoNote::SWAP_ESCROW_MODE_REFUND, isTestnet());
   return getTreasuryPubKey(spend.terms.treasuryKey);
 }
 

@@ -575,6 +575,7 @@ public:
     std::string m_publicEndpoint;
     std::string m_network = "mainnet";
     std::string m_profile = "mainnet";
+    bool isTestnet() const { return m_network == "testnet"; }
 
     std::string m_xfgWalletRpcHost;
     uint16_t m_xfgWalletRpcPort = 0;

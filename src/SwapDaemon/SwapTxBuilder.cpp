@@ -15,6 +15,7 @@
 #include "SwapTxBuilder.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
+#include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "Common/StringTools.h"
 #include "Serialization/BinarySerializationTools.h"
@@ -709,6 +710,20 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
     return false;
   }
   return true;
+}
+
+uint64_t SwapTxBuilder::claimProtocolFee(const SwapParams& params, bool testnet) {
+  return CryptoNote::swapEscrowProtocolFee(params.xfgAmount, CryptoNote::SWAP_ESCROW_MODE_CLAIM, testnet);
+}
+
+bool SwapTxBuilder::buildClaimTx(const SwapParams& params,
+                                 const Crypto::PublicKey& destinationKey,
+                                 const Crypto::PublicKey& treasuryKey,
+                                 bool testnet,
+                                 CryptoNote::Transaction& tx,
+                                 Crypto::Hash& prefixHash) {
+  return buildDeterministicClaimTx(params, destinationKey, claimProtocolFee(params, testnet),
+                                   treasuryKey, tx, prefixHash);
 }
 
 } // namespace XfgSwap

@@ -1958,3 +1958,15 @@ double Currency::getBurnPercentage() const {
   }
 
 }
+
+namespace CryptoNote {
+
+uint64_t swapEscrowProtocolFee(uint64_t amount, uint8_t mode, bool testnet) {
+  const uint64_t rateBps = testnet ? parameters::TESTNET_SWAP_FEE_RATE_BPS : parameters::SWAP_FEE_RATE_BPS;
+  const unsigned __int128 wide = static_cast<unsigned __int128>(amount) * rateBps;
+  const uint64_t onePercentShare = static_cast<uint64_t>(wide / parameters::SWAP_FEE_RATE_DIVISOR);
+  const uint64_t shares = (mode == SWAP_ESCROW_MODE_CLAIM) ? 2 : 1;
+  return shares * onePercentShare;
+}
+
+}

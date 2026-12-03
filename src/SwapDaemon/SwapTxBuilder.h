@@ -228,6 +228,16 @@ public:
                                         CryptoNote::Transaction& tx,
                                         Crypto::Hash& prefixHash);
 
+  // Protocol fee the escrow claim withholds, and the claim tx built with it.
+  // Every claim site (session message, tx hash, broadcast) goes through these.
+  static uint64_t claimProtocolFee(const SwapParams& params, bool testnet);
+  static bool buildClaimTx(const SwapParams& params,
+                           const Crypto::PublicKey& destinationKey,
+                           const Crypto::PublicKey& treasuryKey,
+                           bool testnet,
+                           CryptoNote::Transaction& tx,
+                           Crypto::Hash& prefixHash);
+
   // Generate a deterministic shared seed from the escrow tx hash.
   // Both parties derive identical decoy ring sig values from this.
   static Crypto::Hash sharedSeed(const SwapParams& params);

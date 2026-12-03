@@ -14,6 +14,7 @@
 #include "SwapDaemon/SwapTxBuilder.h"
 #include "SwapDaemon/SwapTypes.h"
 #include "CryptoNoteConfig.h"
+#include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "Serialization/BinarySerializationTools.h"
@@ -91,9 +92,7 @@ static bool test_claim_signature_verification() {
   std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
 
   const Crypto::PublicKey treasury = testTreasuryKey();
-  const uint64_t protocolFee =
-      2 * (alice.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-          CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
+  const uint64_t protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
 
   // Destinations are symmetric: both sides derive Alice's key.
   CryptoNote::Transaction txA, txB;
@@ -246,12 +245,61 @@ static bool test_serialization_roundtrip() {
   return true;
 }
 
+static bool test_claim_fee_rounding() {
+  std::cout << "[5] Claim fee: signed prefix equals broadcast prefix, fee table\n";
+  struct Row { uint64_t amount; uint64_t claimFee; uint64_t refundFee; };
+  const Row table[] = {
+    {100000000, 2000000, 1000000},
+    {100000050, 2000000, 1000000},
+    {100000099, 2000000, 1000000},
+    {1, 0, 0},
+    {150, 2, 1},
+    {99, 0, 0},
+    {199, 2, 1},
+  };
+  for (const Row& row : table) {
+    CHECK(CryptoNote::swapEscrowProtocolFee(row.amount, CryptoNote::SWAP_ESCROW_MODE_CLAIM, false) == row.claimFee,
+          "claim fee table, amount " << row.amount);
+    CHECK(CryptoNote::swapEscrowProtocolFee(row.amount, CryptoNote::SWAP_ESCROW_MODE_REFUND, false) == row.refundFee,
+          "refund fee table, amount " << row.amount);
+    CHECK(CryptoNote::swapEscrowProtocolFee(row.amount, CryptoNote::SWAP_ESCROW_MODE_CLAIM, true) == row.claimFee,
+          "testnet claim fee table, amount " << row.amount);
+  }
+  CHECK(CryptoNote::swapEscrowProtocolFee(UINT64_MAX, CryptoNote::SWAP_ESCROW_MODE_CLAIM, false) ==
+        2 * (UINT64_MAX / 100), "128-bit multiply does not overflow at UINT64_MAX");
+
+  const uint64_t amounts[] = {100000000, 100000050, 100000099, 1, 150, 2000000};
+  for (uint64_t amount : amounts) {
+    SwapParams alice, bob;
+    if (!setupKeys(alice, bob)) { CHECK(false, "setup"); return false; }
+    alice.xfgAmount = bob.xfgAmount = amount;
+    std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
+    std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
+    const Crypto::PublicKey treasury = testTreasuryKey();
+
+    CryptoNote::Transaction signedTx, broadcastTx;
+    Crypto::Hash signedPrefix, broadcastPrefix;
+    const bool signedBuilt = SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, treasury, false, signedTx, signedPrefix);
+    alice.protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
+    const bool broadcastBuilt = SwapTxBuilder::buildDeterministicClaimTx(
+        alice, alice.ourSwapPubKey, alice.protocolFee, treasury, broadcastTx, broadcastPrefix);
+    if (!signedBuilt || !broadcastBuilt) {
+      CHECK(amount <= 2 * SwapTxBuilder::MIN_FEE, "unbuildable only when amount cannot cover the fee, amount " << amount);
+      continue;
+    }
+    CHECK(std::memcmp(&signedPrefix, &broadcastPrefix, sizeof(signedPrefix)) == 0,
+          "signed claim prefix equals broadcast claim prefix, amount " << amount);
+  }
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
   test_refund_signature();
   test_escrow_key_image_determinism();
   test_serialization_roundtrip();
+  test_claim_fee_rounding();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

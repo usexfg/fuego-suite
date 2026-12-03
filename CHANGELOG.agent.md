@@ -1,3 +1,33 @@
+## Swap protocol fee derived from block data at v11 (t33)
+
+**Feature name**: swap escrow fee withheld from the escrow spend's XFG surplus (v11+), per-block accrual with undo record, `/addswapfee` retired, SwapDaemon builders without treasury output, claim-fee rounding fix
+**Agent**: Claude Code (thread t33, Sonnet)
+**Start date**: 2026-12-03
+**Consensus impact**: block major version >= 11 only (mainnet 1,111,111 / testnet 30). Pre-v11 block validation unchanged. `/addswapfee` no longer changes state at any height (RPC input was never part of replay). Block cache archive version 28 -> 29 (forces rebuild).
+**Assumptions**: spec /home/claude/out/t32-design.md sections 2-5 followed as written; fee = mode multiplier (claim 2, refund 1) * floor(amount * SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR); legacy cooperative escrows pay no protocol fee at v11.
+**Evidence**: /home/claude/out/t33.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | T1 fee helper + claim rounding fix | t33 | 2026-12-03 | TODO |
+| 2 | T2 validateSettlement rule + vault-key output ban | t33 | 2026-12-03 | TODO |
+| 3 | T3 accrual and undo record, cache v29 | t33 | 2026-12-03 | TODO |
+| 4 | T4 retire /addswapfee | t33 | 2026-12-03 | TODO |
+| 5 | T5 SwapDaemon builders | t33 | 2026-12-03 | TODO |
+| 6 | T6 atomicity regression | t33 | 2026-12-03 | TODO |
+| 7 | T7 audit field and docs | t33 | 2026-12-03 | TODO |
+| 8 | T8 replay checks | t33 | 2026-12-03 | TODO |
+| 9 | T9 R2 investigation | t33 | 2026-12-03 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | TODO | |
+| Tests pass | TODO | |
+| All tasks done | TODO | |
+
+
+---
+
 ## Hearth: CD fee settlement hardening, v11+ only (t30b)
 
 **Feature name**: F1 mint spot floor, F2 AuntPoL before settlement, F3 exact EF/SWF split, F4 missing-record pop log, F5 degenerate pool unpriced, F6 validate before mutate

@@ -632,6 +632,38 @@ namespace CryptoNote {
 
     // HEAT stablecoin state
     uint64_t m_heatSupply = 0;
+    struct CdFeeSettlementRecord {
+      uint32_t height = 0;
+      uint64_t pendingBefore = 0;
+      uint64_t xfgBought = 0;
+      uint64_t heatBought = 0;
+      uint64_t xfgBurned = 0;
+      uint64_t efShare = 0;
+      uint64_t swfShare = 0;
+      uint64_t heatMinted = 0;
+      uint64_t reserveXfgBefore = 0;
+      uint64_t reserveHeatBefore = 0;
+
+      void serialize(ISerializer& s) {
+        s(height, "height");
+        s(pendingBefore, "pending_before");
+        s(xfgBought, "xfg_bought");
+        s(heatBought, "heat_bought");
+        s(xfgBurned, "xfg_burned");
+        s(efShare, "ef_share");
+        s(swfShare, "swf_share");
+        s(heatMinted, "heat_minted");
+        s(reserveXfgBefore, "reserve_xfg_before");
+        s(reserveHeatBefore, "reserve_heat_before");
+      }
+    };
+    struct CdFeeSettlement {
+      uint64_t heatBought = 0;
+      uint64_t heatMinted = 0;
+    };
+    std::deque<CdFeeSettlementRecord> m_blockCdFeeSettlements;
+    bool settleCdFeeShare(uint64_t epochShareXfg, uint32_t height, CdFeeSettlement& settlement);
+    void reverseCdFeeSettlementFor(uint32_t poppedHeight);
     uint64_t m_cdFeeXfgPendingEpoch = 0;
     uint64_t m_cdFeeXfgBoughtHeatTotal = 0;
     uint64_t m_cdFeeHeatBoughtTotal = 0;

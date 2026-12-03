@@ -8,9 +8,9 @@
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | Accrual: the XFG CD share of a BUY_XFG fill or a HEAT-to-XFG swap goes to `m_cdFeeXfgPendingEpoch`, not valued at the oracle, nothing added to `cdHearthFeeAccumulator`; `m_cdFeeHeatFromXfg`, `m_cdFeeXfgConverted`, `m_cdFeeHeatIssued` removed (nothing reads them outside the old audit fields) | t30 | 2026-12-03 | DONE |
-| 2 | Epoch close: the swap-fee CD share joins the pending XFG; buy on the curve up to the band, burn 50/50 and mint the rest at min(O, P) | t30 | 2026-12-03 | TODO |
-| 3 | Epoch fee rate numerator: HEAT bought + HEAT minted + HEAT-side accumulator | t30 | 2026-12-03 | TODO |
-| 4 | Per-epoch settlement record, restored on pop, cached, rebuilt by replay, trimmed to `MAX_ROLLBACK_HISTORY` with the bounded load | t30 | 2026-12-03 | TODO |
+| 2 | Epoch close (`settleCdFeeShare`): the swap-fee CD share joins the pending XFG; buy on the constant-product curve up to the band (`HEARTH_CD_FEE_PURCHASE_BAND_BPS` 333) and the `HEARTH_BACKSTOP_MAX_BPS` cap, burn the remainder 50/50 and mint HEAT at min(O, P); no oracle or empty pool: pending carries | t30 | 2026-12-03 | DONE |
+| 3 | Epoch fee rate numerator: HEAT bought + HEAT minted + HEAT-side accumulator; `m_cdYieldPool` takes no v11+ share | t30 | 2026-12-03 | DONE |
+| 4 | `m_blockCdFeeSettlements`: one record per v11+ epoch close, undone first in `popBlock`, cached through `serializeRollbackDeque` (cache version 28), rebuilt by replay, trimmed to `MAX_ROLLBACK_HISTORY` | t30 | 2026-12-03 | DONE |
 | 5 | `/get_public_audit` and `/heat_metrics`: `cd_fee_xfg_pending`, `cd_fee_xfg_bought_heat_total`, `cd_fee_heat_bought_total`, `cd_fee_xfg_burned_minted_total`, `cd_fee_heat_minted_total`; the old `cd_fee_xfg_converted` and `cd_fee_heat_issued` fields are removed | t30 | 2026-12-03 | DONE |
 | 6 | Tests and mutation checks | t30 | 2026-12-03 | IN PROGRESS |
 | 7 | Docs | t30 | 2026-12-03 | TODO |

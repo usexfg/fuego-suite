@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 28  // v28: the XFG CD fee share is held as m_cdFeeXfgPendingEpoch and bought or minted at the epoch close; the cd_fee_xfg_converted, cd_fee_heat_issued and cd_fee_heat_from_xfg counters are gone, and a v27 cache is rebuilt. v27: the rollback deques are capped at the rollback history depth and the TWAP contributions carry their block height; a v26 cache is rebuilt. v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 29  // v29: swap fees are derived from escrow spends in blocks (no RPC input); the swap-fee rollback record holds the accumulator and total from before the block; a v28 cache is rebuilt. v28: the XFG CD fee share is held as m_cdFeeXfgPendingEpoch and bought or minted at the epoch close; the cd_fee_xfg_converted, cd_fee_heat_issued and cd_fee_heat_from_xfg counters are gone, and a v27 cache is rebuilt. v27: the rollback deques are capped at the rollback history depth and the TWAP contributions carry their block height; a v26 cache is rebuilt. v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -246,6 +246,16 @@ bool carriesSwapEscrowInput(const CryptoNote::Transaction& tx) {
   return std::any_of(tx.inputs.begin(), tx.inputs.end(), [](const CryptoNote::TransactionInput& in) {
     return in.type() == typeid(CryptoNote::TransactionInputSwapEscrow);
   });
+}
+
+uint64_t swapEscrowProtocolFeeOf(const CryptoNote::Transaction& tx, bool testnet) {
+  uint64_t total = 0;
+  for (const auto& in : tx.inputs) {
+    if (in.type() != typeid(CryptoNote::TransactionInputSwapEscrow)) continue;
+    const auto& escrow = boost::get<CryptoNote::TransactionInputSwapEscrow>(in);
+    total += CryptoNote::swapEscrowProtocolFee(escrow.amount, escrow.mode, testnet);
+  }
+  return total;
 }
 
 // An escrow spend is one input and no tag, so its surplus is not shared with
@@ -1444,6 +1454,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_heatOnDeposit = 0;
     m_cdExpiryByEpoch.clear();
     m_blockCdCreatedHeat = 0;
+    m_blockSwapFeeXfg = 0;
     m_digmSupply = 0;
     m_lpCommitmentShares.clear();
     m_lpCommitTxGidx.clear();
@@ -1458,7 +1469,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_fuegoCostIndex.reset();
     m_orderbookSnapshots.clear();
     m_blockTwapContributions.clear();
-    m_blockSwapFeeContributions.clear();
+    m_blockSwapFeeUndo.clear();
     m_aliasIndex.reset();
     m_aliasUndoLog.clear();
     m_blockEpochDistributions.clear();
@@ -5698,9 +5709,11 @@ bool CryptoNote::Blockchain::pushBlock(BlockEntry &block) {
 }
 
 bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash) {
-  // Snapshot epoch accumulator before any per-block fee additions this push may make.
-  // The delta is recorded so popBlock can reverse the contribution.
-  uint64_t epochFeesBefore = m_currentEpochSwapFees;
+  const SwapFeeUndo swapFeeUndo{m_currentEpochSwapFees, m_totalSwapFeesCollected};
+  if (!addChecked(m_currentEpochSwapFees, m_blockSwapFeeXfg)) {
+    logger(ERROR, BRIGHT_RED) << "Epoch swap-fee accumulator overflow at height " << height;
+    return false;
+  }
 
   // Generate epoch report at epoch boundaries
   uint32_t newHeight = height;
@@ -6155,17 +6168,12 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       }
     }
 
-    // Record the full epoch accumulator as this block's contribution before resetting.
-    // popBlock will subtract this value and pop the matching m_epochFeeRates entry.
-    m_blockSwapFeeContributions.push_back(epochSwapFees);
     m_blockEpochDistributions.push_back({treasuryShare, 0});
     while (m_epochSnapshots.size() > MAX_ROLLBACK_HISTORY)
       m_epochSnapshots.pop_front();
 
     // Reset epoch accumulator for next epoch
     m_currentEpochSwapFees = 0;
-    // Also reset epochFeesBefore so the non-epoch path below records a zero delta.
-    epochFeesBefore = 0;
 
     EpochReport report = m_commitmentIndex.generateEpochReport(
         epochNumber, epochStart, epochEnd, newHeight);
@@ -6197,14 +6205,12 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
                  << " eternalFlame=" << m_bankingIndex.getBurnedXfgAmount() * CryptoNote::parameters::MINT_BURN_EF_PCT / 100
                   << " swfBurnedXfgPendingHeat=" << m_swfBurnedXfgPendingHeat;
   } else {
-    // Non-epoch-boundary block: record any swap fees accumulated during this block push.
-    uint64_t blockContribution = m_currentEpochSwapFees - epochFeesBefore;
-    m_blockSwapFeeContributions.push_back(blockContribution);
     m_blockEpochDistributions.push_back({0, 0});  // No distribution on non-epoch blocks
   }
 
+  m_blockSwapFeeUndo.push_back(swapFeeUndo);
   m_blockVaultUtxoCounters.push_back(m_vaultUtxoCounter);
-  trimToRollbackHistory(m_blockSwapFeeContributions);
+  trimToRollbackHistory(m_blockSwapFeeUndo);
   trimToRollbackHistory(m_blockEpochDistributions);
   trimToRollbackHistory(m_blockVaultUtxoCounters);
 
@@ -6329,7 +6335,7 @@ void CryptoNote::Blockchain::serializeRollbackDeque(ISerializer& s, std::deque<E
 }
 
 void CryptoNote::Blockchain::serializeRollbackDeques(ISerializer& s) {
-  serializeRollbackDeque(s, m_blockSwapFeeContributions, "block_swap_fee_contributions");
+  serializeRollbackDeque(s, m_blockSwapFeeUndo, "block_swap_fee_undo");
   serializeRollbackDeque(s, m_blockEpochDistributions, "block_epoch_distributions");
   serializeRollbackDeque(s, m_blockVaultUtxoCounters, "block_vault_utxo_counters");
   serializeRollbackDeque(s, m_blockCdFeeSettlements, "block_cd_fee_settlements");
@@ -6609,10 +6615,9 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
 
   m_bankingIndex.popBlock();
 
-  // Undo per-block swap-fee contribution to the epoch accumulator.
-  if (!m_blockSwapFeeContributions.empty()) {
-    uint64_t contribution = m_blockSwapFeeContributions.back();
-    m_blockSwapFeeContributions.pop_back();
+  if (!m_blockSwapFeeUndo.empty()) {
+    const SwapFeeUndo swapFeeUndo = m_blockSwapFeeUndo.back();
+    m_blockSwapFeeUndo.pop_back();
     // processBlockEpochWork pushes one epoch-distribution entry per block, so one
     // is popped for every block; only a boundary block's entry carries a share.
     std::pair<uint64_t, uint64_t> epochDistribution{0, 0};
@@ -6627,8 +6632,6 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
 
     if (poppedHeight > 0 && poppedHeight % epochDuration == 0) {
       // This block was an epoch boundary: reverse the epoch distributions
-      m_currentEpochSwapFees += contribution;
-      m_totalSwapFeesCollected -= contribution;
       m_commitmentIndex.popEpochFeeRate();
       m_commitmentIndex.popEpochReport(poppedHeight / epochDuration);
       
@@ -6638,10 +6641,10 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
       if (epochDistribution.first > 0 && m_treasuryLpPendingXfg >= epochDistribution.first) {
         m_treasuryLpPendingXfg -= epochDistribution.first;
       }
-    } else {
-      // Non-boundary block: simply subtract the fee delta that was added.
-      m_currentEpochSwapFees -= contribution;
     }
+
+    m_currentEpochSwapFees = swapFeeUndo.epochAccumulatorBefore;
+    m_totalSwapFeesCollected = swapFeeUndo.totalCollectedBefore;
   }
 
   // Reverse per-block dir-1 swap CD-fee HEAT equivalents (recorded at settle;
@@ -6756,6 +6759,14 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   // The miner transaction is always pushed first, so it opens the block.
   if (transactionIndex.transaction == 0) {
     m_blockCdCreatedHeat = 0;
+    m_blockSwapFeeXfg = 0;
+  }
+
+  if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_11 &&
+      !addChecked(m_blockSwapFeeXfg, swapEscrowProtocolFeeOf(transaction.tx, m_currency.isTestnet()))) {
+    logger(ERROR, BRIGHT_RED) << "Block swap-fee accrual overflow";
+    m_indexManager.transactionMap().erase(transactionHash);
+    return false;
   }
 
   if (!checkMultisignatureInputsDiff(transaction.tx)) {

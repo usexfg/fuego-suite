@@ -859,8 +859,25 @@ namespace CryptoNote {
     uint64_t m_currentEpochSwapFees = 0;  // fees accumulated in current epoch (reset each epoch boundary)
     uint64_t m_totalCdLocked = 0;         // total XFG locked in CDs (for epoch rate calculation)
 
-    // Per-block swap-fee contribution tracking — used by popBlock to undo epoch accumulator.
-    std::deque<uint64_t> m_blockSwapFeeContributions;
+    // Swap protocol fees the escrow spends of the block being pushed withhold; reset by its
+    // coinbase and added to the epoch accumulator when the block's epoch work runs.
+    uint64_t m_blockSwapFeeXfg = 0;
+    // The accumulator and total from before each block, so popBlock restores them exactly
+    // whatever order the block's own reversals run in.
+    struct SwapFeeUndo {
+      uint64_t epochAccumulatorBefore = 0;
+      uint64_t totalCollectedBefore = 0;
+
+      bool operator==(const SwapFeeUndo& other) const {
+        return epochAccumulatorBefore == other.epochAccumulatorBefore &&
+               totalCollectedBefore == other.totalCollectedBefore;
+      }
+      void serialize(ISerializer& s) {
+        s(epochAccumulatorBefore, "epoch_accumulator_before");
+        s(totalCollectedBefore, "total_collected_before");
+      }
+    };
+    std::deque<SwapFeeUndo> m_blockSwapFeeUndo;
     std::deque<uint64_t> m_blockVaultUtxoCounters;
     std::deque<std::pair<uint64_t, uint64_t>> m_blockEpochDistributions;  // <treasuryShare, rolloverShare>
     // Per-block TWAP contribution tracking — used by popBlock to undo non-boundary block TWAP accumulation.

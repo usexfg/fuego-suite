@@ -61,9 +61,8 @@ static bool fundedGiven(bool ok, uint64_t available, uint64_t required,
 
 int main() {
   const uint64_t kEscrow = 1000000000ULL;   // 100 XFG in atomic units
-  const uint64_t kFee    = kEscrow / 100;    // 1% protocol fee
-  const uint64_t kMinFee = 10000ULL;
-  const uint64_t kRequired = kEscrow + kFee + kMinFee;
+  const uint64_t kMinFee = 10000ULL;       // the funding tx's network fee
+  const uint64_t kRequired = kEscrow + kMinFee;
 
   // ---- fail-closed on every malformed transport outcome
   {
@@ -99,34 +98,12 @@ int main() {
     check(err.empty(), "and the error is cleared when funded");
   }
 
-  // ---- the overflow traps: BOTH the multiply and the add must be guarded
+  // ---- the overflow trap: escrow + funding fee must not wrap
   {
-    const uint64_t bps = 100;   // SWAP_FEE_RATE_BPS
-
-    // The multiply: xfgAmount * 100 wraps above ~1.8e17 atomic. An earlier draft guarded
-    // only the addition, which validates a requirement built from a silently wrapped fee.
-    const uint64_t tooBigToScale = UINT64_MAX / bps + 1;
-    check(tooBigToScale > UINT64_MAX / bps, "multiply guard threshold is exclusive");
-    check(tooBigToScale * bps < tooBigToScale,
-          "and confirms the multiply really would wrap past it");
-    bool refusedMultiply = (tooBigToScale > UINT64_MAX / bps);
-    check(refusedMultiply, "an unpayable escrow is refused at the multiply");
-
-    // Just under the threshold must still be accepted and computed correctly.
-    const uint64_t largestSafe = UINT64_MAX / bps;
-    const uint64_t fee = (largestSafe * bps) / 10000;
-    check(largestSafe * bps <= UINT64_MAX, "largest safe amount does not wrap");
-    check(fee > 0, "and still yields a real fee");
-
-    // The add: escrow + fee + MIN_FEE must not wrap.
     const uint64_t nearMax = UINT64_MAX - 5;
-    bool refusedAdd = false;
-    if (fee > UINT64_MAX - nearMax) refusedAdd = true;
-    else {
-      const uint64_t sum = nearMax + fee + kMinFee;
-      refusedAdd = sum < nearMax;   // wrapped
-    }
+    const bool refusedAdd = nearMax > UINT64_MAX - kMinFee;
     check(refusedAdd, "an escrow whose total overflows is refused at the addition");
+    check(!(kEscrow > UINT64_MAX - kMinFee), "and a normal escrow is not");
   }
 
   // ---- real fuegod /getbalance shapes

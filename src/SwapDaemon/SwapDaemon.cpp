@@ -1001,6 +1001,16 @@ bool SwapDaemon::preparePeerIdentity(SwapParams& params) {
   return true;
 }
 
+namespace {
+bool escrowLeavesAPayoutAfterWithheldFees(uint64_t escrowAmount, bool testnet) {
+  for (const uint8_t mode : {CryptoNote::SWAP_ESCROW_MODE_CLAIM, CryptoNote::SWAP_ESCROW_MODE_REFUND}) {
+    const uint64_t protocolFee = CryptoNote::swapEscrowProtocolFee(escrowAmount, mode, testnet);
+    if (protocolFee > escrowAmount || escrowAmount - protocolFee <= SwapTxBuilder::MIN_FEE) return false;
+  }
+  return true;
+}
+}  // namespace
+
 bool SwapDaemon::initiate(SwapParams& params) {
   const auto* amountDescriptor = swapPairDescriptor(params.pair);
   if (!amountDescriptor || params.xfgAmount == 0 || params.ctrAmount == 0 ||
@@ -1013,21 +1023,13 @@ bool SwapDaemon::initiate(SwapParams& params) {
   // proves it can cover THIS escrow plus its fees. Checked before anything is
   // persisted or broadcast. Refreshed because the amount is only known here.
   {
-    const uint64_t bps = CryptoNote::parameters::SWAP_FEE_RATE_BPS;
-    // The multiply needs its own guard. xfgAmount * 100 overflows above ~1.8e17 atomic,
-    // which would understate the fee; guarding only the addition would then validate a
-    // requirement built from a wrapped fee.
-    if (params.xfgAmount > UINT64_MAX / bps) {
-      m_logger(Logging::ERROR) << "Escrow amount is too large to compute a fee; refusing";
+    if (params.xfgAmount > UINT64_MAX - SwapTxBuilder::MIN_FEE) {
+      m_logger(Logging::ERROR) << "Escrow amount plus the funding fee overflows; refusing";
       return false;
     }
-    const uint64_t fee = (params.xfgAmount * bps) /
-                        CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-    if (fee > UINT64_MAX - params.xfgAmount) {
-      m_logger(Logging::ERROR) << "Escrow amount plus fee overflows; refusing";
-      return false;
-    }
-    const uint64_t required = params.xfgAmount + fee + SwapTxBuilder::MIN_FEE;
+    // The wallet pays the escrow and the funding tx's network fee. The protocol
+    // fee and the spend's miner fee are withheld from the escrow itself.
+    const uint64_t required = params.xfgAmount + SwapTxBuilder::MIN_FEE;
 
     const FundingReadiness funding = getFundingReadiness(required, true);
     if (!funding.funded) {
@@ -1040,11 +1042,8 @@ bool SwapDaemon::initiate(SwapParams& params) {
     m_logger(Logging::ERROR) << "Counterparty amount exceeds native adapter range";
     return false;
   }
-  const uint64_t initiation_fee =
-      (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-  if (initiation_fee <= SwapTxBuilder::MIN_FEE) {
-    m_logger(Logging::ERROR) << "XFG amount is too small to fund the refund treasury output";
+  if (!escrowLeavesAPayoutAfterWithheldFees(params.xfgAmount, isTestnet())) {
+    m_logger(Logging::ERROR) << "XFG amount is too small: the claim or refund would pay nothing after the withheld protocol fee and miner fee";
     return false;
   }
   if (!canStartNewSwap(params.pair, params.role, nullptr, true)) {

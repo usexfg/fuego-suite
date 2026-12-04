@@ -31,6 +31,14 @@
 
 namespace XfgSwap {
 
+constexpr uint8_t AMOUNT_PROTOCOL_LEGACY_COOPERATIVE = 1;
+constexpr uint8_t AMOUNT_PROTOCOL_TREASURY_OUTPUT = 2;
+constexpr uint8_t AMOUNT_PROTOCOL_WITHHELD_FEE = 3;
+
+constexpr bool isDirectEscrowAmountProtocol(uint8_t version) {
+  return version >= AMOUNT_PROTOCOL_TREASURY_OUTPUT;
+}
+
 // Counterparty chains do not share Fuego's 64-bit money representation. EVM
 // contracts use uint256 and 18-decimal native assets exceed uint64 at only
 // 18.446744073709551615 whole units. Keep the counterparty amount at its
@@ -209,9 +217,11 @@ struct SwapParams {
   SwapRole role;
   uint64_t xfgAmount;           // atomic units
   AtomicAmount ctrAmount;       // counterparty amount in native atomic units
-  // Version 1 records predate full-width counterparty amounts. New swaps use
-  // version 2 and bind the amount in the signed key exchange before funding.
-  uint8_t amountProtocolVersion = 2;
+  // Version 1 records predate full-width counterparty amounts. Version 2 binds
+  // the amount in the signed key exchange and pays the protocol fee as a
+  // treasury output. New swaps use version 3, where consensus withholds the
+  // protocol fee from the escrow spend surplus and the spend has one output.
+  uint8_t amountProtocolVersion = AMOUNT_PROTOCOL_WITHHELD_FEE;
 
   uint64_t ctrAmount64() const {
     uint64_t narrowed = 0;
@@ -292,8 +302,6 @@ struct SwapParams {
   // until Fuego confirms it. Broadcast alone is not swap completion.
   std::string escrowClaimTxHex;
   std::string escrowClaimTxId;
-  bool escrow_claim_fee_report_attempted = false;
-  bool escrow_refund_fee_report_attempted = false;
   uint32_t requiredConfirmations = 6;  // SPV confirmations required (default 6 for BCH)
 
   // Counterparty-specific
@@ -303,10 +311,7 @@ struct SwapParams {
 
   std::string chainState;
 
-  // Protocol fee: initiation 1% + claim 1% = 2% total for claims, 1% initiation for refunds.
-  // Set by SwapDaemon before calling buildUnsignedEscrowSpend.
-  uint64_t protocolFee = 0;                // protocol fee in atomic units (0 = no fee)
-  Crypto::PublicKey treasuryPubKey;        // treasury output key (from vault derivation)
+  uint64_t protocolFee = 0;                // withheld from the escrow spend surplus by consensus
 
   // ── Collaborative ring signature peer state (persisted for restart resilience)
   // These are populated by handlePeerMessage() when the peer sends Ring Round 1/2

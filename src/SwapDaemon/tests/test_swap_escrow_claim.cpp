@@ -71,15 +71,6 @@ static void runSession(SwapParams& alice, SwapParams& bob, const Crypto::Hash& m
   bob.musig2.peerPartialSig = alice.musig2.ourPartialSig;
 }
 
-static Crypto::PublicKey testTreasuryKey() {
-  Crypto::SecretKey seed;
-  std::memset(&seed, 0x42, sizeof(seed));
-  Crypto::PublicKey pub;
-  Crypto::SecretKey sec;
-  Crypto::generate_keys_from_seed(pub, sec, seed);
-  return pub;
-}
-
 static bool test_claim_signature_verification() {
   std::cout << "[1] Deterministic claim tx + MuSig2 aggregate under check_signature\n";
   SwapParams alice, bob;
@@ -91,7 +82,6 @@ static bool test_claim_signature_verification() {
   std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
   std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
 
-  const Crypto::PublicKey treasury = testTreasuryKey();
   const uint64_t protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
 
   // Destinations are symmetric: both sides derive Alice's key.
@@ -100,8 +90,8 @@ static bool test_claim_signature_verification() {
   const Crypto::PublicKey destAlice = alice.ourSwapPubKey;
   const Crypto::PublicKey destBob = bob.peerSwapPubKey;
   CHECK(std::memcmp(&destAlice, &destBob, 32) == 0, "destination keys agree");
-  CHECK(SwapTxBuilder::buildDeterministicClaimTx(alice, destAlice, protocolFee, treasury, txA, prefixA) &&
-        SwapTxBuilder::buildDeterministicClaimTx(bob, destBob, protocolFee, treasury, txB, prefixB),
+  CHECK(SwapTxBuilder::buildDeterministicClaimTx(alice, destAlice, protocolFee, txA, prefixA) &&
+        SwapTxBuilder::buildDeterministicClaimTx(bob, destBob, protocolFee, txB, prefixB),
         "deterministic claim tx builds");
   CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "identical claim prefixes");
   CHECK(CryptoNote::storeToBinary(static_cast<const CryptoNote::TransactionPrefix&>(txA)) ==
@@ -275,21 +265,52 @@ static bool test_claim_fee_rounding() {
     alice.xfgAmount = bob.xfgAmount = amount;
     std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
     std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
-    const Crypto::PublicKey treasury = testTreasuryKey();
-
+  
     CryptoNote::Transaction signedTx, broadcastTx;
     Crypto::Hash signedPrefix, broadcastPrefix;
-    const bool signedBuilt = SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, treasury, false, signedTx, signedPrefix);
+    const bool signedBuilt = SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, false, signedTx, signedPrefix);
     alice.protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
     const bool broadcastBuilt = SwapTxBuilder::buildDeterministicClaimTx(
-        alice, alice.ourSwapPubKey, alice.protocolFee, treasury, broadcastTx, broadcastPrefix);
+        alice, alice.ourSwapPubKey, alice.protocolFee, broadcastTx, broadcastPrefix);
     if (!signedBuilt || !broadcastBuilt) {
-      CHECK(amount <= 2 * SwapTxBuilder::MIN_FEE, "unbuildable only when amount cannot cover the fee, amount " << amount);
+      CHECK(amount <= SwapTxBuilder::claimProtocolFee(alice, false) + SwapTxBuilder::MIN_FEE, "unbuildable only when amount cannot cover the fee, amount " << amount);
       continue;
     }
     CHECK(std::memcmp(&signedPrefix, &broadcastPrefix, sizeof(signedPrefix)) == 0,
           "signed claim prefix equals broadcast claim prefix, amount " << amount);
   }
+  return true;
+}
+
+static bool test_claim_pays_one_output_and_leaves_fee_plus_min_fee() {
+  std::cout << "[6] Claim tx: one output, surplus is protocol fee + network fee, both roles identical\n";
+  const uint64_t amounts[] = {100000000, 12345650, 2000000};
+  for (uint64_t amount : amounts) {
+    SwapParams alice, bob;
+    if (!setupKeys(alice, bob)) { CHECK(false, "setup"); return false; }
+    alice.xfgAmount = bob.xfgAmount = amount;
+    std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
+    std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
+      const uint64_t protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
+
+    CryptoNote::Transaction txA, txB;
+    Crypto::Hash prefixA, prefixB;
+    CHECK(SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, false, txA, prefixA) &&
+          SwapTxBuilder::buildClaimTx(bob, bob.peerSwapPubKey, false, txB, prefixB),
+          "both roles build the claim, amount " << amount);
+    CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "identical prefixes, amount " << amount);
+    CHECK(txA.outputs.size() == 1, "single output, amount " << amount);
+    CHECK(!txA.outputs.empty() && txA.outputs[0].amount == amount - protocolFee - SwapTxBuilder::MIN_FEE,
+          "output is amount - protocol fee - network fee, amount " << amount);
+  }
+
+  SwapParams tiny, unused;
+  if (!setupKeys(tiny, unused)) { CHECK(false, "setup"); return false; }
+  tiny.xfgAmount = 10000;
+  CryptoNote::Transaction tx;
+  Crypto::Hash prefix;
+  CHECK(!SwapTxBuilder::buildClaimTx(tiny, tiny.ourSwapPubKey, false, tx, prefix),
+        "amount that cannot cover protocol fee + network fee is refused");
   return true;
 }
 
@@ -300,6 +321,7 @@ int main() {
   test_escrow_key_image_determinism();
   test_serialization_roundtrip();
   test_claim_fee_rounding();
+  test_claim_pays_one_output_and_leaves_fee_plus_min_fee();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

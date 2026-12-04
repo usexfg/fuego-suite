@@ -146,8 +146,6 @@ bool SwapTxBuilder::buildUnsignedEscrowSpend(
     FuegoRpcClient& rpc,
     const SwapParams& params,
     const Crypto::PublicKey& destinationKey,
-    uint64_t protocolFee,
-    const Crypto::PublicKey& treasuryKey,
     uint64_t fee,
     bool janusFiller,
     CryptoNote::Transaction& tx,
@@ -157,8 +155,7 @@ bool SwapTxBuilder::buildUnsignedEscrowSpend(
     const std::vector<Crypto::PublicKey>* ringPubKeys) {
 
   if (fee < MIN_FEE) fee = MIN_FEE;
-  if (protocolFee > 0 && params.xfgAmount <= protocolFee + fee) return false;
-  if (protocolFee == 0 && params.xfgAmount <= fee) return false;
+  if (params.xfgAmount <= fee) return false;
 
   // Build sorted ring: insert real escrow output among decoys
   struct RingMember {
@@ -271,24 +268,12 @@ bool SwapTxBuilder::buildUnsignedEscrowSpend(
   std::memset(&input.keyImage, 0, sizeof(input.keyImage));
   tx.inputs.push_back(input);
 
-  // Output: send (amount - protocolFee - networkFee) to destination
   CryptoNote::KeyOutput keyOut;
   keyOut.key = destinationKey;
   CryptoNote::TransactionOutput output;
-  output.amount = params.xfgAmount - protocolFee;
+  output.amount = params.xfgAmount - fee;
   output.target = keyOut;
   tx.outputs.push_back(output);
-
-  // Treasury output: protocol fee minus network fee (protocol subsidizes Alice's network fee)
-  uint64_t treasuryAmount = protocolFee > fee ? protocolFee - fee : 0;
-  if (treasuryAmount > 0) {
-    CryptoNote::KeyOutput treasuryOut;
-    treasuryOut.key = treasuryKey;
-    CryptoNote::TransactionOutput treasuryOutput;
-    treasuryOutput.amount = treasuryAmount;
-    treasuryOutput.target = treasuryOut;
-    tx.outputs.push_back(treasuryOutput);
-  }
 
   // Empty signature slot (will be filled by ringRound2Finalize)
   tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
@@ -582,8 +567,7 @@ bool SwapTxBuilder::prepareCooperativeSpend(
   if (!params.ringDescriptorValid || !params.ringOurRound1MaterialValid || !params.ringPeerRound1Received) {
     return false;
   }
-  if (!buildUnsignedEscrowSpend(rpc, params, terms.destinationKey, terms.treasuryFee, terms.treasuryKey,
-                                MIN_FEE, params.ringJanusFiller, tx, prefixHash, ringState,
+  if (!buildUnsignedEscrowSpend(rpc, params, terms.destinationKey, MIN_FEE, params.ringJanusFiller, tx, prefixHash, ringState,
                                 &params.ringGlobalIndices, &params.ringPubKeys)) {
     return false;
   }
@@ -655,9 +639,9 @@ Crypto::KeyImage SwapTxBuilder::swapEscrowKeyImage(const Crypto::Hash& escrowTxI
 bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
                                               const Crypto::PublicKey& destinationKey,
                                               uint64_t protocolFee,
-                                              const Crypto::PublicKey& treasuryKey,
                                               CryptoNote::Transaction& tx,
                                               Crypto::Hash& prefixHash) {
+  if (protocolFee > params.xfgAmount || params.xfgAmount - protocolFee <= MIN_FEE) return false;
   tx = CryptoNote::Transaction{};
   tx.version = CryptoNote::TRANSACTION_VERSION_2;
   tx.unlockTime = 0;
@@ -690,20 +674,9 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
   CryptoNote::KeyOutput ko;
   ko.key = destinationKey;
   CryptoNote::TransactionOutput out;
-  out.amount = params.xfgAmount - protocolFee;
+  out.amount = params.xfgAmount - protocolFee - MIN_FEE;
   out.target = ko;
   tx.outputs.push_back(out);
-
-  const uint64_t treasuryAmount =
-      protocolFee > MIN_FEE ? protocolFee - MIN_FEE : 0;
-  if (treasuryAmount > 0) {
-    CryptoNote::KeyOutput treasuryOut;
-    treasuryOut.key = treasuryKey;
-    CryptoNote::TransactionOutput treasuryOutput;
-    treasuryOutput.amount = treasuryAmount;
-    treasuryOutput.target = treasuryOut;
-    tx.outputs.push_back(treasuryOutput);
-  }
 
   if (!CryptoNote::getObjectHash(
           static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) {
@@ -718,12 +691,10 @@ uint64_t SwapTxBuilder::claimProtocolFee(const SwapParams& params, bool testnet)
 
 bool SwapTxBuilder::buildClaimTx(const SwapParams& params,
                                  const Crypto::PublicKey& destinationKey,
-                                 const Crypto::PublicKey& treasuryKey,
                                  bool testnet,
                                  CryptoNote::Transaction& tx,
                                  Crypto::Hash& prefixHash) {
-  return buildDeterministicClaimTx(params, destinationKey, claimProtocolFee(params, testnet),
-                                   treasuryKey, tx, prefixHash);
+  return buildDeterministicClaimTx(params, destinationKey, claimProtocolFee(params, testnet), tx, prefixHash);
 }
 
 } // namespace XfgSwap

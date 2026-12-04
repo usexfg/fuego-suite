@@ -21,6 +21,8 @@
 #include "CryptoNoteCore/FuegoCostIndex.h"
 #include "Treasury/VaultUtxoSet.h"
 #include "Treasury/VaultKeys.h"
+#include "SwapDaemon/SwapTxBuilder.h"
+#include "SwapDaemon/SwapTypes.h"
 #include "Common/Int128.h"
 #include "Common/FixedPoint.h"
 #include "Logging/LoggerGroup.h"
@@ -6066,6 +6068,22 @@ void testSwapFeeUndoSurvivesARestartBeforeThePop() {
   TEST(sameState("swapfee_restart_pop", before, VaultCoreTestAccess::stateFields(restarted.chain), "m_commitmentIndex"));
 }
 
+void testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver() {
+  SwapEscrowSettlement s("daemonclaim");
+  TEST(s.chain.ok);
+  XfgSwap::SwapParams params;
+  params.xfgAmount = 100 * parameters::COIN;
+  std::memset(params.escrowTxHash.data, 0xAB, sizeof(params.escrowTxHash.data));
+  Crypto::PublicKey destination{};
+  std::memset(&destination, 0x11, sizeof(destination));
+  Transaction claim;
+  Crypto::Hash prefixHash;
+  TEST(XfgSwap::SwapTxBuilder::buildClaimTx(params, destination, false, claim, prefixHash));
+  TEST(claim.outputs.size() == 1);
+  TEST(s.settles(claim));
+  TEST(s.fee == XfgSwap::SwapTxBuilder::MIN_FEE);
+}
+
 void runSwapEscrowTests() {
   testSwapEscrowClaimWithholdsTwoPercentFromTheMiner();
   testSwapEscrowRefundWithholdsOnePercentFromTheMiner();
@@ -6078,6 +6096,7 @@ void runSwapEscrowTests() {
   testEpochCloseCountsTheBoundaryBlocksOwnClaim();
   testPopRestoresTheSwapFeeAccumulators();
   testSwapFeeUndoSurvivesARestartBeforeThePop();
+  testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();
 }
 
 int main() {

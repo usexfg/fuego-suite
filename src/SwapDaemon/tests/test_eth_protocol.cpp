@@ -309,7 +309,7 @@ int main() {
     PeerMessage kx{};
     kx.type = PeerMessageType::KEY_EXCHANGE;
     kx.swapId = "wide-amount-test";
-    kx.keyExchange.amountProtocolVersion = 2;
+    kx.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_WITHHELD_FEE;
     kx.keyExchange.pair = SwapPair::ETH;
     kx.keyExchange.xfgAmount = 1000000000;
     kx.keyExchange.ctrAmount = hundredEth;
@@ -322,6 +322,12 @@ int main() {
     kx.keyExchange.ctrAmount += 1;
     CHECK(peerMessageDigest(kx) != originalDigest,
           "v2 peer signature digest binds exact atomic amount");
+
+    PeerMessage treasuryOutputOffer = kx;
+    treasuryOutputOffer.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_TREASURY_OUTPUT;
+    PeerMessage refused{};
+    CHECK(!deserializePeerMessage(serializePeerMessage(treasuryOutputOffer), refused),
+          "an offer on the treasury-output amount protocol is refused");
 
     // A v1 key exchange contains no amount binding and must remain visibly v1
     // after decoding so the receiving v2 state machine can reject it.

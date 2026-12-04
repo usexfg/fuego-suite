@@ -142,8 +142,8 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
   switch (msg.type) {
     case PeerMessageType::KEY_EXCHANGE:
       appendPod(buf, msg.keyExchange.swapPubKey);
-      if (msg.keyExchange.amountProtocolVersion == 2) {
-        buf.push_back(2);
+      if (isDirectEscrowAmountProtocol(msg.keyExchange.amountProtocolVersion)) {
+        buf.push_back(msg.keyExchange.amountProtocolVersion);
         buf.push_back(static_cast<uint8_t>(msg.keyExchange.pair));
         appendU64LE(buf, msg.keyExchange.xfgAmount);
         const auto amountBytes = atomicAmountToBigEndian(msg.keyExchange.ctrAmount);
@@ -288,8 +288,8 @@ std::string serializePeerMessage(const PeerMessage& msg) {
   switch (msg.type) {
     case PeerMessageType::KEY_EXCHANGE:
       payload.insert("swapPubKey", podHex(msg.keyExchange.swapPubKey));
-      if (msg.keyExchange.amountProtocolVersion == 2) {
-        payload.insert("amountProtocolVersion", static_cast<int64_t>(2));
+      if (isDirectEscrowAmountProtocol(msg.keyExchange.amountProtocolVersion)) {
+        payload.insert("amountProtocolVersion", static_cast<int64_t>(msg.keyExchange.amountProtocolVersion));
         payload.insert("pair", static_cast<int64_t>(static_cast<uint8_t>(msg.keyExchange.pair)));
         payload.insert("xfgAmountAtomic", std::to_string(msg.keyExchange.xfgAmount));
         payload.insert("ctrAmountAtomic", atomicAmountToString(msg.keyExchange.ctrAmount));
@@ -396,14 +396,14 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
           return false;
         if (p.contains("amountProtocolVersion")) {
           if (!p("amountProtocolVersion").isInteger() ||
-              p("amountProtocolVersion").getInteger() != 2 ||
+              p("amountProtocolVersion").getInteger() != AMOUNT_PROTOCOL_WITHHELD_FEE ||
               !p.contains("pair") || !p("pair").isInteger() ||
               !p.contains("xfgAmountAtomic") || !p.contains("ctrAmountAtomic"))
             return false;
           const int64_t pairId = p("pair").getInteger();
           if (pairId < 0 || pairId > 255 || !isKnownSwapPair(static_cast<uint8_t>(pairId)))
             return false;
-          msg.keyExchange.amountProtocolVersion = 2;
+          msg.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_WITHHELD_FEE;
           msg.keyExchange.pair = static_cast<SwapPair>(pairId);
           const std::string xfgText = p("xfgAmountAtomic").getString();
           AtomicAmount xfgWide = 0;

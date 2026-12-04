@@ -454,7 +454,6 @@ public:
   // access to its chain client even if current configuration is incomplete.
   bool hasConfirmedCounterpartyClaim(const SwapParams& params,
                                       IChainClient* client);
-  bool reportSwapFeeOnce(SwapStateMachine& sm, bool claim);
 
   // Save with conflict-retry. saveSwap() now fails when the on-disk record
   // advanced concurrently (P2P writeback between our load and save). For
@@ -499,8 +498,8 @@ public:
   };
 
   EscrowRoute escrowSpendRoute(const SwapParams& params);
-  bool cooperativeClaim(const SwapParams& params, CooperativeEscrowSpend& spend);
-  bool cooperativeRefund(const SwapParams& params, CooperativeEscrowSpend& spend);
+  void cooperativeClaim(const SwapParams& params, CooperativeEscrowSpend& spend);
+  void cooperativeRefund(const SwapParams& params, CooperativeEscrowSpend& spend);
   CooperativeProgress advanceCooperativeEscrowSpend(SwapStateMachine& sm, const CooperativeEscrowSpend& spend);
   bool sendLeaderRoundOne(SwapStateMachine& sm, const CooperativeEscrowSpend& spend);
   bool sendFollowerRoundOne(SwapStateMachine& sm);
@@ -604,12 +603,6 @@ public:
 
    // Prune stale taker history entries to free memory.
    void pruneTakerHistory();
-
-   // Derive the treasury vault public key from genesis block hash.
-   // Result is cached after first successful derivation.
-   bool getTreasuryPubKey(Crypto::PublicKey& key);
-   Crypto::PublicKey m_treasuryPubKey;
-   bool m_treasuryPubKeyCached = false;
 
    std::thread           m_tickThread;
    std::atomic<bool>     m_running{false};

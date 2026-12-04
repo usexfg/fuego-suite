@@ -1038,14 +1038,14 @@ bool SwapDaemon::initiate(SwapParams& params) {
     m_logger(Logging::ERROR) << "Invalid new-swap amount or amount protocol version";
     return false;
   }
-  if (params.role == SwapRole::ALICE && !walletPayoutAddress(params.claimPayout)) {
-    m_logger(Logging::ERROR) << "Refusing to start swap: the daemon holds no wallet spend and view keys, so the claimed XFG "
-                                "would have no address to be paid to";
-    return false;
-  }
   if (!isSwapAmountAtLeastMinimum(params.xfgAmount)) {
     m_logger(Logging::ERROR) << "XFG amount " << params.xfgAmount << " is below the minimum swap amount of "
                              << MINIMUM_SWAP_XFG_AMOUNT << " atomic units";
+    return false;
+  }
+  if (params.role == SwapRole::ALICE && !walletPayoutAddress(params.claimPayout)) {
+    m_logger(Logging::ERROR) << "Refusing to start swap: the daemon holds no wallet spend and view keys, so the claimed XFG "
+                                "would have no address to be paid to";
     return false;
   }
 

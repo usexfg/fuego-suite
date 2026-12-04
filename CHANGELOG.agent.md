@@ -9,21 +9,23 @@
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | T1 fee helper + claim rounding fix | t33 | 2026-12-03 | TODO |
-| 2 | T2 validateSettlement rule + vault-key output ban | t33 | 2026-12-03 | TODO |
-| 3 | T3 accrual and undo record, cache v29 | t33 | 2026-12-03 | TODO |
-| 4 | T4 retire /addswapfee | t33 | 2026-12-03 | TODO |
-| 5 | T5 SwapDaemon builders | t33 | 2026-12-03 | TODO |
-| 6 | T6 atomicity regression | t33 | 2026-12-03 | TODO |
-| 7 | T7 audit field and docs | t33 | 2026-12-03 | TODO |
-| 8 | T8 replay checks | t33 | 2026-12-03 | TODO |
-| 9 | T9 R2 investigation | t33 | 2026-12-03 | TODO |
+| 1 | T1 fee helper + claim rounding fix | t33 | 2026-12-03 | DONE |
+| 2 | T2 validateSettlement rule + vault-key output ban | t33 | 2026-12-03 | DONE |
+| 3 | T3 accrual and undo record, cache v29 | t33 | 2026-12-03 | DONE |
+| 4 | T4 retire /addswapfee | t33 | 2026-12-03 | DONE |
+| 5 | T5 SwapDaemon builders | t33 | 2026-12-03 | DONE |
+| 6 | T6 atomicity regression | t33 | 2026-12-03 | DONE |
+| 7 | T7 audit field and docs | t33 | 2026-12-03 | DONE |
+| 8 | T8 replay checks (local 3-node scenarios run; escrow leg not run, see evidence) | t33 | 2026-12-04 | DONE |
+| 9 | T9 R2 investigation | t33 | 2026-12-03 | DONE |
+| 10 | B1 IndexManager::clear clears the swap escrow index, rebuild test | t33 | 2026-12-04 | DONE |
+| 11 | B2 escrow funding tx pays MIN_FEE with change, pure builder, pool and claim test | t33 | 2026-12-04 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | TODO | |
-| Tests pass | TODO | |
-| All tasks done | TODO | |
+| Build compiles | DONE: full `ninja -C build -j2` rc 0, 0 errors (t33-final-build.log) | t33 2026-12-04 |
+| Tests pass | DONE: core_tests 7059/7059; test_swap_escrow_claim 63/0; test_swap_audit_regressions 313/0; test_eth_protocol 38/0; state_machine_spv 30/30; ring_collab 6/6; funding_gates 28/0; presig_round 9/0; heat_e2e_tests 29 passed | t33 2026-12-04 |
+| All tasks done | DONE: T1-T11, with the T8 escrow leg not run (no counterparty-free path; see /home/claude/out/t33.md) | t33 2026-12-04 |
 
 
 ---

@@ -1070,6 +1070,12 @@ add_executable(test_swap_funding
 target_link_libraries(test_swap_funding PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# SwapDaemon test: minimum swap amount enforced at every daemon entry point
+add_executable(test_swap_min_amount
+    SwapDaemon/tests/test_swap_min_amount.cpp)
+target_link_libraries(test_swap_min_amount PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon unit test: DeFiLlama /prices/current parser (canned bodies)
 add_executable(test_defillama_feed
     SwapDaemon/tests/test_defillama_feed.cpp)
@@ -1328,6 +1334,7 @@ set(_TEST_DAEMON_TARGETS
     test_funding_gates
     test_rpc_method_names
     test_swap_funding
+    test_swap_min_amount
     test_pyth_feed
     test_swap_hashlock
     test_sol_htlc_address

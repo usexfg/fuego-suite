@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <boost/multiprecision/cpp_int.hpp>
 #include "SwapPairCatalog.h"
+#include "CryptoNoteConfig.h"
 #include "crypto/hash.h"
 #include "crypto/crypto.h"
 #include "crypto/adaptor.h"
@@ -34,6 +35,23 @@ namespace XfgSwap {
 constexpr uint8_t AMOUNT_PROTOCOL_LEGACY_COOPERATIVE = 1;
 constexpr uint8_t AMOUNT_PROTOCOL_TREASURY_OUTPUT = 2;
 constexpr uint8_t AMOUNT_PROTOCOL_WITHHELD_FEE = 3;
+
+// The smallest swap whose protocol fee (SWAP_FEE_RATE_BPS of the amount, rounded down) is
+// above the dust threshold. Owner decision: below this the fee rounds into dust.
+constexpr uint64_t MIN_SWAP_XFG_ATOMS =
+    (CryptoNote::parameters::DEFAULT_DUST_THRESHOLD + 1) * CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR /
+    CryptoNote::parameters::SWAP_FEE_RATE_BPS;
+static_assert(MIN_SWAP_XFG_ATOMS == 100100, "minimum swap is 100,100 atoms (0.010010 XFG)");
+static_assert(MIN_SWAP_XFG_ATOMS * CryptoNote::parameters::SWAP_FEE_RATE_BPS /
+                      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR >
+                  CryptoNote::parameters::DEFAULT_DUST_THRESHOLD,
+              "the fee on the minimum swap is above dust");
+static_assert((MIN_SWAP_XFG_ATOMS - 1) * CryptoNote::parameters::SWAP_FEE_RATE_BPS /
+                      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR <=
+                  CryptoNote::parameters::DEFAULT_DUST_THRESHOLD,
+              "one atom less and the fee is dust");
+
+constexpr bool isSwapAmountAtLeastMinimum(uint64_t xfgAtoms) { return xfgAtoms >= MIN_SWAP_XFG_ATOMS; }
 
 constexpr bool isDirectEscrowAmountProtocol(uint8_t version) {
   return version >= AMOUNT_PROTOCOL_TREASURY_OUTPUT;

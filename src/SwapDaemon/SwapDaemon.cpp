@@ -1017,6 +1017,11 @@ bool SwapDaemon::initiate(SwapParams& params) {
     m_logger(Logging::ERROR) << "Invalid new-swap amount or amount protocol version";
     return false;
   }
+  if (!isSwapAmountAtLeastMinimum(params.xfgAmount)) {
+    m_logger(Logging::ERROR) << "XFG amount " << params.xfgAmount << " is below the minimum swap amount of "
+                             << MIN_SWAP_XFG_ATOMS << " atomic units";
+    return false;
+  }
 
   // Gate A, exact amount. canStartNewSwap only proves the wallet is non-empty; this
   // proves it can cover THIS escrow plus its fees. Checked before anything is
@@ -1309,6 +1314,14 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
       sm.currentState() != SwapState::AFK_OFFER_LOCKED) {
     const std::string msg = std::string("Swap is not in a state that can be accepted (current: ")
                             + swapStateToString(sm.currentState()) + ")";
+    m_logger(Logging::ERROR) << msg;
+    return {false, msg};
+  }
+
+  if (!isSwapAmountAtLeastMinimum(sm.params().xfgAmount)) {
+    const std::string msg = "XFG amount " + std::to_string(sm.params().xfgAmount) +
+                            " is below the minimum swap amount of " + std::to_string(MIN_SWAP_XFG_ATOMS) +
+                            " atomic units";
     m_logger(Logging::ERROR) << msg;
     return {false, msg};
   }
@@ -4578,6 +4591,11 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   }
   if (fillAmount == 0) {
     m_logger(Logging::ERROR) << "Offer " << offerId << " has no remaining amount";
+    return false;
+  }
+  if (!isSwapAmountAtLeastMinimum(fillAmount)) {
+    m_logger(Logging::ERROR) << "Offer " << offerId << " fill of " << fillAmount
+                             << " is below the minimum swap amount of " << MIN_SWAP_XFG_ATOMS << " atomic units";
     return false;
   }
 

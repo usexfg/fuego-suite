@@ -19,6 +19,7 @@
 #include "SwapHashLock.h"
 #include "SwapPtlcLock.h"
 #include "SwapTimelock.h"
+#include "SwapEscrowTerms.h"
 #include "SwapTxBuilder.h"
 #include "SwapFunding.h"
 #include "SwapPeerProtocol.h"
@@ -1779,14 +1780,32 @@ bool SwapDaemon::verifyEscrowFunding(const SwapParams& params) {
   std::vector<TxOutputInfo> outputs;
   if (!m_rpc.getTransactionOutputs(Common::podToHex(params.escrowTxHash), outputs))
     return false;
-  for (size_t i = 0; i < outputs.size(); ++i) {
-    if (outputs[i].isSwapEscrow && outputs[i].amount == params.xfgAmount &&
-        std::memcmp(&outputs[i].escrowClaimKey, &params.escrowPubKey,
-                    sizeof(Crypto::PublicKey)) == 0) {
-      return true;
+  if (params.escrowOutputIndex >= outputs.size()) return false;
+
+  ExpectedEscrowTerms expected;
+  expected.amount = params.xfgAmount;
+  expected.claimKey = params.escrowPubKey;
+  expected.adaptorPoint = params.adaptorPoint;
+  expected.pair = params.pair;
+  expected.refundKey = (params.role == SwapRole::BOB) ? params.ourSwapPubKey : params.peerSwapPubKey;
+  expected.enforceRefundWindow = (params.role == SwapRole::ALICE);
+  if (expected.enforceRefundWindow) {
+    uint32_t xfgTip = 0;
+    IChainClient* client = m_chainRegistry.getClient(params.pair);
+    if (!m_rpc.getHeight(xfgTip) || !client || !client->getCurrentHeight(expected.ctrCurrentHeight)) {
+      m_logger(Logging::WARNING) << "  Cannot read the chain heights needed to check the escrow refund window";
+      return false;
     }
+    expected.xfgTipHeight = xfgTip;
+    expected.ctrTimeoutBlock = params.ctrTimeoutBlock;
   }
-  return false;
+
+  const EscrowTermsVerdict verdict = checkEscrowTerms(outputs[params.escrowOutputIndex], expected);
+  if (verdict != EscrowTermsVerdict::OK) {
+    m_logger(Logging::ERROR) << "  Escrow terms on chain rejected: " << escrowTermsVerdictText(verdict);
+    return false;
+  }
+  return true;
 }
 
 // Resolve escrow output global index into params.escrowOutputIndex (mutable).
@@ -2039,6 +2058,12 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
     if (!client) {
       m_logger(Logging::ERROR) << "  " << swapPairToString(params.pair)
         << " client not configured — cannot lock";
+      return false;
+    }
+
+    if (!verifyEscrowFunding(params)) {
+      m_logger(Logging::ERROR)
+        << "  Refusing CTR lock: the XFG escrow on chain does not match the negotiated terms";
       return false;
     }
 

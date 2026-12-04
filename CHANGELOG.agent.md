@@ -1,3 +1,28 @@
+## SwapDaemon guardian findings: escrow terms, funding persistence and inputs, fee constant, v3 restore, httpPost, claim/refund sweep (t36)
+
+**Feature name**: H1 Alice checks the on-chain escrow terms before she locks; M2 funding tx persisted before broadcast; M3 funding input selection excludes pool-pending and in-flight reserved outputs; L4 one claim/refund network fee constant; L5 v3 swaps restore refund-only; L6 httpPost hardening; I1 claim/refund output reaches the owner's wallet
+**Agent**: Claude Code (thread t36, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: L4 only: a named constant replaces minimumFee(V11) at the validation site and minimumFee(block.version) at the accrual site (same value at v11; static_assert ties them). Any other consensus rule change stops the thread.
+**Assumptions**: H1 window rule reuses timelockOrderingOk (fast XFG block interval DIFFICULTY_TARGET/3, DEFAULT_SAFETY_MARGIN_SEC) with the on-chain refund timeout and no new constant; I1 choice recorded in /home/claude/out/t36.md.
+**Evidence**: /home/claude/out/t36.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | H1 escrow terms verifier, gate before CTR lock, per-field tests and mutations | t36 | 2026-12-04 | IN PROGRESS |
+| 2 | M2 persist signed funding tx before broadcast, rebroadcast on restore | t36 | 2026-12-04 | TODO |
+| 3 | M3 exclude pool-pending and reserved outputs | t36 | 2026-12-04 | TODO |
+| 4 | L4 SWAP_ESCROW_SPEND_NETWORK_FEE single constant | t36 | 2026-12-04 | TODO |
+| 5 | L5 v3 swap restore refund-only | t36 | 2026-12-04 | TODO |
+| 6 | L6 httpPost hardening | t36 | 2026-12-04 | TODO |
+| 7 | I1 claim/refund output sweep or stealth payout, core_tests end to end, live script refund path | t36 | 2026-12-04 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | TODO | |
+| Tests pass | TODO | |
+| All tasks done | TODO | |
+
 ## Atomic swap protocol fee: 1% per side (funding and claim), none at refund (t35)
 
 **Feature name**: v11 swap fee split per side: funding withholds sideFee(x) from the funding tx surplus (R1); the claim pays x - sideFee(x) with surplus exactly sideFee(x), miner gets the minimum fee and the rest accrues (R2); refund withholds nothing (R3); SwapDaemon and SwapTxBuilder follow; amount protocol version 3 -> 4

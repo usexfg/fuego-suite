@@ -247,6 +247,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/AdaptorSwap.cpp
     SwapDaemon/SwapDaemon.cpp
     SwapDaemon/SwapTimelock.cpp
+    SwapDaemon/SwapEscrowTerms.cpp
     SwapDaemon/SwapTxBuilder.cpp
     SwapDaemon/SwapFunding.cpp
     SwapDaemon/SwapPeerProtocol.cpp
@@ -1070,6 +1071,13 @@ add_executable(test_swap_funding
 target_link_libraries(test_swap_funding PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# SwapDaemon test: Alice checks the on-chain escrow terms before she locks
+add_executable(test_swap_escrow_terms
+    SwapDaemon/tests/test_swap_escrow_terms.cpp)
+target_compile_definitions(test_swap_escrow_terms PRIVATE FUEGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(test_swap_escrow_terms PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon test: minimum swap amount enforced at every daemon entry point
 add_executable(test_swap_min_amount
     SwapDaemon/tests/test_swap_min_amount.cpp)
@@ -1341,6 +1349,7 @@ set(_TEST_DAEMON_TARGETS
     test_rpc_method_names
     test_swap_funding
     test_swap_min_amount
+    test_swap_escrow_terms
     fund_escrow_live
     test_pyth_feed
     test_swap_hashlock

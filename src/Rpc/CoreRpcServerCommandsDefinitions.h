@@ -2069,6 +2069,9 @@ struct COMMAND_RPC_GET_FEE_POOL_INFO {
     uint64_t rollover_vault_balance;    // deprecated, kept for compat
     uint64_t current_epoch_swap_fees;
     uint64_t total_cd_locked;
+    // height / epochDuration: the 0-based epoch still in progress. get_epoch_history numbers its
+    // reports from 1 and lists the newest closed epoch first, so this is not a get_epoch_history index.
+    // The wire name is kept for client compatibility.
     uint64_t current_epoch_number;
     std::string status;
 

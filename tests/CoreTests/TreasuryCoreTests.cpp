@@ -6153,6 +6153,33 @@ void testSwapFeeUndoSurvivesARestartBeforeThePop() {
   TEST(sameState("swapfee_restart_pop", before, VaultCoreTestAccess::stateFields(restarted.chain), "m_commitmentIndex"));
 }
 
+void expectRebuildReproducesSwapFeeState(const char* tag, uint32_t refundTimeout, uint32_t spendHeight, uint8_t mode, uint64_t expectedFee) {
+  FundedEscrow e(tag, SWAP_TEST_AMOUNT, refundTimeout);
+  TEST(e.ok);
+  TEST(e.mineUntilNextBlockIs(spendHeight));
+  TEST(e.mineSpend(mode));
+  TEST(e.mineUntilNextBlockIs(45));
+  const StateFields live = VaultCoreTestAccess::stateFields(e.chain.chain);
+  const auto liveDeques = VaultCoreTestAccess::copyDeques(e.chain.chain);
+  const HearthState liveHearthState = e.chain.chain.currentHearthState();
+  e.chain.chain.rebuildCache();
+  TEST(e.chain.chain.getCurrentBlockchainHeight() == 45);
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == expectedFee);
+  const auto report = e.chain.chain.getCommitmentIndex().getEpochReport(4);
+  TEST(report.has_value() && report->swapFeesCollected == expectedFee);
+  TEST(VaultCoreTestAccess::sameDeques(liveDeques, VaultCoreTestAccess::copyDeques(e.chain.chain)));
+  TEST(e.chain.chain.currentHearthState() == liveHearthState);
+  TEST(sameState(tag, live, VaultCoreTestAccess::stateFields(e.chain.chain), "m_commitmentIndex"));
+}
+
+void testRebuildCacheReproducesTheSwapFeeStateAfterAClaim() {
+  expectRebuildReproducesSwapFeeState("swapfee_rebuild_claim", 1000, 40, SWAP_ESCROW_MODE_CLAIM, SWAP_TEST_CLAIM_FEE);
+}
+
+void testRebuildCacheReproducesTheSwapFeeStateAfterARefund() {
+  expectRebuildReproducesSwapFeeState("swapfee_rebuild_refund", 36, 40, SWAP_ESCROW_MODE_REFUND, SWAP_TEST_AMOUNT / 100);
+}
+
 void testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver() {
   SwapEscrowSettlement s("daemonclaim");
   TEST(s.chain.ok);
@@ -6181,6 +6208,8 @@ void runSwapEscrowTests() {
   testEpochCloseCountsTheBoundaryBlocksOwnClaim();
   testPopRestoresTheSwapFeeAccumulators();
   testSwapFeeUndoSurvivesARestartBeforeThePop();
+  testRebuildCacheReproducesTheSwapFeeStateAfterAClaim();
+  testRebuildCacheReproducesTheSwapFeeStateAfterARefund();
   testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();
   testWithheldSwapFeeIsAuditedAsPendingXfg();
   testEscrowFundingTxWithNoSurplusIsRefusedByThePool();

@@ -85,6 +85,12 @@ public:
   // Token required by fuegod swap-control RPC (X-Swap-Token / Bearer) when configured.
   void setSwapControlToken(const std::string& token) { m_swapToken = token; }
 
+  // Bounds on one HTTP reply: body bytes and total wall-clock time across every recv.
+  void setResponseLimits(uint64_t maxBodyBytes, uint64_t totalTimeoutMs) {
+    m_maxResponseBodyBytes = maxBodyBytes;
+    m_totalTimeoutMs = totalTimeoutMs;
+  }
+
   // Convenience: POST to fuegod
   std::string daemonPost(const std::string& path, const std::string& body);
 
@@ -181,7 +187,7 @@ private:
   // Synchronous HTTP POST to an arbitrary host:port
   std::string httpPost(const std::string& host, uint16_t port,
                        const std::string& path, const std::string& body,
-                       const std::string& basicCredentials = "");
+                       const std::string& basicCredentials = "", bool sendSwapToken = false);
 
   // Convenience: JSON-RPC call to wallet RPC
   std::string walletJsonRpc(const std::string& method, const std::string& params);
@@ -195,6 +201,8 @@ private:
   std::string m_walletUser;
   std::string m_walletPass;
   std::string m_swapToken;
+  uint64_t m_maxResponseBodyBytes = 16ULL * 1024 * 1024;
+  uint64_t m_totalTimeoutMs = 30000;
 };
 
 } // namespace XfgSwap

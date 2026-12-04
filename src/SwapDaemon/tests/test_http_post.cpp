@@ -1,0 +1,180 @@
+// Copyright (c) 2017-2026 Fuego Developers
+
+// FuegoRpcClient::httpPost against scripted local servers: bounded Content-Length parsing, a
+// body cap, a total wall-clock deadline, truncated bodies as errors, and the swap-control
+// token sent to the node only.
+
+#include "../FuegoRpcClient.h"
+#include "../FuegoRpcWire.h"
+
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <thread>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+using namespace XfgSwap;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+static void check(bool cond, const std::string& what) {
+  ++g_checks;
+  if (!cond) { ++g_failures; std::printf("FAIL  %s\n", what.c_str()); }
+}
+
+namespace {
+
+struct ScriptedServer {
+  int listener = -1;
+  uint16_t port = 0;
+  std::string request;
+  std::thread worker;
+
+  explicit ScriptedServer(std::function<void(int)> reply) {
+    listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+    ::listen(listener, 1);
+    socklen_t length = sizeof(address);
+    ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
+    port = ntohs(address.sin_port);
+    worker = std::thread([this, reply]() {
+      const int connection = ::accept(listener, nullptr, nullptr);
+      if (connection < 0) return;
+      char buffer[2048];
+      while (request.find("\r\n\r\n") == std::string::npos) {
+        const ssize_t n = ::recv(connection, buffer, sizeof(buffer), 0);
+        if (n <= 0) break;
+        request.append(buffer, static_cast<size_t>(n));
+      }
+      reply(connection);
+      ::close(connection);
+    });
+  }
+
+  ~ScriptedServer() {
+    if (worker.joinable()) worker.join();
+    ::close(listener);
+  }
+};
+
+void sendAll(int connection, const std::string& data) {
+  ::send(connection, data.data(), data.size(), MSG_NOSIGNAL);
+}
+
+std::string okHeight() { return "{\"height\":5,\"status\":\"OK\"}"; }
+
+std::string response(const std::string& headerLine, const std::string& body) {
+  return "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" + headerLine + "\r\n\r\n" + body;
+}
+
+bool heightFrom(const std::function<void(int)>& reply, double* seconds = nullptr,
+                uint64_t maxBody = 0, uint64_t deadlineMs = 0) {
+  ScriptedServer server(reply);
+  FuegoRpcClient client("127.0.0.1", server.port);
+  if (maxBody || deadlineMs) client.setResponseLimits(maxBody ? maxBody : 1 << 20, deadlineMs ? deadlineMs : 5000);
+  uint32_t height = 0;
+  const auto start = std::chrono::steady_clock::now();
+  const bool ok = client.getHeight(height);
+  if (seconds) *seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  return ok && height == 5;
+}
+
+}
+
+int main() {
+  using FuegoRpcWire::ContentLength;
+  using FuegoRpcWire::parseContentLength;
+  uint64_t value = 0;
+  const uint64_t cap = 1000;
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: 12", cap, value) == ContentLength::VALID && value == 12,
+        "Content-Length parses");
+  check(parseContentLength("HTTP/1.1 200 OK\r\ncOnTeNt-LeNgTh:\t 7 ", cap, value) == ContentLength::VALID && value == 7,
+        "the header name matches in any case, with tabs and spaces around the value");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nX: 1", cap, value) == ContentLength::ABSENT, "no header is absent");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nX-Content-Length: 5", cap, value) == ContentLength::ABSENT,
+        "a longer header name that ends in Content-Length is not Content-Length");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: 1001", cap, value) == ContentLength::INVALID,
+        "a length above the cap is refused");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999999", cap, value) == ContentLength::INVALID,
+        "a length that overflows 64 bits is refused");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551616", UINT64_MAX, value) == ContentLength::INVALID,
+        "2^64 is refused even with no cap");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: -5", cap, value) == ContentLength::INVALID, "a negative length is refused");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: 12abc", cap, value) == ContentLength::INVALID, "trailing garbage is refused");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: ", cap, value) == ContentLength::INVALID, "an empty value is refused");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6", cap, value) == ContentLength::INVALID,
+        "two different lengths are refused");
+  check(parseContentLength("HTTP/1.1 200 OK\r\nContent-Length: 5\r\ncontent-length: 5", cap, value) == ContentLength::VALID,
+        "the same length twice is accepted");
+
+  const std::string body = okHeight();
+  check(heightFrom([&](int c) { sendAll(c, response("Content-Length: " + std::to_string(body.size()), body)); }),
+        "an honest reply is read");
+  check(heightFrom([&](int c) { sendAll(c, response("content-LENGTH: " + std::to_string(body.size()), body)); }),
+        "a mixed-case Content-Length is honoured");
+
+  double seconds = 0;
+  check(!heightFrom([&](int c) { sendAll(c, response("Content-Length: 99999999999999999999999", body)); }, &seconds) && seconds < 3,
+        "a Content-Length that overflows is an error, not a wait");
+  const std::string paddedValidBody = okHeight() + std::string((1 << 20) + 1, ' ');
+  check(!heightFrom([&](int c) { sendAll(c, response("Content-Length: " + std::to_string(paddedValidBody.size()), paddedValidBody)); },
+                    &seconds, 1 << 20, 5000) &&
+            seconds < 3,
+        "a Content-Length above the body cap is refused before the body is read");
+  check(!heightFrom([&](int c) { sendAll(c, response("Content-Length: " + std::to_string(body.size() + 40), body)); }, &seconds) &&
+            seconds < 3,
+        "a body shorter than its Content-Length is an error, not a silent return");
+
+  check(!heightFrom(
+            [&](int c) {
+              sendAll(c, response("Content-Length: 4000", ""));
+              for (int i = 0; i < 40; ++i) {
+                sendAll(c, "x");
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+              }
+            },
+            &seconds, 1 << 20, 600) &&
+            seconds < 2.5,
+        "a server that dribbles one byte per 100 ms is cut off by the total deadline");
+
+  check(!heightFrom(
+            [&](int c) {
+              sendAll(c, response("", std::string(5000, 'x')));
+              std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            },
+            &seconds, 1024, 5000) &&
+            seconds < 1.4,
+        "a reply with no Content-Length that streams past the body cap is cut off");
+
+  {
+    ScriptedServer node([&](int c) { sendAll(c, response("Content-Length: " + std::to_string(body.size()), body)); });
+    FuegoRpcClient client("127.0.0.1", node.port);
+    client.setSwapControlToken("node-token");
+    uint32_t height = 0;
+    check(client.getHeight(height), "token fixture: node call succeeds");
+    check(node.request.find("X-Swap-Token: node-token") != std::string::npos, "the node request carries the swap-control token");
+  }
+  {
+    const std::string walletBody = "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"transfers\":[]}}";
+    ScriptedServer wallet([&](int c) { sendAll(c, response("Content-Length: " + std::to_string(walletBody.size()), walletBody)); });
+    FuegoRpcClient client("127.0.0.1", 1);
+    client.setSwapControlToken("node-token");
+    client.setWalletRpc("127.0.0.1", wallet.port);
+    client.setWalletAuth("maker", "secret");
+    std::vector<FuegoRpcWire::WalletTransferRef> refs;
+    check(client.getWalletTransfers(refs), "token fixture: wallet call succeeds");
+    check(wallet.request.find("X-Swap-Token") == std::string::npos, "the wallet request never carries the swap-control token");
+    check(wallet.request.find("Authorization: Basic") != std::string::npos, "the wallet request still carries its basic credentials");
+  }
+
+  std::printf("test_http_post: %d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

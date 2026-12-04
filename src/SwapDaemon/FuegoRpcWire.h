@@ -16,6 +16,7 @@
 
 #include "Common/JsonValue.h"
 
+#include <cctype>
 #include <cstdint>
 #include <exception>
 #include <string>
@@ -27,6 +28,47 @@ namespace FuegoRpcWire {
 // Every endpoint and method name FuegoRpcClient sends. test_rpc_method_names checks each
 // one against the server tables, and that FuegoRpcClient.cpp holds no name literal outside
 // this list.
+
+enum class ContentLength { ABSENT, VALID, INVALID };
+
+// `headerBlock` is the status line and headers without the closing blank line. A length that is
+// not plain digits, overflows 64 bits, exceeds `maxValue`, or appears twice with different
+// values is INVALID.
+inline ContentLength parseContentLength(const std::string& headerBlock, uint64_t maxValue, uint64_t& value) {
+  const std::string name = "content-length";
+  bool found = false;
+  size_t lineStart = headerBlock.find("\r\n");
+  while (lineStart != std::string::npos) {
+    lineStart += 2;
+    const size_t lineEnd = headerBlock.find("\r\n", lineStart);
+    const std::string line = headerBlock.substr(lineStart, lineEnd == std::string::npos ? std::string::npos : lineEnd - lineStart);
+    lineStart = lineEnd;
+    const size_t colon = line.find(':');
+    if (colon != name.size()) continue;
+    bool sameName = true;
+    for (size_t i = 0; i < name.size(); ++i)
+      if (std::tolower(static_cast<unsigned char>(line[i])) != name[i]) sameName = false;
+    if (!sameName) continue;
+
+    size_t begin = colon + 1;
+    size_t end = line.size();
+    while (begin < end && (line[begin] == ' ' || line[begin] == '\t')) ++begin;
+    while (end > begin && (line[end - 1] == ' ' || line[end - 1] == '\t')) --end;
+    if (begin == end) return ContentLength::INVALID;
+    uint64_t parsed = 0;
+    for (size_t i = begin; i < end; ++i) {
+      if (line[i] < '0' || line[i] > '9') return ContentLength::INVALID;
+      const uint64_t digit = static_cast<uint64_t>(line[i] - '0');
+      if (parsed > (UINT64_MAX - digit) / 10) return ContentLength::INVALID;
+      parsed = parsed * 10 + digit;
+    }
+    if (parsed > maxValue) return ContentLength::INVALID;
+    if (found && parsed != value) return ContentLength::INVALID;
+    value = parsed;
+    found = true;
+  }
+  return found ? ContentLength::VALID : ContentLength::ABSENT;
+}
 
 namespace DaemonHttp {
 constexpr const char* kGetHeight = "/getheight";

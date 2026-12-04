@@ -1086,6 +1086,12 @@ add_executable(test_swap_min_amount
 target_link_libraries(test_swap_min_amount PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# SwapDaemon test: FuegoRpcClient HTTP reply limits and token scoping against scripted servers
+add_executable(test_http_post
+    SwapDaemon/tests/test_http_post.cpp)
+target_link_libraries(test_http_post PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # Live driver for scripts/testnet-escrow-funding.sh (needs a running node and wallet RPC)
 add_executable(fund_escrow_live
     SwapDaemon/tests/fund_escrow_live.cpp)
@@ -1352,6 +1358,7 @@ set(_TEST_DAEMON_TARGETS
     test_swap_funding
     test_swap_min_amount
     test_swap_escrow_terms
+    test_http_post
     fund_escrow_live
     test_pyth_feed
     test_swap_hashlock

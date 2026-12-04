@@ -24,6 +24,7 @@
 #include "Common/WinCompat.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cstring>
 #include <sstream>
@@ -43,28 +44,56 @@ void FuegoRpcClient::setWalletRpc(const std::string& host, uint16_t port) {
 
 // ── Low-level HTTP ───────────────────────────────────────────────────
 
+namespace {
+
+constexpr size_t MAX_RESPONSE_HEADER_BYTES = 64 * 1024;
+
+uint64_t millisecondsSince(const std::chrono::steady_clock::time_point& start) {
+  return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+}
+
+void limitNextRecv(int sock, uint64_t remainingMs) {
+  const uint64_t waitMs = std::max<uint64_t>(remainingMs, 1);
+#ifdef _WIN32
+  DWORD tvMs = static_cast<DWORD>(waitMs);
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
+#else
+  struct timeval tv;
+  tv.tv_sec = static_cast<time_t>(waitMs / 1000);
+  tv.tv_usec = static_cast<suseconds_t>((waitMs % 1000) * 1000);
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+}
+
+struct SocketCloser {
+  int sock;
+  ~SocketCloser() { close(sock); }
+};
+
+}  // namespace
+
 std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
                                      const std::string& path, const std::string& body,
-                                     const std::string& basicCredentials) {
+                                     const std::string& basicCredentials, bool sendSwapToken) {
+  const auto started = std::chrono::steady_clock::now();
   int sock = socket(AF_INET, SOCK_STREAM, 0);
   if (sock < 0) {
     throw std::runtime_error("Failed to create socket");
   }
+  SocketCloser closer{sock};
 
-  // Set socket timeout (10 seconds)
 #ifdef _WIN32
-  DWORD tvMs = 10000;
-  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
-  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
+  DWORD sendTimeoutMs = 10000;
+  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeoutMs), sizeof(sendTimeoutMs));
 #else
-  struct timeval tv;
-  tv.tv_sec = 10;
-  tv.tv_usec = 0;
-  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+  struct timeval sendTimeout;
+  sendTimeout.tv_sec = 10;
+  sendTimeout.tv_usec = 0;
+  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
 #endif
+  limitNextRecv(sock, m_totalTimeoutMs);
 
-  // Resolve host
   struct addrinfo hints, *result;
   std::memset(&hints, 0, sizeof(hints));
   hints.ai_family = AF_INET;
@@ -73,24 +102,20 @@ std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
   std::string portStr = std::to_string(port);
   int gai = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &result);
   if (gai != 0) {
-    close(sock);
     throw std::runtime_error("Failed to resolve host: " + host);
   }
 
-  // Connect
   int ret = connect(sock, result->ai_addr, result->ai_addrlen);
   freeaddrinfo(result);
   if (ret < 0) {
-    close(sock);
     throw std::runtime_error("Failed to connect to " + host + ":" + portStr);
   }
 
-  // Build HTTP request
   std::ostringstream req;
   req << "POST " << path << " HTTP/1.1\r\n";
   req << "Host: " << host << ":" << port << "\r\n";
   req << "Content-Type: application/json\r\n";
-  if (!m_swapToken.empty()) {
+  if (sendSwapToken && !m_swapToken.empty()) {
     req << "X-Swap-Token: " << m_swapToken << "\r\n";
   }
   if (!basicCredentials.empty()) {
@@ -110,85 +135,58 @@ std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
 #endif
                       );
   if (sent < 0 || static_cast<size_t>(sent) != request.size()) {
-    close(sock);
     throw std::runtime_error("Failed to send HTTP request");
   }
 
-  // Read response.
-  //
-  // The peer (fuegod, fuegod-testnet) does NOT honor `Connection: close` and
-  // keeps the socket open after the response body. Without Content-Length
-  // termination, recv() would block for the full SO_RCVTIMEO (10s) on every
-  // RPC — a 20s+ wedge on daemon startup (start() + checkTimeouts()).
-  //
-  // Read strategy:
-  //   1. Read until we see end-of-headers (`\r\n\r\n`).
-  //   2. Parse `Content-Length` (case-insensitive).
-  //   3. Read exactly Content-Length more bytes of body, then stop.
-  //   4. If no Content-Length is present (legacy / chunked), fall back to
-  //      read-until-close — still bounded by SO_RCVTIMEO.
-  std::string response;
-  char buf[4096];
+  // fuegod keeps the socket open after the reply, so a reply with a Content-Length is read
+  // for exactly that many bytes. Every recv shares one wall-clock deadline.
+  auto receiveMore = [&](std::string& into, size_t most) -> size_t {
+    const uint64_t elapsed = millisecondsSince(started);
+    if (elapsed >= m_totalTimeoutMs) throw std::runtime_error("HTTP reply exceeded the total timeout");
+    limitNextRecv(sock, m_totalTimeoutMs - elapsed);
+    char buf[4096];
+    const ssize_t n = recv(sock, buf, std::min(sizeof(buf), most), 0);
+    if (n < 0) throw std::runtime_error("HTTP reply timed out or failed");
+    into.append(buf, static_cast<size_t>(n));
+    return static_cast<size_t>(n);
+  };
 
-  // Phase 1: read until end of headers
+  std::string response;
   size_t headerEnd = std::string::npos;
   while (headerEnd == std::string::npos) {
-    ssize_t n = recv(sock, buf, sizeof(buf), 0);
-    if (n <= 0) break;  // closed or timeout before headers complete
-    response.append(buf, static_cast<size_t>(n));
+    if (response.size() > MAX_RESPONSE_HEADER_BYTES) throw std::runtime_error("HTTP response headers too large");
+    if (receiveMore(response, 4096) == 0) break;
     headerEnd = response.find("\r\n\r\n");
   }
-
   if (headerEnd == std::string::npos) {
-    close(sock);
     throw std::runtime_error("Malformed HTTP response (no header terminator)");
   }
 
-  // Phase 2: parse Content-Length from headers (case-insensitive)
-  auto parseContentLength = [](const std::string& hdrs) -> long long {
-    static const char* needles[] = {
-      "\r\nContent-Length:", "\r\ncontent-length:", "\r\nContent-length:"
-    };
-    size_t pos = std::string::npos;
-    for (auto* n : needles) {
-      pos = hdrs.find(n);
-      if (pos != std::string::npos) { pos += std::strlen(n); break; }
-    }
-    if (pos == std::string::npos) return -1;
-    while (pos < hdrs.size() && (hdrs[pos] == ' ' || hdrs[pos] == '\t')) ++pos;
-    long long val = 0; bool any = false;
-    while (pos < hdrs.size() && std::isdigit(static_cast<unsigned char>(hdrs[pos]))) {
-      val = val * 10 + (hdrs[pos] - '0'); ++pos; any = true;
-    }
-    return any ? val : -1;
-  };
-
-  long long contentLength = parseContentLength(response.substr(0, headerEnd + 2));
-  size_t bodyStart = headerEnd + 4;
-
-  if (contentLength >= 0) {
-    // Phase 3: read exactly Content-Length more bytes of body
-    while (response.size() - bodyStart < static_cast<size_t>(contentLength)) {
-      size_t want = static_cast<size_t>(contentLength) - (response.size() - bodyStart);
-      ssize_t n = recv(sock, buf, std::min(sizeof(buf), want), 0);
-      if (n <= 0) break;
-      response.append(buf, static_cast<size_t>(n));
-    }
-  } else {
-    // Phase 4: no Content-Length — fall back to read-until-close/timeout
-    while (true) {
-      ssize_t n = recv(sock, buf, sizeof(buf), 0);
-      if (n <= 0) break;
-      response.append(buf, static_cast<size_t>(n));
-    }
+  uint64_t contentLength = 0;
+  const FuegoRpcWire::ContentLength lengthKind =
+      FuegoRpcWire::parseContentLength(response.substr(0, headerEnd), m_maxResponseBodyBytes, contentLength);
+  if (lengthKind == FuegoRpcWire::ContentLength::INVALID) {
+    throw std::runtime_error("HTTP response has an invalid or oversize Content-Length");
   }
-  close(sock);
 
+  const size_t bodyStart = headerEnd + 4;
+  if (lengthKind == FuegoRpcWire::ContentLength::VALID) {
+    while (response.size() - bodyStart < contentLength) {
+      const size_t missing = static_cast<size_t>(contentLength) - (response.size() - bodyStart);
+      if (receiveMore(response, missing) == 0) throw std::runtime_error("HTTP response body truncated");
+    }
+    return response.substr(bodyStart, static_cast<size_t>(contentLength));
+  }
+
+  while (true) {
+    if (response.size() - bodyStart > m_maxResponseBodyBytes) throw std::runtime_error("HTTP response body exceeds the cap");
+    if (receiveMore(response, 4096) == 0) break;
+  }
   return response.substr(bodyStart);
 }
 
 std::string FuegoRpcClient::daemonPost(const std::string& path, const std::string& body) {
-  return httpPost(m_host, m_port, path, body);
+  return httpPost(m_host, m_port, path, body, "", true);
 }
 
 std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::string& params) {

@@ -64,12 +64,14 @@ ExpectedEscrowTerms negotiatedTerms() {
   terms.xfgTipHeight = XFG_TIP;
   terms.ctrCurrentHeight = CTR_CURRENT;
   terms.ctrTimeoutBlock = CTR_TIMEOUT;
+  terms.escrowConfirmations = XFG_ESCROW_LOCK_CONFIRMATIONS;
   return terms;
 }
 
 uint32_t shortestSafeRefundTimeout() {
   for (uint64_t timeout = XFG_TIP + 1; timeout < XFG_TIP + 100000; ++timeout) {
-    if (timelockOrderingOk(PAIR, XFG_TIP, timeout, CTR_CURRENT, CTR_TIMEOUT)) {
+    if (timelockOrderingOk(PAIR, XFG_TIP, timeout, CTR_CURRENT, CTR_TIMEOUT,
+                           DEFAULT_SAFETY_MARGIN_SEC + xfgEscrowLockDepthSec())) {
       return static_cast<uint32_t>(timeout);
     }
   }
@@ -158,6 +160,39 @@ int main() {
           "the funder's own check does not apply the counterparty window");
   }
 
+  {
+    ExpectedEscrowTerms shallow = terms;
+    shallow.escrowConfirmations = XFG_ESCROW_LOCK_CONFIRMATIONS - 1;
+    check(checkEscrowTerms(honestOutput(terms, safeTimeout), shallow) ==
+              EscrowTermsVerdict::INSUFFICIENT_CONFIRMATIONS,
+          "an escrow one confirmation short of the lock depth is refused");
+    shallow.escrowConfirmations = 0;
+    check(checkEscrowTerms(honestOutput(terms, safeTimeout), shallow) ==
+              EscrowTermsVerdict::INSUFFICIENT_CONFIRMATIONS,
+          "an unconfirmed (pool) escrow is refused");
+    ExpectedEscrowTerms funder = shallow;
+    funder.enforceRefundWindow = false;
+    check(checkEscrowTerms(honestOutput(terms, safeTimeout), funder) ==
+              EscrowTermsVerdict::INSUFFICIENT_CONFIRMATIONS,
+          "the funder also waits for the lock depth before ESCROW_FUNDED");
+    check(checkEscrowTerms(honestOutput(terms, safeTimeout), terms) == EscrowTermsVerdict::OK,
+          "an escrow at exactly the lock depth is accepted");
+  }
+  {
+    uint32_t withoutDepthMargin = 0;
+    for (uint64_t timeout = XFG_TIP + 1; timeout < XFG_TIP + 100000; ++timeout) {
+      if (timelockOrderingOk(PAIR, XFG_TIP, timeout, CTR_CURRENT, CTR_TIMEOUT)) {
+        withoutDepthMargin = static_cast<uint32_t>(timeout);
+        break;
+      }
+    }
+    check(withoutDepthMargin != 0 && withoutDepthMargin < safeTimeout,
+          "the lock depth widens the refund-timeout margin");
+    check(checkEscrowTerms(honestOutput(terms, withoutDepthMargin), terms) ==
+              EscrowTermsVerdict::REFUND_TIMEOUT_TOO_SHORT,
+          "a timeout safe only without the depth margin is refused");
+  }
+
   const std::string daemon = readSource("SwapDaemon/SwapDaemon.cpp");
   const std::string preSigsReady = functionBody(daemon, "bool SwapDaemon::handlePreSigsReady");
   const size_t verifyPos = preSigsReady.find("verifyEscrowFunding(");
@@ -167,6 +202,8 @@ int main() {
         "handlePreSigsReady verifies the on-chain escrow before the counterparty lock");
 
   const std::string verifier = functionBody(daemon, "bool SwapDaemon::verifyEscrowFunding");
+  check(verifier.find("getTransactionConfirmations(") != std::string::npos,
+        "verifyEscrowFunding reads the escrow confirmations");
   check(verifier.find("checkEscrowTerms(") != std::string::npos,
         "verifyEscrowFunding compares the terms with checkEscrowTerms");
 

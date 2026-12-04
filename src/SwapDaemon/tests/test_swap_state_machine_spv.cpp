@@ -12,6 +12,7 @@
 #include "Common/JsonValue.h"
 #include "SwapDaemon/SwapDatabase.h"
 #include "SwapDaemon/SwapTypes.h"
+#include "SwapDaemon/SwapTimelock.h"
 #include "SwapDaemon/SwapStateMachine.h"
 #include "SwapDaemon/SwapDaemon.h"
 #include "SwapDaemon/RpcServer.h"
@@ -1249,7 +1250,8 @@ static bool test_point_lock_requires_cross_curve_proof() {
 namespace {
 class EscrowFundingNode {
 public:
-  explicit EscrowFundingNode(const SwapParams& funded) {
+  explicit EscrowFundingNode(const SwapParams& funded,
+                             uint32_t confirmations = XFG_ESCROW_LOCK_CONFIRMATIONS) {
     CryptoNote::TransactionOutputSwapEscrow escrow;
     escrow.claimKey = funded.escrowPubKey;
     escrow.refundKey = funded.peerSwapPubKey;
@@ -1262,6 +1264,12 @@ public:
     m_fundingTxHex = Common::toHex(CryptoNote::storeToBinary(tx));
     m_server.Post(FuegoRpcWire::DaemonHttp::kGetHeight, [](const httplib::Request&, httplib::Response& response) {
       response.set_content("{\"height\":" + std::to_string(XFG_TIP) + ",\"status\":\"OK\"}", "application/json");
+    });
+    m_server.Post(FuegoRpcWire::DaemonHttp::kJsonRpc, [hash = Common::podToHex(funded.escrowTxHash), confirmations](const httplib::Request&, httplib::Response& response) {
+      const uint32_t blockHeight = XFG_TIP - confirmations;
+      response.set_content("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"txDetails\":{\"hash\":\"" + hash +
+                           "\"},\"block\":{\"height\":" + std::to_string(blockHeight) +
+                           ",\"hash\":\"" + std::string(64, 'b') + "\"}}}", "application/json");
     });
     m_server.Post(FuegoRpcWire::DaemonHttp::kGetTransactions, [this](const httplib::Request&, httplib::Response& response) {
       response.set_content("{\"txs_as_hex\":[\"" + m_fundingTxHex + "\"],\"status\":\"OK\"}", "application/json");
@@ -1314,6 +1322,45 @@ static bool test_point_lock_gate_needs_verified_proof() {
     SwapDaemonTestAccess::handlePreSigsReady(daemon, sm);
     if ((lockCalls == 1) != verified) {
       std::cout << (verified ? " [a verified point lock was not funded]" : " [an unverified point lock was funded]");
+      ok = false;
+    }
+  }
+  std::error_code ignored;
+  fs::remove_all(base, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
+static bool test_lock_gate_needs_escrow_depth() {
+  std::cout << "  test_lock_gate_needs_escrow_depth... ";
+  namespace fs = std::filesystem;
+  const fs::path base = fs::temp_directory_path() /
+      ("xfg-depth-gate-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(base);
+  bool ok = true;
+  for (const uint32_t depth : {XFG_ESCROW_LOCK_CONFIRMATIONS - 1, XFG_ESCROW_LOCK_CONFIRMATIONS}) {
+    const bool deepEnough = depth >= XFG_ESCROW_LOCK_CONFIRMATIONS;
+    AdaptorPair pair = adaptorPairFor(deepEnough ? "depth-ok" : "depth-short", SwapPair::ETH);
+    SwapParams alice = pair.alice;
+    alice.adaptorPoint = pair.bob.adaptorPoint;
+    alice.secpPubHex = pair.bob.secpPubHex;
+    alice.lockType = SwapLockType::PTLC;
+    alice.crossCurveProofVerified = true;
+    alice.ctrTimeoutBlock = PointLockClient::CTR_TIP + 10;
+    std::memset(&alice.escrowTxHash, 0x77, sizeof(alice.escrowTxHash));
+    SwapStateMachine sm(alice);
+    sm.transition(SwapState::ADAPTOR_KEYS_EXCHANGED);
+    sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);
+    sm.transition(SwapState::ADAPTOR_PRESIGS_READY);
+    Logging::ConsoleLogger logger(Logging::FATAL);
+    int lockCalls = 0;
+    EscrowFundingNode node(alice, depth);
+    SwapDaemon daemon("127.0.0.1", node.port(), (base / alice.swapId).string(), logger);
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::ETH, std::make_unique<PointLockClient>(lockCalls));
+    SwapDaemonTestAccess::handlePreSigsReady(daemon, sm);
+    if ((lockCalls == 1) != deepEnough) {
+      std::cout << (deepEnough ? " [a lock at the required depth was refused]"
+                               : " [the counterparty coin was locked on a shallow escrow]");
       ok = false;
     }
   }
@@ -1536,7 +1583,7 @@ static bool test_ring_round1_carries_janus_filler() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 33;
+  int pass = 0, total = 34;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1562,6 +1609,7 @@ int main() {
   if (test_peer_cannot_select_disabled_pure_ptlc()) ++pass;
   if (test_point_lock_requires_cross_curve_proof()) ++pass;
   if (test_point_lock_gate_needs_verified_proof()) ++pass;
+  if (test_lock_gate_needs_escrow_depth()) ++pass;
   if (test_point_lock_notice_keeps_the_whole_state("tr1:", SwapPair::BTC)) ++pass;
   if (test_point_lock_notice_keeps_the_whole_state("bs1:", SwapPair::BCH)) ++pass;
   if (test_point_lock_notice_keeps_the_whole_state("ptlc:", SwapPair::SOL)) ++pass;

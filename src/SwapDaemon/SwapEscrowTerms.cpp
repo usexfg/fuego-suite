@@ -21,9 +21,13 @@ EscrowTermsVerdict checkEscrowTerms(const TxOutputInfo& onChain,
   if (!sameKey(onChain.escrowClaimKey, expected.claimKey)) return EscrowTermsVerdict::CLAIM_KEY_MISMATCH;
   if (!sameKey(onChain.escrowRefundKey, expected.refundKey)) return EscrowTermsVerdict::REFUND_KEY_MISMATCH;
   if (!sameKey(onChain.escrowAdaptorPoint, expected.adaptorPoint)) return EscrowTermsVerdict::ADAPTOR_POINT_MISMATCH;
+  if (expected.escrowConfirmations < XFG_ESCROW_LOCK_CONFIRMATIONS) {
+    return EscrowTermsVerdict::INSUFFICIENT_CONFIRMATIONS;
+  }
   if (expected.enforceRefundWindow &&
       !timelockOrderingOk(expected.pair, expected.xfgTipHeight, onChain.escrowRefundTimeout,
-                          expected.ctrCurrentHeight, expected.ctrTimeoutBlock)) {
+                          expected.ctrCurrentHeight, expected.ctrTimeoutBlock,
+                          DEFAULT_SAFETY_MARGIN_SEC + xfgEscrowLockDepthSec())) {
     return EscrowTermsVerdict::REFUND_TIMEOUT_TOO_SHORT;
   }
   return EscrowTermsVerdict::OK;
@@ -37,6 +41,7 @@ const char* escrowTermsVerdictText(EscrowTermsVerdict verdict) {
     case EscrowTermsVerdict::CLAIM_KEY_MISMATCH: return "escrow claim key differs from the aggregated escrow key";
     case EscrowTermsVerdict::REFUND_KEY_MISMATCH: return "escrow refund key is not the counterparty's negotiated swap key";
     case EscrowTermsVerdict::ADAPTOR_POINT_MISMATCH: return "escrow adaptor point differs from the negotiated adaptor point";
+    case EscrowTermsVerdict::INSUFFICIENT_CONFIRMATIONS: return "escrow funding tx is not yet confirmed to the required XFG depth";
     case EscrowTermsVerdict::REFUND_TIMEOUT_TOO_SHORT: return "escrow refund timeout leaves no safe window for the counterparty lock and claim";
   }
   return "unknown";

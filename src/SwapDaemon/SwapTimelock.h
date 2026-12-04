@@ -15,6 +15,13 @@ namespace XfgSwap {
 
 // Safety margin: XFG refund window must outlast counterparty by at least this.
 constexpr uint64_t DEFAULT_SAFETY_MARGIN_SEC = 3600;
+// XFG confirmations an escrow funding tx needs before the counterparty coin is
+// locked against it. The daemon already waits for 6 XFG confirmations before it
+// acts on a confirmed XFG claim; the lock is the more exposed step (a reorg
+// after it strands the locker's coin behind a vanished escrow), so it uses the
+// same depth: 6 blocks at the 480 s target is 48 minutes of work Bob must
+// redo to reverse it.
+constexpr uint32_t XFG_ESCROW_LOCK_CONFIRMATIONS = 6;
 constexpr uint64_t MIN_CLAIM_RUNWAY_MS = 3600ULL * 1000ULL;
 constexpr uint64_t MIN_CLAIM_RUNWAY_BLOCKS = 30;
 
@@ -27,6 +34,10 @@ uint64_t maxMsPerBlock(SwapPair pair);
 // Fastest sustained XFG block interval the difficulty algorithm treats as
 // plausible: LWMA-1 clamps each solve time to at least DIFFICULTY_TARGET / 3.
 uint64_t xfgMinMsPerBlock();
+
+// Wall-clock seconds the escrow lock confirmations take at the fastest
+// plausible XFG block interval.
+uint64_t xfgEscrowLockDepthSec();
 
 // Compatibility name for the ordering-side (maximum) estimate.
 uint64_t msPerBlock(SwapPair pair);

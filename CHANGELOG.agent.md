@@ -1,3 +1,29 @@
+## SwapDaemon guardian findings: escrow depth, v3/v4 claim path, funding reservations, fail-closed lock verifiers, timelock margin, bounded history, dust-free amounts, httpPost, epoch history (t37)
+
+**Feature name**: HA Alice locks only on an escrow with at least XFG_ESCROW_LOCK_CONFIRMATIONS confirmations; HB restored v3/v4 swaps keep their claim path once locked; M1 persisted funding input reservations; M2 fail-closed Sol/TON/SIA lock verification; M3 timelock margin from per-chain confirmations; M4 bounded wallet history scan; D1 dust-free swap amounts; L1 httpPost deadline/status/chunked; L2 get_epoch_history test and field docs
+**Agent**: Claude Code (thread t37, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: none intended. Daemon-side only; any needed consensus rule change stops the thread.
+**Assumptions**: XFG lock depth equals the daemon's existing 6-confirmation XFG depth; evidence log /home/claude/out/t37.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | HA escrow depth before ESCROW_FUNDED and lock, margin includes depth | t37 | 2026-12-04 | IN PROGRESS |
+| 2 | HB v3/v4 locked swap keeps claim path | t37 | 2026-12-04 | TODO |
+| 3 | M1 reservations persist across restart; permanent rejection fails swap cleanly | t37 | 2026-12-04 | TODO |
+| 4 | M2 Sol/TON/SIA verifyLock fail closed with runway | t37 | 2026-12-04 | TODO |
+| 5 | M3 timelock margin max(3600s, confirmations x block time + XFG runway) | t37 | 2026-12-04 | TODO |
+| 6 | M4 paged collectSpendableOutputs | t37 | 2026-12-04 | TODO |
+| 7 | D1 dust-free swap amounts | t37 | 2026-12-04 | TODO |
+| 8 | L1 httpPost connect deadline, status check, chunked | t37 | 2026-12-04 | TODO |
+| 9 | L2 get_epoch_history test and field docs | t37 | 2026-12-04 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | TODO | |
+| Tests pass | TODO | |
+| All tasks done | TODO | |
+
 ## SwapDaemon guardian findings: escrow terms, funding persistence and inputs, fee constant, v3 restore, httpPost, claim/refund sweep (t36)
 
 **Feature name**: H1 Alice checks the on-chain escrow terms before she locks; M2 funding tx persisted before broadcast; M3 funding input selection excludes pool-pending and in-flight reserved outputs; L4 one claim/refund network fee constant; L5 v3 swaps restore refund-only; L6 httpPost hardening; I1 claim/refund output reaches the owner's wallet

@@ -15,7 +15,8 @@ enum class EscrowTermsVerdict {
   CLAIM_KEY_MISMATCH,
   REFUND_KEY_MISMATCH,
   ADAPTOR_POINT_MISMATCH,
-  REFUND_TIMEOUT_TOO_SHORT
+  REFUND_TIMEOUT_TOO_SHORT,
+  INSUFFICIENT_CONFIRMATIONS
 };
 
 struct ExpectedEscrowTerms {
@@ -24,6 +25,7 @@ struct ExpectedEscrowTerms {
   Crypto::PublicKey refundKey;
   Crypto::PublicKey adaptorPoint;
   SwapPair pair = SwapPair::BTC;
+  uint32_t escrowConfirmations = 0;
   bool enforceRefundWindow = true;
   uint64_t xfgTipHeight = 0;
   uint64_t ctrCurrentHeight = 0;

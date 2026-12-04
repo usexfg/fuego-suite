@@ -1841,6 +1841,11 @@ bool SwapDaemon::verifyEscrowFunding(const SwapParams& params) {
   expected.pair = params.pair;
   expected.refundKey = (params.role == SwapRole::BOB) ? params.ourSwapPubKey : params.peerSwapPubKey;
   expected.enforceRefundWindow = (params.role == SwapRole::ALICE);
+  if (!m_rpc.getTransactionConfirmations(Common::podToHex(params.escrowTxHash),
+                                         expected.escrowConfirmations)) {
+    m_logger(Logging::WARNING) << "  Cannot read the escrow funding tx confirmations";
+    return false;
+  }
   if (expected.enforceRefundWindow) {
     uint32_t xfgTip = 0;
     IChainClient* client = m_chainRegistry.getClient(params.pair);

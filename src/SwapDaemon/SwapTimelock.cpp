@@ -20,6 +20,10 @@ uint64_t xfgMinMsPerBlock() {
   return CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL / 3;
 }
 
+uint64_t xfgEscrowLockDepthSec() {
+  return XFG_ESCROW_LOCK_CONFIRMATIONS * xfgMinMsPerBlock() / 1000ULL;
+}
+
 uint64_t msPerBlock(SwapPair pair) {
   return maxMsPerBlock(pair);
 }

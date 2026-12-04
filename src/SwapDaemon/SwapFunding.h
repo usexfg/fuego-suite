@@ -1,0 +1,81 @@
+// Copyright (c) 2017-2026 Fuego Developers
+//
+// This file is part of Fuego.
+//
+// Fuego is free software distributed in the hope that it
+// will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+// PURPOSE. You can redistribute it and/or modify it under the terms
+// of the GNU General Public License v3 or later versions as published
+// by the Free Software Foundation. Fuego includes elements written
+// by third parties. See file labeled LICENSE for more details.
+// You should have received a copy of the GNU General Public License
+// along with Fuego. If not, see <https://www.gnu.org/licenses/>.
+
+#pragma once
+
+#include "SwapTxBuilder.h"
+#include "crypto/crypto.h"
+#include "crypto/hash.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace XfgSwap {
+
+class FuegoRpcClient;
+
+// A key output the wallet owns and can spend, with everything a ring signature needs.
+// The one-time secret is wiped when the object is destroyed.
+struct WalletOutput {
+  uint64_t amount = 0;
+  uint64_t globalIndex = 0;
+  Crypto::Hash txHash{};
+  uint32_t outputIndex = 0;
+  Crypto::PublicKey outputKey{};
+  Crypto::SecretKey outputSecret{};
+  Crypto::KeyImage keyImage{};
+
+  WalletOutput() = default;
+  WalletOutput(const WalletOutput&) = default;
+  WalletOutput& operator=(const WalletOutput&) = default;
+  ~WalletOutput();
+};
+
+namespace SwapFunding {
+
+// Bounds the funding tx size: each input carries a full ring signature.
+constexpr size_t MAX_FUNDING_INPUTS = 16;
+
+// Real output plus decoys; the same ring size fundEscrow has always used.
+constexpr size_t FUNDING_RING_SIZE = 9;
+
+// Strict reading of the unlock rules: a height lock must already be passed by the chain tip
+// (no allowance for the consensus +1 delta), a time lock by the wall clock, and the output
+// needs the standard spendable age. chainHeight is the node's block count.
+bool isOutputSpendable(uint64_t txBlockHeight, uint64_t unlockTime, uint64_t chainHeight,
+                       uint64_t nowUnixSeconds);
+
+// Fewest inputs whose sum covers `required`. Candidates are ordered by amount descending,
+// then tx hash, then output index, so the same wallet state always yields the same set.
+// Fails with a message naming the shortfall or the input cap.
+bool selectFundingInputs(std::vector<WalletOutput> candidates, uint64_t required,
+                         std::vector<WalletOutput>& selected, std::string& error);
+
+// Derives every output of the wallet's confirmed transactions that is unspent, unlocked and
+// aged. The daemon already holds the spend and view secrets (setMakerKeys / xfgViewKeyHex),
+// so the wallet RPC supplies only the transaction list.
+bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spendSecret,
+                             const Crypto::PublicKey& spendPublic,
+                             const Crypto::SecretKey& viewSecret, uint64_t nowUnixSeconds,
+                             std::vector<WalletOutput>& outputs, std::string& error);
+
+// Fetches decoys at the input's amount (ring of FUNDING_RING_SIZE with the real output
+// included, sorted by global index) and fills the builder input.
+bool buildFundingInput(FuegoRpcClient& rpc, const WalletOutput& owned,
+                       SwapTxBuilder::FundingInput& input, std::string& error);
+
+}  // namespace SwapFunding
+}  // namespace XfgSwap

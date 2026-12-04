@@ -685,15 +685,50 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
   return true;
 }
 
-bool SwapTxBuilder::buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx) {
-  if (plan.escrowAmount == 0 || plan.ringGlobalIndices.empty() ||
-      plan.ringGlobalIndices.size() != plan.ringPubKeys.size() ||
-      plan.realIndex >= plan.ringPubKeys.size()) {
-    return false;
+namespace {
+
+struct FundingChange {
+  std::vector<uint64_t> outputAmounts;
+  uint64_t foldedDust = 0;
+};
+
+FundingChange splitFundingChange(uint64_t changeAmount) {
+  FundingChange change;
+  CryptoNote::decompose_amount_into_digits(
+      changeAmount, CryptoNote::parameters::DEFAULT_DUST_THRESHOLD,
+      [&](uint64_t chunk) { change.outputAmounts.push_back(chunk); },
+      [&](uint64_t dust) { change.foldedDust += dust; });
+  return change;
+}
+
+bool refuseFunding(std::string* error, const std::string& reason) {
+  if (error) *error = reason;
+  return false;
+}
+
+}  // namespace
+
+bool SwapTxBuilder::buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx,
+                                         std::string* error) {
+  if (plan.escrowAmount == 0) return refuseFunding(error, "escrow amount is zero");
+  if (plan.inputs.empty()) return refuseFunding(error, "funding tx has no inputs");
+
+  uint64_t totalInput = 0;
+  for (const FundingInput& input : plan.inputs) {
+    if (input.ringGlobalIndices.empty() || input.ringGlobalIndices.size() != input.ringPubKeys.size() ||
+        input.realIndex >= input.ringPubKeys.size()) {
+      return refuseFunding(error, "funding input has a malformed ring");
+    }
+    if (input.amount > UINT64_MAX - totalInput) return refuseFunding(error, "funding inputs overflow");
+    totalInput += input.amount;
   }
+  if (plan.escrowAmount > UINT64_MAX - plan.fee) return refuseFunding(error, "escrow amount plus fee overflows");
   const uint64_t needed = plan.escrowAmount + plan.fee;
-  if (needed < plan.escrowAmount || plan.inputAmount < needed) return false;
-  const uint64_t changeAmount = plan.inputAmount - needed;
+  if (totalInput < needed) {
+    return refuseFunding(error, "insufficient funds: inputs total " + std::to_string(totalInput) +
+                                    " atomic units, escrow plus fee needs " + std::to_string(needed));
+  }
+  const FundingChange change = splitFundingChange(totalInput - needed);
 
   tx = CryptoNote::Transaction{};
   tx.version = CryptoNote::TRANSACTION_VERSION_1;
@@ -702,25 +737,31 @@ bool SwapTxBuilder::buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNo
   CryptoNote::KeyPair txKey;
   Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
   CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-  if (plan.janusFiller && !CryptoNote::addJanusFillerWhenMissing(tx.extra, txKey.secretKey)) return false;
+  if (plan.janusFiller && !CryptoNote::addJanusFillerWhenMissing(tx.extra, txKey.secretKey)) {
+    OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
+    return refuseFunding(error, "cannot add the janus filler");
+  }
 
-  CryptoNote::KeyInput input;
-  input.amount = plan.inputAmount;
-  input.outputIndexes = CryptoNote::absolute_output_offsets_to_relative(plan.ringGlobalIndices);
-  input.keyImage = plan.keyImage;
-  tx.inputs.push_back(input);
+  for (const FundingInput& planned : plan.inputs) {
+    CryptoNote::KeyInput input;
+    input.amount = planned.amount;
+    input.outputIndexes = CryptoNote::absolute_output_offsets_to_relative(planned.ringGlobalIndices);
+    input.keyImage = planned.keyImage;
+    tx.inputs.push_back(input);
+  }
 
   CryptoNote::TransactionOutput escrowOutput;
   escrowOutput.amount = plan.escrowAmount;
   escrowOutput.target = plan.escrowOutput;
   tx.outputs.push_back(escrowOutput);
 
-  if (changeAmount != 0) {
+  for (uint64_t changeAmount : change.outputAmounts) {
     Crypto::KeyDerivation derivation;
     CryptoNote::KeyOutput changeTarget;
     if (!Crypto::generate_key_derivation(plan.changeViewKey, txKey.secretKey, derivation) ||
         !Crypto::derive_public_key(derivation, tx.outputs.size(), plan.changeSpendKey, changeTarget.key)) {
-      return false;
+      OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
+      return refuseFunding(error, "cannot derive a change output key");
     }
     CryptoNote::TransactionOutput changeOutput;
     changeOutput.amount = changeAmount;
@@ -730,12 +771,16 @@ bool SwapTxBuilder::buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNo
   OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
 
   Crypto::Hash prefixHash;
-  if (!CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) return false;
-  std::vector<const Crypto::PublicKey*> ring;
-  for (const Crypto::PublicKey& key : plan.ringPubKeys) ring.push_back(&key);
-  tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
-  Crypto::generate_ring_signature(prefixHash, plan.keyImage, ring, plan.inputSecret, plan.realIndex,
-                                  tx.signatures[0].data());
+  if (!CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) {
+    return refuseFunding(error, "cannot hash the transaction prefix");
+  }
+  for (const FundingInput& planned : plan.inputs) {
+    std::vector<const Crypto::PublicKey*> ring;
+    for (const Crypto::PublicKey& key : planned.ringPubKeys) ring.push_back(&key);
+    tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
+    Crypto::generate_ring_signature(prefixHash, planned.keyImage, ring, planned.secret, planned.realIndex,
+                                    tx.signatures.back().data());
+  }
   return true;
 }
 

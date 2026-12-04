@@ -1,0 +1,145 @@
+// Copyright (c) 2017-2026 Fuego Developers
+//
+// This file is part of Fuego.
+//
+// Fuego is free software distributed in the hope that it
+// will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+// PURPOSE. You can redistribute it and/or modify it under the terms
+// of the GNU General Public License v3 or later versions as published
+// by the Free Software Foundation. Fuego includes elements written
+// by third parties. See file labeled LICENSE for more details.
+// You should have received a copy of the GNU General Public License
+// along with Fuego. If not, see <https://www.gnu.org/licenses/>.
+
+// Input selection and spendability rules for escrow funding (pure functions).
+
+#include "../SwapFunding.h"
+#include "../FuegoRpcWire.h"
+#include "CryptoNoteConfig.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <string>
+
+using namespace XfgSwap;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+static void check(bool cond, const std::string& what) {
+  ++g_checks;
+  if (!cond) { ++g_failures; std::printf("FAIL  %s\n", what.c_str()); }
+}
+
+static WalletOutput output(uint64_t amount, uint8_t hashByte, uint32_t index) {
+  WalletOutput out;
+  out.amount = amount;
+  std::memset(out.txHash.data, hashByte, sizeof(out.txHash.data));
+  out.outputIndex = index;
+  return out;
+}
+
+static std::string identity(const std::vector<WalletOutput>& outs) {
+  std::string id;
+  for (const WalletOutput& o : outs)
+    id += std::to_string(o.amount) + ":" + std::to_string(o.txHash.data[0]) + ":" + std::to_string(o.outputIndex) + ";";
+  return id;
+}
+
+int main() {
+  const uint64_t age = CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE;
+  const uint64_t heightLockLimit = CryptoNote::parameters::CRYPTONOTE_MAX_BLOCK_NUMBER;
+
+  // ---- spendability: unconfirmed, young, height-locked and time-locked outputs are refused
+  check(SwapFunding::isOutputSpendable(100, 0, 100 + age, 0), "an output exactly at the spendable age is spendable");
+  check(!SwapFunding::isOutputSpendable(100, 0, 100 + age - 1, 0), "one block younger than the age is refused");
+  check(!SwapFunding::isOutputSpendable(100, 0, 0, 0), "an unknown chain height refuses everything");
+  check(SwapFunding::isOutputSpendable(100, 500, 501, 0), "a height lock passed by the tip is spendable");
+  check(!SwapFunding::isOutputSpendable(100, 500, 500, 0), "a height lock equal to the tip is still refused");
+  check(!SwapFunding::isOutputSpendable(100, 900, 501, 0), "a future height lock is refused");
+  check(SwapFunding::isOutputSpendable(100, heightLockLimit + 10, 1000, heightLockLimit + 10), "a passed time lock is spendable");
+  check(!SwapFunding::isOutputSpendable(100, heightLockLimit + 10, 1000, heightLockLimit + 9), "a future time lock is refused");
+  check(!SwapFunding::isOutputSpendable(UINT64_MAX, 0, UINT64_MAX, 0), "a block height near the maximum does not wrap the age check");
+
+  // ---- selection: fewest inputs
+  {
+    std::vector<WalletOutput> wallet = {output(5, 1, 0), output(40, 2, 0), output(30, 3, 0), output(20, 4, 0), output(1, 5, 0)};
+    std::vector<WalletOutput> chosen;
+    std::string error;
+    check(SwapFunding::selectFundingInputs(wallet, 60, chosen, error), "60 is coverable");
+    check(chosen.size() == 2 && chosen[0].amount == 40 && chosen[1].amount == 30,
+          "40+30 is the fewest-input cover, largest outputs first");
+    check(SwapFunding::selectFundingInputs(wallet, 40, chosen, error) && chosen.size() == 1 && chosen[0].amount == 40,
+          "an exact single output is one input");
+    check(SwapFunding::selectFundingInputs(wallet, 96, chosen, error) && chosen.size() == 5,
+          "the whole wallet when that is what it takes");
+  }
+
+  // ---- selection: deterministic under any candidate order, ties broken by tx hash then index
+  {
+    std::vector<WalletOutput> wallet = {output(10, 9, 1), output(10, 3, 2), output(10, 3, 0), output(10, 7, 0), output(4, 1, 0)};
+    std::vector<WalletOutput> reference;
+    std::string error;
+    check(SwapFunding::selectFundingInputs(wallet, 25, reference, error), "tie case is coverable");
+    check(reference.size() == 3 && reference[0].txHash.data[0] == 3 && reference[0].outputIndex == 0 &&
+              reference[1].txHash.data[0] == 3 && reference[1].outputIndex == 2 && reference[2].txHash.data[0] == 7,
+          "equal amounts pick the lowest tx hash, then the lowest output index");
+    std::mt19937 rng(1234);
+    bool allSame = true;
+    for (int round = 0; round < 50; ++round) {
+      std::shuffle(wallet.begin(), wallet.end(), rng);
+      std::vector<WalletOutput> again;
+      allSame = allSame && SwapFunding::selectFundingInputs(wallet, 25, again, error) && identity(again) == identity(reference);
+    }
+    check(allSame, "50 shuffles of the candidate list give the identical selection");
+  }
+
+  // ---- insufficient funds: a clear error naming need and have, nothing selected
+  {
+    std::vector<WalletOutput> wallet = {output(30, 1, 0), output(20, 2, 0)};
+    std::vector<WalletOutput> chosen = {output(1, 9, 9)};
+    std::string error;
+    check(!SwapFunding::selectFundingInputs(wallet, 51, chosen, error), "51 is not coverable by 50");
+    check(chosen.empty(), "and nothing is selected");
+    check(error.find("insufficient spendable XFG") != std::string::npos && error.find("51") != std::string::npos &&
+              error.find("50") != std::string::npos,
+          "the error names the need (51) and the balance (50)");
+    check(!SwapFunding::selectFundingInputs({}, 1, chosen, error), "an empty wallet cannot fund");
+  }
+
+  // ---- input cap
+  {
+    std::vector<WalletOutput> dustPile;
+    for (uint32_t i = 0; i < SwapFunding::MAX_FUNDING_INPUTS + 4; ++i) dustPile.push_back(output(10, 1, i));
+    std::vector<WalletOutput> chosen;
+    std::string error;
+    check(!SwapFunding::selectFundingInputs(dustPile, 10 * (SwapFunding::MAX_FUNDING_INPUTS + 1), chosen, error),
+          "a cover needing more than the input cap is refused");
+    check(error.find("consolidate") != std::string::npos, "and the error says to consolidate");
+    check(SwapFunding::selectFundingInputs(dustPile, 10 * SwapFunding::MAX_FUNDING_INPUTS, chosen, error) &&
+              chosen.size() == SwapFunding::MAX_FUNDING_INPUTS,
+          "a cover of exactly the cap is accepted");
+  }
+
+  // ---- wallet transfer list parsing fails closed
+  {
+    std::vector<FuegoRpcWire::WalletTransferRef> refs;
+    const std::string hash(64, 'a');
+    const std::string good = "{\"result\":{\"transfers\":[{\"transactionHash\":\"" + hash +
+                             "\",\"blockIndex\":42,\"unlockTime\":0,\"amount\":5,\"output\":false}]}}";
+    check(FuegoRpcWire::parseWalletTransfers(good, refs) && refs.size() == 1 && refs[0].blockHeight == 42 &&
+              refs[0].txHashHex == hash,
+          "a wallet transfer list parses");
+    check(!FuegoRpcWire::parseWalletTransfers("{\"result\":{\"transfers\":[{\"blockIndex\":1}]}}", refs),
+          "an entry without a hash fails the whole list");
+    check(!FuegoRpcWire::parseWalletTransfers("{\"transfers\":[]}", refs), "a body without the result envelope is refused");
+    check(FuegoRpcWire::parseWalletTransfers("{\"result\":{\"transfers\":[]}}", refs) && refs.empty(),
+          "an empty list parses to no refs");
+  }
+
+  std::printf("test_swap_funding: %d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

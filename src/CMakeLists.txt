@@ -248,6 +248,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/SwapDaemon.cpp
     SwapDaemon/SwapTimelock.cpp
     SwapDaemon/SwapTxBuilder.cpp
+    SwapDaemon/SwapFunding.cpp
     SwapDaemon/SwapPeerProtocol.cpp
     SwapDaemon/SwapP2P.cpp
     SwapDaemon/FuegoRpcClient.cpp
@@ -1063,6 +1064,12 @@ add_executable(test_rpc_method_names
 target_compile_definitions(test_rpc_method_names PRIVATE FUEGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(test_rpc_method_names PRIVATE Common)
 
+# SwapDaemon test: escrow funding input selection and spendability rules
+add_executable(test_swap_funding
+    SwapDaemon/tests/test_swap_funding.cpp)
+target_link_libraries(test_swap_funding PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon unit test: DeFiLlama /prices/current parser (canned bodies)
 add_executable(test_defillama_feed
     SwapDaemon/tests/test_defillama_feed.cpp)
@@ -1320,6 +1327,7 @@ set(_TEST_DAEMON_TARGETS
     test_price_status
     test_funding_gates
     test_rpc_method_names
+    test_swap_funding
     test_pyth_feed
     test_swap_hashlock
     test_sol_htlc_address

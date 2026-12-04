@@ -20,6 +20,7 @@
 #include "SwapPtlcLock.h"
 #include "SwapTimelock.h"
 #include "SwapTxBuilder.h"
+#include "SwapFunding.h"
 #include "SwapPeerProtocol.h"
 #include "Utxo/UtxoHtlcFullNode.h"
 #include "Common/StringTools.h"
@@ -77,6 +78,7 @@
 #include <sstream>
 #include <cstring>
 #include <ctime>
+#include <openssl/crypto.h>
 #include <stdexcept>
 #include <thread>
 #include <chrono>
@@ -1628,141 +1630,43 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
     return false;
   }
 
-  // 1. Create a known output via optimize RPC. The funding tx pays the network
-  // minimum fee on top of the escrow amount, so the input must cover both.
+  // 1. The funding tx pays the network fee on top of the escrow amount, from as many of the
+  // wallet's own outputs as it takes. The maker spend and view secrets are already held by
+  // the daemon (setMakerKeys / xfgViewKeyHex), so no secret is requested from the wallet RPC.
   const uint64_t fundingFee = SwapTxBuilder::MIN_FEE;
   if (params.xfgAmount > UINT64_MAX - fundingFee) {
     m_logger(Logging::ERROR) << "  Escrow amount plus the network fee overflows";
     return false;
   }
   const uint64_t requiredInput = params.xfgAmount + fundingFee;
-  TransferResult opt;
-  if (!m_rpc.optimizeWallet(requiredInput, opt)) {
-    m_logger(Logging::ERROR) << "  optimize RPC failed";
+
+  std::vector<WalletOutput> spendable;
+  std::string fundingError;
+  if (!SwapFunding::collectSpendableOutputs(m_rpc, m_makerSecretKey, m_makerPublicKey, m_makerViewSecretKey,
+                                            static_cast<uint64_t>(std::time(nullptr)), spendable, fundingError)) {
+    m_logger(Logging::ERROR) << "  Cannot list the wallet's spendable outputs: " << fundingError;
     return false;
   }
-  m_logger(Logging::INFO) << "  Optimize tx: " << opt.txHash;
-
-  // 2. Derive txPubKey and one-time secret
-  Crypto::SecretKey txSec;
-  if (!Common::podFromHex(opt.txSecretKey, txSec)) return false;
-  Crypto::PublicKey txPubKey;
-  if (!Crypto::secret_key_to_public_key(txSec, txPubKey)) return false;
-
-  Crypto::KeyDerivation derivation;
-  if (!Crypto::generate_key_derivation(txPubKey, m_makerViewSecretKey, derivation))
-    return false;
-
-  // 3. Poll for the optimize output global index.
-  // The optimize tx creates outputs at various amounts. We try all output
-  // indices (0..9) in the derivation and match against on-chain outputs.
-  Crypto::PublicKey derivedKey;
-  Crypto::SecretKey outputSecret;
-  Crypto::KeyImage keyImage;
-  uint32_t realGI = 0;
-  uint64_t inputAmount = 0;
-  bool found = false;
-  size_t foundOutIdx = 0;
-  bool ownedOutputSeen = false;
-  uint64_t largestOwnedOutput = 0;
-
-  for (int retry = 0; retry < 200 && !found; ++retry) {
-    std::this_thread::sleep_for(std::chrono::seconds(5));
-    std::vector<TxOutputInfo> optOuts;
-    if (m_rpc.getTransactionOutputs(opt.txHash, optOuts) && !optOuts.empty()) {
-      for (size_t outIdx = 0; outIdx < 10 && !found; ++outIdx) {
-        Crypto::derive_public_key(derivation, outIdx, m_makerPublicKey, derivedKey);
-        for (size_t i = 0; i < optOuts.size(); ++i) {
-          if (std::memcmp(&optOuts[i].targetKey, &derivedKey,
-                          sizeof(Crypto::PublicKey)) == 0) {
-            foundOutIdx = outIdx;
-            uint64_t realAmt = optOuts[i].amount;
-            ownedOutputSeen = true;
-            largestOwnedOutput = std::max(largestOwnedOutput, realAmt);
-            if (realAmt < requiredInput) break;
-            std::vector<RandomOutputEntry> outs;
-            if (m_rpc.getRandomOutputs(realAmt, 100, outs)) {
-              for (auto& o : outs) {
-                if (std::memcmp(&o.outKey, &derivedKey,
-                                sizeof(Crypto::PublicKey)) == 0) {
-                  realGI = static_cast<uint32_t>(o.globalIndex);
-                  inputAmount = realAmt;
-                  found = true;
-                  m_logger(Logging::INFO) << "  Optimize output at gi=" << realGI
-                    << " amt=" << realAmt << " outIdx=" << outIdx;
-                  // Re-derive secret and key image with the correct index
-                  Crypto::derive_secret_key(derivation, outIdx, m_makerSecretKey, outputSecret);
-                  Crypto::generate_key_image(derivedKey, outputSecret, keyImage);
-                  break;
-                }
-              }
-            }
-            break;
-          }
-        }
-      }
-    }
-    if (!found && ownedOutputSeen && largestOwnedOutput < requiredInput) {
-      // The optimize tx's outputs are final: waiting cannot create a larger one.
-      // The wallet's optimize RPC takes no threshold and splits what it sweeps into
-      // decimal denominations, so no output is guaranteed to cover the escrow.
-      m_logger(Logging::ERROR) << "  Optimize tx " << opt.txHash << " has no output of at least "
-        << requiredInput << " atomic (largest is " << largestOwnedOutput
-        << "); the wallet cannot fund this escrow from one output";
-      return false;
-    }
-    if (!found && retry % 10 == 0)
-      m_logger(Logging::INFO) << "  Waiting for optimize tx confirmation... (" << retry << ")";
-  }
-  if (!found) {
-    m_logger(Logging::ERROR) << "  Optimize output not found after polling";
+  std::vector<WalletOutput> chosen;
+  if (!SwapFunding::selectFundingInputs(spendable, requiredInput, chosen, fundingError)) {
+    m_logger(Logging::ERROR) << "  " << fundingError;
     return false;
   }
-  // realGI is the optimize *input* global index — NOT the escrow output.
-  // escrowOutputIndex is resolved after the escrow funding tx confirms.
-  m_logger(Logging::INFO) << "  Optimize input at gi=" << realGI
-    << " (local outIdx=" << foundOutIdx << ")";
+  m_logger(Logging::INFO) << "  Funding from " << chosen.size() << " input(s) of " << spendable.size()
+                          << " spendable output(s)";
 
-  // 4. Get decoy outputs
-  std::vector<RandomOutputEntry> decoys;
-  if (!m_rpc.getRandomOutputs(inputAmount, 9, decoys) || decoys.size() < 9) {
-    m_logger(Logging::ERROR) << "  Insufficient decoys: " << decoys.size();
-    return false;
-  }
-  decoys.erase(std::remove_if(decoys.begin(), decoys.end(),
-      [realGI](const RandomOutputEntry& e) { return e.globalIndex == realGI; }),
-      decoys.end());
-  if (decoys.size() < 8) {
-    m_logger(Logging::ERROR) << "  Not enough decoys after filtering";
-    return false;
-  }
-  decoys.resize(8);
-
-  // 5. Build ring
-  struct RM { uint32_t gi; Crypto::PublicKey pk; };
-  std::vector<RM> ring;
-  ring.push_back({realGI, derivedKey});
-  for (auto& d : decoys) ring.push_back({(uint32_t)d.globalIndex, d.outKey});
-  std::sort(ring.begin(), ring.end(),
-            [](const RM& a, const RM& b) { return a.gi < b.gi; });
-  size_t realIdx = 0;
-  for (size_t i = 0; i < ring.size(); ++i)
-    if (ring[i].gi == realGI) { realIdx = i; break; }
-
-  std::vector<uint32_t> abs;
-  std::vector<Crypto::PublicKey> ringKeys;
-  for (auto& r : ring) { abs.push_back(r.gi); ringKeys.push_back(r.pk); }
-
-  // 6. Plan the escrow funding tx
+  // 2. Plan the escrow funding tx, one ring per input
   SwapTxBuilder::EscrowFundingPlan plan;
   plan.escrowAmount = params.xfgAmount;
   plan.fee = fundingFee;
-  plan.inputAmount = inputAmount;
-  plan.keyImage = keyImage;
-  plan.inputSecret = outputSecret;
-  plan.realIndex = realIdx;
-  plan.ringGlobalIndices = abs;
-  plan.ringPubKeys = ringKeys;
+  for (const WalletOutput& owned : chosen) {
+    SwapTxBuilder::FundingInput input;
+    if (!SwapFunding::buildFundingInput(m_rpc, owned, input, fundingError)) {
+      m_logger(Logging::ERROR) << "  " << fundingError;
+      return false;
+    }
+    plan.inputs.push_back(std::move(input));
+  }
   plan.changeSpendKey = m_makerPublicKey;
   if (!Crypto::secret_key_to_public_key(m_makerViewSecretKey, plan.changeViewKey)) return false;
   bool janusExpected = false;
@@ -1808,8 +1712,11 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
 
   // 7. Build and ring-sign
   CryptoNote::Transaction tx;
-  if (!SwapTxBuilder::buildEscrowFundingTx(plan, tx)) {
-    m_logger(Logging::ERROR) << "  Cannot build the escrow funding tx";
+  std::string buildError;
+  const bool built = SwapTxBuilder::buildEscrowFundingTx(plan, tx, &buildError);
+  for (SwapTxBuilder::FundingInput& input : plan.inputs) OPENSSL_cleanse(&input.secret, sizeof(input.secret));
+  if (!built) {
+    m_logger(Logging::ERROR) << "  Cannot build the escrow funding tx: " << buildError;
     return false;
   }
 

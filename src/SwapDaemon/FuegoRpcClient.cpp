@@ -18,6 +18,8 @@
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/CryptoNoteBasic.h"
+#include "Rpc/CoreRpcServerCommandsDefinitions.h"
+#include "Serialization/SerializationTools.h"
 #include "Common/WinCompat.h"
 
 #include <algorithm>
@@ -466,10 +468,8 @@ bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,
   }
 }
 
-bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
-                                           std::vector<TxOutputInfo>& outputs) {
+bool FuegoRpcClient::getTransaction(const std::string& txHashHex, CryptoNote::Transaction& tx) {
   try {
-    // POST /gettransactions with {"txs_hashes": ["<hash>"]}
     std::ostringstream body;
     body << "{\"txs_hashes\":[\"" << txHashHex << "\"]}";
 
@@ -480,7 +480,6 @@ bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
       return false;
     }
 
-    // Check that the tx was found (not in missed_tx)
     if (json.contains("missed_tx")) {
       const auto& missed = json("missed_tx");
       if (missed.isArray() && missed.size() > 0) {
@@ -497,39 +496,81 @@ bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
       return false;
     }
 
-    // Parse the raw transaction binary to extract outputs.
-    // The tx blob is hex-encoded CryptoNote::Transaction.
-    std::string txHex = txsHex[0].getString();
     std::vector<uint8_t> txBlob;
-    if (!Common::fromHex(txHex, txBlob) || txBlob.empty()) {
+    if (!Common::fromHex(txsHex[0].getString(), txBlob) || txBlob.empty()) {
       return false;
     }
+    return CryptoNote::fromBinaryArray(tx, txBlob);
+  } catch (const std::exception&) {
+    return false;
+  }
+}
 
-    CryptoNote::Transaction tx;
-    if (!CryptoNote::fromBinaryArray(tx, txBlob)) {
+bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
+                                           std::vector<TxOutputInfo>& outputs) {
+  CryptoNote::Transaction tx;
+  if (!getTransaction(txHashHex, tx)) return false;
+
+  outputs.clear();
+  outputs.reserve(tx.outputs.size());
+  for (const auto& out : tx.outputs) {
+    if (out.target.type() == typeid(CryptoNote::KeyOutput)) {
+      TxOutputInfo info;
+      info.amount = out.amount;
+      info.targetKey = boost::get<CryptoNote::KeyOutput>(out.target).key;
+      outputs.push_back(info);
+    } else if (out.target.type() == typeid(CryptoNote::TransactionOutputSwapEscrow)) {
+      const auto& escrow = boost::get<CryptoNote::TransactionOutputSwapEscrow>(out.target);
+      TxOutputInfo info;
+      info.amount = out.amount;
+      info.isSwapEscrow = true;
+      info.escrowClaimKey = escrow.claimKey;
+      info.escrowRefundKey = escrow.refundKey;
+      info.escrowAdaptorPoint = escrow.adaptorPoint;
+      info.escrowRefundTimeout = escrow.refundTimeout;
+      outputs.push_back(info);
+    }
+  }
+  return true;
+}
+
+bool FuegoRpcClient::getWalletTransfers(std::vector<FuegoRpcWire::WalletTransferRef>& refs) {
+  try {
+    return FuegoRpcWire::parseWalletTransfers(
+        walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kGetTransfers, "{}"), refs);
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::getTransactionGlobalIndexes(const std::string& txHashHex,
+                                                 std::vector<uint64_t>& indexes) {
+  try {
+    CryptoNote::COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES::request request;
+    CryptoNote::COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES::response response;
+    if (!Common::podFromHex(txHashHex, request.txid)) return false;
+    const std::string reply = daemonPost(FuegoRpcWire::DaemonHttp::kGetOutputIndexesBinary,
+                                         CryptoNote::storeToBinaryKeyValue(request));
+    if (!CryptoNote::loadFromBinaryKeyValue(response, reply)) return false;
+    if (response.status != "OK") return false;
+    indexes = response.o_indexes;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::isKeyImageSpent(const Crypto::KeyImage& keyImage, bool& spent) {
+  try {
+    std::ostringstream body;
+    body << "{\"key_image\":\"" << Common::podToHex(keyImage) << "\"}";
+    const Common::JsonValue json = Common::JsonValue::fromString(
+        daemonPost(FuegoRpcWire::DaemonHttp::kIsKeyImageSpent, body.str()));
+    if (!json.isObject() || !json.contains("status") || json("status").getString() != "OK" ||
+        !json.contains("spent")) {
       return false;
     }
-
-    outputs.clear();
-    outputs.reserve(tx.outputs.size());
-    for (const auto& out : tx.outputs) {
-      if (out.target.type() == typeid(CryptoNote::KeyOutput)) {
-        TxOutputInfo info;
-        info.amount = out.amount;
-        info.targetKey = boost::get<CryptoNote::KeyOutput>(out.target).key;
-        outputs.push_back(info);
-      } else if (out.target.type() == typeid(CryptoNote::TransactionOutputSwapEscrow)) {
-        const auto& escrow = boost::get<CryptoNote::TransactionOutputSwapEscrow>(out.target);
-        TxOutputInfo info;
-        info.amount = out.amount;
-        info.isSwapEscrow = true;
-        info.escrowClaimKey = escrow.claimKey;
-        info.escrowRefundKey = escrow.refundKey;
-        info.escrowAdaptorPoint = escrow.adaptorPoint;
-        info.escrowRefundTimeout = escrow.refundTimeout;
-        outputs.push_back(info);
-      }
-    }
+    spent = json("spent").getBool();
     return true;
   } catch (const std::exception&) {
     return false;
@@ -612,26 +653,6 @@ bool FuegoRpcClient::resolveAlias(const std::string& alias, std::string& address
     if (!json("found").getBool()) return false;
     addressOut = json("address").getString();
     return true;
-  } catch (const std::exception&) { return false; }
-}
-
-bool FuegoRpcClient::optimizeWallet(uint64_t threshold, TransferResult& result) {
-  try {
-    std::string params = "{\"threshold\":" + std::to_string(threshold) + "}";
-    std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kOptimize, params);
-    if (respBody.empty()) return false;
-    auto extract = [&](const std::string& key) -> std::string {
-      std::string needle = "\"" + key + "\":\"";
-      auto pos = respBody.find(needle);
-      if (pos == std::string::npos) return "";
-      pos += needle.size();
-      auto end = respBody.find("\"", pos);
-      if (end == std::string::npos) return "";
-      return respBody.substr(pos, end - pos);
-    };
-    result.txHash = extract("tx_hash");
-    result.txSecretKey = extract("tx_secret_key");
-    return !result.txHash.empty();
   } catch (const std::exception&) { return false; }
 }
 

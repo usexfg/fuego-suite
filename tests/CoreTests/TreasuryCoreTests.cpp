@@ -6095,38 +6095,68 @@ void testEscrowFundingTxWithNoSurplusIsRefusedByThePool() {
   TEST(poolAccepts(t, withMinerFee));
 }
 
+XfgSwap::SwapTxBuilder::FundingInput fundingInputFrom(const OwnedCoinbaseOutput& source) {
+  XfgSwap::SwapTxBuilder::FundingInput input;
+  input.amount = source.amount;
+  Crypto::generate_key_image(source.outputKey, source.outputSecret, input.keyImage);
+  input.secret = source.outputSecret;
+  input.ringGlobalIndices = {source.globalIndex};
+  input.ringPubKeys = {source.outputKey};
+  input.realIndex = 0;
+  return input;
+}
+
 struct DaemonBuiltFunding {
   XfgSwap::SwapTxBuilder::EscrowFundingPlan plan;
   EscrowKeys keys;
   AccountBase wallet;
   Transaction tx;
   bool built = false;
+  std::string refusal;
 
-  DaemonBuiltFunding(const OwnedCoinbaseOutput& source, uint64_t escrowAmount, uint32_t refundTimeout) {
+  DaemonBuiltFunding(const std::vector<OwnedCoinbaseOutput>& sources, uint64_t escrowAmount, uint32_t refundTimeout) {
     wallet.generate();
     plan.escrowAmount = escrowAmount;
     plan.escrowOutput.claimKey = keys.claim.publicKey;
     plan.escrowOutput.refundKey = keys.refund.publicKey;
     plan.escrowOutput.adaptorPoint = generateKeyPair().publicKey;
     plan.escrowOutput.refundTimeout = refundTimeout;
-    plan.inputAmount = source.amount;
-    Crypto::generate_key_image(source.outputKey, source.outputSecret, plan.keyImage);
-    plan.inputSecret = source.outputSecret;
-    plan.ringGlobalIndices = {source.globalIndex};
-    plan.ringPubKeys = {source.outputKey};
+    for (const OwnedCoinbaseOutput& source : sources) plan.inputs.push_back(fundingInputFrom(source));
     plan.changeSpendKey = wallet.getAccountKeys().address.spendPublicKey;
     plan.changeViewKey = wallet.getAccountKeys().address.viewPublicKey;
-    built = XfgSwap::SwapTxBuilder::buildEscrowFundingTx(plan, tx);
+    built = XfgSwap::SwapTxBuilder::buildEscrowFundingTx(plan, tx, &refusal);
   }
 
+  DaemonBuiltFunding(const OwnedCoinbaseOutput& source, uint64_t escrowAmount, uint32_t refundTimeout)
+      : DaemonBuiltFunding(std::vector<OwnedCoinbaseOutput>{source}, escrowAmount, refundTimeout) {}
+
   bool changeBelongsToTheWallet() const {
-    if (tx.outputs.size() != 2) return false;
-    Crypto::PublicKey txPublicKey = getTransactionPublicKeyFromExtra(tx.extra);
+    if (tx.outputs.size() < 2) return false;
+    const Crypto::PublicKey txPublicKey = getTransactionPublicKeyFromExtra(tx.extra);
     Crypto::KeyDerivation derivation;
-    Crypto::PublicKey expected;
-    return Crypto::generate_key_derivation(txPublicKey, wallet.getAccountKeys().viewSecretKey, derivation) &&
-           Crypto::derive_public_key(derivation, 1, plan.changeSpendKey, expected) &&
-           expected == boost::get<KeyOutput>(tx.outputs[1].target).key;
+    if (!Crypto::generate_key_derivation(txPublicKey, wallet.getAccountKeys().viewSecretKey, derivation)) return false;
+    for (size_t index = 1; index < tx.outputs.size(); ++index) {
+      Crypto::PublicKey expected;
+      if (!Crypto::derive_public_key(derivation, index, plan.changeSpendKey, expected) ||
+          tx.outputs[index].target.type() != typeid(KeyOutput) ||
+          expected != boost::get<KeyOutput>(tx.outputs[index].target).key) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  uint64_t changeTotal() const {
+    uint64_t total = 0;
+    for (size_t index = 1; index < tx.outputs.size(); ++index) total += tx.outputs[index].amount;
+    return total;
+  }
+
+  uint64_t paidFee() const {
+    uint64_t inputs = 0, outputs = 0;
+    for (const TransactionInput& input : tx.inputs) inputs += boost::get<KeyInput>(input).amount;
+    for (const TransactionOutput& output : tx.outputs) outputs += output.amount;
+    return inputs - outputs;
   }
 };
 
@@ -6144,10 +6174,11 @@ void testDaemonBuiltEscrowFundingTxPaysTheFeeAndIsClaimable() {
 
   TEST(funding.tx.outputs[0].amount == SWAP_TEST_AMOUNT);
   TEST(funding.tx.outputs[0].target.type() == typeid(TransactionOutputSwapEscrow));
-  TEST(funding.tx.outputs[1].amount == source.amount - SWAP_TEST_AMOUNT - XfgSwap::SwapTxBuilder::MIN_FEE);
   TEST(funding.changeBelongsToTheWallet());
-
-  const uint64_t fundingFee = XfgSwap::SwapTxBuilder::MIN_FEE;
+  const uint64_t fundingFee = funding.paidFee();
+  TEST(fundingFee >= XfgSwap::SwapTxBuilder::MIN_FEE);
+  TEST(fundingFee - XfgSwap::SwapTxBuilder::MIN_FEE <= parameters::DEFAULT_DUST_THRESHOLD);
+  TEST(funding.changeTotal() + SWAP_TEST_AMOUNT + fundingFee == source.amount);
   TEST(fundingFee >= t.currency.minimumFee());
   TEST(mineBlockCarrying(t, miner, {funding.tx}, fundingFee));
 

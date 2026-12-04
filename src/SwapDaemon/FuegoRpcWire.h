@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <exception>
 #include <string>
+#include <vector>
 
 namespace XfgSwap {
 namespace FuegoRpcWire {
@@ -49,7 +50,6 @@ constexpr const char* kCheckReserveProof = "check_reserve_proof";
 namespace WalletJsonRpc {
 constexpr const char* kTransfer = "transfer";
 constexpr const char* kGetBalance = "getbalance";
-constexpr const char* kOptimize = "optimize";
 constexpr const char* kGetAddress = "get_address";
 constexpr const char* kGetTransfers = "get_transfers";
 constexpr const char* kCreateAfkLock = "create_afk_lock";
@@ -66,7 +66,7 @@ constexpr const char* kDaemonJsonRpcMethods[] = {
     DaemonJsonRpc::kTransactionJson, DaemonJsonRpc::kCheckReserveProof};
 
 constexpr const char* kWalletJsonRpcMethods[] = {
-    WalletJsonRpc::kTransfer, WalletJsonRpc::kOptimize, WalletJsonRpc::kGetBalance, WalletJsonRpc::kGetAddress,
+    WalletJsonRpc::kTransfer, WalletJsonRpc::kGetBalance, WalletJsonRpc::kGetAddress,
     WalletJsonRpc::kGetTransfers, WalletJsonRpc::kCreateAfkLock, WalletJsonRpc::kClaimAfkSwap};
 
 // The wallet RPC answers a JSON-RPC envelope: {"result": {"available_balance": N, ...}}.
@@ -81,6 +81,46 @@ inline bool parseWalletSpendableBalance(const std::string& body, uint64_t& atomi
     if (!result.isObject() || !result.contains("available_balance")) return false;
     const int64_t value = result("available_balance").getInteger();
     atomic = value <= 0 ? 0 : static_cast<uint64_t>(value);
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+// One confirmed wallet transaction as the wallet's get_transfers lists it. The wallet RPC
+// reports no per-output data, so this is only a pointer to a transaction the node can
+// return in full.
+struct WalletTransferRef {
+  std::string txHashHex;
+  uint64_t blockHeight = 0;
+  uint64_t unlockTime = 0;
+};
+
+// Unconfirmed transactions are never listed by get_transfers. A malformed entry fails the
+// whole parse rather than being skipped, so a funding decision never rests on a partial list.
+inline bool parseWalletTransfers(const std::string& body, std::vector<WalletTransferRef>& refs) {
+  try {
+    const Common::JsonValue json = Common::JsonValue::fromString(body);
+    if (!json.isObject() || json.contains("error") || !json.contains("result")) return false;
+    const Common::JsonValue& result = json("result");
+    if (!result.isObject() || !result.contains("transfers") || !result("transfers").isArray()) return false;
+    const Common::JsonValue& transfers = result("transfers");
+    refs.clear();
+    for (size_t i = 0; i < transfers.size(); ++i) {
+      const Common::JsonValue& entry = transfers[i];
+      if (!entry.isObject() || !entry.contains("transactionHash") || !entry.contains("blockIndex") ||
+          !entry.contains("unlockTime")) {
+        return false;
+      }
+      WalletTransferRef ref;
+      ref.txHashHex = entry("transactionHash").getString();
+      const int64_t blockIndex = entry("blockIndex").getInteger();
+      const int64_t unlockTime = entry("unlockTime").getInteger();
+      if (ref.txHashHex.size() != 64 || blockIndex < 0 || unlockTime < 0) return false;
+      ref.blockHeight = static_cast<uint64_t>(blockIndex);
+      ref.unlockTime = static_cast<uint64_t>(unlockTime);
+      refs.push_back(std::move(ref));
+    }
     return true;
   } catch (const std::exception&) {
     return false;

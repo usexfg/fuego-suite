@@ -19,6 +19,9 @@
 #include <vector>
 #include "crypto/hash.h"
 #include "crypto/crypto.h"
+#include "FuegoRpcWire.h"
+
+namespace CryptoNote { struct Transaction; }
 
 namespace XfgSwap {
 
@@ -81,10 +84,6 @@ public:
   // Token required by fuegod swap-control RPC (X-Swap-Token / Bearer) when configured.
   void setSwapControlToken(const std::string& token) { m_swapToken = token; }
 
-  // Run wallet optimize/fusion to consolidate dust outputs.
-  // Returns tx_hash + tx_secret_key in TransferResult.
-  bool optimizeWallet(uint64_t threshold, TransferResult& result);
-
   // Convenience: POST to fuegod
   std::string daemonPost(const std::string& path, const std::string& body);
 
@@ -128,7 +127,19 @@ public:
   // The local wallet's primary XFG address (taker's AFK payout address).
   bool getWalletAddress(std::string& address);
 
+  // Confirmed wallet transactions (wallet RPC get_transfers), in wallet order.
+  bool getWalletTransfers(std::vector<FuegoRpcWire::WalletTransferRef>& refs);
+
   // ── Daemon RPC for tx inspection ──
+
+  // Fetch and parse a full transaction (chain or pool) by hash.
+  bool getTransaction(const std::string& txHashHex, CryptoNote::Transaction& tx);
+
+  // Per-amount global output indexes of a confirmed transaction's outputs, in output order.
+  bool getTransactionGlobalIndexes(const std::string& txHashHex, std::vector<uint64_t>& indexes);
+
+  // Whether the node already has this key image spent on chain.
+  bool isKeyImageSpent(const Crypto::KeyImage& keyImage, bool& spent);
 
   // Fetch a transaction by hash and extract its outputs.
   // txHashHex: 64-char hex hash. Returns false if tx not found.

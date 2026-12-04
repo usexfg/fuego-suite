@@ -117,27 +117,35 @@ public:
 
   // ── Escrow funding ───────────────────────────────────────────────────
 
-  // Everything the funding tx needs. The input amount covers escrowAmount + fee;
-  // the remainder returns to the wallet owner as a change KeyOutput.
+  // One wallet output spent by the funding tx, with its own decoy ring.
+  struct FundingInput {
+    uint64_t amount = 0;
+    Crypto::KeyImage keyImage;
+    Crypto::SecretKey secret;
+    std::vector<uint32_t> ringGlobalIndices;  // absolute, sorted ascending
+    std::vector<Crypto::PublicKey> ringPubKeys;
+    size_t realIndex = 0;
+  };
+
+  // Everything the funding tx needs. The inputs together cover escrowAmount + fee; the
+  // remainder returns to the wallet owner as change KeyOutputs.
   struct EscrowFundingPlan {
     uint64_t escrowAmount = 0;
     uint64_t fee = MIN_FEE;
     CryptoNote::TransactionOutputSwapEscrow escrowOutput;
-    uint64_t inputAmount = 0;
-    Crypto::KeyImage keyImage;
-    Crypto::SecretKey inputSecret;
-    std::vector<uint32_t> ringGlobalIndices;  // absolute, sorted ascending
-    std::vector<Crypto::PublicKey> ringPubKeys;
-    size_t realIndex = 0;
+    std::vector<FundingInput> inputs;
     Crypto::PublicKey changeSpendKey;
     Crypto::PublicKey changeViewKey;
     bool janusFiller = false;
   };
 
   // Builds the signed v11 funding tx: output 0 is the escrow output of exactly
-  // escrowAmount, output 1 (only when there is a remainder) is the change.
-  // Surplus = fee, so the pool accepts it. Needs no RPC.
-  static bool buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx);
+  // escrowAmount; the change follows it, split into decimal denominations the way the
+  // wallet splits change. A change remainder at or below DEFAULT_DUST_THRESHOLD is not
+  // emitted: it joins the fee. Surplus = fee (+ folded dust), so the pool accepts it.
+  // Needs no RPC. On refusal `error` (when given) says why.
+  static bool buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx,
+                                   std::string* error = nullptr);
 
   // ── Step 2: Collaborative key image ──────────────────────────────────
 

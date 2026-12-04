@@ -24,6 +24,17 @@ uint64_t xfgEscrowLockDepthSec() {
   return XFG_ESCROW_LOCK_CONFIRMATIONS * xfgMinMsPerBlock() / 1000ULL;
 }
 
+uint64_t timelockMarginSec(SwapPair pair, uint64_t requiredConfirmations) {
+  const uint64_t max = std::numeric_limits<uint64_t>::max();
+  const uint64_t counterpartyBlockMs = maxMsPerBlock(pair);
+  if (counterpartyBlockMs == 0 || requiredConfirmations > max / counterpartyBlockMs) return max;
+  const uint64_t counterpartyConfirmationSec = requiredConfirmations * counterpartyBlockMs / 1000ULL;
+  const uint64_t xfgClaimRunwaySec = xfgEscrowLockDepthSec();
+  if (counterpartyConfirmationSec > max - xfgClaimRunwaySec) return max;
+  const uint64_t derived = counterpartyConfirmationSec + xfgClaimRunwaySec;
+  return derived > DEFAULT_SAFETY_MARGIN_SEC ? derived : DEFAULT_SAFETY_MARGIN_SEC;
+}
+
 uint64_t msPerBlock(SwapPair pair) {
   return maxMsPerBlock(pair);
 }

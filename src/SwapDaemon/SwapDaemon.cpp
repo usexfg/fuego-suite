@@ -1187,13 +1187,14 @@ bool SwapDaemon::initiate(SwapParams& params) {
         << "Counterparty timeout leaves less than the required confirmations plus 1h claim runway";
       return false;
     }
+    const uint64_t marginSec = timelockMarginSec(params.pair, confirmations);
     if (!timelockOrderingOk(params.pair, currentHeight, params.xfgTimeoutHeight,
-                             ctrCurrentHeight, params.ctrTimeoutBlock)) {
+                             ctrCurrentHeight, params.ctrTimeoutBlock, marginSec)) {
       m_logger(Logging::ERROR)
         << "Timelock ordering violation: XFG window ("
         << (params.xfgTimeoutHeight - currentHeight) << " blocks) must outlast "
         << swapPairToString(params.pair) << " timeout by >= "
-        << (DEFAULT_SAFETY_MARGIN_SEC / 3600) << "h in wall-clock";
+        << marginSec << "s in wall-clock";
       return false;
     }
   }
@@ -1433,7 +1434,8 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
       return {false, msg};
     }
     if (!timelockOrderingOk(params.pair, currentHeight, params.xfgTimeoutHeight,
-                             ctrCurrentHeight, params.ctrTimeoutBlock)) {
+                             ctrCurrentHeight, params.ctrTimeoutBlock,
+                             timelockMarginSec(params.pair, confirmations))) {
       const std::string msg = "Timelock ordering violation: XFG window must outlast counterparty timeout";
       m_logger(Logging::ERROR) << msg;
       return {false, msg};
@@ -1857,6 +1859,8 @@ bool SwapDaemon::verifyEscrowFunding(const SwapParams& params) {
     }
     expected.xfgTipHeight = xfgTip;
     expected.ctrTimeoutBlock = params.ctrTimeoutBlock;
+    expected.requiredCounterpartyConfirmations =
+        params.requiredConfirmations ? params.requiredConfirmations : 6;
   }
 
   const EscrowTermsVerdict verdict = checkEscrowTerms(outputs[params.escrowOutputIndex], expected);

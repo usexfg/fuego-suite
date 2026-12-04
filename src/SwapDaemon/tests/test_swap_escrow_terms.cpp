@@ -71,7 +71,7 @@ ExpectedEscrowTerms negotiatedTerms() {
 uint32_t shortestSafeRefundTimeout() {
   for (uint64_t timeout = XFG_TIP + 1; timeout < XFG_TIP + 100000; ++timeout) {
     if (timelockOrderingOk(PAIR, XFG_TIP, timeout, CTR_CURRENT, CTR_TIMEOUT,
-                           DEFAULT_SAFETY_MARGIN_SEC + xfgEscrowLockDepthSec())) {
+                           timelockMarginSec(PAIR, 6))) {
       return static_cast<uint32_t>(timeout);
     }
   }
@@ -187,10 +187,10 @@ int main() {
       }
     }
     check(withoutDepthMargin != 0 && withoutDepthMargin < safeTimeout,
-          "the lock depth widens the refund-timeout margin");
+          "the confirmation-derived margin widens the refund-timeout window beyond the fixed hour");
     check(checkEscrowTerms(honestOutput(terms, withoutDepthMargin), terms) ==
               EscrowTermsVerdict::REFUND_TIMEOUT_TOO_SHORT,
-          "a timeout safe only without the depth margin is refused");
+          "a timeout safe only under the fixed one-hour margin is refused");
   }
 
   const std::string daemon = readSource("SwapDaemon/SwapDaemon.cpp");

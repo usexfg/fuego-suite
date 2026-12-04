@@ -27,7 +27,7 @@ EscrowTermsVerdict checkEscrowTerms(const TxOutputInfo& onChain,
   if (expected.enforceRefundWindow &&
       !timelockOrderingOk(expected.pair, expected.xfgTipHeight, onChain.escrowRefundTimeout,
                           expected.ctrCurrentHeight, expected.ctrTimeoutBlock,
-                          DEFAULT_SAFETY_MARGIN_SEC + xfgEscrowLockDepthSec())) {
+                          timelockMarginSec(expected.pair, expected.requiredCounterpartyConfirmations))) {
     return EscrowTermsVerdict::REFUND_TIMEOUT_TOO_SHORT;
   }
   return EscrowTermsVerdict::OK;

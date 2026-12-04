@@ -35,6 +35,13 @@ uint64_t maxMsPerBlock(SwapPair pair);
 // plausible: LWMA-1 clamps each solve time to at least DIFFICULTY_TARGET / 3.
 uint64_t xfgMinMsPerBlock();
 
+// How far the XFG refund deadline must outlast the counterparty timeout: the longer of the fixed
+// DEFAULT_SAFETY_MARGIN_SEC and the time Bob's counterparty claim needs to reach
+// requiredConfirmations at that chain's slowest block interval, plus the XFG confirmations
+// Alice then waits for at the fastest plausible XFG interval. Saturates at UINT64_MAX when the
+// product overflows, which timelockOrderingOk refuses.
+uint64_t timelockMarginSec(SwapPair pair, uint64_t requiredConfirmations);
+
 // Wall-clock seconds the escrow lock confirmations take at the fastest
 // plausible XFG block interval.
 uint64_t xfgEscrowLockDepthSec();

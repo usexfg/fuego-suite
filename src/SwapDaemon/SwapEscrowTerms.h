@@ -26,6 +26,7 @@ struct ExpectedEscrowTerms {
   Crypto::PublicKey adaptorPoint;
   SwapPair pair = SwapPair::BTC;
   uint32_t escrowConfirmations = 0;
+  uint32_t requiredCounterpartyConfirmations = 6;
   bool enforceRefundWindow = true;
   uint64_t xfgTipHeight = 0;
   uint64_t ctrCurrentHeight = 0;

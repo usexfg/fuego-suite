@@ -1094,6 +1094,11 @@ add_executable(test_swap_min_amount
 target_link_libraries(test_swap_min_amount PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+add_executable(test_swap_amount_dust
+    SwapDaemon/tests/test_swap_amount_dust.cpp)
+target_link_libraries(test_swap_amount_dust PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon test: FuegoRpcClient HTTP reply limits and token scoping against scripted servers
 add_executable(test_http_post
     SwapDaemon/tests/test_http_post.cpp)
@@ -1365,6 +1370,7 @@ set(_TEST_DAEMON_TARGETS
     test_rpc_method_names
     test_swap_funding
     test_swap_min_amount
+    test_swap_amount_dust
     test_swap_escrow_terms
     test_http_post
     fund_escrow_live

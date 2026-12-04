@@ -52,7 +52,9 @@ static void check(bool condition, const std::string& label) {
 
 static const uint64_t kBelow = MINIMUM_SWAP_XFG_AMOUNT - 1;
 static const uint64_t kAt = MINIMUM_SWAP_XFG_AMOUNT;
-static const uint64_t kAbove = MINIMUM_SWAP_XFG_AMOUNT + 1;
+static const uint64_t kAbove = MINIMUM_SWAP_XFG_AMOUNT + SWAP_AMOUNT_GRANULARITY;
+static const uint64_t kDusty = MINIMUM_SWAP_XFG_AMOUNT + 1;
+static const char* kDustRefusal = "would leave dust";
 static const char* kRefusal = "below the minimum swap amount";
 
 static std::filesystem::path freshDir(const std::string& tag) {
@@ -65,7 +67,7 @@ static void testConstantAndPredicate() {
   check(MINIMUM_SWAP_XFG_AMOUNT == 1000000, "minimum swap is 1,000,000 atoms");
   check(!isSwapAmountAtLeastMinimum(999999), "999,999 is below the minimum");
   check(isSwapAmountAtLeastMinimum(1000000), "1,000,000 is accepted");
-  check(isSwapAmountAtLeastMinimum(1000001), "1,000,001 is accepted");
+  check(isSwapAmountAtLeastMinimum(1000001), "1,000,001 is at least the minimum");
   const uint64_t feeShare = CryptoNote::swapSideFee(MINIMUM_SWAP_XFG_AMOUNT, true);
   check(feeShare == 10000, "each side's consensus fee on the minimum swap is 10,000 atoms");
   check(feeShare >= CryptoNote::parameters::MINIMUM_FEE + CryptoNote::parameters::DEFAULT_DUST_THRESHOLD + 1,
@@ -93,7 +95,10 @@ static void testRpcInitiate() {
     RpcServer server(daemon, logger, std::string(64, 'a'));
     check(rpcInitiateMessage(server, kBelow).find(kRefusal) != std::string::npos, "RPC initiate refuses 999,999");
     check(rpcInitiateMessage(server, kAt).find(kRefusal) == std::string::npos, "RPC initiate gets past the amount rule at 1,000,000");
-    check(rpcInitiateMessage(server, kAbove).find(kRefusal) == std::string::npos, "RPC initiate gets past the amount rule at 1,000,001");
+    check(rpcInitiateMessage(server, kAbove).find(kRefusal) == std::string::npos &&
+              rpcInitiateMessage(server, kAbove).find(kDustRefusal) == std::string::npos,
+          "RPC initiate gets past the amount rules at 1,100,000");
+    check(rpcInitiateMessage(server, kDusty).find(kDustRefusal) != std::string::npos, "RPC initiate refuses 1,000,001 as dust-leaving");
   }
   std::filesystem::remove_all(dir);
 }
@@ -122,6 +127,10 @@ static void testDaemonInitiate() {
       check(refused == (amount == kBelow), "SwapDaemon::initiate names the minimum only for " + std::to_string(kBelow) +
                                                " (amount " + std::to_string(amount) + ")");
     }
+    captured.str("");
+    SwapParams dusty = sampleParams(kDusty);
+    daemon.initiate(dusty);
+    check(captured.str().find(kDustRefusal) != std::string::npos, "SwapDaemon::initiate refuses a dust-leaving amount");
   }
   std::filesystem::remove_all(dir);
 }
@@ -134,7 +143,7 @@ static void testDaemonAccept() {
     SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
     for (uint64_t amount : {kBelow, kAt, kAbove}) {
       SwapParams params = sampleParams(amount);
-      params.swapId = std::string(63, '0') + std::to_string(amount % 10);
+      params.swapId = std::string(56, '0') + std::to_string(amount);
       SwapStateMachine sm(params);
       check(sm.currentState() == SwapState::INITIATED, "a new swap record starts INITIATED");
       check(daemon.database().saveSwap(sm), "swap saved for accept test");
@@ -142,6 +151,14 @@ static void testDaemonAccept() {
       const bool refused = result.warning.find(kRefusal) != std::string::npos;
       check(refused == (amount == kBelow), "SwapDaemon::accept names the minimum only for " + std::to_string(kBelow) +
                                                " (amount " + std::to_string(amount) + ")");
+    }
+    {
+      SwapParams params = sampleParams(kDusty);
+      params.swapId = std::string(56, '0') + "dusty";
+      SwapStateMachine sm(params);
+      daemon.database().saveSwap(sm);
+      check(daemon.accept(params.swapId).warning.find(kDustRefusal) != std::string::npos,
+            "SwapDaemon::accept refuses a dust-leaving amount");
     }
   }
   std::filesystem::remove_all(dir);
@@ -162,7 +179,8 @@ static void testManagedOffers() {
   };
   check(managerLoading(kBelow) == 0, "a managed offer of 999,999 is not loaded");
   check(managerLoading(kAt) == 1, "a managed offer of 1,000,000 is loaded");
-  check(managerLoading(kAbove) == 1, "a managed offer of 1,000,001 is loaded");
+  check(managerLoading(kAbove) == 1, "a managed offer of 1,100,000 is loaded");
+  check(managerLoading(kDusty) == 0, "a managed offer of 1,000,001 is not loaded");
 }
 
 int main() {

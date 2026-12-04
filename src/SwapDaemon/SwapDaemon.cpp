@@ -1045,6 +1045,10 @@ bool SwapDaemon::initiate(SwapParams& params) {
                              << MINIMUM_SWAP_XFG_AMOUNT << " atomic units";
     return false;
   }
+  if (!isDustFreeSwapAmount(params.xfgAmount)) {
+    m_logger(Logging::ERROR) << dustFreeSwapAmountRefusal(params.xfgAmount);
+    return false;
+  }
   if (params.role == SwapRole::ALICE && !walletPayoutAddress(params.claimPayout)) {
     m_logger(Logging::ERROR) << "Refusing to start swap: the daemon holds no wallet spend and view keys, so the claimed XFG "
                                 "would have no address to be paid to";
@@ -1344,6 +1348,11 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     const std::string msg = "XFG amount " + std::to_string(sm.params().xfgAmount) +
                             " is below the minimum swap amount of " + std::to_string(MINIMUM_SWAP_XFG_AMOUNT) +
                             " atomic units";
+    m_logger(Logging::ERROR) << msg;
+    return {false, msg};
+  }
+  if (!isDustFreeSwapAmount(sm.params().xfgAmount)) {
+    const std::string msg = dustFreeSwapAmountRefusal(sm.params().xfgAmount);
     m_logger(Logging::ERROR) << msg;
     return {false, msg};
   }
@@ -4750,6 +4759,10 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   if (!isSwapAmountAtLeastMinimum(fillAmount)) {
     m_logger(Logging::ERROR) << "Offer " << offerId << " fill of " << fillAmount
                              << " is below the minimum swap amount of " << MINIMUM_SWAP_XFG_AMOUNT << " atomic units";
+    return false;
+  }
+  if (!isDustFreeSwapAmount(fillAmount)) {
+    m_logger(Logging::ERROR) << "Offer " << offerId << ": " << dustFreeSwapAmountRefusal(fillAmount);
     return false;
   }
 

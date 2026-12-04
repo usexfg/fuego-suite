@@ -50,6 +50,36 @@ static_assert(MINIMUM_SWAP_XFG_AMOUNT >= SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CL
 
 constexpr bool isSwapAmountAtLeastMinimum(uint64_t xfgAtoms) { return xfgAtoms >= MINIMUM_SWAP_XFG_AMOUNT; }
 
+// Owner decision: swaps leave no dust outputs. A claim pays amount - sideFee and a refund pays
+// amount - SWAP_ESCROW_SPEND_NETWORK_FEE; an output below DEFAULT_DUST_THRESHOLD cannot be spent
+// on mainnet. The side fee is amount * SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR, so the claim
+// payout is a multiple of the dust threshold exactly when the amount is a multiple of
+// SWAP_AMOUNT_GRANULARITY, and the refund fee is a multiple of the threshold, so the same amounts
+// leave the refund payout a multiple of it too. A non-conforming amount is refused, not rounded:
+// rounding down moves the XFG leg by up to 9% of the minimum swap while the counterparty leg and
+// the peer's signed terms stay as agreed.
+constexpr uint64_t SWAP_AMOUNT_GRANULARITY = CryptoNote::parameters::DEFAULT_DUST_THRESHOLD *
+    CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR / CryptoNote::parameters::SWAP_FEE_RATE_BPS;
+static_assert(SWAP_AMOUNT_GRANULARITY == 100000, "swap amounts are multiples of 0.01 XFG");
+static_assert(SWAP_AMOUNT_GRANULARITY * CryptoNote::parameters::SWAP_FEE_RATE_BPS %
+                  CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR == 0 &&
+              SWAP_AMOUNT_GRANULARITY * CryptoNote::parameters::SWAP_FEE_RATE_BPS /
+                      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR %
+                  CryptoNote::parameters::DEFAULT_DUST_THRESHOLD == 0,
+              "the side fee of every conforming amount is a whole multiple of the dust threshold");
+static_assert(CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE % CryptoNote::parameters::DEFAULT_DUST_THRESHOLD == 0,
+              "the refund fee is a whole multiple of the dust threshold, so a conforming refund has no dust");
+static_assert(MINIMUM_SWAP_XFG_AMOUNT % SWAP_AMOUNT_GRANULARITY == 0, "the minimum swap conforms");
+
+constexpr bool isDustFreeSwapAmount(uint64_t xfgAtoms) { return xfgAtoms % SWAP_AMOUNT_GRANULARITY == 0; }
+
+inline std::string dustFreeSwapAmountRefusal(uint64_t xfgAtoms) {
+  const uint64_t below = xfgAtoms - xfgAtoms % SWAP_AMOUNT_GRANULARITY;
+  return "XFG amount " + std::to_string(xfgAtoms) + " would leave dust in the claim or refund payout; swap amounts must be a multiple of " +
+         std::to_string(SWAP_AMOUNT_GRANULARITY) + " atomic units (nearest: " + std::to_string(below) + " or " +
+         std::to_string(below + SWAP_AMOUNT_GRANULARITY) + ")";
+}
+
 constexpr bool isRefundOnlyAmountProtocol(uint8_t version) {
   return version == AMOUNT_PROTOCOL_WITHHELD_FEE || version == AMOUNT_PROTOCOL_PER_SIDE_FEE;
 }

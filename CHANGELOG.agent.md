@@ -1,3 +1,26 @@
+## SwapDaemon direct escrow funding from several inputs, RPC method names, minimum swap (t34)
+
+**Feature name**: T1 FuegoRpcClient method names match the server tables; T2 multi-input escrow funding (no optimize); T3 minimum swap amount whose 1% fee is above dust
+**Agent**: Claude Code (thread t34, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: none. Daemon side only.
+**Assumptions**: the daemon already holds the maker spend and view secrets (config xfgViewKeyHex, setMakerKeys), so the custody model is unchanged and no wallet RPC is added; the wallet's output set is derived from wallet get_transfers (hashes) plus the node (tx blob, global indexes, key image spent); minimum swap 100,100 atoms is the owner's decision.
+**Evidence**: /home/claude/out/t34.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | T1 method-name audit, fixes, unit test against the server tables | t34 | 2026-12-04 | DONE |
+| 2 | T2 multi-input funding, remove optimize path | t34 | 2026-12-04 | TODO |
+| 3 | T3 minimum swap constant, enforcement, static_assert, boundary tests | t34 | 2026-12-04 | TODO |
+| 4 | T4 core_tests funding scenarios | t34 | 2026-12-04 | TODO |
+| 5 | T5 local funding run | t34 | 2026-12-04 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | TODO | |
+| Tests pass | TODO | |
+| All tasks done | TODO | |
+
 ## Guardian findings on t33: block cache swap escrow index, v11 fee split remainder, funding reserve, optimize check (t33c)
 
 **Feature name**: C1 block cache persists the swap escrow index (cache v30); L1 v11 swap fee split keeps every atom; L3 SwapDaemon funding reserve matches the escrow-spend fee; V1 optimize RPC check; D1 protocol-fee scope docs

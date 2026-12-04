@@ -90,8 +90,8 @@ public:
 
   // Query /getheight
   bool getHeight(uint32_t& height);
-  // Unlocked, spendable XFG in atomic units, from the wallet's /getbalance `available`
-  // field. Returns false on any failure so callers can fail closed rather than assume
+  // Unlocked, spendable XFG in atomic units, from the wallet RPC "getbalance"
+  // `available_balance` field. Returns false on any failure so callers can fail closed rather than assume
   // the wallet is funded.
   bool getSpendableBalance(uint64_t& atomic);
 
@@ -103,9 +103,6 @@ public:
 
   // Query /get_fuego_price — live Hearth pool XFG/USD price
   bool getFuegoPrice(FuegoPrice& price);
-
-  // Feed XFG/USD market value back to fuegod (PI controller removed — value is ignored)
-  bool setXfgMarketValue(uint64_t val);
 
   // ── Wallet RPC (talks to fire_wallet --rpc-bind-port) ──
 

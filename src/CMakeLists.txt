@@ -1057,6 +1057,12 @@ add_executable(test_funding_gates
 target_link_libraries(test_funding_gates PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# SwapDaemon test: every RPC name FuegoRpcClient sends exists in the server tables
+add_executable(test_rpc_method_names
+    SwapDaemon/tests/test_rpc_method_names.cpp)
+target_compile_definitions(test_rpc_method_names PRIVATE FUEGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(test_rpc_method_names PRIVATE Common)
+
 # SwapDaemon unit test: DeFiLlama /prices/current parser (canned bodies)
 add_executable(test_defillama_feed
     SwapDaemon/tests/test_defillama_feed.cpp)
@@ -1313,6 +1319,7 @@ set(_TEST_DAEMON_TARGETS
     test_price_worker
     test_price_status
     test_funding_gates
+    test_rpc_method_names
     test_pyth_feed
     test_swap_hashlock
     test_sol_htlc_address

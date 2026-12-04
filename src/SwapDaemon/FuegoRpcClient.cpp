@@ -13,6 +13,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "FuegoRpcClient.h"
+#include "FuegoRpcWire.h"
 #include "Common/JsonValue.h"
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -220,7 +221,7 @@ std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::
       }
     }
     std::string reqBody = body.str();
-    std::string path = "/json_rpc";
+    std::string path = FuegoRpcWire::DaemonHttp::kJsonRpc;
     std::ostringstream req;
     req << "POST " << path << " HTTP/1.1\r\n";
     req << "Host: " << m_walletHost << ":" << m_walletPort << "\r\n";
@@ -271,7 +272,7 @@ std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::
     return response.substr(bodyStart);
   }
 
-  return httpPost(m_walletHost, m_walletPort, "/json_rpc", body.str());
+  return httpPost(m_walletHost, m_walletPort, FuegoRpcWire::DaemonHttp::kJsonRpc, body.str());
 }
 
 // ── Daemon RPC methods ───────────────────────────────────────────────
@@ -281,18 +282,8 @@ std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::
 // and treating it as spendable would let the node over-advertise.
 bool FuegoRpcClient::getSpendableBalance(uint64_t& atomic) {
   try {
-    const std::string body = daemonPost("/getbalance", "{}");
-    const Common::JsonValue json = Common::JsonValue::fromString(body);
-    if (!json.isObject() || !json.contains("available")) {
-      return false;
-    }
-    const int64_t value = json("available").getInteger();
-    if (value <= 0) {
-      atomic = 0;
-      return true;
-    }
-    atomic = static_cast<uint64_t>(value);
-    return true;
+    return FuegoRpcWire::parseWalletSpendableBalance(
+        walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kGetBalance, "{}"), atomic);
   } catch (const std::exception&) {
     return false;
   }
@@ -300,7 +291,7 @@ bool FuegoRpcClient::getSpendableBalance(uint64_t& atomic) {
 
 bool FuegoRpcClient::getHeight(uint32_t& height) {
   try {
-    std::string responseBody = daemonPost("/getheight", "{}");
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetHeight, "{}");
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("height")) {
@@ -319,7 +310,7 @@ bool FuegoRpcClient::sendRawTransaction(const std::string& txHex) {
     Common::JsonValue reqJson(Common::JsonValue::OBJECT);
     reqJson.insert("tx_as_hex", txHex);
 
-    std::string responseBody = daemonPost("/sendrawtransaction", reqJson.toString());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kSendRawTransaction, reqJson.toString());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("status")) {
@@ -334,7 +325,7 @@ bool FuegoRpcClient::sendRawTransaction(const std::string& txHex) {
 
 bool FuegoRpcClient::getInfo(NodeInfo& info) {
   try {
-    std::string responseBody = daemonPost("/getinfo", "{}");
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetInfo, "{}");
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("height")) {
@@ -359,7 +350,7 @@ bool FuegoRpcClient::getInfo(NodeInfo& info) {
 
 bool FuegoRpcClient::getFuegoPrice(FuegoPrice& price) {
   try {
-    std::string responseBody = daemonPost("/get_fuego_price", "{}");
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetFuegoPrice, "{}");
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("spot_price")) {
@@ -389,20 +380,6 @@ bool FuegoRpcClient::getFuegoPrice(FuegoPrice& price) {
   }
 }
 
-bool FuegoRpcClient::setXfgMarketValue(uint64_t val) {
-  try {
-    std::ostringstream body;
-    body << "{\"val\":" << val << "}";
-    std::string res = daemonPost("/setxfgmarketvalue", body.str());
-    Common::JsonValue json = Common::JsonValue::fromString(res);
-    return json.isObject() && json.contains("status") && json("status").getString() == "OK";
-  } catch (const std::exception&) {
-    return false;
-  }
-}
-
-// ── Wallet RPC methods ───────────────────────────────────────────────
-
 bool FuegoRpcClient::sendTransfer(const std::string& address, uint64_t amount,
                                   uint64_t mixin, TransferResult& result) {
   try {
@@ -418,7 +395,7 @@ bool FuegoRpcClient::sendTransfer(const std::string& address, uint64_t amount,
            << ",\"mixin\":" << mixin
            << ",\"unlock_time\":0}";
 
-    std::string responseBody = walletJsonRpc("transfer", params.str());
+    std::string responseBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kTransfer, params.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject()) {
@@ -460,12 +437,12 @@ bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,
     Common::JsonValue request(Common::JsonValue::OBJECT);
     request.insert("jsonrpc", "2.0");
     request.insert("id", static_cast<int64_t>(0));
-    request.insert("method", "f_transaction_json");
+    request.insert("method", std::string(FuegoRpcWire::DaemonJsonRpc::kTransactionJson));
     Common::JsonValue params(Common::JsonValue::OBJECT);
     params.insert("hash", txHashHex);
     request.insert("params", params);
     const auto response = Common::JsonValue::fromString(
-        daemonPost("/json_rpc", request.toString()));
+        daemonPost(FuegoRpcWire::DaemonHttp::kJsonRpc, request.toString()));
     if (!response.isObject() || response.contains("error") ||
         !response.contains("result")) return false;
     const auto& result = response("result");
@@ -496,7 +473,7 @@ bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
     std::ostringstream body;
     body << "{\"txs_hashes\":[\"" << txHashHex << "\"]}";
 
-    std::string responseBody = daemonPost("/gettransactions", body.str());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetTransactions, body.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject()) {
@@ -565,7 +542,7 @@ bool FuegoRpcClient::getRandomOutputs(uint64_t amount, uint64_t count,
     std::ostringstream body;
     body << "{\"amount\":" << amount << ",\"count\":" << count << "}";
 
-    std::string responseBody = daemonPost("/getrandom_outs_json", body.str());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetRandomOutsJson, body.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("status")) return false;
@@ -601,7 +578,7 @@ bool FuegoRpcClient::getOutputsAt(uint64_t amount, const std::vector<uint64_t>& 
     }
     body << "]}";
 
-    std::string responseBody = daemonPost("/get_outs_json", body.str());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetOutsJson, body.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("status")) return false;
@@ -629,7 +606,7 @@ bool FuegoRpcClient::getOutputsAt(uint64_t amount, const std::vector<uint64_t>& 
 bool FuegoRpcClient::resolveAlias(const std::string& alias, std::string& addressOut) {
   try {
     std::string body = "{\"alias\":\"" + alias + "\"}";
-    std::string responseBody = daemonPost("/get_alias", body);
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetAlias, body);
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
     if (!json.isObject() || !json.contains("found")) return false;
     if (!json("found").getBool()) return false;
@@ -641,7 +618,7 @@ bool FuegoRpcClient::resolveAlias(const std::string& alias, std::string& address
 bool FuegoRpcClient::optimizeWallet(uint64_t threshold, TransferResult& result) {
   try {
     std::string params = "{\"threshold\":" + std::to_string(threshold) + "}";
-    std::string respBody = walletJsonRpc("optimize", params);
+    std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kOptimize, params);
     if (respBody.empty()) return false;
     auto extract = [&](const std::string& key) -> std::string {
       std::string needle = "\"" + key + "\":\"";
@@ -670,7 +647,7 @@ bool FuegoRpcClient::createAfkLock(uint64_t amount, uint32_t timeout_hours, uint
          << "\"pair\": " << static_cast<int>(pair)
          << "}";
 
-  std::string respBody = walletJsonRpc("create_afk_lock", params.str());
+  std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kCreateAfkLock, params.str());
   if (respBody.empty()) {
     return false;
   }
@@ -733,7 +710,7 @@ bool FuegoRpcClient::claimAfkSwap(const std::string& lockId,
          << "\"payout_address\": \"" << payoutAddress << "\""
          << "}";
 
-  std::string respBody = walletJsonRpc("claim_afk_swap", params.str());
+  std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kClaimAfkSwap, params.str());
   if (respBody.empty()) {
     return false;
   }
@@ -756,7 +733,7 @@ bool FuegoRpcClient::getWalletAddress(std::string& address) {
   if (m_walletHost.empty() || m_walletPort == 0) {
     return false;
   }
-  std::string respBody = walletJsonRpc("getAddress", "{}");
+  std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kGetAddress, "{}");
   if (respBody.empty()) {
     return false;
   }
@@ -776,18 +753,25 @@ bool FuegoRpcClient::getWalletAddress(std::string& address) {
 bool FuegoRpcClient::checkReserveProof(const std::string& address, const std::string& message,
                                         const std::string& signature, bool& good, uint64_t& total) {
   try {
-    std::string body = "{\"address\":\"" + address + "\","
-                       "\"message\":\"" + message + "\","
-                       "\"signature\":\"" + signature + "\"}";
-    std::string respBody = daemonPost("/check_reserve_proof", body);
+    Common::JsonValue params(Common::JsonValue::OBJECT);
+    params.insert("address", address);
+    params.insert("message", message);
+    params.insert("signature", signature);
+    Common::JsonValue request(Common::JsonValue::OBJECT);
+    request.insert("jsonrpc", "2.0");
+    request.insert("id", static_cast<int64_t>(0));
+    request.insert("method", std::string(FuegoRpcWire::DaemonJsonRpc::kCheckReserveProof));
+    request.insert("params", params);
+    const std::string respBody = daemonPost(FuegoRpcWire::DaemonHttp::kJsonRpc, request.toString());
     if (respBody.empty()) return false;
 
-    Common::JsonValue json = Common::JsonValue::fromString(respBody);
-    if (!json.isObject()) return false;
-    if (json.contains("status") && json("status").getString() != "OK") return false;
+    const Common::JsonValue json = Common::JsonValue::fromString(respBody);
+    if (!json.isObject() || json.contains("error") || !json.contains("result")) return false;
+    const Common::JsonValue& result = json("result");
+    if (!result.isObject()) return false;
 
-    good = json.contains("good") && json("good").getBool();
-    total = json.contains("total") ? static_cast<uint64_t>(json("total").getInteger()) : 0;
+    good = result.contains("good") && result("good").getBool();
+    total = result.contains("total") ? static_cast<uint64_t>(result("total").getInteger()) : 0;
     return true;
   } catch (const std::exception&) { return false; }
 }

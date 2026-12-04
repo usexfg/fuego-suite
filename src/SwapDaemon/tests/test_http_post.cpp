@@ -12,6 +12,7 @@
 #include <functional>
 #include <string>
 #include <thread>
+#include <vector>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -173,6 +174,78 @@ int main() {
     check(client.getWalletTransfers(refs), "token fixture: wallet call succeeds");
     check(wallet.request.find("X-Swap-Token") == std::string::npos, "the wallet request never carries the swap-control token");
     check(wallet.request.find("Authorization: Basic") != std::string::npos, "the wallet request still carries its basic credentials");
+  }
+
+  // ---- status line and transfer encoding
+  {
+    using FuegoRpcWire::parseHttpStatus;
+    using FuegoRpcWire::usesChunkedTransferEncoding;
+    check(parseHttpStatus("HTTP/1.1 200 OK\r\nA: b") == 200, "status 200 is parsed");
+    check(parseHttpStatus("HTTP/1.0 204 No Content") == 204, "status 204 is parsed from a bare status line");
+    check(parseHttpStatus("HTTP/1.1 500 Internal Server Error\r\nA: b") == 500, "status 500 is parsed");
+    check(parseHttpStatus("garbage") == 0 && parseHttpStatus("HTTP/1.1 2x0 OK") == 0 && parseHttpStatus("HTTP/1.1 99 X") == 0,
+          "a malformed status line yields 0");
+    check(usesChunkedTransferEncoding("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked"), "chunked is detected");
+    check(usesChunkedTransferEncoding("HTTP/1.1 200 OK\r\ntransfer-encoding:  Chunked "), "chunked is detected case-insensitively");
+    check(!usesChunkedTransferEncoding("HTTP/1.1 200 OK\r\nContent-Length: 5"), "no encoding header is not chunked");
+  }
+  for (const int status : {301, 400, 401, 404, 500, 503}) {
+    check(!heightFrom([&](int c) {
+            sendAll(c, "HTTP/1.1 " + std::to_string(status) + " X\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+          }),
+          "a " + std::to_string(status) + " reply with a parseable body is an error");
+  }
+  check(heightFrom([&](int c) {
+          sendAll(c, "HTTP/1.1 201 Created\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+        }),
+        "a 201 reply is accepted");
+  check(!heightFrom([&](int c) {
+          const std::string chunked = std::to_string(body.size()) + "\r\n" + body + "\r\n0\r\n\r\n";
+          sendAll(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked);
+        }),
+        "a chunked reply is refused, not parsed with its chunk framing inside the JSON");
+  check(!heightFrom([&](int c) {
+          sendAll(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+        }),
+        "a reply naming both chunked encoding and a length is refused: the two framings disagree");
+
+  // ---- connect and name resolution sit inside the total deadline
+  {
+    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+    ::listen(listener, 0);
+    socklen_t length = sizeof(address);
+    ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
+    std::vector<int> fillers;
+    for (int i = 0; i < 8; ++i) {
+      const int filler = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+      ::connect(filler, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+      fillers.push_back(filler);
+    }
+    FuegoRpcClient client("127.0.0.1", ntohs(address.sin_port));
+    client.setResponseLimits(1 << 20, 500);
+    uint32_t height = 0;
+    const auto start = std::chrono::steady_clock::now();
+    const bool ok = client.getHeight(height);
+    const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    check(!ok && elapsed < 2.0, "a connect that cannot complete is cut off by the total deadline");
+    for (const int filler : fillers) ::close(filler);
+    ::close(listener);
+  }
+  {
+    using FuegoRpcWire::resolveIpv4Within;
+    const auto neverAnswers = [](const std::string&) { std::this_thread::sleep_for(std::chrono::seconds(3)); return std::string("10.0.0.1"); };
+    const auto start = std::chrono::steady_clock::now();
+    const std::string slow = resolveIpv4Within("slow.example", 300, neverAnswers);
+    const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    check(slow.empty() && elapsed < 1.5, "a name lookup that outlasts the deadline is abandoned");
+    check(resolveIpv4Within("fast.example", 2000, [](const std::string&) { return std::string("10.1.2.3"); }) == "10.1.2.3",
+          "a lookup inside the deadline returns its address");
+    check(resolveIpv4Within("127.0.0.1", 1, [](const std::string&) { return std::string("bad"); }) == "127.0.0.1",
+          "a numeric address needs no lookup");
   }
 
   std::printf("test_http_post: %d checks, %d failures\n", g_checks, g_failures);

@@ -17,9 +17,16 @@
 #include "Common/JsonValue.h"
 
 #include <cctype>
+#include <cstdio>
 #include <cstdint>
+#include <chrono>
+#include <condition_variable>
 #include <exception>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace XfgSwap {
@@ -28,6 +35,66 @@ namespace FuegoRpcWire {
 // Every endpoint and method name FuegoRpcClient sends. test_rpc_method_names checks each
 // one against the server tables, and that FuegoRpcClient.cpp holds no name literal outside
 // this list.
+
+// The status code of a reply's status line ("HTTP/1.1 200 OK"), or 0 when the line is malformed.
+inline int parseHttpStatus(const std::string& headerBlock) {
+  const size_t space = headerBlock.find(' ');
+  if (headerBlock.compare(0, 5, "HTTP/") != 0 || space == std::string::npos || headerBlock.size() < space + 4) return 0;
+  int status = 0;
+  for (size_t i = space + 1; i < space + 4; ++i) {
+    if (headerBlock[i] < '0' || headerBlock[i] > '9') return 0;
+    status = status * 10 + (headerBlock[i] - '0');
+  }
+  const bool endsHere = headerBlock.size() == space + 4 || headerBlock[space + 4] == ' ' || headerBlock[space + 4] == '\r';
+  return status >= 100 && endsHere ? status : 0;
+}
+
+inline bool isSuccessStatus(int status) { return status >= 200 && status < 300; }
+
+// True when any header line is Transfer-Encoding naming chunked. The client does not decode chunk
+// framing, so such a reply is refused rather than parsed with the framing inside the body.
+inline bool usesChunkedTransferEncoding(const std::string& headerBlock) {
+  const std::string name = "transfer-encoding";
+  size_t lineStart = headerBlock.find("\r\n");
+  while (lineStart != std::string::npos) {
+    lineStart += 2;
+    const size_t lineEnd = headerBlock.find("\r\n", lineStart);
+    std::string line = headerBlock.substr(lineStart, lineEnd == std::string::npos ? std::string::npos : lineEnd - lineStart);
+    lineStart = lineEnd;
+    for (char& c : line) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (line.compare(0, name.size(), name) == 0 && line.find("chunked", name.size()) != std::string::npos) return true;
+  }
+  return false;
+}
+
+// Resolves `host` to a dotted IPv4 string, giving up after `timeoutMs`. A numeric address is
+// returned as is. The lookup runs on its own thread because getaddrinfo cannot be interrupted;
+// an abandoned lookup finishes harmlessly on its own. Returns "" on failure or timeout.
+inline std::string resolveIpv4Within(const std::string& host, uint64_t timeoutMs,
+                                     const std::function<std::string(const std::string&)>& resolver) {
+  unsigned a, b, c, d;
+  char tail;
+  if (std::sscanf(host.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &tail) == 4 && a < 256 && b < 256 && c < 256 && d < 256) {
+    return host;
+  }
+  struct Shared {
+    std::mutex mutex;
+    std::condition_variable done;
+    bool finished = false;
+    std::string address;
+  };
+  const auto shared = std::make_shared<Shared>();
+  std::thread([shared, host, resolver]() {
+    const std::string address = resolver(host);
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->address = address;
+    shared->finished = true;
+    shared->done.notify_all();
+  }).detach();
+  std::unique_lock<std::mutex> lock(shared->mutex);
+  if (!shared->done.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&]() { return shared->finished; })) return "";
+  return shared->address;
+}
 
 enum class ContentLength { ABSENT, VALID, INVALID };
 

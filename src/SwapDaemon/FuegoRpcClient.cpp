@@ -28,6 +28,11 @@
 #include <cctype>
 #include <cstring>
 #include <sstream>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <poll.h>
+#endif
 #include <stdexcept>
 
 namespace XfgSwap {
@@ -66,6 +71,61 @@ void limitNextRecv(int sock, uint64_t remainingMs) {
 #endif
 }
 
+std::string systemResolveIpv4(const std::string& host) {
+  struct addrinfo hints, *result = nullptr;
+  std::memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || !result) return "";
+  char text[INET_ADDRSTRLEN] = {0};
+  const sockaddr_in* resolved = reinterpret_cast<const sockaddr_in*>(result->ai_addr);
+  const bool ok = inet_ntop(AF_INET, &resolved->sin_addr, text, sizeof(text)) != nullptr;
+  freeaddrinfo(result);
+  return ok ? std::string(text) : std::string();
+}
+
+// A connect that must finish inside `budgetMs`; the socket is blocking again afterwards.
+void connectWithin(int sock, const std::string& address, uint16_t port, uint64_t budgetMs) {
+  sockaddr_in target;
+  std::memset(&target, 0, sizeof(target));
+  target.sin_family = AF_INET;
+  target.sin_port = htons(port);
+  if (inet_pton(AF_INET, address.c_str(), &target.sin_addr) != 1) throw std::runtime_error("Bad address " + address);
+  if (budgetMs == 0) throw std::runtime_error("HTTP deadline exhausted before connect");
+#ifdef _WIN32
+  u_long nonBlocking = 1;
+  ioctlsocket(sock, FIONBIO, &nonBlocking);
+  const int ret = connect(sock, reinterpret_cast<sockaddr*>(&target), sizeof(target));
+  const bool pending = ret < 0 && WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+  const int flags = fcntl(sock, F_GETFL, 0);
+  fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+  const int ret = connect(sock, reinterpret_cast<sockaddr*>(&target), sizeof(target));
+  const bool pending = ret < 0 && errno == EINPROGRESS;
+#endif
+  if (ret < 0 && !pending) throw std::runtime_error("Failed to connect to " + address + ":" + std::to_string(port));
+  if (pending) {
+#ifdef _WIN32
+    WSAPOLLFD waitFor{static_cast<SOCKET>(sock), POLLWRNORM, 0};
+    const int ready = WSAPoll(&waitFor, 1, static_cast<int>(budgetMs));
+#else
+    pollfd waitFor{sock, POLLOUT, 0};
+    const int ready = poll(&waitFor, 1, static_cast<int>(budgetMs));
+#endif
+    if (ready <= 0) throw std::runtime_error("Connect to " + address + ":" + std::to_string(port) + " exceeded the deadline");
+    int connectError = 0;
+    socklen_t errorLength = sizeof(connectError);
+    getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&connectError), &errorLength);
+    if (connectError != 0) throw std::runtime_error("Failed to connect to " + address + ":" + std::to_string(port));
+  }
+#ifdef _WIN32
+  u_long blocking = 0;
+  ioctlsocket(sock, FIONBIO, &blocking);
+#else
+  fcntl(sock, F_SETFL, flags);
+#endif
+}
+
 struct SocketCloser {
   int sock;
   ~SocketCloser() { close(sock); }
@@ -94,22 +154,13 @@ std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
 #endif
   limitNextRecv(sock, m_totalTimeoutMs);
 
-  struct addrinfo hints, *result;
-  std::memset(&hints, 0, sizeof(hints));
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_STREAM;
-
-  std::string portStr = std::to_string(port);
-  int gai = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &result);
-  if (gai != 0) {
-    throw std::runtime_error("Failed to resolve host: " + host);
+  const uint64_t resolveBudgetMs = m_totalTimeoutMs > millisecondsSince(started) ? m_totalTimeoutMs - millisecondsSince(started) : 0;
+  const std::string address = FuegoRpcWire::resolveIpv4Within(host, resolveBudgetMs, systemResolveIpv4);
+  if (address.empty()) {
+    throw std::runtime_error("Failed to resolve host within the deadline: " + host);
   }
-
-  int ret = connect(sock, result->ai_addr, result->ai_addrlen);
-  freeaddrinfo(result);
-  if (ret < 0) {
-    throw std::runtime_error("Failed to connect to " + host + ":" + portStr);
-  }
+  connectWithin(sock, address, port, m_totalTimeoutMs > millisecondsSince(started) ? m_totalTimeoutMs - millisecondsSince(started) : 0);
+  limitNextRecv(sock, m_totalTimeoutMs > millisecondsSince(started) ? m_totalTimeoutMs - millisecondsSince(started) : 1);
 
   std::ostringstream req;
   req << "POST " << path << " HTTP/1.1\r\n";
@@ -160,6 +211,15 @@ std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
   }
   if (headerEnd == std::string::npos) {
     throw std::runtime_error("Malformed HTTP response (no header terminator)");
+  }
+
+  const std::string headerBlock = response.substr(0, headerEnd);
+  const int status = FuegoRpcWire::parseHttpStatus(headerBlock);
+  if (!FuegoRpcWire::isSuccessStatus(status)) {
+    throw std::runtime_error("HTTP status " + std::to_string(status) + " from " + host + ":" + std::to_string(port) + path);
+  }
+  if (FuegoRpcWire::usesChunkedTransferEncoding(headerBlock)) {
+    throw std::runtime_error("HTTP chunked transfer encoding is not supported");
   }
 
   uint64_t contentLength = 0;

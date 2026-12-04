@@ -9,17 +9,17 @@
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | R1-R3 consensus rules in validateSettlement, accrual credit, cache v31 | t35 | 2026-12-04 | IN PROGRESS |
-| 2 | SwapDaemon / SwapTxBuilder: funding cover, claim output and fee, refund output, MIN_FEE audit, protocol version 4, session message equality | t35 | 2026-12-04 | TODO |
-| 3 | Tests (a)-(f) failing first, mutations; existing t33/t34 tests updated | t35 | 2026-12-04 | IN PROGRESS |
-| 4 | Live script scripts/testnet-escrow-funding.sh updated and run (g) | t35 | 2026-12-04 | TODO |
-| 5 | Docs: AGENTS.md, RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md, V11_LAUNCH_TODO.md | t35 | 2026-12-04 | TODO |
+| 1 | R1-R3 consensus rules in validateSettlement, accrual credit, cache v31 | t35 | 2026-12-04 | DONE |
+| 2 | SwapDaemon / SwapTxBuilder: funding cover, claim output and fee, refund output, MIN_FEE audit, protocol version 4, session message equality | t35 | 2026-12-04 | DONE |
+| 3 | Tests (a)-(f) failing first, mutations; existing t33/t34 tests updated | t35 | 2026-12-04 | DONE |
+| 4 | Live script scripts/testnet-escrow-funding.sh updated and run (g) | t35 | 2026-12-04 | DONE |
+| 5 | Docs: AGENTS.md, RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md, V11_LAUNCH_TODO.md | t35 | 2026-12-04 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | TODO | |
-| Tests pass | TODO | |
-| All tasks done | TODO | |
+| Build compiles | DONE | |
+| Tests pass | DONE | |
+| All tasks done | DONE | |
 
 ## SwapDaemon direct escrow funding from several inputs, RPC method names, minimum swap (t34)
 

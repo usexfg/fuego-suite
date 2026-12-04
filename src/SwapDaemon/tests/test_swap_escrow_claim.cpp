@@ -153,7 +153,7 @@ static bool test_refund_signature() {
     CryptoNote::KeyOutput ko;
     ko.key = bob.ourSwapPubKey;
     CryptoNote::TransactionOutput o;
-    o.amount = bob.xfgAmount - SwapTxBuilder::NETWORK_MINIMUM_FEE;
+    o.amount = bob.xfgAmount - CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE;
     o.target = ko;
     tx.outputs.push_back(o);
     CryptoNote::getObjectHash(
@@ -269,7 +269,7 @@ static bool test_claim_fee_rounding() {
     alice.protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
     const bool broadcastBuilt = SwapTxBuilder::buildDeterministicClaimTx(
         alice, alice.ourSwapPubKey, alice.protocolFee, broadcastTx, broadcastPrefix);
-    const bool payable = CryptoNote::swapEscrowAmountPaysClaim(amount, false, SwapTxBuilder::NETWORK_MINIMUM_FEE);
+    const bool payable = CryptoNote::swapEscrowAmountPaysClaim(amount, false, CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE);
     CHECK(signedBuilt == payable && broadcastBuilt == payable,
           "a claim builds exactly when the side fee can pay it, amount " << amount);
     if (!signedBuilt || !broadcastBuilt) continue;

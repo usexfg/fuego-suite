@@ -778,6 +778,7 @@ target_link_libraries(core_tests PRIVATE
     SwapDaemonLib CryptoNoteCore Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 target_include_directories(core_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(core_tests PRIVATE FUEGO_REPO_DIR="${CMAKE_SOURCE_DIR}")
 
 # /addswapfee retired: an authenticated call leaves consensus state alone
 add_executable(add_swap_fee_retired_tests

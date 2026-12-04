@@ -1003,8 +1003,8 @@ bool SwapDaemon::preparePeerIdentity(SwapParams& params) {
 
 namespace {
 bool escrowCanBeFundedClaimedAndRefunded(uint64_t escrowAmount, bool testnet) {
-  return CryptoNote::swapEscrowAmountPaysClaim(escrowAmount, testnet, SwapTxBuilder::NETWORK_MINIMUM_FEE) &&
-         escrowAmount > SwapTxBuilder::NETWORK_MINIMUM_FEE;
+  return CryptoNote::swapEscrowAmountPaysClaim(escrowAmount, testnet, CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE) &&
+         escrowAmount > CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE;
 }
 }  // namespace
 
@@ -3629,7 +3629,7 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
   const uint64_t refundProtocolFee = 0;
 
   if (params.escrowRefundTxHex.empty()) {
-    if (params.xfgAmount <= SwapTxBuilder::NETWORK_MINIMUM_FEE) return false;
+    if (params.xfgAmount <= CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE) return false;
     CryptoNote::Transaction tx;
     tx.version = CryptoNote::TRANSACTION_VERSION_2;
     tx.unlockTime = 0;
@@ -3648,7 +3648,7 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     CryptoNote::KeyOutput ko;
     ko.key = params.ourSwapPubKey;
     CryptoNote::TransactionOutput out;
-    out.amount = params.xfgAmount - SwapTxBuilder::NETWORK_MINIMUM_FEE;
+    out.amount = params.xfgAmount - CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE;
     out.target = ko;
     tx.outputs.push_back(out);
 

@@ -6813,7 +6813,7 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
 
   if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_11 &&
       !addChecked(m_blockSwapFeeXfg, swapProtocolCreditOf(transaction.tx, m_currency.isTestnet(),
-                                                         m_currency.minimumFee(block.bl.majorVersion)))) {
+                                                         SWAP_ESCROW_SPEND_NETWORK_FEE))) {
     logger(ERROR, BRIGHT_RED) << "Block swap-fee accrual overflow";
     m_indexManager.transactionMap().erase(transactionHash);
     return false;
@@ -8715,7 +8715,7 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
   }
   const uint64_t xfgFeeBeforeWithheldBurns = xfgFee;
 
-  if (!withholdSwapEscrowProtocolFee(tx, fields, m_currency.isTestnet(), m_currency.minimumFee(BLOCK_MAJOR_VERSION_11),
+  if (!withholdSwapEscrowProtocolFee(tx, fields, m_currency.isTestnet(), SWAP_ESCROW_SPEND_NETWORK_FEE,
                                      xfgFee, error)) {
     return false;
   }

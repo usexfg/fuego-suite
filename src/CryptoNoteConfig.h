@@ -635,6 +635,16 @@ const uint8_t BLOCK_MAJOR_VERSION_12 =
     12; // HEAT CDs + unified output/input types + hidden amounts + MLSAG
 const uint8_t BLOCK_MAJOR_VERSION_13 = 13; // Deprecated: orderbook moved to v11
 
+constexpr uint64_t minimumFeeAtBlockVersion(uint8_t blockMajorVersion) {
+  return blockMajorVersion >= BLOCK_MAJOR_VERSION_10 ? parameters::MINIMUM_FEE_8KH
+         : blockMajorVersion >= BLOCK_MAJOR_VERSION_8 ? parameters::MINIMUM_FEE_V2
+                                                      : parameters::MINIMUM_FEE_V1;
+}
+
+constexpr uint64_t SWAP_ESCROW_SPEND_NETWORK_FEE = parameters::MINIMUM_FEE_8KH;
+static_assert(SWAP_ESCROW_SPEND_NETWORK_FEE == minimumFeeAtBlockVersion(BLOCK_MAJOR_VERSION_11),
+              "the swap escrow spend network fee is the currency minimum fee at v11");
+
 inline bool funsaSubaddressActivated(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_11;
 }

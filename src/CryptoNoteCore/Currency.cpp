@@ -254,15 +254,7 @@ namespace CryptoNote
 	}
 
 	uint64_t Currency::minimumFee(uint8_t blockMajorVersion) const {
-		if (blockMajorVersion >= BLOCK_MAJOR_VERSION_10) {
-			return parameters::MINIMUM_FEE_8KH;  // 0.0008 XFG for BMV10 and above
-		} else if (blockMajorVersion >= BLOCK_MAJOR_VERSION_8) {
-			return parameters::MINIMUM_FEE_V2;   // 0.008 XFG for BMV8 and above
-		} else if (blockMajorVersion <= BLOCK_MAJOR_VERSION_7) {
-			return parameters::MINIMUM_FEE_V1;   // 0.08 XFG for BMV7 and below
-		} else {
-			return m_minimumFee;  // Use the default minimum fee for edge cases
-		}
+		return minimumFeeAtBlockVersion(blockMajorVersion);
 	}
 
 void Currency::syncEternalFlame(uint64_t authoritativeTotal) {

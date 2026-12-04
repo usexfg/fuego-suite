@@ -5759,7 +5759,7 @@ struct SwapEscrowSettlement {
   }
 };
 
-const uint64_t NETWORK_MINIMUM_FEE = parameters::MINIMUM_FEE;
+const uint64_t NETWORK_MINIMUM_FEE = SWAP_ESCROW_SPEND_NETWORK_FEE;
 const uint64_t FIRST_AMOUNT_THAT_PAYS_A_CLAIM = 900100;
 
 Transaction swapEscrowFundingTx(uint64_t inputAmount, uint64_t escrowAmount) {
@@ -5839,6 +5839,41 @@ void testSwapEscrowRefundWithholdsNothing() {
   TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - NETWORK_MINIMUM_FEE - 5)));
   TEST(s.fee == NETWORK_MINIMUM_FEE + 5);
   TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount + 1)));
+}
+
+std::string readSourceFile(const std::string& pathFromRepoRoot) {
+  std::ifstream file(std::string(FUEGO_REPO_DIR) + "/" + pathFromRepoRoot);
+  std::stringstream contents;
+  contents << file.rdbuf();
+  return contents.str();
+}
+
+void testSwapEscrowSpendNetworkFeeIsTheCurrencyMinimumAtEveryV11Site() {
+  Logging::LoggerGroup nullLog;
+  Currency currency = CurrencyBuilder(nullLog).currency();
+  TEST(currency.minimumFee(BLOCK_MAJOR_VERSION_11) == SWAP_ESCROW_SPEND_NETWORK_FEE);
+  TEST(currency.minimumFee(BLOCK_MAJOR_VERSION_12) == SWAP_ESCROW_SPEND_NETWORK_FEE);
+  TEST(currency.minimumFee(BLOCK_MAJOR_VERSION_10) == minimumFeeAtBlockVersion(BLOCK_MAJOR_VERSION_10));
+  TEST(currency.minimumFee(BLOCK_MAJOR_VERSION_7) == parameters::MINIMUM_FEE_V1);
+  TEST(currency.minimumFee(BLOCK_MAJOR_VERSION_8) == parameters::MINIMUM_FEE_V2);
+
+  const std::string chainSource = readSourceFile("src/CryptoNoteCore/Blockchain.cpp");
+  const size_t accrual = chainSource.find("swapProtocolCreditOf(transaction.tx");
+  const size_t validation = chainSource.find("withholdSwapEscrowProtocolFee(tx, fields");
+  TEST(accrual != std::string::npos && validation != std::string::npos);
+  TEST(chainSource.substr(accrual, 200).find("SWAP_ESCROW_SPEND_NETWORK_FEE") != std::string::npos);
+  TEST(chainSource.substr(validation, 200).find("SWAP_ESCROW_SPEND_NETWORK_FEE") != std::string::npos);
+  TEST(chainSource.substr(accrual, 200).find("minimumFee(") == std::string::npos);
+  TEST(chainSource.substr(validation, 200).find("minimumFee(") == std::string::npos);
+
+  const std::string builderHeader = readSourceFile("src/SwapDaemon/SwapTxBuilder.h");
+  const std::string builderSource = readSourceFile("src/SwapDaemon/SwapTxBuilder.cpp");
+  const std::string daemonSource = readSourceFile("src/SwapDaemon/SwapDaemon.cpp");
+  TEST(builderHeader.find("NETWORK_MINIMUM_FEE") == std::string::npos);
+  TEST(builderSource.find("NETWORK_MINIMUM_FEE") == std::string::npos);
+  TEST(builderSource.find("SWAP_ESCROW_SPEND_NETWORK_FEE") != std::string::npos);
+  TEST(daemonSource.find("SWAP_ESCROW_SPEND_NETWORK_FEE") != std::string::npos);
+  TEST(daemonSource.find("MINIMUM_FEE_8KH") == std::string::npos);
 }
 
 void testSwapEscrowAmountsWithEveryRemainderModuloOneHundred() {
@@ -6758,6 +6793,7 @@ void runSwapEscrowTests() {
   testSwapEscrowClaimBelowTheFloorIsRefused();
   testSwapEscrowRefundWithholdsNothing();
   testSwapEscrowAmountsWithEveryRemainderModuloOneHundred();
+  testSwapEscrowSpendNetworkFeeIsTheCurrencyMinimumAtEveryV11Site();
   testSwapEscrowSpendMustBeTheOnlyInputWithNoSettlementTag();
   testVaultKeyOutputsAreRefusedFromV11();
   testPreV11SettlementIgnoresTheSwapEscrowFeeRule();

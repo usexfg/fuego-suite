@@ -641,7 +641,7 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
                                               uint64_t protocolFee,
                                               CryptoNote::Transaction& tx,
                                               Crypto::Hash& prefixHash) {
-  if (protocolFee >= params.xfgAmount || protocolFee < CryptoNote::swapSideFeeFloor(NETWORK_MINIMUM_FEE)) return false;
+  if (protocolFee >= params.xfgAmount || protocolFee < CryptoNote::swapSideFeeFloor(CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE)) return false;
   tx = CryptoNote::Transaction{};
   tx.version = CryptoNote::TRANSACTION_VERSION_2;
   tx.unlockTime = 0;
@@ -719,10 +719,10 @@ bool SwapTxBuilder::escrowFundingRequirement(uint64_t escrowAmount, uint64_t net
 bool SwapTxBuilder::buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx,
                                          std::string* error) {
   if (plan.escrowAmount == 0) return refuseFunding(error, "escrow amount is zero");
-  if (!CryptoNote::swapEscrowAmountPaysClaim(plan.escrowAmount, plan.testnet, NETWORK_MINIMUM_FEE)) {
+  if (!CryptoNote::swapEscrowAmountPaysClaim(plan.escrowAmount, plan.testnet, CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE)) {
     return refuseFunding(error, "escrow amount " + std::to_string(plan.escrowAmount) +
                                     " is too small: its side fee cannot pay a claim (needs a side fee of at least " +
-                                    std::to_string(CryptoNote::swapSideFeeFloor(NETWORK_MINIMUM_FEE)) + ")");
+                                    std::to_string(CryptoNote::swapSideFeeFloor(CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE)) + ")");
   }
   if (plan.inputs.empty()) return refuseFunding(error, "funding tx has no inputs");
 

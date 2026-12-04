@@ -75,9 +75,8 @@ public:
   static constexpr size_t MIN_RING_SIZE = 9;
   // Minimum fee in atomic units (0.001 XFG)
   static constexpr uint64_t MIN_FEE = 10000;
-  // The currency minimum fee at v11. Consensus hands exactly this to the miner of a claim, and a
-  // refund pays it as its network fee. It is not MIN_FEE: MIN_FEE is the funding and ring-spend fee.
-  static constexpr uint64_t NETWORK_MINIMUM_FEE = CryptoNote::parameters::MINIMUM_FEE;
+  // Claims and refunds pay CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE, the same constant consensus
+  // validates and accrues with. It is not MIN_FEE: MIN_FEE is the funding and ring-spend fee.
 
   // F8: once the daemon's tip block is v11, a key-input tx carries the filler
   // 0x09 janus base of its tx secret. Fails if the daemon cannot be asked.

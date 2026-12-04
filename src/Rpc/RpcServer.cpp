@@ -2881,12 +2881,13 @@ bool RpcServer::on_get_epoch_history(const COMMAND_RPC_GET_EPOCH_HISTORY::reques
   }
 
   const uint32_t count = (req.count == 0) ? 10 : std::min(req.count, MAX_EPOCH_HISTORY);
-  const uint64_t startEpoch = (totalEpochs > static_cast<uint64_t>(count))
-    ? (totalEpochs - static_cast<uint64_t>(count))
-    : 0;
+  const uint64_t firstEpochNumber = 1;
+  const uint64_t startEpoch = (totalEpochs >= static_cast<uint64_t>(count))
+    ? (totalEpochs - static_cast<uint64_t>(count) + firstEpochNumber)
+    : firstEpochNumber;
 
   uint32_t collected = 0;
-  uint64_t n = totalEpochs - 1;
+  uint64_t n = totalEpochs;
   while (collected < count) {
     auto report = m_core.getCommitmentIndex().getEpochReport(n);
     if (report) {

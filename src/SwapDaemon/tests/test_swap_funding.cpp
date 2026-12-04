@@ -336,8 +336,10 @@ int main() {
               collectBody.find("poolSpent.count(owned.keyImage)") != std::string::npos,
           "collectSpendableOutputs asks the node for pool key images and skips them");
     check(collectBody.find("getTransactionsByHash(") != std::string::npos &&
-              collectBody.find("rpc.getTransaction(") == std::string::npos,
-          "wallet transactions are fetched in one batch, not one call per transaction");
+              collectBody.find("rpc.getTransaction(") == std::string::npos &&
+              collectBody.find("visitTransactionsInBatches(spendableTxHashes, WALLET_TX_BATCH") != std::string::npos &&
+              collectBody.find("getTransactionsByHash(spendableTxHashes") == std::string::npos,
+          "wallet transactions are fetched in bounded batches, never as one request for the whole history");
     std::ifstream daemonIn(std::string(FUEGO_SOURCE_DIR) + "/SwapDaemon/SwapDaemon.cpp");
     std::stringstream daemonBuffer;
     daemonBuffer << daemonIn.rdbuf();
@@ -407,6 +409,67 @@ int main() {
           "a failed key image query is not proof");
     check(SwapFunding::classifyRejectedFundingTx(probeOf({Presence::UNKNOWN}, true, true), images) == Fate::UNPROVEN,
           "an unreadable chain is not proof");
+  }
+
+  // ---- a long wallet history is walked in bounded batches
+  {
+    std::vector<std::string> history;
+    for (size_t i = 0; i < 20000; ++i) {
+      char hash[65];
+      std::snprintf(hash, sizeof(hash), "%064zx", i);
+      history.push_back(hash);
+    }
+    const size_t nodeAnswersAtMost = 5;
+    size_t largestRequest = 0;
+    size_t requests = 0;
+    size_t refusedRequests = 0;
+    const SwapFunding::TransactionBatchFetcher fetch =
+        [&](const std::vector<std::string>& hashes, std::map<std::string, CryptoNote::Transaction>& transactions) {
+          ++requests;
+          if (hashes.size() > nodeAnswersAtMost) { ++refusedRequests; return false; }
+          largestRequest = std::max(largestRequest, hashes.size());
+          transactions.clear();
+          for (const std::string& hash : hashes) transactions[hash] = CryptoNote::Transaction();
+          return true;
+        };
+    size_t visited = 0;
+    bool inOrder = true;
+    const bool walked = SwapFunding::visitTransactionsInBatches(
+        history, SwapFunding::WALLET_TX_BATCH, fetch,
+        [&](const std::string& hash, const CryptoNote::Transaction&) {
+          inOrder = inOrder && hash == history[visited];
+          ++visited;
+          return true;
+        });
+    check(walked && visited == history.size() && inOrder,
+          "a 20000-transaction history is visited completely and in order");
+    check(largestRequest > 0 && largestRequest <= nodeAnswersAtMost && refusedRequests > 0,
+          "a node that refuses large replies is asked for smaller batches");
+    check(requests < history.size() / 2, "batching keeps the request count far below one per transaction");
+
+    size_t largestHeld = 0;
+    const SwapFunding::TransactionBatchFetcher counting =
+        [&](const std::vector<std::string>& hashes, std::map<std::string, CryptoNote::Transaction>& transactions) {
+          transactions.clear();
+          for (const std::string& hash : hashes) transactions[hash] = CryptoNote::Transaction();
+          largestHeld = std::max(largestHeld, transactions.size());
+          return true;
+        };
+    check(SwapFunding::visitTransactionsInBatches(history, SwapFunding::WALLET_TX_BATCH, counting,
+                                                  [](const std::string&, const CryptoNote::Transaction&) { return true; }) &&
+              largestHeld == SwapFunding::WALLET_TX_BATCH,
+          "memory holds one batch of WALLET_TX_BATCH transactions, not the history");
+
+    const SwapFunding::TransactionBatchFetcher refusesEverything =
+        [](const std::vector<std::string>&, std::map<std::string, CryptoNote::Transaction>&) { return false; };
+    check(!SwapFunding::visitTransactionsInBatches(history, SwapFunding::WALLET_TX_BATCH, refusesEverything,
+                                                   [](const std::string&, const CryptoNote::Transaction&) { return true; }),
+          "a single transaction the node cannot deliver fails the walk");
+    size_t stopAfter = 0;
+    check(!SwapFunding::visitTransactionsInBatches(history, SwapFunding::WALLET_TX_BATCH, counting,
+                                                   [&](const std::string&, const CryptoNote::Transaction&) { return ++stopAfter < 3; }) &&
+              stopAfter == 3,
+          "a visitor that refuses stops the walk");
   }
 
   check(walletTransferListSurvivesSegmentedReplyWithAuth(),

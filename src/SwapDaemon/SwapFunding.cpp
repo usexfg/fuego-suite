@@ -152,6 +152,7 @@ bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spend
                              const Crypto::SecretKey& viewSecret, uint64_t nowUnixSeconds,
                              std::vector<WalletOutput>& outputs, std::string& error) {
   outputs.clear();
+  error.clear();
   std::vector<FuegoRpcWire::WalletTransferRef> refs;
   if (!rpc.getWalletTransfers(refs)) {
     error = "wallet RPC get_transfers failed";
@@ -176,17 +177,14 @@ bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spend
     if (!isOutputSpendable(ref.blockHeight, ref.unlockTime, chainHeight, nowUnixSeconds)) continue;
     spendableTxHashes.push_back(ref.txHashHex);
   }
-  std::map<std::string, CryptoNote::Transaction> transactions;
-  if (!rpc.getTransactionsByHash(spendableTxHashes, transactions)) {
-    error = "cannot fetch the wallet's transactions from the node";
-    return false;
-  }
-
-  for (const std::string& txHashHex : spendableTxHashes) {
-    const CryptoNote::Transaction& tx = transactions.at(txHashHex);
+  const TransactionBatchFetcher fetchFromNode = [&rpc](const std::vector<std::string>& hashes,
+                                                        std::map<std::string, CryptoNote::Transaction>& transactions) {
+    return rpc.getTransactionsByHash(hashes, transactions);
+  };
+  const auto collectOwnedOutputs = [&](const std::string& txHashHex, const CryptoNote::Transaction& tx) {
     const Crypto::PublicKey txPublicKey = CryptoNote::getTransactionPublicKeyFromExtra(tx.extra);
     Crypto::KeyDerivation derivation;
-    if (!Crypto::generate_key_derivation(txPublicKey, viewSecret, derivation)) continue;
+    if (!Crypto::generate_key_derivation(txPublicKey, viewSecret, derivation)) return true;
 
     std::vector<uint64_t> globalIndexes;
     bool indexesFetched = false;
@@ -231,9 +229,38 @@ bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spend
       owned.globalIndex = globalIndexes[outputIndex];
       outputs.push_back(owned);
     }
+    return true;
+  };
+  if (!visitTransactionsInBatches(spendableTxHashes, WALLET_TX_BATCH, fetchFromNode, collectOwnedOutputs)) {
+    if (error.empty()) error = "cannot fetch the wallet's transactions from the node";
+    return false;
   }
   dropOutputsSpentIn(outputs, poolSpent);
   error.clear();
+  return true;
+}
+
+bool visitTransactionsInBatches(const std::vector<std::string>& txHashesHex, size_t maxBatch,
+                                const TransactionBatchFetcher& fetch,
+                                const std::function<bool(const std::string&, const CryptoNote::Transaction&)>& visit) {
+  size_t next = 0;
+  size_t limit = maxBatch;
+  while (next < txHashesHex.size()) {
+    size_t count = std::min(limit, txHashesHex.size() - next);
+    std::map<std::string, CryptoNote::Transaction> batch;
+    for (;;) {
+      const std::vector<std::string> hashes(txHashesHex.begin() + next, txHashesHex.begin() + next + count);
+      if (fetch(hashes, batch)) break;
+      if (count == 1) return false;
+      count = (count + 1) / 2;
+      limit = count;
+    }
+    for (size_t i = next; i < next + count; ++i) {
+      const auto found = batch.find(txHashesHex[i]);
+      if (found == batch.end() || !visit(txHashesHex[i], found->second)) return false;
+    }
+    next += count;
+  }
   return true;
 }
 

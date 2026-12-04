@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -66,6 +67,22 @@ bool isOutputSpendable(uint64_t txBlockHeight, uint64_t unlockTime, uint64_t cha
 // Fails with a message naming the shortfall or the input cap.
 bool selectFundingInputs(std::vector<WalletOutput> candidates, uint64_t required,
                          std::vector<WalletOutput>& selected, std::string& error);
+
+// Largest number of transactions requested from the node in one reply. A transaction can be 4 MB
+// (CRYPTONOTE_MAX_TX_SIZE, twice that as hex), so the batch shrinks when the node cannot answer.
+constexpr size_t WALLET_TX_BATCH = 16;
+
+using TransactionBatchFetcher = std::function<bool(const std::vector<std::string>& txHashesHex,
+                                                   std::map<std::string, CryptoNote::Transaction>& transactions)>;
+
+// Fetches the transactions in batches of at most `maxBatch`, hands each to `visit` and drops it
+// before the next batch, so memory holds one batch whatever the history length. A batch the fetcher
+// refuses is split in half down to one transaction, and later batches keep the size that worked; a
+// single refused transaction fails the walk.
+// `visit` returns false to stop with an error.
+bool visitTransactionsInBatches(const std::vector<std::string>& txHashesHex, size_t maxBatch,
+                                const TransactionBatchFetcher& fetch,
+                                const std::function<bool(const std::string&, const CryptoNote::Transaction&)>& visit);
 
 // Derives every output of the wallet's confirmed transactions that is unspent, unlocked and
 // aged. The daemon already holds the spend and view secrets (setMakerKeys / xfgViewKeyHex),

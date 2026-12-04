@@ -13,7 +13,7 @@
 | 3 | M1 reservations persist across restart; proven-dead funding tx fails swap cleanly | t37 | 2026-12-04 | DONE |
 | 4 | M2 Sol/TON/SIA verifyLock fail closed with runway | t37 | 2026-12-04 | DONE |
 | 5 | M3 timelock margin max(3600s, confirmations x block time + XFG runway) | t37 | 2026-12-04 | DONE |
-| 6 | M4 paged collectSpendableOutputs | t37 | 2026-12-04 | TODO |
+| 6 | M4 bounded-batch collectSpendableOutputs | t37 | 2026-12-04 | DONE |
 | 7 | D1 dust-free swap amounts | t37 | 2026-12-04 | TODO |
 | 8 | L1 httpPost connect deadline, status check, chunked | t37 | 2026-12-04 | TODO |
 | 9 | L2 get_epoch_history test and field docs | t37 | 2026-12-04 | TODO |

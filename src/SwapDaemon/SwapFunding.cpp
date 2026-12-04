@@ -94,6 +94,28 @@ void dropOutputsSpentIn(std::vector<WalletOutput>& outputs, const KeyImageSet& s
                 outputs.end());
 }
 
+void dropOutputsWithoutRingPartners(std::vector<WalletOutput>& outputs,
+                                    const std::function<bool(const WalletOutput&)>& hasRingPartners) {
+  outputs.erase(std::remove_if(outputs.begin(), outputs.end(),
+                               [&](const WalletOutput& output) { return !hasRingPartners(output); }),
+                outputs.end());
+}
+
+void dropOutputsWithoutDecoys(FuegoRpcClient& rpc, std::vector<WalletOutput>& outputs) {
+  std::map<uint64_t, std::vector<RandomOutputEntry>> partnersByAmount;
+  dropOutputsWithoutRingPartners(outputs, [&](const WalletOutput& output) {
+    auto cached = partnersByAmount.find(output.amount);
+    if (cached == partnersByAmount.end()) {
+      std::vector<RandomOutputEntry> fetched;
+      if (!rpc.getRandomOutputs(output.amount, FUNDING_RING_SIZE, fetched)) fetched.clear();
+      cached = partnersByAmount.emplace(output.amount, std::move(fetched)).first;
+    }
+    const auto others = std::count_if(cached->second.begin(), cached->second.end(),
+                                      [&](const RandomOutputEntry& entry) { return entry.globalIndex != output.globalIndex; });
+    return static_cast<size_t>(others) >= FUNDING_RING_SIZE - 1;
+  });
+}
+
 bool InputReservations::selectAndReserve(std::vector<WalletOutput> candidates, uint64_t required,
                                          std::vector<WalletOutput>& selected, std::string& error) {
   std::lock_guard<std::mutex> lock(m_mutex);

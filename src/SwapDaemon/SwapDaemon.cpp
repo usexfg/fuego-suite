@@ -1008,11 +1008,39 @@ bool escrowCanBeFundedClaimedAndRefunded(uint64_t escrowAmount, bool testnet) {
 }
 }  // namespace
 
+PeerMessage SwapDaemon::keyExchangeFor(const SwapParams& params) {
+  PeerMessage kx;
+  kx.type = PeerMessageType::KEY_EXCHANGE;
+  kx.swapId = params.swapId;
+  kx.keyExchange.swapPubKey = params.ourSwapPubKey;
+  kx.keyExchange.amountProtocolVersion = params.amountProtocolVersion;
+  kx.keyExchange.pair = params.pair;
+  kx.keyExchange.xfgAmount = params.xfgAmount;
+  kx.keyExchange.ctrAmount = params.ctrAmount;
+  if (params.role == SwapRole::ALICE) kx.keyExchange.claimPayout = params.claimPayout;
+  return kx;
+}
+
+bool SwapDaemon::walletPayoutAddress(PayoutAddress& address) const {
+  static const Crypto::SecretKey ZERO_SECRET{};
+  if (!m_makerKeysSet ||
+      std::memcmp(&m_makerViewSecretKey, &ZERO_SECRET, sizeof(ZERO_SECRET)) == 0) {
+    return false;
+  }
+  address.spendKey = m_makerPublicKey;
+  return Crypto::secret_key_to_public_key(m_makerViewSecretKey, address.viewKey);
+}
+
 bool SwapDaemon::initiate(SwapParams& params) {
   const auto* amountDescriptor = swapPairDescriptor(params.pair);
   if (!amountDescriptor || params.xfgAmount == 0 || params.ctrAmount == 0 ||
-      params.amountProtocolVersion != AMOUNT_PROTOCOL_PER_SIDE_FEE) {
+      params.amountProtocolVersion != AMOUNT_PROTOCOL_STEALTH_PAYOUT) {
     m_logger(Logging::ERROR) << "Invalid new-swap amount or amount protocol version";
+    return false;
+  }
+  if (params.role == SwapRole::ALICE && !walletPayoutAddress(params.claimPayout)) {
+    m_logger(Logging::ERROR) << "Refusing to start swap: the daemon holds no wallet spend and view keys, so the claimed XFG "
+                                "would have no address to be paid to";
     return false;
   }
   if (!isSwapAmountAtLeastMinimum(params.xfgAmount)) {
@@ -1270,14 +1298,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
 
   // Deliver our KEY_EXCHANGE so peer can bind us (they should set us as expected).
   if (!params.peerEndpoint.empty()) {
-    PeerMessage kx;
-    kx.type = PeerMessageType::KEY_EXCHANGE;
-    kx.swapId = params.swapId;
-    kx.keyExchange.swapPubKey = params.ourSwapPubKey;
-    kx.keyExchange.amountProtocolVersion = params.amountProtocolVersion;
-    kx.keyExchange.pair = params.pair;
-    kx.keyExchange.xfgAmount = params.xfgAmount;
-    kx.keyExchange.ctrAmount = params.ctrAmount;
+    PeerMessage kx = keyExchangeFor(params);
     if (signPeerMessage(kx, params.ourSwapPubKey, params.ourSwapSecKey)) {
       if (deliverPeerMessage(kx)) {
         m_logger(Logging::INFO) << "Delivered KEY_EXCHANGE to peer";
@@ -1678,6 +1699,7 @@ bool SwapDaemon::fundEscrow(SwapParams& params, const std::function<bool()>& per
     m_logger(Logging::ERROR) << "  Cannot list the wallet's spendable outputs: " << fundingError;
     return false;
   }
+  SwapFunding::dropOutputsWithoutDecoys(m_rpc, spendable);
   std::vector<WalletOutput> chosen;
   if (!m_fundingInputs.selectAndReserve(std::move(spendable), requiredInput, chosen, fundingError)) {
     m_logger(Logging::ERROR) << "  " << fundingError;
@@ -3519,22 +3541,18 @@ bool isZeroSignature(const Crypto::Signature& sig) {
 } // anonymous namespace
 
 Crypto::Hash SwapDaemon::claimSessionMessage(SwapParams& params) {
-  const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
-      ? params.peerSwapPubKey : params.ourSwapPubKey;
   CryptoNote::Transaction tx;
   Crypto::Hash prefix;
-  if (!SwapTxBuilder::buildClaimTx(params, destinationKey, isTestnet(), tx, prefix)) {
+  if (!SwapTxBuilder::buildClaimTx(params, isTestnet(), tx, prefix)) {
     return Crypto::Hash{};
   }
   return prefix;
 }
 
 Crypto::Hash SwapDaemon::deterministicClaimTxHash(SwapParams& params) {
-  const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
-      ? params.peerSwapPubKey : params.ourSwapPubKey;
   CryptoNote::Transaction tx;
   Crypto::Hash prefix;
-  if (!SwapTxBuilder::buildClaimTx(params, destinationKey, isTestnet(), tx, prefix)) {
+  if (!SwapTxBuilder::buildClaimTx(params, isTestnet(), tx, prefix)) {
     return Crypto::Hash{};
   }
   return prefix;
@@ -3611,11 +3629,9 @@ bool SwapDaemon::broadcastEscrowClaimDirect(SwapStateMachine& sm) {
       }
     }
 
-    const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
-        ? params.peerSwapPubKey : params.ourSwapPubKey;
     CryptoNote::Transaction tx;
     Crypto::Hash prefixHash;
-    if (!SwapTxBuilder::buildClaimTx(params, destinationKey, isTestnet(), tx, prefixHash)) {
+    if (!SwapTxBuilder::buildClaimTx(params, isTestnet(), tx, prefixHash)) {
       m_logger(Logging::ERROR) << "  Failed to build deterministic claim tx";
       return false;
     }
@@ -3661,32 +3677,14 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
   const uint64_t refundProtocolFee = 0;
 
   if (params.escrowRefundTxHex.empty()) {
-    if (params.xfgAmount <= CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE) return false;
+    PayoutAddress refundPayout;
+    if (!walletPayoutAddress(refundPayout)) {
+      m_logger(Logging::ERROR) << "  Cannot refund: the daemon holds no wallet spend and view keys to be paid to";
+      return false;
+    }
     CryptoNote::Transaction tx;
-    tx.version = CryptoNote::TRANSACTION_VERSION_2;
-    tx.unlockTime = 0;
-    CryptoNote::KeyPair txKey;
-    Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
-    CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-
-    CryptoNote::TransactionInputSwapEscrow in;
-    in.amount = params.xfgAmount;
-    in.escrowTxId = params.escrowTxHash;
-    in.escrowOutputIndex = 0;
-    in.mode = 1; // refund
-    in.keyImage = SwapTxBuilder::swapEscrowKeyImage(params.escrowTxHash, 0, 1);
-    tx.inputs.push_back(in);
-
-    CryptoNote::KeyOutput ko;
-    ko.key = params.ourSwapPubKey;
-    CryptoNote::TransactionOutput out;
-    out.amount = params.xfgAmount - CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE;
-    out.target = ko;
-    tx.outputs.push_back(out);
-
     Crypto::Hash prefixHash;
-    if (!CryptoNote::getObjectHash(
-            static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) return false;
+    if (!SwapTxBuilder::buildRefundTx(params, refundPayout, tx, prefixHash)) return false;
     Crypto::Signature refundSig;
     Crypto::generate_signature(prefixHash, params.ourSwapPubKey,
                                params.ourSwapSecKey, refundSig);
@@ -4080,6 +4078,18 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         if (!verifyPeerMessage(msg, msg.keyExchange.swapPubKey)) {
           m_logger(Logging::WARNING) << "KEY_EXCHANGE signature invalid for swap " << msg.swapId;
           return false;
+        }
+        if (params.role == SwapRole::BOB) {
+          const PayoutAddress& offered = msg.keyExchange.claimPayout;
+          const auto isUsable = [](const Crypto::PublicKey& key) {
+            return std::memcmp(&key, &ZERO_KEY, sizeof(key)) != 0 && Crypto::check_key(key);
+          };
+          if (!isUsable(offered.spendKey) || !isUsable(offered.viewKey)) {
+            m_logger(Logging::WARNING) << "KEY_EXCHANGE without a valid claim payout address rejected for swap "
+                                       << msg.swapId;
+            return false;
+          }
+          params.claimPayout = offered;
         }
         params.peerSwapPubKey = msg.keyExchange.swapPubKey;
         // Once bound, freeze expected so later identity changes are impossible.

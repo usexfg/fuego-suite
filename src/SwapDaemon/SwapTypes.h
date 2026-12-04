@@ -35,7 +35,8 @@ namespace XfgSwap {
 constexpr uint8_t AMOUNT_PROTOCOL_LEGACY_COOPERATIVE = 1;
 constexpr uint8_t AMOUNT_PROTOCOL_TREASURY_OUTPUT = 2;
 constexpr uint8_t AMOUNT_PROTOCOL_WITHHELD_FEE = 3;   // 2% withheld at the claim, 1% at the refund; refused on the wire
-constexpr uint8_t AMOUNT_PROTOCOL_PER_SIDE_FEE = 4;   // 1% withheld at funding and 1% at the claim; none at the refund
+constexpr uint8_t AMOUNT_PROTOCOL_PER_SIDE_FEE = 4;   // 1% withheld at funding and 1% at the claim; none at the refund; payouts to raw swap keys
+constexpr uint8_t AMOUNT_PROTOCOL_STEALTH_PAYOUT = 5; // as v4, and the claim and refund pay the owner's wallet as stealth outputs
 
 // Owner decision: the smallest accepted swap is 0.1 XFG. Each side's SWAP_FEE_RATE_BPS share of
 // it must cover the claim network fee and still leave more than dust.
@@ -50,7 +51,7 @@ static_assert(MINIMUM_SWAP_XFG_AMOUNT >= SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CL
 constexpr bool isSwapAmountAtLeastMinimum(uint64_t xfgAtoms) { return xfgAtoms >= MINIMUM_SWAP_XFG_AMOUNT; }
 
 constexpr bool isRefundOnlyAmountProtocol(uint8_t version) {
-  return version == AMOUNT_PROTOCOL_WITHHELD_FEE;
+  return version == AMOUNT_PROTOCOL_WITHHELD_FEE || version == AMOUNT_PROTOCOL_PER_SIDE_FEE;
 }
 
 constexpr bool isDirectEscrowAmountProtocol(uint8_t version) {
@@ -229,6 +230,11 @@ struct Musig2State {
   bool peerPartialSigVerified = false;  // stored peer partial sig passed verification
 };
 
+struct PayoutAddress {
+  Crypto::PublicKey spendKey{};
+  Crypto::PublicKey viewKey{};
+};
+
 struct SwapParams {
   std::string swapId;           // unique swap identifier (hex hash)
   SwapPair pair;
@@ -239,7 +245,7 @@ struct SwapParams {
   // the amount in the signed key exchange and pays the protocol fee as a
   // treasury output. New swaps use version 3, where consensus withholds the
   // protocol fee from the escrow spend surplus and the spend has one output.
-  uint8_t amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
+  uint8_t amountProtocolVersion = AMOUNT_PROTOCOL_STEALTH_PAYOUT;
 
   uint64_t ctrAmount64() const {
     uint64_t narrowed = 0;
@@ -259,6 +265,7 @@ struct SwapParams {
   Crypto::PublicKey peerSwapPubKey;    // counterparty's public key
   Crypto::PublicKey expectedPeerSwapPubKey; // anti-griefing: expected peer key, bound on first KEY_EXCHANGE
   Crypto::PublicKey escrowPubKey;      // Musig2 aggregated key (joint address)
+  PayoutAddress claimPayout{};         // the XFG buyer's wallet address: both sides build the claim to it
 
   // Adaptor point: T = t*G (Bob generates, Alice verifies)
   Crypto::PublicKey adaptorPoint;

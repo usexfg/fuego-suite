@@ -248,6 +248,29 @@ int main() {
     check(processSwap != std::string::npos, "a restored swap rebroadcasts the persisted funding tx");
   }
 
+  // ---- a denomination with no ring partners is not offered, so a rare payout chunk cannot block a funding
+  {
+    std::vector<WalletOutput> wallet = {output(500000000, 1, 0), output(300000000, 2, 0), output(300000000, 3, 0),
+                                        output(80000000, 4, 0)};
+    SwapFunding::dropOutputsWithoutRingPartners(
+        wallet, [](const WalletOutput& out) { return out.amount == 300000000; });
+    check(wallet.size() == 2 && wallet[0].amount == 300000000 && wallet[1].amount == 300000000,
+          "only outputs whose denomination has ring partners are kept");
+    std::vector<WalletOutput> picked;
+    std::string error;
+    check(SwapFunding::selectFundingInputs(wallet, 450000000, picked, error) && picked.size() == 2,
+          "a funding the common denomination covers is chosen without the rare chunk");
+
+    std::ifstream daemonFile(std::string(FUEGO_SOURCE_DIR) + "/SwapDaemon/SwapDaemon.cpp");
+    std::stringstream daemonBuffer;
+    daemonBuffer << daemonFile.rdbuf();
+    const std::string daemon = daemonBuffer.str();
+    const size_t filter = daemon.find("SwapFunding::dropOutputsWithoutDecoys(m_rpc, spendable);");
+    const size_t reserve = daemon.find("m_fundingInputs.selectAndReserve(");
+    check(filter != std::string::npos && reserve != std::string::npos && filter < reserve,
+          "fundEscrow drops partnerless denominations before it chooses inputs");
+  }
+
   // ---- pool-pending spends and in-flight reservations are never chosen
   {
     auto withImage = [](uint64_t amount, uint8_t hashByte, uint8_t imageByte) {

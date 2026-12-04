@@ -636,8 +636,60 @@ Crypto::KeyImage SwapTxBuilder::swapEscrowKeyImage(const Crypto::Hash& escrowTxI
   return ki;
 }
 
+bool SwapTxBuilder::claimEscrowTxKey(const SwapParams& params, const PayoutAddress& payout,
+                                     CryptoNote::KeyPair& txKey) {
+  static const char domain[] = "fuego-swap-claim-txkey";
+  const size_t domainLen = sizeof(domain) - 1;
+  Crypto::KeyDerivation sharedSecret;
+  if (!Crypto::generate_key_derivation(params.peerSwapPubKey, params.ourSwapSecKey, sharedSecret)) {
+    return false;
+  }
+  std::vector<uint8_t> preimage;
+  const auto append = [&preimage](const void* bytes, size_t size) {
+    const uint8_t* first = static_cast<const uint8_t*>(bytes);
+    preimage.insert(preimage.end(), first, first + size);
+  };
+  append(domain, domainLen);
+  append(&sharedSecret, sizeof(sharedSecret));
+  append(params.escrowTxHash.data, sizeof(params.escrowTxHash.data));
+  append(&payout.spendKey, sizeof(payout.spendKey));
+  append(&payout.viewKey, sizeof(payout.viewKey));
+  Crypto::EllipticCurveScalar scalar;
+  Crypto::hash_to_scalar(preimage.data(), preimage.size(), scalar);
+  std::memcpy(&txKey.secretKey, &scalar, sizeof(Crypto::SecretKey));
+  const bool derived = Crypto::secret_key_to_public_key(txKey.secretKey, txKey.publicKey);
+  OPENSSL_cleanse(preimage.data(), preimage.size());
+  OPENSSL_cleanse(&scalar, sizeof(scalar));
+  OPENSSL_cleanse(&sharedSecret, sizeof(sharedSecret));
+  return derived;
+}
+
+bool SwapTxBuilder::appendStealthPayout(CryptoNote::Transaction& tx, const PayoutAddress& payout,
+                                        const Crypto::SecretKey& txSecret, uint64_t amount,
+                                        DustPolicy dustPolicy) {
+  std::vector<uint64_t> amounts;
+  CryptoNote::decompose_amount_into_digits(
+      amount, CryptoNote::parameters::DEFAULT_DUST_THRESHOLD,
+      [&](uint64_t chunk) { amounts.push_back(chunk); },
+      [&](uint64_t dust) {
+        if (dustPolicy == DustPolicy::KEEP_AS_OUTPUT) amounts.push_back(dust);
+      });
+  if (amounts.empty()) return false;
+
+  Crypto::KeyDerivation derivation;
+  if (!Crypto::generate_key_derivation(payout.viewKey, txSecret, derivation)) return false;
+  for (uint64_t chunk : amounts) {
+    CryptoNote::KeyOutput target;
+    if (!Crypto::derive_public_key(derivation, tx.outputs.size(), payout.spendKey, target.key)) return false;
+    CryptoNote::TransactionOutput out;
+    out.amount = chunk;
+    out.target = target;
+    tx.outputs.push_back(out);
+  }
+  return true;
+}
+
 bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
-                                              const Crypto::PublicKey& destinationKey,
                                               uint64_t protocolFee,
                                               CryptoNote::Transaction& tx,
                                               Crypto::Hash& prefixHash) {
@@ -646,22 +698,9 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
   tx.version = CryptoNote::TRANSACTION_VERSION_2;
   tx.unlockTime = 0;
 
-  // Deterministic tx-extra key: derived from the escrow tx hash, so both
-  // parties construct identical claim transactions.
-  {
-    std::vector<uint8_t> seedBuf;
-    const char domainSep[] = "fuego-swap-claim-txkey";
-    seedBuf.insert(seedBuf.end(), domainSep, domainSep + sizeof(domainSep) - 1);
-    seedBuf.insert(seedBuf.end(), params.escrowTxHash.data,
-                   params.escrowTxHash.data + sizeof(params.escrowTxHash.data));
-    Crypto::Hash seedHash;
-    Crypto::cn_fast_hash(seedBuf.data(), seedBuf.size(), seedHash);
-    Crypto::SecretKey seed;
-    std::memcpy(&seed, &seedHash, sizeof(Crypto::SecretKey));
-    CryptoNote::KeyPair txKey;
-    Crypto::generate_keys_from_seed(txKey.publicKey, txKey.secretKey, seed);
-    CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-  }
+  CryptoNote::KeyPair txKey;
+  if (!claimEscrowTxKey(params, params.claimPayout, txKey)) return false;
+  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
 
   CryptoNote::TransactionInputSwapEscrow in;
   in.amount = params.xfgAmount;
@@ -671,18 +710,40 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
   in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 0);
   tx.inputs.push_back(in);
 
-  CryptoNote::KeyOutput ko;
-  ko.key = destinationKey;
-  CryptoNote::TransactionOutput out;
-  out.amount = params.xfgAmount - protocolFee;
-  out.target = ko;
-  tx.outputs.push_back(out);
+  const bool paid = appendStealthPayout(tx, params.claimPayout, txKey.secretKey,
+                                        params.xfgAmount - protocolFee, DustPolicy::KEEP_AS_OUTPUT);
+  OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
+  if (!paid) return false;
 
-  if (!CryptoNote::getObjectHash(
-          static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) {
-    return false;
-  }
-  return true;
+  return CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash);
+}
+
+bool SwapTxBuilder::buildRefundTx(const SwapParams& params, const PayoutAddress& payout,
+                                  CryptoNote::Transaction& tx, Crypto::Hash& prefixHash) {
+  if (params.xfgAmount <= CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE) return false;
+  tx = CryptoNote::Transaction{};
+  tx.version = CryptoNote::TRANSACTION_VERSION_2;
+  tx.unlockTime = 0;
+
+  CryptoNote::KeyPair txKey;
+  Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
+  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
+
+  CryptoNote::TransactionInputSwapEscrow in;
+  in.amount = params.xfgAmount;
+  in.escrowTxId = params.escrowTxHash;
+  in.escrowOutputIndex = 0;
+  in.mode = 1; // refund
+  in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 1);
+  tx.inputs.push_back(in);
+
+  const bool paid = appendStealthPayout(tx, payout, txKey.secretKey,
+                                        params.xfgAmount - CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE,
+                                        DustPolicy::FOLD_INTO_FEE);
+  OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
+  if (!paid) return false;
+
+  return CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash);
 }
 
 namespace {
@@ -805,11 +866,10 @@ uint64_t SwapTxBuilder::claimProtocolFee(const SwapParams& params, bool testnet)
 }
 
 bool SwapTxBuilder::buildClaimTx(const SwapParams& params,
-                                 const Crypto::PublicKey& destinationKey,
                                  bool testnet,
                                  CryptoNote::Transaction& tx,
                                  Crypto::Hash& prefixHash) {
-  return buildDeterministicClaimTx(params, destinationKey, claimProtocolFee(params, testnet), tx, prefixHash);
+  return buildDeterministicClaimTx(params, claimProtocolFee(params, testnet), tx, prefixHash);
 }
 
 } // namespace XfgSwap

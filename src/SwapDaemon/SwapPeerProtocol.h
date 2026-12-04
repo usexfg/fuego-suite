@@ -92,6 +92,7 @@ struct MsgKeyExchange {
   SwapPair pair = SwapPair::SOL;
   uint64_t xfgAmount = 0;
   AtomicAmount ctrAmount = 0;
+  PayoutAddress claimPayout{};  // the XFG buyer's wallet address; the seller sends it zeroed
 };
 
 // Phase 2: Bob sends adaptor point T, DLEQ Q, proof, and HTLC hashlock to Alice.

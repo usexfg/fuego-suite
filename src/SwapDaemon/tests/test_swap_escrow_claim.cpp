@@ -17,6 +17,8 @@
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
+#include "CryptoNoteCore/CryptoNoteFormatUtils.h"
+#include "CryptoNoteCore/TransactionExtra.h"
 #include "Serialization/BinarySerializationTools.h"
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
@@ -29,6 +31,9 @@ static int g_pass = 0, g_fail = 0;
 
 // Keys, escrow aggregation, adaptor point, and nonce exchange — everything
 // up to (but not including) the musig2 session.
+static Crypto::SecretKey g_payoutSpendSecret;
+static Crypto::SecretKey g_payoutViewSecret;
+
 static bool setupKeys(SwapParams& alice, SwapParams& bob) {
   alice = SwapParams{};
   bob = SwapParams{};
@@ -41,6 +46,9 @@ static bool setupKeys(SwapParams& alice, SwapParams& bob) {
   adaptor_generate_keys(bob);
   alice.peerSwapPubKey = bob.ourSwapPubKey;
   bob.peerSwapPubKey = alice.ourSwapPubKey;
+  Crypto::generate_keys(alice.claimPayout.spendKey, g_payoutSpendSecret);
+  Crypto::generate_keys(alice.claimPayout.viewKey, g_payoutViewSecret);
+  bob.claimPayout = alice.claimPayout;
 
   // AUDIT 1.8: both sides must share the swap id — the DLEQ proof is bound to it.
   alice.swapId = bob.swapId = "escrow-claim-1";
@@ -84,14 +92,10 @@ static bool test_claim_signature_verification() {
 
   const uint64_t protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
 
-  // Destinations are symmetric: both sides derive Alice's key.
   CryptoNote::Transaction txA, txB;
   Crypto::Hash prefixA, prefixB;
-  const Crypto::PublicKey destAlice = alice.ourSwapPubKey;
-  const Crypto::PublicKey destBob = bob.peerSwapPubKey;
-  CHECK(std::memcmp(&destAlice, &destBob, 32) == 0, "destination keys agree");
-  CHECK(SwapTxBuilder::buildDeterministicClaimTx(alice, destAlice, protocolFee, txA, prefixA) &&
-        SwapTxBuilder::buildDeterministicClaimTx(bob, destBob, protocolFee, txB, prefixB),
+  CHECK(SwapTxBuilder::buildDeterministicClaimTx(alice, protocolFee, txA, prefixA) &&
+        SwapTxBuilder::buildDeterministicClaimTx(bob, protocolFee, txB, prefixB),
         "deterministic claim tx builds");
   CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "identical claim prefixes");
   CHECK(CryptoNote::storeToBinary(static_cast<const CryptoNote::TransactionPrefix&>(txA)) ==
@@ -265,24 +269,24 @@ static bool test_claim_fee_rounding() {
 
     CryptoNote::Transaction signedTx, broadcastTx;
     Crypto::Hash signedPrefix, broadcastPrefix;
-    const bool signedBuilt = SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, false, signedTx, signedPrefix);
+    const bool signedBuilt = SwapTxBuilder::buildClaimTx(alice, false, signedTx, signedPrefix);
     alice.protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
     const bool broadcastBuilt = SwapTxBuilder::buildDeterministicClaimTx(
-        alice, alice.ourSwapPubKey, alice.protocolFee, broadcastTx, broadcastPrefix);
+        alice, alice.protocolFee, broadcastTx, broadcastPrefix);
     const bool payable = CryptoNote::swapEscrowAmountPaysClaim(amount, false, CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE);
     CHECK(signedBuilt == payable && broadcastBuilt == payable,
           "a claim builds exactly when the side fee can pay it, amount " << amount);
     if (!signedBuilt || !broadcastBuilt) continue;
     CHECK(std::memcmp(&signedPrefix, &broadcastPrefix, sizeof(signedPrefix)) == 0,
           "signed claim prefix equals broadcast claim prefix, amount " << amount);
-    CHECK(signedTx.outputs.size() == 1 && signedTx.outputs[0].amount == amount - CryptoNote::swapSideFee(amount, false),
+    CHECK(CryptoNote::get_outs_money_amount(signedTx) == amount - CryptoNote::swapSideFee(amount, false),
           "claim pays amount - side fee, amount " << amount);
   }
   return true;
 }
 
 static bool test_claim_pays_one_output_and_leaves_exactly_the_side_fee() {
-  std::cout << "[6] Claim tx: one output of amount - side fee, so the surplus is exactly the side fee, both roles identical\n";
+  std::cout << "[6] Claim tx: outputs sum to amount - side fee, so the surplus is exactly the side fee, both roles identical\n";
   const uint64_t amounts[] = {100000000, 12345650, 12345600, 12345649, 12345699, 2000000, 900100};
   for (uint64_t amount : amounts) {
     SwapParams alice, bob;
@@ -294,12 +298,11 @@ static bool test_claim_pays_one_output_and_leaves_exactly_the_side_fee() {
 
     CryptoNote::Transaction txA, txB;
     Crypto::Hash prefixA, prefixB;
-    CHECK(SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, false, txA, prefixA) &&
-          SwapTxBuilder::buildClaimTx(bob, bob.peerSwapPubKey, false, txB, prefixB),
+    CHECK(SwapTxBuilder::buildClaimTx(alice, false, txA, prefixA) &&
+          SwapTxBuilder::buildClaimTx(bob, false, txB, prefixB),
           "both roles build the claim, amount " << amount);
     CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "identical prefixes, amount " << amount);
-    CHECK(txA.outputs.size() == 1, "single output, amount " << amount);
-    CHECK(!txA.outputs.empty() && amount - txA.outputs[0].amount == protocolFee,
+    CHECK(amount - CryptoNote::get_outs_money_amount(txA) == protocolFee,
           "surplus is exactly the side fee, amount " << amount);
   }
 
@@ -309,7 +312,7 @@ static bool test_claim_pays_one_output_and_leaves_exactly_the_side_fee() {
     tiny.xfgAmount = tooSmall;
     CryptoNote::Transaction tx;
     Crypto::Hash prefix;
-    CHECK(!SwapTxBuilder::buildClaimTx(tiny, tiny.ourSwapPubKey, false, tx, prefix),
+    CHECK(!SwapTxBuilder::buildClaimTx(tiny, false, tx, prefix),
           "amount whose side fee cannot pay a claim is refused, amount " << tooSmall);
   }
   return true;
@@ -338,10 +341,10 @@ static bool test_presig_round_refuses_a_claim_prefix_the_peer_did_not_build() {
   CryptoNote::Transaction aliceTx, bobTx, shiftedTx;
   Crypto::Hash alicePrefix, bobPrefix, shiftedPrefix;
   const bool built =
-      SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, false, aliceTx, alicePrefix) &&
-      SwapTxBuilder::buildClaimTx(bob, bob.peerSwapPubKey, false, bobTx, bobPrefix) &&
+      SwapTxBuilder::buildClaimTx(alice, false, aliceTx, alicePrefix) &&
+      SwapTxBuilder::buildClaimTx(bob, false, bobTx, bobPrefix) &&
       SwapTxBuilder::buildDeterministicClaimTx(
-          bob, bob.peerSwapPubKey, SwapTxBuilder::claimProtocolFee(bob, false) + 1, shiftedTx, shiftedPrefix);
+          bob, SwapTxBuilder::claimProtocolFee(bob, false) + 1, shiftedTx, shiftedPrefix);
   CHECK(built, "claim prefixes build");
   CHECK(std::memcmp(&alicePrefix, &shiftedPrefix, sizeof(alicePrefix)) != 0,
         "a one-atomic-unit fee difference changes the prefix");
@@ -358,6 +361,110 @@ static bool test_presig_round_refuses_a_claim_prefix_the_peer_did_not_build() {
   return true;
 }
 
+static bool outputBelongsToWallet(const CryptoNote::Transaction& tx, size_t index) {
+  const auto* target = boost::get<CryptoNote::KeyOutput>(&tx.outputs[index].target);
+  Crypto::KeyDerivation derivation;
+  Crypto::PublicKey expected;
+  Crypto::PublicKey spendPublic;
+  return target &&
+         Crypto::generate_key_derivation(CryptoNote::getTransactionPublicKeyFromExtra(tx.extra), g_payoutViewSecret, derivation) &&
+         Crypto::secret_key_to_public_key(g_payoutSpendSecret, spendPublic) &&
+         Crypto::derive_public_key(derivation, index, spendPublic, expected) &&
+         std::memcmp(&expected, &target->key, sizeof(expected)) == 0;
+}
+
+static bool outputIsSpendableByWallet(const CryptoNote::Transaction& tx, size_t index) {
+  Crypto::KeyDerivation derivation;
+  Crypto::SecretKey outputSecret;
+  Crypto::PublicKey outputPublic;
+  Crypto::KeyImage image;
+  return Crypto::generate_key_derivation(CryptoNote::getTransactionPublicKeyFromExtra(tx.extra), g_payoutViewSecret, derivation) &&
+         (Crypto::derive_secret_key(derivation, index, g_payoutSpendSecret, outputSecret), true) &&
+         Crypto::secret_key_to_public_key(outputSecret, outputPublic) &&
+         std::memcmp(&boost::get<CryptoNote::KeyOutput>(tx.outputs[index].target).key, &outputPublic, sizeof(outputPublic)) == 0 &&
+         (Crypto::generate_key_image(outputPublic, outputSecret, image), true);
+}
+
+static bool amountIsOneDigitOrDust(uint64_t amount) {
+  uint64_t order = 1;
+  while (amount >= 10 * order) order *= 10;
+  return amount <= CryptoNote::parameters::DEFAULT_DUST_THRESHOLD || amount % order == 0;
+}
+
+static bool test_claim_and_refund_pay_the_wallet() {
+  std::cout << "[8] Claim and refund outputs are stealth outputs of the owner's wallet, in spendable denominations\n";
+  SwapParams alice, bob;
+  if (!setupKeys(alice, bob)) { CHECK(false, "setup"); return false; }
+  std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
+  std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
+  const uint64_t amounts[] = {100000000, 12345650, 12345699, 2000000, 900100};
+  for (uint64_t amount : amounts) {
+    alice.xfgAmount = bob.xfgAmount = amount;
+    CryptoNote::Transaction claim, bobsClaim;
+    Crypto::Hash claimPrefix, bobsPrefix;
+    CHECK(SwapTxBuilder::buildClaimTx(alice, false, claim, claimPrefix) &&
+          SwapTxBuilder::buildClaimTx(bob, false, bobsClaim, bobsPrefix),
+          "both roles build the claim, amount " << amount);
+    CHECK(std::memcmp(&claimPrefix, &bobsPrefix, sizeof(claimPrefix)) == 0, "claim prefixes agree, amount " << amount);
+    bool everyClaimOutputIsTheWallets = !claim.outputs.empty();
+    bool everyClaimOutputIsADenomination = true;
+    for (size_t i = 0; i < claim.outputs.size(); ++i) {
+      everyClaimOutputIsTheWallets = everyClaimOutputIsTheWallets && outputBelongsToWallet(claim, i) && outputIsSpendableByWallet(claim, i);
+      everyClaimOutputIsADenomination = everyClaimOutputIsADenomination && amountIsOneDigitOrDust(claim.outputs[i].amount);
+    }
+    CHECK(everyClaimOutputIsTheWallets, "every claim output is scannable and spendable by the payout wallet, amount " << amount);
+    CHECK(everyClaimOutputIsADenomination, "every claim output is one decimal digit or the dust remainder, amount " << amount);
+
+    CryptoNote::Transaction refund;
+    Crypto::Hash refundPrefix;
+    CHECK(SwapTxBuilder::buildRefundTx(bob, bob.claimPayout, refund, refundPrefix), "refund builds, amount " << amount);
+    const uint64_t refunded = CryptoNote::get_outs_money_amount(refund);
+    CHECK(refunded <= amount - CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE &&
+              amount - CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE - refunded <= CryptoNote::parameters::DEFAULT_DUST_THRESHOLD,
+          "the refund pays everything but the network fee and the sub-dust remainder, amount " << amount);
+    bool everyRefundOutputIsTheWallets = !refund.outputs.empty();
+    for (size_t i = 0; i < refund.outputs.size(); ++i) {
+      everyRefundOutputIsTheWallets = everyRefundOutputIsTheWallets && outputBelongsToWallet(refund, i) &&
+                                      outputIsSpendableByWallet(refund, i) && amountIsOneDigitOrDust(refund.outputs[i].amount) &&
+                                      refund.outputs[i].amount > CryptoNote::parameters::DEFAULT_DUST_THRESHOLD;
+    }
+    CHECK(everyRefundOutputIsTheWallets, "every refund output is the wallet's, spendable, and none is dust, amount " << amount);
+  }
+  return true;
+}
+
+static bool test_claim_prefix_commits_to_the_payout_address_and_hides_it_from_outsiders() {
+  std::cout << "[9] The claim prefix commits to the payout address; an outsider cannot recompute the claim tx key\n";
+  SwapParams alice, bob;
+  if (!setupKeys(alice, bob)) { CHECK(false, "setup"); return false; }
+  std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
+  std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
+
+  CryptoNote::Transaction honest, redirected;
+  Crypto::Hash honestPrefix, redirectedPrefix;
+  CHECK(SwapTxBuilder::buildClaimTx(bob, false, honest, honestPrefix), "claim to the agreed address builds");
+  Crypto::SecretKey ignored;
+  Crypto::generate_keys(bob.claimPayout.spendKey, ignored);
+  CHECK(SwapTxBuilder::buildClaimTx(bob, false, redirected, redirectedPrefix), "claim to another address builds");
+  CHECK(std::memcmp(&honestPrefix, &redirectedPrefix, sizeof(honestPrefix)) != 0,
+        "a peer that pays a different address commits to a different prefix");
+  bob.claimPayout = alice.claimPayout;
+  CHECK(presigsVerifyOnBothSides(alice, bob, honestPrefix, redirectedPrefix) == false,
+        "presigs over different payouts never verify");
+
+  SwapParams outsider = alice;
+  Crypto::SecretKey outsiderSecret;
+  Crypto::generate_keys(outsider.ourSwapPubKey, outsiderSecret);
+  outsider.ourSwapSecKey = outsiderSecret;
+  CryptoNote::KeyPair partyKey, outsiderKey;
+  CHECK(SwapTxBuilder::claimEscrowTxKey(alice, alice.claimPayout, partyKey) &&
+            SwapTxBuilder::claimEscrowTxKey(outsider, alice.claimPayout, outsiderKey),
+        "tx keys derive");
+  CHECK(std::memcmp(&partyKey.publicKey, &outsiderKey.publicKey, sizeof(partyKey.publicKey)) != 0,
+        "a party without the swap keys derives another tx key");
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
@@ -367,6 +474,8 @@ int main() {
   test_claim_fee_rounding();
   test_claim_pays_one_output_and_leaves_exactly_the_side_fee();
   test_presig_round_refuses_a_claim_prefix_the_peer_did_not_build();
+  test_claim_and_refund_pay_the_wallet();
+  test_claim_prefix_commits_to_the_payout_address_and_hides_it_from_outsiders();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

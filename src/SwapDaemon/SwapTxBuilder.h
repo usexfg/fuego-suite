@@ -255,22 +255,40 @@ public:
                                              uint16_t outputIndex,
                                              uint8_t mode);
 
-  // Build the deterministic claim transaction for a v11+ escrow. Every
-  // field (including the tx-extra public key) is derived from the escrow
-  // tx hash, so both parties construct byte-identical transactions and the
-  // MuSig2 presig session can commit to this exact prefix at presig time.
+  // Tx key of the claim: H_s(domain || 8ab*G || escrow tx hash || payout address). Both sides
+  // derive it from their own per-swap secret and the peer's public key; nobody else can, so
+  // the claim's outputs are not linkable to the buyer's address by an outside observer.
+  static bool claimEscrowTxKey(const SwapParams& params, const PayoutAddress& payout,
+                               CryptoNote::KeyPair& txKey);
+
+  // Pays `amount` to the wallet address as one stealth output per decimal digit, the
+  // denominations a wallet can later spend inside a ring. The sub-threshold remainder either
+  // becomes its own output (the claim must pay exactly amount-fee, so it cannot go to the
+  // miner) or is left for the miner (the refund has no exact-surplus rule).
+  enum class DustPolicy { KEEP_AS_OUTPUT, FOLD_INTO_FEE };
+  static bool appendStealthPayout(CryptoNote::Transaction& tx, const PayoutAddress& payout,
+                                  const Crypto::SecretKey& txSecret, uint64_t amount,
+                                  DustPolicy dustPolicy);
+
+  // Build the deterministic claim transaction for a v11+ escrow. The tx key derives from the
+  // swap keys and the escrow tx hash, and the outputs pay params.claimPayout, so both parties
+  // construct byte-identical transactions and the MuSig2 presig session can commit to this
+  // exact prefix at presig time.
   static bool buildDeterministicClaimTx(const SwapParams& params,
-                                        const Crypto::PublicKey& destinationKey,
                                         uint64_t protocolFee,
                                         CryptoNote::Transaction& tx,
                                         Crypto::Hash& prefixHash);
+
+  // The refund prefix: the maker alone signs it, so the tx key is random and the payout is the
+  // maker's own wallet address. The network fee and any sub-threshold dust go to the miner.
+  static bool buildRefundTx(const SwapParams& params, const PayoutAddress& payout,
+                            CryptoNote::Transaction& tx, Crypto::Hash& prefixHash);
 
   // The claimer's side of the protocol fee. The claim pays the claimer amount - fee, so the
   // surplus is exactly this fee; consensus gives the miner the minimum fee out of it.
   // Every claim site (session message, tx hash, broadcast) goes through these.
   static uint64_t claimProtocolFee(const SwapParams& params, bool testnet);
   static bool buildClaimTx(const SwapParams& params,
-                           const Crypto::PublicKey& destinationKey,
                            bool testnet,
                            CryptoNote::Transaction& tx,
                            Crypto::Hash& prefixHash);

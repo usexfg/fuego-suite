@@ -4,9 +4,12 @@
 # (SwapDaemon::fundEscrow) driven by fund_escrow_live. The wallet's mined coinbase outputs are
 # spent together into a v11 swap escrow, the funding tx is mined (surplus = the funder's 1% side fee
 # plus the network fee), the escrow is claimed (the claimer gets x minus the 1% side fee, the node
-# only accepts that when it indexed the escrow output), and both nodes must show both txs. The
-# protocol credit the node reports (epoch history plus pending) must equal the funding side fee plus
-# the claim side fee less the 8000-atom miner fee.
+# only accepts that when it indexed the escrow output). The claim pays the funding wallet as stealth
+# outputs, and the driver waits until the wallet lists the tx and owns its outputs. A second escrow
+# with a short timeout is then funded, the chain is waited past the timeout, and the daemon refunds
+# it; the refund must reach the wallet the same way. Both nodes must show all four txs. The protocol
+# credit the node reports (epoch history plus pending) must equal the two funding side fees plus
+# the claim side fee less the 8000-atom miner fee; the refund adds nothing.
 # The counterparty chain is not exercised. Env: PORT_BASE (default 33000), KEEP_WORK=1.
 set -uo pipefail
 
@@ -145,17 +148,24 @@ main() {
     $(node_get 1 get_epoch_history '{"count":1000}' | jq -r '[.epochs[].swap_fees_collected] | add // 0') ))
   [ "$reported_credit" -eq "$expected_credit" ] ||
     fail "protocol credit on node 1 is $reported_credit, expected $expected_credit"
-  log "protocol credit $reported_credit atoms = funding side fee + claim side fee - 8000"
+  log "protocol credit $reported_credit atoms = both funding side fees + claim side fee - 8000"
 
-  local funding claim
+  local funding claim refund_funding refund
   funding=$(sed -n 's/^funding tx //p' "$WORK/logs/driver.out" | head -n 1)
   claim=$(sed -n 's/^claim tx \([0-9a-f]*\) accepted.*/\1/p' "$WORK/logs/driver.out" | head -n 1)
-  [ -n "$funding" ] && [ -n "$claim" ] || fail "tx hashes not reported"
+  refund_funding=$(sed -n 's/^refund escrow funding tx \([0-9a-f]*\),.*/\1/p' "$WORK/logs/driver.out" | head -n 1)
+  refund=$(sed -n 's/^refund tx \([0-9a-f]*\) accepted.*/\1/p' "$WORK/logs/driver.out" | head -n 1)
+  [ -n "$funding" ] && [ -n "$claim" ] && [ -n "$refund_funding" ] && [ -n "$refund" ] || fail "tx hashes not reported"
+  grep -q "^claim reached the wallet: .* of tx $claim" "$WORK/logs/driver.out" || fail "the claim did not reach the wallet"
+  grep -q "^refund reached the wallet: .* of tx $refund" "$WORK/logs/driver.out" || fail "the refund did not reach the wallet"
   wait_for "node 2 to match node 1" 120 bash -c "[ \"\$(curl -s -m 5 http://127.0.0.1:${RPC[2]}/getheight | jq -r .height)\" = \"\$(curl -s -m 5 http://127.0.0.1:${RPC[1]}/getheight | jq -r .height)\" ]"
   tx_on_node 1 "$funding" >/dev/null || fail "node 1 lacks the funding tx"
   tx_on_node 2 "$funding" >/dev/null || fail "node 2 lacks the funding tx"
   tx_on_node 2 "$claim" >/dev/null || fail "node 2 lacks the claim tx"
-  log "funding tx $funding and claim tx $claim present on both nodes"
+  tx_on_node 1 "$refund_funding" >/dev/null || fail "node 1 lacks the refund escrow funding tx"
+  tx_on_node 2 "$refund" >/dev/null || fail "node 2 lacks the refund tx"
+  log "funding $funding and claim $claim present on both nodes, claim outputs owned by the wallet"
+  log "refund escrow $refund_funding and refund $refund present on both nodes, refund outputs owned by the wallet"
   log "PASS"
 }
 

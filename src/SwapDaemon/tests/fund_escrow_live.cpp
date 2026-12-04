@@ -13,8 +13,10 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 // Live driver for scripts/testnet-escrow-funding.sh: runs SwapDaemon::fundEscrow against a
-// running testnet node and a fire_wallet RPC, then claims the escrow to prove the node
-// indexed it. The counterparty chain is not involved.
+// running testnet node and a fire_wallet RPC, claims the escrow to prove the node indexed it, then
+// funds a second escrow with a short timeout and refunds it through the daemon once the timeout
+// has passed. Claim and refund both pay the funding wallet, and the driver waits for that wallet
+// to list each spend and to own its outputs. The counterparty chain is not involved.
 //
 //   fund_escrow_live <node-port> <wallet-rpc-port> <spend-secret-hex> <view-secret-hex> <rpc-user> <rpc-password>
 
@@ -28,7 +30,9 @@
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "Logging/ConsoleLogger.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -37,7 +41,10 @@
 
 namespace XfgSwap {
 struct SwapDaemonTestAccess {
-  static bool fundEscrow(SwapDaemon& daemon, SwapParams& params) { return daemon.fundEscrow(params); }
+  static bool fundEscrow(SwapDaemon& daemon, SwapParams& params) {
+    return daemon.fundEscrow(params, [&daemon, &params] { return daemon.database().saveSwap(SwapStateMachine(params)); });
+  }
+  static bool refund(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.broadcastEscrowRefundDirect(sm); }
 };
 }  // namespace XfgSwap
 
@@ -46,6 +53,66 @@ using namespace XfgSwap;
 static int fail(const std::string& why) {
   std::printf("LIVE FAIL: %s\n", why.c_str());
   return 1;
+}
+
+struct WalletView {
+  FuegoRpcClient& node;
+  const Crypto::SecretKey& spendSecret;
+  const Crypto::PublicKey& spendPublic;
+  const Crypto::SecretKey& viewSecret;
+};
+
+bool waitUntilNodeHeightIs(FuegoRpcClient& node, uint32_t height) {
+  for (int attempt = 0; attempt < 600; ++attempt) {
+    uint32_t current = 0;
+    if (node.getHeight(current) && current >= height) return true;
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+  return false;
+}
+
+bool waitForConfirmation(FuegoRpcClient& node, const Crypto::Hash& txHash) {
+  for (int attempt = 0; attempt < 120; ++attempt) {
+    uint32_t confirmations = 0;
+    if (node.getTransactionConfirmations(Common::podToHex(txHash), confirmations) && confirmations > 0) return true;
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+  }
+  return false;
+}
+
+bool walletListsTransfer(FuegoRpcClient& node, const Crypto::Hash& txHash) {
+  std::vector<FuegoRpcWire::WalletTransferRef> transfers;
+  if (!node.getWalletTransfers(transfers)) return false;
+  const std::string wanted = Common::podToHex(txHash);
+  return std::any_of(transfers.begin(), transfers.end(),
+                     [&wanted](const FuegoRpcWire::WalletTransferRef& transfer) { return transfer.txHashHex == wanted; });
+}
+
+bool waitForWalletToOwnOutputsOf(const WalletView& wallet, const Crypto::Hash& txHash, uint64_t expectedTotal,
+                                 size_t& outputCount) {
+  for (int attempt = 0; attempt < 180; ++attempt) {
+    std::vector<WalletOutput> outputs;
+    std::string error;
+    if (SwapFunding::collectSpendableOutputs(wallet.node, wallet.spendSecret, wallet.spendPublic, wallet.viewSecret,
+                                             static_cast<uint64_t>(std::time(nullptr)), outputs, error)) {
+      uint64_t total = 0;
+      outputCount = 0;
+      for (const WalletOutput& output : outputs) {
+        if (std::memcmp(&output.txHash, &txHash, sizeof(txHash)) != 0) continue;
+        total += output.amount;
+        ++outputCount;
+      }
+      if (total >= expectedTotal) return true;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+  }
+  return false;
+}
+
+uint64_t paidOutsOf(FuegoRpcClient& node, const Crypto::Hash& txHash) {
+  CryptoNote::Transaction tx;
+  if (!node.getTransaction(Common::podToHex(txHash), tx)) return 0;
+  return CryptoNote::get_outs_money_amount(tx);
 }
 
 int main(int argc, char** argv) {
@@ -93,7 +160,7 @@ int main(int argc, char** argv) {
   config.xfgViewKeyHex = argv[4];
   config.xfgWalletRpcUser = argv[5];
   config.xfgWalletRpcPass = argv[6];
-  const std::filesystem::path dataDir = std::filesystem::temp_directory_path() / "fund-escrow-live";
+  const std::filesystem::path dataDir = std::filesystem::temp_directory_path() / ("fund-escrow-live-" + std::to_string(std::time(nullptr)));
   Logging::ConsoleLogger logger(Logging::INFO);
   SwapDaemon daemon("127.0.0.1", nodePort, dataDir.string(), logger, config, "testnet", "testnet");
   daemon.setMakerKeys(spendSecret, spendPublic);
@@ -101,10 +168,14 @@ int main(int argc, char** argv) {
   Crypto::PublicKey claimPublic;
   Crypto::SecretKey claimSecret;
   Crypto::generate_keys(claimPublic, claimSecret);
-  Crypto::PublicKey refundPublic, adaptorPoint;
-  Crypto::SecretKey ignored;
-  Crypto::generate_keys(refundPublic, ignored);
+  Crypto::PublicKey refundPublic, adaptorPoint, peerSwapPublic;
+  Crypto::SecretKey refundSecret, ignored;
+  Crypto::generate_keys(refundPublic, refundSecret);
   Crypto::generate_keys(adaptorPoint, ignored);
+  Crypto::generate_keys(peerSwapPublic, ignored);
+  PayoutAddress walletAddress;
+  walletAddress.spendKey = spendPublic;
+  if (!Crypto::secret_key_to_public_key(viewSecret, walletAddress.viewKey)) return fail("view key");
 
   NodeInfo info;
   if (!probe.getInfo(info)) return fail("getinfo");
@@ -116,6 +187,9 @@ int main(int argc, char** argv) {
   params.ctrAmount = 100000;
   params.escrowPubKey = claimPublic;
   params.ourSwapPubKey = refundPublic;
+  params.ourSwapSecKey = refundSecret;
+  params.peerSwapPubKey = peerSwapPublic;
+  params.claimPayout = walletAddress;
   params.adaptorPoint = adaptorPoint;
   params.xfgTimeoutHeight = info.height + 500;
 
@@ -139,18 +213,14 @@ int main(int argc, char** argv) {
 
   CryptoNote::Transaction claim;
   Crypto::Hash prefixHash;
-  Crypto::PublicKey payoutKey;
-  Crypto::SecretKey payoutSecret;
-  Crypto::generate_keys(payoutKey, payoutSecret);
-  if (!SwapTxBuilder::buildClaimTx(params, payoutKey, true, claim, prefixHash)) return fail("claim build");
-  if (claim.outputs.size() != 1 || claim.outputs[0].amount != escrowAmount - fundingSideFee) {
-    return fail("claim output is not the escrow amount minus the side fee");
+  if (!SwapTxBuilder::buildClaimTx(params, true, claim, prefixHash)) return fail("claim build");
+  if (CryptoNote::get_outs_money_amount(claim) != escrowAmount - fundingSideFee) {
+    return fail("claim outputs do not add up to the escrow amount minus the side fee");
   }
-  std::printf("claim pays %llu of %llu (side fee %llu stays as surplus)\n",
-              static_cast<unsigned long long>(claim.outputs[0].amount), static_cast<unsigned long long>(escrowAmount),
+  std::printf("claim pays %llu of %llu in %zu outputs (side fee %llu stays as surplus)\n",
+              static_cast<unsigned long long>(CryptoNote::get_outs_money_amount(claim)),
+              static_cast<unsigned long long>(escrowAmount), claim.outputs.size(),
               static_cast<unsigned long long>(fundingSideFee));
-  std::printf("expected protocol credit %llu\n",
-              static_cast<unsigned long long>(fundingSideFee + fundingSideFee - CryptoNote::parameters::MINIMUM_FEE));
   Crypto::Signature signature;
   Crypto::generate_signature(prefixHash, claimPublic, claimSecret, signature);
   claim.signatures.push_back({signature});
@@ -158,15 +228,69 @@ int main(int argc, char** argv) {
   Crypto::Hash claimHash;
   CryptoNote::getObjectHash(claim, claimHash);
   std::printf("claim tx %s accepted by the node\n", Common::podToHex(claimHash).c_str());
+  if (!waitForConfirmation(probe, claimHash)) return fail("claim not mined");
+  std::printf("claim confirmed\n");
 
-  for (int attempt = 0; attempt < 120; ++attempt) {
-    uint32_t confirmations = 0;
-    if (probe.getTransactionConfirmations(Common::podToHex(claimHash), confirmations) && confirmations > 0) {
-      std::printf("claim confirmed with %u confirmation(s)\n", confirmations);
-      std::printf("LIVE OK\n");
-      return 0;
-    }
-    std::this_thread::sleep_for(std::chrono::seconds(2));
+  const WalletView wallet{probe, spendSecret, spendPublic, viewSecret};
+  size_t claimOutputsOwned = 0;
+  const uint64_t claimPaid = paidOutsOf(probe, claimHash);
+  if (!walletListsTransfer(probe, claimHash)) {
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+    if (!walletListsTransfer(probe, claimHash)) return fail("the wallet never listed the claim tx");
   }
-  return fail("claim not mined");
+  if (!waitForWalletToOwnOutputsOf(wallet, claimHash, claimPaid - CryptoNote::parameters::DEFAULT_DUST_THRESHOLD, claimOutputsOwned)) {
+    return fail("the wallet does not own the claim outputs");
+  }
+  std::printf("claim reached the wallet: %zu spendable outputs of tx %s\n", claimOutputsOwned, Common::podToHex(claimHash).c_str());
+
+  // Refund path: a second escrow that nobody claims, refunded by the daemon after its timeout.
+  NodeInfo beforeRefundFunding;
+  if (!probe.getInfo(beforeRefundFunding)) return fail("getinfo");
+  const uint64_t refundEscrowAmount = 450000000;
+  const uint64_t refundFundingSideFee = CryptoNote::swapSideFee(refundEscrowAmount, true);
+  SwapParams refundParams = params;
+  refundParams.swapId = "live-refund-1";
+  refundParams.xfgAmount = refundEscrowAmount;
+  std::memset(&refundParams.escrowTxHash, 0, sizeof(refundParams.escrowTxHash));
+  refundParams.escrowFundingTxHex.clear();
+  refundParams.xfgTimeoutHeight = beforeRefundFunding.height + 12;
+  if (!SwapDaemonTestAccess::fundEscrow(daemon, refundParams)) return fail("fundEscrow for the refund escrow returned false");
+  const std::string refundFundingHash = Common::podToHex(refundParams.escrowTxHash);
+  std::printf("refund escrow funding tx %s, timeout height %u\n", refundFundingHash.c_str(), refundParams.xfgTimeoutHeight);
+  if (!waitForConfirmation(probe, refundParams.escrowTxHash)) return fail("refund escrow funding not mined");
+
+  SwapStateMachine refundState;
+  if (!daemon.database().loadSwap(refundParams.swapId, refundState) ||
+      refundState.params().escrowFundingTxHex.empty()) {
+    return fail("the refund swap was not persisted with its signed funding tx before broadcast");
+  }
+  std::printf("waiting for the chain to pass the refund timeout\n");
+  if (!waitUntilNodeHeightIs(probe, refundParams.xfgTimeoutHeight + 1)) return fail("chain did not pass the refund timeout");
+  if (!SwapDaemonTestAccess::refund(daemon, refundState)) return fail("the daemon did not broadcast the refund");
+  Crypto::Hash refundHash;
+  if (!Common::podFromHex(refundState.params().escrowRefundTxId, refundHash)) return fail("refund tx id not recorded");
+  std::printf("refund tx %s accepted by the node\n", refundState.params().escrowRefundTxId.c_str());
+  if (!waitForConfirmation(probe, refundHash)) return fail("refund not mined");
+  std::printf("refund confirmed\n");
+
+  size_t refundOutputsOwned = 0;
+  const uint64_t refundPaid = paidOutsOf(probe, refundHash);
+  if (refundPaid + CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE + CryptoNote::parameters::DEFAULT_DUST_THRESHOLD < refundEscrowAmount) {
+    return fail("the refund pays less than the escrow minus the network fee and dust");
+  }
+  if (!walletListsTransfer(probe, refundHash)) {
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+    if (!walletListsTransfer(probe, refundHash)) return fail("the wallet never listed the refund tx");
+  }
+  if (!waitForWalletToOwnOutputsOf(wallet, refundHash, refundPaid, refundOutputsOwned)) {
+    return fail("the wallet does not own the refund outputs");
+  }
+  std::printf("refund reached the wallet: %zu spendable outputs totalling %llu of tx %s\n", refundOutputsOwned,
+              static_cast<unsigned long long>(refundPaid), refundState.params().escrowRefundTxId.c_str());
+
+  std::printf("expected protocol credit %llu\n",
+              static_cast<unsigned long long>(fundingSideFee + fundingSideFee - CryptoNote::parameters::MINIMUM_FEE +
+                                              refundFundingSideFee));
+  std::printf("LIVE OK\n");
+  return 0;
 }

@@ -6682,29 +6682,112 @@ void testRebuildCacheReproducesTheSwapFeeStateAfterARefund() {
   expectRebuildReproducesSwapFeeState("swapfee_rebuild_refund", 36, 40, SWAP_ESCROW_MODE_REFUND, SWAP_TEST_FUNDING_CREDIT);
 }
 
+XfgSwap::SwapParams swapParamsPayingTo(const XfgSwap::PayoutAddress& payout, uint64_t amount, const Crypto::Hash& escrowTxHash) {
+  XfgSwap::SwapParams params{};
+  params.xfgAmount = amount;
+  params.escrowTxHash = escrowTxHash;
+  params.claimPayout = payout;
+  const KeyPair ours = generateKeyPair();
+  const KeyPair peers = generateKeyPair();
+  params.ourSwapPubKey = ours.publicKey;
+  params.ourSwapSecKey = ours.secretKey;
+  params.peerSwapPubKey = peers.publicKey;
+  return params;
+}
+
+XfgSwap::PayoutAddress payoutAddressOf(const AccountBase& account) {
+  const AccountPublicAddress& address = account.getAccountKeys().address;
+  return XfgSwap::PayoutAddress{address.spendPublicKey, address.viewPublicKey};
+}
+
 void testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver() {
   SwapEscrowSettlement s("daemonclaim");
   TEST(s.chain.ok);
-  Crypto::PublicKey destination{};
-  std::memset(&destination, 0x11, sizeof(destination));
+  AccountBase owner;
+  owner.generate();
+  Crypto::Hash escrowTxHash;
+  std::memset(escrowTxHash.data, 0xAB, sizeof(escrowTxHash.data));
   for (const uint64_t amount : {100 * parameters::COIN, uint64_t{12345600}, uint64_t{12345649}, uint64_t{12345650},
                                 uint64_t{12345699}, FIRST_AMOUNT_THAT_PAYS_A_CLAIM}) {
-    XfgSwap::SwapParams params;
-    params.xfgAmount = amount;
-    std::memset(params.escrowTxHash.data, 0xAB, sizeof(params.escrowTxHash.data));
+    const XfgSwap::SwapParams params = swapParamsPayingTo(payoutAddressOf(owner), amount, escrowTxHash);
     Transaction claim;
     Crypto::Hash prefixHash;
-    TEST(XfgSwap::SwapTxBuilder::buildClaimTx(params, destination, false, claim, prefixHash));
-    TEST(claim.outputs.size() == 1);
-    TEST(claim.outputs[0].amount == amount - swapSideFee(amount, false));
+    TEST(XfgSwap::SwapTxBuilder::buildClaimTx(params, false, claim, prefixHash));
+    TEST(get_outs_money_amount(claim) == amount - swapSideFee(amount, false));
     TEST(s.settles(claim));
     TEST(s.fee == NETWORK_MINIMUM_FEE);
   }
-  XfgSwap::SwapParams belowTheFloor;
-  belowTheFloor.xfgAmount = FIRST_AMOUNT_THAT_PAYS_A_CLAIM - 1;
+  XfgSwap::SwapParams belowTheFloor = swapParamsPayingTo(payoutAddressOf(owner), FIRST_AMOUNT_THAT_PAYS_A_CLAIM - 1, escrowTxHash);
   Transaction unbuilt;
   Crypto::Hash unusedPrefix;
-  TEST(!XfgSwap::SwapTxBuilder::buildClaimTx(belowTheFloor, destination, false, unbuilt, unusedPrefix));
+  TEST(!XfgSwap::SwapTxBuilder::buildClaimTx(belowTheFloor, false, unbuilt, unusedPrefix));
+}
+
+OwnedCoinbaseOutput ownedOutputOf(TestChain& t, const Transaction& tx, size_t index, const AccountKeys& owner) {
+  Crypto::KeyDerivation derivation;
+  TEST(Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(tx.extra), owner.viewSecretKey, derivation));
+  OwnedCoinbaseOutput owned;
+  owned.amount = tx.outputs.at(index).amount;
+  Crypto::derive_secret_key(derivation, index, owner.spendSecretKey, owned.outputSecret);
+  TEST(Crypto::secret_key_to_public_key(owned.outputSecret, owned.outputKey));
+  const KeyOutput* paid = boost::get<KeyOutput>(&tx.outputs.at(index).target);
+  TEST(paid != nullptr && std::memcmp(&paid->key, &owned.outputKey, sizeof(owned.outputKey)) == 0);
+  std::vector<uint32_t> globalIndexes;
+  TEST(t.chain.getTransactionOutputGlobalIndexes(getObjectHash(tx), globalIndexes));
+  owned.globalIndex = globalIndexes.at(index);
+  owned.txHash = getObjectHash(tx);
+  return owned;
+}
+
+void expectEscrowSpendReachesTheOwnersWalletAndCanBeSpentAgain(const char* tag, uint8_t mode, uint32_t refundTimeout) {
+  FundedEscrow e(tag, SWAP_TEST_AMOUNT, refundTimeout);
+  TEST(e.ok);
+  TEST(e.mineUntilNextBlockIs(40));
+  AccountBase owner;
+  owner.generate();
+  const AccountKeys ownerKeys = owner.getAccountKeys();
+  const XfgSwap::SwapParams params = swapParamsPayingTo(payoutAddressOf(owner), SWAP_TEST_AMOUNT, e.fundingTxId);
+
+  Transaction spend;
+  Crypto::Hash prefixHash;
+  const bool claim = mode == SWAP_ESCROW_MODE_CLAIM;
+  TEST(claim ? XfgSwap::SwapTxBuilder::buildClaimTx(params, true, spend, prefixHash)
+             : XfgSwap::SwapTxBuilder::buildRefundTx(params, payoutAddressOf(owner), spend, prefixHash));
+  const KeyPair& signer = claim ? e.keys.claim : e.keys.refund;
+  Crypto::Signature signature;
+  Crypto::generate_signature(prefixHash, signer.publicKey, signer.secretKey, signature);
+  spend.signatures.push_back({signature});
+  const uint64_t minerFee = claim ? e.chain.currency.minimumFee() : SWAP_TEST_AMOUNT - get_outs_money_amount(spend);
+  TEST(mineBlockCarrying(e.chain, e.miner, {spend}, minerFee));
+
+  uint64_t scannedByTheWallet = 0;
+  size_t largestOwned = 0;
+  for (size_t i = 0; i < spend.outputs.size(); ++i) {
+    const KeyOutput* target = boost::get<KeyOutput>(&spend.outputs[i].target);
+    if (target && is_out_to_acc(ownerKeys, *target, getTransactionPublicKeyFromExtra(spend.extra), i)) {
+      scannedByTheWallet += spend.outputs[i].amount;
+      if (spend.outputs[i].amount > spend.outputs[largestOwned].amount) largestOwned = i;
+    }
+  }
+  TEST(scannedByTheWallet == get_outs_money_amount(spend));
+  const uint64_t paidToTheOwnerAtLeast = claim ? SWAP_TEST_AMOUNT - SWAP_TEST_SIDE_FEE : SWAP_TEST_AMOUNT - minerFee;
+  TEST(scannedByTheWallet >= paidToTheOwnerAtLeast - parameters::DEFAULT_DUST_THRESHOLD);
+
+  TEST(e.mineUntilNextBlockIs(e.chain.chain.getCurrentBlockchainHeight() + 12));
+  const OwnedCoinbaseOutput owned = ownedOutputOf(e.chain, spend, largestOwned, ownerKeys);
+  const uint64_t escrowAmount = 2000000;
+  const uint64_t sideFee = swapSideFee(escrowAmount, true);
+  const uint64_t networkFee = e.chain.currency.minimumFee();
+  const Transaction respend = escrowFundingTx(owned, EscrowKeys(), escrowAmount, 1000, sideFee, networkFee);
+  TEST(mineBlockCarrying(e.chain, e.miner, {respend}, networkFee));
+}
+
+void testClaimedFundsReachTheBuyersWalletAndAreSpendable() {
+  expectEscrowSpendReachesTheOwnersWalletAndCanBeSpentAgain("payout_claim", SWAP_ESCROW_MODE_CLAIM, 1000);
+}
+
+void testRefundedFundsReachTheMakersWalletAndAreSpendable() {
+  expectEscrowSpendReachesTheOwnersWalletAndCanBeSpentAgain("payout_refund", SWAP_ESCROW_MODE_REFUND, 36);
 }
 
 void testFundingBlockAccruesTheSideFeeAndTheMinerKeepsTheNetworkFee() {
@@ -6792,6 +6875,8 @@ void runSwapEscrowTests() {
   testSwapEscrowClaimPaysTheSideFeeOutOfItsOwnSurplus();
   testSwapEscrowClaimBelowTheFloorIsRefused();
   testSwapEscrowRefundWithholdsNothing();
+  testClaimedFundsReachTheBuyersWalletAndAreSpendable();
+  testRefundedFundsReachTheMakersWalletAndAreSpendable();
   testSwapEscrowAmountsWithEveryRemainderModuloOneHundred();
   testSwapEscrowSpendNetworkFeeIsTheCurrencyMinimumAtEveryV11Site();
   testSwapEscrowSpendMustBeTheOnlyInputWithNoSettlementTag();

@@ -91,6 +91,13 @@ using KeyImageSet = std::set<Crypto::KeyImage, KeyImageLess>;
 // Removes every output whose key image is in `spendingElsewhere` (pool-pending spends).
 void dropOutputsSpentIn(std::vector<WalletOutput>& outputs, const KeyImageSet& spendingElsewhere);
 
+// An output can only be spent in a ring when FUNDING_RING_SIZE - 1 other outputs of its denomination
+// exist. The chunks of a fresh claim or refund payout on a young chain often have none; they are
+// not offered to input selection, so one rare chunk cannot block a funding the other outputs cover.
+void dropOutputsWithoutRingPartners(std::vector<WalletOutput>& outputs,
+                                    const std::function<bool(const WalletOutput&)>& hasRingPartners);
+void dropOutputsWithoutDecoys(FuegoRpcClient& rpc, std::vector<WalletOutput>& outputs);
+
 // Inputs chosen by fundings that have not reached the node's pool yet. Choosing and reserving
 // happen under one lock, so two concurrent fundings never receive the same output.
 class InputReservations {

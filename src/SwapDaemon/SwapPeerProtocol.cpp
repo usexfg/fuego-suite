@@ -148,6 +148,8 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
         appendU64LE(buf, msg.keyExchange.xfgAmount);
         const auto amountBytes = atomicAmountToBigEndian(msg.keyExchange.ctrAmount);
         buf.insert(buf.end(), amountBytes.begin(), amountBytes.end());
+        appendPod(buf, msg.keyExchange.claimPayout.spendKey);
+        appendPod(buf, msg.keyExchange.claimPayout.viewKey);
       }
       break;
     case PeerMessageType::ADAPTOR_EXCHANGE:
@@ -293,6 +295,8 @@ std::string serializePeerMessage(const PeerMessage& msg) {
         payload.insert("pair", static_cast<int64_t>(static_cast<uint8_t>(msg.keyExchange.pair)));
         payload.insert("xfgAmountAtomic", std::to_string(msg.keyExchange.xfgAmount));
         payload.insert("ctrAmountAtomic", atomicAmountToString(msg.keyExchange.ctrAmount));
+        payload.insert("claimPayoutSpendKey", podHex(msg.keyExchange.claimPayout.spendKey));
+        payload.insert("claimPayoutViewKey", podHex(msg.keyExchange.claimPayout.viewKey));
       }
       break;
 
@@ -396,14 +400,17 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
           return false;
         if (p.contains("amountProtocolVersion")) {
           if (!p("amountProtocolVersion").isInteger() ||
-              p("amountProtocolVersion").getInteger() != AMOUNT_PROTOCOL_PER_SIDE_FEE ||
+              p("amountProtocolVersion").getInteger() != AMOUNT_PROTOCOL_STEALTH_PAYOUT ||
               !p.contains("pair") || !p("pair").isInteger() ||
-              !p.contains("xfgAmountAtomic") || !p.contains("ctrAmountAtomic"))
+              !p.contains("xfgAmountAtomic") || !p.contains("ctrAmountAtomic") ||
+              !p.contains("claimPayoutSpendKey") || !p.contains("claimPayoutViewKey") ||
+              !hexPod(p("claimPayoutSpendKey").getString(), msg.keyExchange.claimPayout.spendKey) ||
+              !hexPod(p("claimPayoutViewKey").getString(), msg.keyExchange.claimPayout.viewKey))
             return false;
           const int64_t pairId = p("pair").getInteger();
           if (pairId < 0 || pairId > 255 || !isKnownSwapPair(static_cast<uint8_t>(pairId)))
             return false;
-          msg.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
+          msg.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_STEALTH_PAYOUT;
           msg.keyExchange.pair = static_cast<SwapPair>(pairId);
           const std::string xfgText = p("xfgAmountAtomic").getString();
           AtomicAmount xfgWide = 0;

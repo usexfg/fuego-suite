@@ -293,6 +293,8 @@ std::string SwapStateMachine::serialize() const {
   root.insert("peerSwapPubKey", Common::podToHex(m_params.peerSwapPubKey));
   root.insert("expectedPeerSwapPubKey", Common::podToHex(m_params.expectedPeerSwapPubKey));
   root.insert("escrowPubKey", Common::podToHex(m_params.escrowPubKey));
+  root.insert("claimPayoutSpendKey", Common::podToHex(m_params.claimPayout.spendKey));
+  root.insert("claimPayoutViewKey", Common::podToHex(m_params.claimPayout.viewKey));
   root.insert("adaptorPoint", Common::podToHex(m_params.adaptorPoint));
   root.insert("adaptorDleqQ", Common::podToHex(m_params.adaptorDleqQ));
   root.insert("ptlcPoint", Common::podToHex(m_params.ptlcPoint));
@@ -510,7 +512,7 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
         !parseAtomicAmount(root("ctrAmount").getString(), params.ctrAmount))
       throw std::runtime_error("invalid v6 counterparty amount");
     const int64_t version = root("amountProtocolVersion").getInteger();
-    if (version < AMOUNT_PROTOCOL_LEGACY_COOPERATIVE || version > AMOUNT_PROTOCOL_PER_SIDE_FEE)
+    if (version < AMOUNT_PROTOCOL_LEGACY_COOPERATIVE || version > AMOUNT_PROTOCOL_STEALTH_PAYOUT)
       throw std::runtime_error("unsupported swap amount protocol version");
     params.amountProtocolVersion = static_cast<uint8_t>(version);
   } else {
@@ -539,6 +541,12 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   }
   if (root.contains("requirePtlc"))
     params.requirePtlc = root("requirePtlc").getInteger() != 0;
+  if (root.contains("claimPayoutSpendKey") &&
+      !Common::podFromHex(root("claimPayoutSpendKey").getString(), params.claimPayout.spendKey))
+    throw std::runtime_error("malformed claim payout spend key");
+  if (root.contains("claimPayoutViewKey") &&
+      !Common::podFromHex(root("claimPayoutViewKey").getString(), params.claimPayout.viewKey))
+    throw std::runtime_error("malformed claim payout view key");
   if (root.contains("escrowTxHash"))
     Common::podFromHex(root("escrowTxHash").getString(), params.escrowTxHash);
   if (root.contains("escrowOutputIndex"))

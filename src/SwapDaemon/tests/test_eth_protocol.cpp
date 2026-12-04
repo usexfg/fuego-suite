@@ -309,7 +309,7 @@ int main() {
     PeerMessage kx{};
     kx.type = PeerMessageType::KEY_EXCHANGE;
     kx.swapId = "wide-amount-test";
-    kx.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
+    kx.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_STEALTH_PAYOUT;
     kx.keyExchange.pair = SwapPair::ETH;
     kx.keyExchange.xfgAmount = 1000000000;
     kx.keyExchange.ctrAmount = hundredEth;
@@ -334,7 +334,22 @@ int main() {
     PeerMessage refusedTwoPercent{};
     CHECK(!deserializePeerMessage(serializePeerMessage(twoPercentAtClaimOffer), refusedTwoPercent),
           "an offer on the 2%-at-claim amount protocol 3 is refused");
-    CHECK(AMOUNT_PROTOCOL_PER_SIDE_FEE == 4, "the per-side fee amount protocol is version 4");
+    CHECK(AMOUNT_PROTOCOL_PER_SIDE_FEE == 4 && AMOUNT_PROTOCOL_STEALTH_PAYOUT == 5,
+          "the per-side fee amount protocol is version 4 and the stealth payout protocol is version 5");
+    PeerMessage perSideFeeOffer = kx;
+    perSideFeeOffer.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
+    PeerMessage refusedPerSideFee{};
+    CHECK(!deserializePeerMessage(serializePeerMessage(perSideFeeOffer), refusedPerSideFee),
+          "an offer on the raw-key payout amount protocol 4 is refused");
+    PeerMessage payoutOffer = kx;
+    std::memset(&payoutOffer.keyExchange.claimPayout.spendKey, 0x21, sizeof(Crypto::PublicKey));
+    std::memset(&payoutOffer.keyExchange.claimPayout.viewKey, 0x22, sizeof(Crypto::PublicKey));
+    PeerMessage payoutDecoded{};
+    CHECK(deserializePeerMessage(serializePeerMessage(payoutOffer), payoutDecoded) &&
+              std::memcmp(&payoutDecoded.keyExchange.claimPayout, &payoutOffer.keyExchange.claimPayout, sizeof(PayoutAddress)) == 0,
+          "the claim payout address survives the wire encoding");
+    CHECK(peerMessageDigest(payoutOffer) != peerMessageDigest(kx),
+          "the signed digest binds the claim payout address");
 
     // A v1 key exchange contains no amount binding and must remain visibly v1
     // after decoding so the receiving v2 state machine can reject it.

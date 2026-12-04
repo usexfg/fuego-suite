@@ -43,6 +43,8 @@ struct SwapDaemonTestAccess {
   static bool handleWaitingSpv(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleWaitingSpv(sm); }
   static bool handlePreSigsReady(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handlePreSigsReady(sm); }
   static bool processSwap(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.processSwap(sm); }
+  static PeerMessage keyExchangeFor(const SwapParams& params) { return SwapDaemon::keyExchangeFor(params); }
+  static bool walletPayoutAddress(const SwapDaemon& daemon, PayoutAddress& address) { return daemon.walletPayoutAddress(address); }
 };
 struct RpcServerTestAccess {
   static std::string dispatch(RpcServer& server, const std::string& request) {
@@ -386,7 +388,7 @@ static bool test_serialization_roundtrip() {
 
   SwapStateMachine restored = SwapStateMachine::deserialize(serialized);
   if (restored.params().ctrAmount != params.ctrAmount ||
-      restored.params().amountProtocolVersion != AMOUNT_PROTOCOL_PER_SIDE_FEE) {
+      restored.params().amountProtocolVersion != AMOUNT_PROTOCOL_STEALTH_PAYOUT) {
     std::cout << "FAIL: full-width amount/version lost in serialization\n";
     return false;
   }
@@ -514,7 +516,7 @@ static bool test_uint256_amount_survives_database_restart() {
     SwapStateMachine restored;
     ok = ok && restarted.loadSwap(params.swapId, restored) &&
         restored.params().ctrAmount == params.ctrAmount &&
-        restored.params().amountProtocolVersion == AMOUNT_PROTOCOL_PER_SIDE_FEE;
+        restored.params().amountProtocolVersion == AMOUNT_PROTOCOL_STEALTH_PAYOUT;
   }
   fs::remove_all(dir);
   if (!ok) { std::cout << "FAIL\n"; return false; }
@@ -654,7 +656,7 @@ static bool test_amount_protocol_rejects_downgrade_mismatch_and_replay() {
     PeerMessage message{};
     message.type = PeerMessageType::KEY_EXCHANGE;
     message.swapId = id;
-    message.keyExchange.amountProtocolVersion = downgrade ? AMOUNT_PROTOCOL_LEGACY_COOPERATIVE : AMOUNT_PROTOCOL_PER_SIDE_FEE;
+    message.keyExchange.amountProtocolVersion = downgrade ? AMOUNT_PROTOCOL_LEGACY_COOPERATIVE : AMOUNT_PROTOCOL_STEALTH_PAYOUT;
     message.keyExchange.pair = SwapPair::ETH;
     message.keyExchange.xfgAmount = params.xfgAmount;
     message.keyExchange.ctrAmount = ctrAmount + (mismatch ? 1 : 0);
@@ -758,10 +760,13 @@ static bool test_expected_peer_key_is_not_a_completed_exchange() {
   message.type = PeerMessageType::KEY_EXCHANGE;
   message.swapId = params.swapId;
   message.keyExchange.swapPubKey = expected;
-  message.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
+  message.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_STEALTH_PAYOUT;
   message.keyExchange.pair = params.pair;
   message.keyExchange.xfgAmount = params.xfgAmount;
   message.keyExchange.ctrAmount = params.ctrAmount;
+  Crypto::SecretKey payoutSecret;
+  Crypto::generate_keys(message.keyExchange.claimPayout.spendKey, payoutSecret);
+  Crypto::generate_keys(message.keyExchange.claimPayout.viewKey, payoutSecret);
   Logging::ConsoleLogger logger(Logging::ERROR);
   bool accepted = signPeerMessage(message, expected, expectedSecret);
   {
@@ -771,7 +776,8 @@ static bool test_expected_peer_key_is_not_a_completed_exchange() {
   SwapStateMachine restored;
   accepted = accepted && db.loadSwap(params.swapId, restored) &&
       restored.currentState() == SwapState::ADAPTOR_KEYS_EXCHANGED &&
-      std::memcmp(&restored.params().peerSwapPubKey, &expected, sizeof(expected)) == 0;
+      std::memcmp(&restored.params().peerSwapPubKey, &expected, sizeof(expected)) == 0 &&
+      std::memcmp(&restored.params().claimPayout, &message.keyExchange.claimPayout, sizeof(PayoutAddress)) == 0;
   fs::remove_all(dir);
   if (!accepted) {
     std::cout << "FAIL: first signed KEY_EXCHANGE was rejected\n";
@@ -779,6 +785,106 @@ static bool test_expected_peer_key_is_not_a_completed_exchange() {
   }
   std::cout << "PASS\n";
   return true;
+}
+
+static bool test_payout_address_is_the_daemon_wallet_address() {
+  std::cout << "  test_payout_address_is_the_daemon_wallet_address... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-payout-wallet-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  ChainClientConfig config;
+  Crypto::SecretKey viewSecret{}, spendSecret{};
+  Crypto::PublicKey viewPublic{}, spendPublic{};
+  Crypto::generate_keys(spendPublic, spendSecret);
+  Crypto::generate_keys(viewPublic, viewSecret);
+  config.xfgViewKeyHex = Common::podToHex(viewSecret);
+  SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger, config);
+  PayoutAddress address;
+  bool ok = !SwapDaemonTestAccess::walletPayoutAddress(daemon, address);
+  daemon.setMakerKeys(spendSecret, spendPublic);
+  ok = ok && SwapDaemonTestAccess::walletPayoutAddress(daemon, address) &&
+       std::memcmp(&address.spendKey, &spendPublic, sizeof(spendPublic)) == 0 &&
+       std::memcmp(&address.viewKey, &viewPublic, sizeof(viewPublic)) == 0;
+  SwapParams buyer{};
+  buyer.role = SwapRole::ALICE;
+  buyer.claimPayout = address;
+  SwapParams seller = buyer;
+  seller.role = SwapRole::BOB;
+  const PeerMessage buyersExchange = SwapDaemonTestAccess::keyExchangeFor(buyer);
+  const PeerMessage sellersExchange = SwapDaemonTestAccess::keyExchangeFor(seller);
+  const PayoutAddress none{};
+  ok = ok && std::memcmp(&buyersExchange.keyExchange.claimPayout, &address, sizeof(address)) == 0 &&
+       std::memcmp(&sellersExchange.keyExchange.claimPayout, &none, sizeof(none)) == 0;
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
+static bool test_seller_refuses_a_key_exchange_without_a_usable_claim_payout() {
+  std::cout << "  test_seller_refuses_a_key_exchange_without_a_usable_claim_payout... ";
+  namespace fs = std::filesystem;
+  const fs::path base = fs::temp_directory_path() /
+      ("xfg-payout-kx-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(base);
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  bool ok = true;
+  Crypto::PublicKey valid{};
+  Crypto::SecretKey ignored{};
+  Crypto::generate_keys(valid, ignored);
+  Crypto::PublicKey offCurve{};
+  std::memset(&offCurve, 0xFF, sizeof(offCurve));
+  struct Case { const char* name; PayoutAddress payout; };
+  const Case cases[] = {
+      {"zero", PayoutAddress{}},
+      {"no-view", PayoutAddress{valid, Crypto::PublicKey{}}},
+      {"no-spend", PayoutAddress{Crypto::PublicKey{}, valid}},
+      {"off-curve", PayoutAddress{valid, offCurve}},
+      {"valid", PayoutAddress{valid, valid}},
+  };
+  for (const Case& c : cases) {
+    Crypto::PublicKey peerKey{};
+    Crypto::SecretKey peerSecret{};
+    Crypto::generate_keys(peerKey, peerSecret);
+    SwapParams params{};
+    params.swapId = std::string("payout-") + c.name;
+    params.pair = SwapPair::ETH;
+    params.role = SwapRole::BOB;
+    params.xfgAmount = 1000000000;
+    params.ctrAmount = AtomicAmount("100000000000000000000");
+    Crypto::SecretKey ourSecret{};
+    Crypto::generate_keys(params.ourSwapPubKey, ourSecret);
+    SwapDatabase db((base / params.swapId).string());
+    db.saveSwap(SwapStateMachine(params));
+    PeerMessage message{};
+    message.type = PeerMessageType::KEY_EXCHANGE;
+    message.swapId = params.swapId;
+    message.keyExchange.swapPubKey = peerKey;
+    message.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_STEALTH_PAYOUT;
+    message.keyExchange.pair = params.pair;
+    message.keyExchange.xfgAmount = params.xfgAmount;
+    message.keyExchange.ctrAmount = params.ctrAmount;
+    message.keyExchange.claimPayout = c.payout;
+    signPeerMessage(message, peerKey, peerSecret);
+    bool accepted = false;
+    {
+      SwapDaemon daemon("127.0.0.1", 1, (base / params.swapId).string(), logger);
+      accepted = SwapDaemonTestAccess::handlePeerMessage(daemon, message);
+    }
+    SwapStateMachine after;
+    const bool loaded = db.loadSwap(params.swapId, after);
+    const bool shouldAccept = std::string(c.name) == "valid";
+    const bool stateOk = loaded && (after.currentState() == (shouldAccept ? SwapState::ADAPTOR_KEYS_EXCHANGED : SwapState::INITIATED));
+    if (accepted != shouldAccept || !stateOk) {
+      std::cout << " [" << c.name << ": accepted=" << accepted << "]";
+      ok = false;
+    }
+  }
+  std::error_code ignoredEc;
+  fs::remove_all(base, ignoredEc);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
 }
 
 namespace {
@@ -938,9 +1044,15 @@ static bool test_retired_amount_protocol_swaps_restore_refund_only() {
   expect(SwapDaemonTestAccess::processSwap(daemon, aliceSm) && stateOf("v3-alice-locked") == SwapState::ADAPTOR_KEYS_EXCHANGED,
          "a v3 Alice lock with no recorded deadline is refused, not failed, because funds are locked");
 
-  SwapStateMachine current = restoredSwap(daemon, retiredProtocolParams("v4-unfunded", SwapRole::BOB, AMOUNT_PROTOCOL_PER_SIDE_FEE));
+  SwapStateMachine rawKeyPayout = restoredSwap(daemon, retiredProtocolParams("v4-unfunded", SwapRole::BOB, AMOUNT_PROTOCOL_PER_SIDE_FEE));
+  SwapStateMachine archivedV4;
+  expect(SwapDaemonTestAccess::processSwap(daemon, rawKeyPayout) && rawKeyPayout.currentState() == SwapState::FAILED &&
+             !daemon.database().loadSwap("v4-unfunded", archivedV4),
+         "a v4 swap, whose claim paid a raw key no wallet scans, is retired the same way");
+
+  SwapStateMachine current = restoredSwap(daemon, retiredProtocolParams("v5-unfunded", SwapRole::BOB, AMOUNT_PROTOCOL_STEALTH_PAYOUT));
   SwapDaemonTestAccess::processSwap(daemon, current);
-  expect(stateOf("v4-unfunded") == SwapState::ADAPTOR_KEYS_EXCHANGED, "the current protocol is not held");
+  expect(stateOf("v5-unfunded") == SwapState::ADAPTOR_KEYS_EXCHANGED, "the current protocol is not held");
 
   std::error_code ignored;
   fs::remove_all(base, ignored);
@@ -1424,7 +1536,7 @@ static bool test_ring_round1_carries_janus_filler() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 31;
+  int pass = 0, total = 33;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1443,6 +1555,8 @@ int main() {
   if (test_amount_protocol_rejects_downgrade_mismatch_and_replay()) ++pass;
   if (test_non_evm_overflow_rejected_before_record_creation()) ++pass;
   if (test_expected_peer_key_is_not_a_completed_exchange()) ++pass;
+  if (test_seller_refuses_a_key_exchange_without_a_usable_claim_payout()) ++pass;
+  if (test_payout_address_is_the_daemon_wallet_address()) ++pass;
   if (test_unsent_claim_keeps_xfg_refund_open()) ++pass;
   if (test_retired_amount_protocol_swaps_restore_refund_only()) ++pass;
   if (test_peer_cannot_select_disabled_pure_ptlc()) ++pass;

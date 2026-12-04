@@ -5749,10 +5749,14 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     uint64_t epochCdLocked = (block.majorVersion >= BLOCK_MAJOR_VERSION_11)
         ? ((m_heatOnDeposit >= m_blockCdCreatedHeat) ? (m_heatOnDeposit - m_blockCdCreatedHeat) : 0)
         : m_totalCdLocked;
-    uint64_t cdShare =
-        (epochSwapFees * CryptoNote::swapFeeCdSharePct(block.majorVersion)) / 100;
     uint64_t bonusVaultShare =
         (epochSwapFees * CryptoNote::swapFeeBonusVaultPct(block.majorVersion)) / 100;
+    // v11+ has no treasury leg (static_assert in CryptoNoteConfig.h), so the CD
+    // share takes whatever the Bonus Vault floor leaves and no atom is lost to
+    // the two floors. Pre-v11 keeps its three floored shares.
+    uint64_t cdShare = (block.majorVersion >= BLOCK_MAJOR_VERSION_11)
+        ? epochSwapFees - bonusVaultShare
+        : (epochSwapFees * CryptoNote::swapFeeCdSharePct(block.majorVersion)) / 100;
     uint64_t treasuryShare =
         (epochSwapFees * CryptoNote::swapFeeTreasurySharePct(block.majorVersion)) / 100;
 

@@ -314,6 +314,9 @@ const uint64_t SWAP_FEE_BONUS_VAULT_PCT_V11 =
     20; // v11+: 20% of epoch swap fees → Bonus Vault (yield floor reserve)
 const uint64_t SWAP_FEE_TREASURY_SHARE_PCT_V11 =
     0; // v11+: treasury leg retired (kept so legacy counters still replay)
+static_assert(SWAP_FEE_TREASURY_SHARE_PCT_V11 == 0 &&
+                  SWAP_FEE_CD_SHARE_PCT_V11 + SWAP_FEE_BONUS_VAULT_PCT_V11 == 100,
+              "v11 swap fee split gives the CD share the remainder after the Bonus Vault floor; it needs no treasury leg");
 // Yield floor: in an epoch whose fee-derived rate falls below this, the
 // Bonus Vault tops each CD up to it. Flat — independent of term, since
 // base interest already compounds and so already rewards duration.

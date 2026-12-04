@@ -1642,6 +1642,7 @@ public:
   static void clearSpots(Blockchain& c) { c.m_blockSpotHistory.clear(); }
   static uint64_t currentEpochSwapFees(const Blockchain& c) { return c.m_currentEpochSwapFees; }
   static uint64_t totalSwapFeesCollected(const Blockchain& c) { return c.m_totalSwapFeesCollected; }
+  static uint64_t cdFeeXfgSettledOrPending(const Blockchain& c) { return c.m_cdFeeXfgPendingEpoch + c.m_cdFeeXfgBoughtHeatTotal + c.m_cdFeeXfgBurnedMintedTotal; }
   static size_t swapEscrowIndexAmounts(const Blockchain& c) { return c.m_indexManager.swapEscrowOutputs().data().size(); }
   static void setCurrentEpochSwapFees(Blockchain& c, uint64_t v) { c.m_currentEpochSwapFees = v; }
   static void setCdFeeHeatInAccumulator(Blockchain& c, uint64_t v) { c.m_ammPool.cdHearthFeeAccumulator += v; }
@@ -6300,6 +6301,20 @@ void testSpendBlockPoppedAfterACleanRestartPushesBackToTheSameState() {
   TEST(sameState("swapfee_cache_repush", afterFirstPush, VaultCoreTestAccess::stateFields(chain.chain), "m_commitmentIndex"));
 }
 
+void testV11SwapFeeSplitKeepsEveryAtom() {
+  FundedEscrow e("swapfee_split_atoms", SWAP_TEST_AMOUNT, 1000);
+  TEST(e.ok);
+  TEST(e.mineUntilNextBlockIs(40));
+  const uint64_t cdFeeXfgBefore = VaultCoreTestAccess::cdFeeXfgSettledOrPending(e.chain.chain);
+  TEST(e.mineSpend(SWAP_ESCROW_MODE_CLAIM));
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == SWAP_TEST_CLAIM_FEE);
+  const uint64_t cdShare = VaultCoreTestAccess::cdFeeXfgSettledOrPending(e.chain.chain) - cdFeeXfgBefore;
+  const uint64_t bonusVaultShare = SWAP_TEST_CLAIM_FEE * parameters::SWAP_FEE_BONUS_VAULT_PCT_V11 / 100;
+  TEST(SWAP_TEST_CLAIM_FEE * parameters::SWAP_FEE_CD_SHARE_PCT_V11 % 100 != 0);
+  TEST(parameters::SWAP_FEE_TREASURY_SHARE_PCT_V11 == 0);
+  TEST(cdShare + bonusVaultShare == SWAP_TEST_CLAIM_FEE);
+}
+
 void expectRebuildReproducesSwapFeeState(const char* tag, uint32_t refundTimeout, uint32_t spendHeight, uint8_t mode, uint64_t expectedFee) {
   FundedEscrow e(tag, SWAP_TEST_AMOUNT, refundTimeout);
   TEST(e.ok);
@@ -6354,6 +6369,7 @@ void runSwapEscrowTests() {
   testRefundInBlockAccruesOnePercent();
   testEpochCloseCountsTheBoundaryBlocksOwnClaim();
   testPopRestoresTheSwapFeeAccumulators();
+  testV11SwapFeeSplitKeepsEveryAtom();
   testSwapFeeUndoSurvivesARestartBeforeThePop();
   testClaimAfterACleanRestartMinesAndAccruesTheFee();
   testRefundAfterACleanRestartMinesAndAccruesTheFee();

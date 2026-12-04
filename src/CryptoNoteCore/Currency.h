@@ -626,8 +626,14 @@ public:
 constexpr uint8_t SWAP_ESCROW_MODE_CLAIM = 0;
 constexpr uint8_t SWAP_ESCROW_MODE_REFUND = 1;
 
-// XFG withheld from a v11+ swap escrow spend: a claim pays the 1% initiation
-// and 1% claim fees, a refund pays 1%. Each percent is floored separately.
-uint64_t swapEscrowProtocolFee(uint64_t amount, uint8_t mode, bool testnet);
+// One side's share of the atomic swap protocol fee: SWAP_FEE_RATE_BPS of the escrow amount,
+// floored, with a 128-bit product. The funder pays it when the escrow output is created and the
+// claimer pays it when the escrow is claimed; a refund pays none.
+uint64_t swapSideFee(uint64_t amount, bool testnet);
+
+// A claim must be able to pay: its side fee covers the network fee, a spendable remainder above
+// dust, and one atom more. Escrow outputs whose side fee is below this are refused at v11.
+uint64_t swapSideFeeFloor(uint64_t minimumFee);
+bool swapEscrowAmountPaysClaim(uint64_t amount, bool testnet, uint64_t minimumFee);
 
 } // namespace CryptoNote

@@ -34,9 +34,10 @@ namespace XfgSwap {
 
 constexpr uint8_t AMOUNT_PROTOCOL_LEGACY_COOPERATIVE = 1;
 constexpr uint8_t AMOUNT_PROTOCOL_TREASURY_OUTPUT = 2;
-constexpr uint8_t AMOUNT_PROTOCOL_WITHHELD_FEE = 3;
+constexpr uint8_t AMOUNT_PROTOCOL_WITHHELD_FEE = 3;   // 2% withheld at the claim, 1% at the refund; refused on the wire
+constexpr uint8_t AMOUNT_PROTOCOL_PER_SIDE_FEE = 4;   // 1% withheld at funding and 1% at the claim; none at the refund
 
-// Owner decision: the smallest accepted swap is 0.1 XFG. The claimer's SWAP_FEE_RATE_BPS share of
+// Owner decision: the smallest accepted swap is 0.1 XFG. Each side's SWAP_FEE_RATE_BPS share of
 // it must cover the claim network fee and still leave more than dust.
 constexpr uint64_t MINIMUM_SWAP_XFG_AMOUNT = CryptoNote::parameters::COIN / 10;
 constexpr uint64_t SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CLAIM_FEE_AND_LEAVES_NON_DUST =
@@ -234,7 +235,7 @@ struct SwapParams {
   // the amount in the signed key exchange and pays the protocol fee as a
   // treasury output. New swaps use version 3, where consensus withholds the
   // protocol fee from the escrow spend surplus and the spend has one output.
-  uint8_t amountProtocolVersion = AMOUNT_PROTOCOL_WITHHELD_FEE;
+  uint8_t amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
 
   uint64_t ctrAmount64() const {
     uint64_t narrowed = 0;

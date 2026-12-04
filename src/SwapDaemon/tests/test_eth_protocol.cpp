@@ -309,7 +309,7 @@ int main() {
     PeerMessage kx{};
     kx.type = PeerMessageType::KEY_EXCHANGE;
     kx.swapId = "wide-amount-test";
-    kx.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_WITHHELD_FEE;
+    kx.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
     kx.keyExchange.pair = SwapPair::ETH;
     kx.keyExchange.xfgAmount = 1000000000;
     kx.keyExchange.ctrAmount = hundredEth;

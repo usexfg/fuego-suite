@@ -396,14 +396,14 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
           return false;
         if (p.contains("amountProtocolVersion")) {
           if (!p("amountProtocolVersion").isInteger() ||
-              p("amountProtocolVersion").getInteger() != AMOUNT_PROTOCOL_WITHHELD_FEE ||
+              p("amountProtocolVersion").getInteger() != AMOUNT_PROTOCOL_PER_SIDE_FEE ||
               !p.contains("pair") || !p("pair").isInteger() ||
               !p.contains("xfgAmountAtomic") || !p.contains("ctrAmountAtomic"))
             return false;
           const int64_t pairId = p("pair").getInteger();
           if (pairId < 0 || pairId > 255 || !isKnownSwapPair(static_cast<uint8_t>(pairId)))
             return false;
-          msg.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_WITHHELD_FEE;
+          msg.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
           msg.keyExchange.pair = static_cast<SwapPair>(pairId);
           const std::string xfgText = p("xfgAmountAtomic").getString();
           AtomicAmount xfgWide = 0;

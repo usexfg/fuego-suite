@@ -1001,19 +1001,16 @@ bool SwapDaemon::preparePeerIdentity(SwapParams& params) {
 }
 
 namespace {
-bool escrowLeavesAPayoutAfterWithheldFees(uint64_t escrowAmount, bool testnet) {
-  for (const uint8_t mode : {CryptoNote::SWAP_ESCROW_MODE_CLAIM, CryptoNote::SWAP_ESCROW_MODE_REFUND}) {
-    const uint64_t protocolFee = CryptoNote::swapEscrowProtocolFee(escrowAmount, mode, testnet);
-    if (protocolFee > escrowAmount || escrowAmount - protocolFee <= SwapTxBuilder::MIN_FEE) return false;
-  }
-  return true;
+bool escrowCanBeFundedClaimedAndRefunded(uint64_t escrowAmount, bool testnet) {
+  return CryptoNote::swapEscrowAmountPaysClaim(escrowAmount, testnet, SwapTxBuilder::NETWORK_MINIMUM_FEE) &&
+         escrowAmount > SwapTxBuilder::NETWORK_MINIMUM_FEE;
 }
 }  // namespace
 
 bool SwapDaemon::initiate(SwapParams& params) {
   const auto* amountDescriptor = swapPairDescriptor(params.pair);
   if (!amountDescriptor || params.xfgAmount == 0 || params.ctrAmount == 0 ||
-      params.amountProtocolVersion != AMOUNT_PROTOCOL_WITHHELD_FEE) {
+      params.amountProtocolVersion != AMOUNT_PROTOCOL_PER_SIDE_FEE) {
     m_logger(Logging::ERROR) << "Invalid new-swap amount or amount protocol version";
     return false;
   }
@@ -1027,13 +1024,13 @@ bool SwapDaemon::initiate(SwapParams& params) {
   // proves it can cover THIS escrow plus its fees. Checked before anything is
   // persisted or broadcast. Refreshed because the amount is only known here.
   {
-    if (params.xfgAmount > UINT64_MAX - SwapTxBuilder::MIN_FEE) {
-      m_logger(Logging::ERROR) << "Escrow amount plus the funding fee overflows; refusing";
+    uint64_t required = 0;
+    if (!SwapTxBuilder::escrowFundingRequirement(params.xfgAmount, SwapTxBuilder::MIN_FEE, isTestnet(), required)) {
+      m_logger(Logging::ERROR) << "Escrow amount plus the funding fees overflows; refusing";
       return false;
     }
-    // The wallet pays the escrow and the funding tx's network fee. The protocol
-    // fee and the spend's miner fee are withheld from the escrow itself.
-    const uint64_t required = params.xfgAmount + SwapTxBuilder::MIN_FEE;
+    // The wallet pays the escrow, the funder's side of the protocol fee and the funding tx's
+    // network fee. The claimer's side and the claim's miner fee come out of the escrow itself.
 
     const FundingReadiness funding = getFundingReadiness(required, true);
     if (!funding.funded) {
@@ -1046,8 +1043,8 @@ bool SwapDaemon::initiate(SwapParams& params) {
     m_logger(Logging::ERROR) << "Counterparty amount exceeds native adapter range";
     return false;
   }
-  if (!escrowLeavesAPayoutAfterWithheldFees(params.xfgAmount, isTestnet())) {
-    m_logger(Logging::ERROR) << "XFG amount is too small: the claim or refund would pay nothing after the withheld protocol fee and miner fee";
+  if (!escrowCanBeFundedClaimedAndRefunded(params.xfgAmount, isTestnet())) {
+    m_logger(Logging::ERROR) << "XFG amount is too small: its side fee cannot pay a claim, or the refund would pay nothing";
     return false;
   }
   if (!canStartNewSwap(params.pair, params.role, nullptr, true)) {
@@ -1647,11 +1644,11 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
   // wallet's own outputs as it takes. The maker spend and view secrets are already held by
   // the daemon (setMakerKeys / xfgViewKeyHex), so no secret is requested from the wallet RPC.
   const uint64_t fundingFee = SwapTxBuilder::MIN_FEE;
-  if (params.xfgAmount > UINT64_MAX - fundingFee) {
-    m_logger(Logging::ERROR) << "  Escrow amount plus the network fee overflows";
+  uint64_t requiredInput = 0;
+  if (!SwapTxBuilder::escrowFundingRequirement(params.xfgAmount, fundingFee, isTestnet(), requiredInput)) {
+    m_logger(Logging::ERROR) << "  Escrow amount plus the protocol fee and the network fee overflows";
     return false;
   }
-  const uint64_t requiredInput = params.xfgAmount + fundingFee;
 
   std::vector<WalletOutput> spendable;
   std::string fundingError;
@@ -1672,6 +1669,7 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
   SwapTxBuilder::EscrowFundingPlan plan;
   plan.escrowAmount = params.xfgAmount;
   plan.fee = fundingFee;
+  plan.testnet = isTestnet();
   for (const WalletOutput& owned : chosen) {
     SwapTxBuilder::FundingInput input;
     if (!SwapFunding::buildFundingInput(m_rpc, owned, input, fundingError)) {
@@ -3572,12 +3570,10 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     return false;
   }
 
-  const uint64_t refundFee =
-      CryptoNote::swapEscrowProtocolFee(params.xfgAmount, CryptoNote::SWAP_ESCROW_MODE_REFUND, isTestnet());
+  const uint64_t refundProtocolFee = 0;
 
   if (params.escrowRefundTxHex.empty()) {
-    if (params.xfgAmount < refundFee ||
-        params.xfgAmount - refundFee <= SwapTxBuilder::MIN_FEE) return false;
+    if (params.xfgAmount <= SwapTxBuilder::NETWORK_MINIMUM_FEE) return false;
     CryptoNote::Transaction tx;
     tx.version = CryptoNote::TRANSACTION_VERSION_2;
     tx.unlockTime = 0;
@@ -3596,7 +3592,7 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     CryptoNote::KeyOutput ko;
     ko.key = params.ourSwapPubKey;
     CryptoNote::TransactionOutput out;
-    out.amount = params.xfgAmount - refundFee - SwapTxBuilder::MIN_FEE;
+    out.amount = params.xfgAmount - SwapTxBuilder::NETWORK_MINIMUM_FEE;
     out.target = ko;
     tx.outputs.push_back(out);
 
@@ -3612,10 +3608,10 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     Crypto::Hash txHash;
     if (txHex.empty() || !CryptoNote::getObjectHash(tx, txHash)) return false;
     const std::string txId = Common::podToHex(txHash);
-    if (!saveSwapMerged(sm, [txHex, txId, refundFee](SwapStateMachine& latest) {
+    if (!saveSwapMerged(sm, [txHex, txId, refundProtocolFee](SwapStateMachine& latest) {
           latest.params().escrowRefundTxHex = txHex;
           latest.params().escrowRefundTxId = txId;
-          latest.params().protocolFee = refundFee;
+          latest.params().protocolFee = refundProtocolFee;
         })) {
       m_logger(Logging::ERROR) << "  Could not persist signed XFG refund before broadcast";
       return false;

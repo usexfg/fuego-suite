@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 30  // v30: the swap escrow output index is cached (swap_escrow_outputs); a v29 cache lacks it, so a node restarted from one could not find an unspent escrow and refused blocks that spend it, and it is rebuilt. v29: swap fees are derived from escrow spends in blocks (no RPC input); the swap-fee rollback record holds the accumulator and total from before the block; a v28 cache is rebuilt. v28: the XFG CD fee share is held as m_cdFeeXfgPendingEpoch and bought or minted at the epoch close; the cd_fee_xfg_converted, cd_fee_heat_issued and cd_fee_heat_from_xfg counters are gone, and a v27 cache is rebuilt. v27: the rollback deques are capped at the rollback history depth and the TWAP contributions carry their block height; a v26 cache is rebuilt. v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 31  // v31: the swap fee accrual is each side's share (escrow funding, claim net of the network fee) and a refund adds none; a v30 cache accrued 2%/1% at the spend and is rebuilt. v30: the swap escrow output index is cached (swap_escrow_outputs); a v29 cache lacks it, so a node restarted from one could not find an unspent escrow and refused blocks that spend it, and it is rebuilt. v29: swap fees are derived from escrow spends in blocks (no RPC input); the swap-fee rollback record holds the accumulator and total from before the block; a v28 cache is rebuilt. v28: the XFG CD fee share is held as m_cdFeeXfgPendingEpoch and bought or minted at the epoch close; the cd_fee_xfg_converted, cd_fee_heat_issued and cd_fee_heat_from_xfg counters are gone, and a v27 cache is rebuilt. v27: the rollback deques are capped at the rollback history depth and the TWAP contributions carry their block height; a v26 cache is rebuilt. v26: the per-block rollback deques are cached (swap-fee contributions, epoch distributions, TWAP contributions, LP-removal amounts, vault UTXO counters); a v25 cache has none, so a pop after a clean restart skipped its reversals. v25: the XFG share of Hearth fees is counted as converted XFG and issued HEAT (cd_fee_xfg_converted, cd_fee_heat_issued). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -248,23 +248,60 @@ bool carriesSwapEscrowInput(const CryptoNote::Transaction& tx) {
   });
 }
 
-uint64_t swapEscrowProtocolFeeOf(const CryptoNote::Transaction& tx, bool testnet) {
+uint64_t swapFundingFeeOf(const CryptoNote::Transaction& tx, bool testnet) {
   uint64_t total = 0;
-  for (const auto& in : tx.inputs) {
-    if (in.type() != typeid(CryptoNote::TransactionInputSwapEscrow)) continue;
-    const auto& escrow = boost::get<CryptoNote::TransactionInputSwapEscrow>(in);
-    total += CryptoNote::swapEscrowProtocolFee(escrow.amount, escrow.mode, testnet);
+  for (const auto& out : tx.outputs) {
+    if (out.target.type() != typeid(CryptoNote::TransactionOutputSwapEscrow)) continue;
+    total += CryptoNote::swapSideFee(out.amount, testnet);
   }
   return total;
 }
 
-// An escrow spend is one input and no tag, so its surplus is not shared with
-// any other withheld amount. The protocol fee comes out of the surplus and is
-// never paid to the miner.
+bool swapEscrowOutputsPayTheirClaim(const CryptoNote::Transaction& tx, bool testnet, uint64_t minimumFee) {
+  return std::all_of(tx.outputs.begin(), tx.outputs.end(), [&](const CryptoNote::TransactionOutput& out) {
+    return out.target.type() != typeid(CryptoNote::TransactionOutputSwapEscrow) ||
+           CryptoNote::swapEscrowAmountPaysClaim(out.amount, testnet, minimumFee);
+  });
+}
+
+const CryptoNote::TransactionInputSwapEscrow* swapEscrowClaimInput(const CryptoNote::Transaction& tx) {
+  for (const auto& in : tx.inputs) {
+    if (in.type() != typeid(CryptoNote::TransactionInputSwapEscrow)) continue;
+    const auto& escrow = boost::get<CryptoNote::TransactionInputSwapEscrow>(in);
+    if (escrow.mode == CryptoNote::SWAP_ESCROW_MODE_CLAIM) return &escrow;
+  }
+  return nullptr;
+}
+
+// What a v11+ transaction adds to the swap fee accrual: the side fee of every escrow output it
+// creates, and the claimer's side fee less the network fee that goes to the miner.
+uint64_t swapProtocolCreditOf(const CryptoNote::Transaction& tx, bool testnet, uint64_t minimumFee) {
+  uint64_t credit = swapFundingFeeOf(tx, testnet);
+  if (const auto* claim = swapEscrowClaimInput(tx)) {
+    credit += CryptoNote::swapSideFee(claim->amount, testnet) - minimumFee;
+  }
+  return credit;
+}
+
+// Funding: the surplus pays each escrow output's side fee, never the miner.
+// Claim: the surplus is exactly the side fee, the miner keeps the network fee out of it.
+// Refund: nothing is withheld. An escrow spend is one input and no tag.
 bool withholdSwapEscrowProtocolFee(const CryptoNote::Transaction& tx,
                                    const std::vector<CryptoNote::TransactionExtraField>& fields,
-                                   bool testnet, uint64_t& xfgFee, std::string& error) {
+                                   bool testnet, uint64_t minimumFee, uint64_t& xfgFee, std::string& error) {
   using namespace CryptoNote;
+  if (!swapEscrowOutputsPayTheirClaim(tx, testnet, minimumFee)) {
+    error = "swap escrow output: its side fee cannot pay a claim (needs at least " +
+            std::to_string(swapSideFeeFloor(minimumFee)) + ")";
+    return false;
+  }
+  const uint64_t fundingFee = swapFundingFeeOf(tx, testnet);
+  if (xfgFee < fundingFee) {
+    error = "swap escrow funding: surplus below the protocol fee " + std::to_string(fundingFee);
+    return false;
+  }
+  xfgFee -= fundingFee;
+
   if (!carriesSwapEscrowInput(tx)) return true;
   if (tx.inputs.size() != 1) {
     error = "swap escrow spend: must be the transaction's only input";
@@ -274,13 +311,18 @@ bool withholdSwapEscrowProtocolFee(const CryptoNote::Transaction& tx,
     error = "swap escrow spend: carries a settlement tag";
     return false;
   }
-  const auto& escrow = boost::get<TransactionInputSwapEscrow>(tx.inputs.front());
-  const uint64_t protocolFee = swapEscrowProtocolFee(escrow.amount, escrow.mode, testnet);
-  if (xfgFee < protocolFee) {
-    error = "swap escrow spend: surplus below the protocol fee " + std::to_string(protocolFee);
+  const auto* claim = swapEscrowClaimInput(tx);
+  if (!claim) return true;
+  const uint64_t claimSideFee = swapSideFee(claim->amount, testnet);
+  if (claimSideFee < swapSideFeeFloor(minimumFee)) {
+    error = "swap escrow claim: side fee " + std::to_string(claimSideFee) + " cannot pay a claim";
     return false;
   }
-  xfgFee -= protocolFee;
+  if (xfgFee != claimSideFee) {
+    error = "swap escrow claim: surplus must be exactly the side fee " + std::to_string(claimSideFee);
+    return false;
+  }
+  xfgFee = minimumFee;
   return true;
 }
 
@@ -6770,7 +6812,8 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   }
 
   if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_11 &&
-      !addChecked(m_blockSwapFeeXfg, swapEscrowProtocolFeeOf(transaction.tx, m_currency.isTestnet()))) {
+      !addChecked(m_blockSwapFeeXfg, swapProtocolCreditOf(transaction.tx, m_currency.isTestnet(),
+                                                         m_currency.minimumFee(block.bl.majorVersion)))) {
     logger(ERROR, BRIGHT_RED) << "Block swap-fee accrual overflow";
     m_indexManager.transactionMap().erase(transactionHash);
     return false;
@@ -8672,7 +8715,8 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
   }
   const uint64_t xfgFeeBeforeWithheldBurns = xfgFee;
 
-  if (!withholdSwapEscrowProtocolFee(tx, fields, m_currency.isTestnet(), xfgFee, error)) {
+  if (!withholdSwapEscrowProtocolFee(tx, fields, m_currency.isTestnet(), m_currency.minimumFee(BLOCK_MAJOR_VERSION_11),
+                                     xfgFee, error)) {
     return false;
   }
 

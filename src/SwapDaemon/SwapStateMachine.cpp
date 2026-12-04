@@ -509,7 +509,7 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
         !parseAtomicAmount(root("ctrAmount").getString(), params.ctrAmount))
       throw std::runtime_error("invalid v6 counterparty amount");
     const int64_t version = root("amountProtocolVersion").getInteger();
-    if (version < AMOUNT_PROTOCOL_LEGACY_COOPERATIVE || version > AMOUNT_PROTOCOL_WITHHELD_FEE)
+    if (version < AMOUNT_PROTOCOL_LEGACY_COOPERATIVE || version > AMOUNT_PROTOCOL_PER_SIDE_FEE)
       throw std::runtime_error("unsupported swap amount protocol version");
     params.amountProtocolVersion = static_cast<uint8_t>(version);
   } else {

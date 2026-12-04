@@ -5759,38 +5759,104 @@ struct SwapEscrowSettlement {
   }
 };
 
-void testSwapEscrowClaimWithholdsTwoPercentFromTheMiner() {
+const uint64_t NETWORK_MINIMUM_FEE = parameters::MINIMUM_FEE;
+const uint64_t FIRST_AMOUNT_THAT_PAYS_A_CLAIM = 900100;
+
+Transaction swapEscrowFundingTx(uint64_t inputAmount, uint64_t escrowAmount) {
+  Transaction tx{};
+  KeyInput in{};
+  in.amount = inputAmount;
+  tx.inputs.push_back(in);
+  TransactionOutput out;
+  out.amount = escrowAmount;
+  out.target = TransactionOutputSwapEscrow{};
+  tx.outputs.push_back(out);
+  return tx;
+}
+
+uint64_t claimPayout(uint64_t escrowAmount) { return escrowAmount - swapSideFee(escrowAmount, false); }
+
+void testSwapEscrowFundingWithholdsTheSideFeeFromTheMiner() {
+  SwapEscrowSettlement s("escrowfunding");
+  TEST(s.chain.ok);
+  const uint64_t amount = 100 * parameters::COIN;
+  const uint64_t sideFee = swapSideFee(amount, false);
+  TEST(sideFee == 1 * parameters::COIN);
+  TEST(s.settles(swapEscrowFundingTx(amount + sideFee + NETWORK_MINIMUM_FEE, amount)));
+  TEST(s.fee == NETWORK_MINIMUM_FEE);
+  TEST(s.settles(swapEscrowFundingTx(amount + sideFee, amount)));
+  TEST(s.fee == 0);
+  TEST(!s.settles(swapEscrowFundingTx(amount + sideFee - 1, amount)));
+  TEST(s.error.find("protocol fee") != std::string::npos);
+  TEST(!s.settles(swapEscrowFundingTx(amount, amount)));
+}
+
+void testSwapEscrowFundingBelowTheClaimFloorIsRefused() {
+  SwapEscrowSettlement s("escrowfloor");
+  TEST(s.chain.ok);
+  const uint64_t floor = FIRST_AMOUNT_THAT_PAYS_A_CLAIM;
+  TEST(swapSideFee(floor, false) == swapSideFeeFloor(NETWORK_MINIMUM_FEE));
+  TEST(swapEscrowAmountPaysClaim(floor, false, NETWORK_MINIMUM_FEE));
+  TEST(!swapEscrowAmountPaysClaim(floor - 1, false, NETWORK_MINIMUM_FEE));
+  for (const uint64_t amount : {floor, floor + 1, floor + 100}) {
+    TEST(s.settles(swapEscrowFundingTx(amount + swapSideFee(amount, false) + NETWORK_MINIMUM_FEE, amount)));
+  }
+  for (const uint64_t amount : {floor - 1, floor - 100, uint64_t{1}}) {
+    TEST(!s.settles(swapEscrowFundingTx(amount + swapSideFee(amount, false) + NETWORK_MINIMUM_FEE, amount)));
+    TEST(s.error.find("claim") != std::string::npos);
+  }
+}
+
+void testSwapEscrowClaimPaysTheSideFeeOutOfItsOwnSurplus() {
   SwapEscrowSettlement s("escrowclaim");
   TEST(s.chain.ok);
   const uint64_t amount = 100 * parameters::COIN;
-  const uint64_t minerFee = 1000;
-  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_CLAIM, false);
-  TEST(protocolFee == 2 * parameters::COIN);
-  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee - minerFee)));
-  TEST(s.fee == minerFee);
-  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee + 1)));
-  TEST(s.error.find("protocol fee") != std::string::npos);
+  const uint64_t sideFee = swapSideFee(amount, false);
+  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - sideFee)));
+  TEST(s.fee == NETWORK_MINIMUM_FEE);
+  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - sideFee + 1)));
+  TEST(s.error.find("exactly") != std::string::npos);
+  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - sideFee - 1)));
+  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount)));
 }
 
-void testSwapEscrowRefundWithholdsOnePercentFromTheMiner() {
+void testSwapEscrowClaimBelowTheFloorIsRefused() {
+  SwapEscrowSettlement s("escrowclaimfloor");
+  TEST(s.chain.ok);
+  const uint64_t floor = FIRST_AMOUNT_THAT_PAYS_A_CLAIM;
+  TEST(s.settles(swapEscrowSpendTx(floor, SWAP_ESCROW_MODE_CLAIM, claimPayout(floor))));
+  TEST(s.fee == NETWORK_MINIMUM_FEE);
+  TEST(!s.settles(swapEscrowSpendTx(floor - 1, SWAP_ESCROW_MODE_CLAIM, claimPayout(floor - 1))));
+  TEST(s.error.find("claim") != std::string::npos);
+}
+
+void testSwapEscrowRefundWithholdsNothing() {
   SwapEscrowSettlement s("escrowrefund");
   TEST(s.chain.ok);
   const uint64_t amount = 100 * parameters::COIN;
-  const uint64_t minerFee = 1000;
-  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_REFUND, false);
-  TEST(protocolFee == 1 * parameters::COIN);
-  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - protocolFee - minerFee)));
-  TEST(s.fee == minerFee);
-  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - protocolFee + 1)));
+  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - NETWORK_MINIMUM_FEE)));
+  TEST(s.fee == NETWORK_MINIMUM_FEE);
+  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - NETWORK_MINIMUM_FEE - 5)));
+  TEST(s.fee == NETWORK_MINIMUM_FEE + 5);
+  TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount + 1)));
 }
 
-void testSwapEscrowSurplusExactlyTheProtocolFeeLeavesTheMinerNothing() {
-  SwapEscrowSettlement s("escrowexact");
+void testSwapEscrowAmountsWithEveryRemainderModuloOneHundred() {
+  SwapEscrowSettlement s("escrowmod100");
   TEST(s.chain.ok);
-  const uint64_t amount = 100 * parameters::COIN;
-  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_CLAIM, false);
-  TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee)));
-  TEST(s.fee == 0);
+  const uint64_t base = 12345600;
+  for (const uint64_t remainder : {0, 49, 50, 99}) {
+    const uint64_t amount = base + remainder;
+    const uint64_t sideFee = swapSideFee(amount, false);
+    TEST(sideFee == base / 100);
+    TEST(s.settles(swapEscrowFundingTx(amount + sideFee + NETWORK_MINIMUM_FEE, amount)));
+    TEST(s.fee == NETWORK_MINIMUM_FEE);
+    TEST(!s.settles(swapEscrowFundingTx(amount + sideFee - 1, amount)));
+    TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - sideFee)));
+    TEST(s.fee == NETWORK_MINIMUM_FEE);
+    TEST(!s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - 2 * sideFee)));
+    TEST(s.settles(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_REFUND, amount - NETWORK_MINIMUM_FEE)));
+  }
 }
 
 void testSwapEscrowSpendMustBeTheOnlyInputWithNoSettlementTag() {
@@ -5798,7 +5864,7 @@ void testSwapEscrowSpendMustBeTheOnlyInputWithNoSettlementTag() {
   TEST(s.chain.ok);
   const uint64_t C = parameters::COIN;
   const uint64_t amount = 100 * C;
-  const uint64_t protocolFee = swapEscrowProtocolFee(amount, SWAP_ESCROW_MODE_CLAIM, false);
+  const uint64_t protocolFee = swapSideFee(amount, false);
 
   Transaction withExtraInput = swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - protocolFee);
   KeyInput extra{};
@@ -5836,6 +5902,11 @@ void testPreV11SettlementIgnoresTheSwapEscrowFeeRule() {
   const uint64_t amount = 100 * parameters::COIN;
   uint64_t fee = 0;
   TEST(t.chain.checkTransactionSettlement(swapEscrowSpendTx(amount, SWAP_ESCROW_MODE_CLAIM, amount - 7), fee));
+  TEST(fee == 7);
+  TEST(t.chain.checkTransactionSettlement(swapEscrowFundingTx(amount + 7, amount), fee));
+  TEST(fee == 7);
+  const uint64_t belowTheV11Floor = FIRST_AMOUNT_THAT_PAYS_A_CLAIM - 1;
+  TEST(t.chain.checkTransactionSettlement(swapEscrowFundingTx(belowTheV11Floor + 7, belowTheV11Floor), fee));
   TEST(fee == 7);
 }
 
@@ -5877,7 +5948,7 @@ Crypto::Hash transactionPrefixHashOf(const Transaction& tx) {
 }
 
 Transaction escrowFundingTx(const OwnedCoinbaseOutput& source, const EscrowKeys& keys, uint64_t escrowAmount,
-                            uint32_t refundTimeout, uint64_t minerFee) {
+                            uint32_t refundTimeout, uint64_t protocolFee, uint64_t minerFee) {
   Transaction tx{};
   tx.version = TRANSACTION_VERSION_1;
   Crypto::KeyImage image;
@@ -5899,7 +5970,7 @@ Transaction escrowFundingTx(const OwnedCoinbaseOutput& source, const EscrowKeys&
   KeyOutput change{};
   change.key = generateKeyPair().publicKey;
   TransactionOutput changeOut;
-  changeOut.amount = source.amount - escrowAmount - minerFee;
+  changeOut.amount = source.amount - escrowAmount - protocolFee - minerFee;
   changeOut.target = change;
   tx.outputs.push_back(changeOut);
   addTransactionPublicKeyToExtra(tx.extra, generateKeyPair().publicKey);
@@ -5910,8 +5981,12 @@ Transaction escrowFundingTx(const OwnedCoinbaseOutput& source, const EscrowKeys&
   return tx;
 }
 
+uint64_t escrowPayout(uint64_t escrowAmount, uint8_t mode, uint64_t minerFee) {
+  return mode == SWAP_ESCROW_MODE_CLAIM ? escrowAmount - swapSideFee(escrowAmount, true) : escrowAmount - minerFee;
+}
+
 Transaction escrowSpendTx(const Crypto::Hash& fundingTxId, uint64_t escrowAmount, uint8_t mode,
-                          const EscrowKeys& keys, uint64_t protocolFee, uint64_t minerFee) {
+                          const EscrowKeys& keys, uint64_t payout) {
   Transaction tx{};
   tx.version = TRANSACTION_VERSION_2;
   TransactionInputSwapEscrow in{};
@@ -5922,11 +5997,11 @@ Transaction escrowSpendTx(const Crypto::Hash& fundingTxId, uint64_t escrowAmount
   const KeyPair imageSource = generateKeyPair();
   Crypto::generate_key_image(imageSource.publicKey, imageSource.secretKey, in.keyImage);
   tx.inputs.push_back(in);
-  KeyOutput payout{};
-  payout.key = generateKeyPair().publicKey;
+  KeyOutput payoutKey{};
+  payoutKey.key = generateKeyPair().publicKey;
   TransactionOutput out;
-  out.amount = escrowAmount - protocolFee - minerFee;
-  out.target = payout;
+  out.amount = payout;
+  out.target = payoutKey;
   tx.outputs.push_back(out);
   addTransactionPublicKeyToExtra(tx.extra, generateKeyPair().publicKey);
   const KeyPair& signer = mode == SWAP_ESCROW_MODE_CLAIM ? keys.claim : keys.refund;
@@ -5960,6 +6035,12 @@ bool mineBlockCarrying(TestChain& t, const AccountPublicAddress& miner, const st
   return mineAndConnect(t, blockCarrying(t, miner, txs, minerFees));
 }
 
+constexpr uint64_t SWAP_TEST_AMOUNT = 12345650;
+const uint64_t SWAP_TEST_SIDE_FEE = SWAP_TEST_AMOUNT / 100;
+const uint64_t SWAP_TEST_FUNDING_CREDIT = SWAP_TEST_SIDE_FEE;
+const uint64_t SWAP_TEST_CLAIM_CREDIT = SWAP_TEST_SIDE_FEE - parameters::MINIMUM_FEE;
+const uint64_t SWAP_TEST_FUNDING_AND_CLAIM_CREDIT = SWAP_TEST_FUNDING_CREDIT + SWAP_TEST_CLAIM_CREDIT;
+
 struct FundedEscrow {
   TestChain chain;
   AccountBase minerAccount;
@@ -5968,10 +6049,11 @@ struct FundedEscrow {
   uint64_t amount = 0;
   Crypto::Hash fundingTxId;
   uint32_t fundingHeight = 0;
+  StateFields stateBeforeFunding;
   bool ok = false;
   Logging::StreamLogger diagnostics{std::cerr, Logging::DEBUGGING};
 
-  FundedEscrow(const std::string& tag, uint64_t escrowAmount, uint32_t refundTimeout)
+  FundedEscrow(const std::string& tag, uint64_t escrowAmount, uint32_t refundTimeout, uint32_t fundingAtHeight = 0)
       : chain(tag, true), amount(escrowAmount) {
     if (getenv("T33_LOG")) chain.log.addLogger(diagnostics);
     minerAccount.generate();
@@ -5980,37 +6062,38 @@ struct FundedEscrow {
     ok = chain.ok && mineUpTo(chain, miner, sourceHeight + 1);
     if (!ok) return;
     const OwnedCoinbaseOutput source = ownedCoinbaseOutput(chain, minerAccount.getAccountKeys(), sourceHeight);
+    if (fundingAtHeight != 0 && !mineUpTo(chain, miner, fundingAtHeight)) {
+      ok = false;
+      return;
+    }
     const uint64_t fundingFee = chain.currency.minimumFee();
-    const Transaction funding = escrowFundingTx(source, keys, amount, refundTimeout, fundingFee);
+    const Transaction funding = escrowFundingTx(source, keys, amount, refundTimeout, swapSideFee(amount, true), fundingFee);
     fundingTxId = getObjectHash(funding);
     fundingHeight = chain.chain.getCurrentBlockchainHeight();
+    stateBeforeFunding = VaultCoreTestAccess::stateFields(chain.chain);
     ok = mineBlockCarrying(chain, miner, {funding}, fundingFee);
   }
 
   bool mineUntilNextBlockIs(uint32_t height) { return mineUpTo(chain, miner, height); }
 
   bool mineSpend(uint8_t mode) {
-    const uint64_t protocolFee = swapEscrowProtocolFee(amount, mode, true);
     const uint64_t minerFee = chain.currency.minimumFee();
-    const Transaction spend = escrowSpendTx(fundingTxId, amount, mode, keys, protocolFee, minerFee);
+    const Transaction spend = escrowSpendTx(fundingTxId, amount, mode, keys, escrowPayout(amount, mode, minerFee));
     return mineBlockCarrying(chain, miner, {spend}, minerFee);
   }
 };
-
-constexpr uint64_t SWAP_TEST_AMOUNT = 12345650;
-const uint64_t SWAP_TEST_CLAIM_FEE = 2 * (SWAP_TEST_AMOUNT / 100);
 
 void testClaimInBlockAccruesTheProtocolFee() {
   FundedEscrow e("swapfee_accrual", SWAP_TEST_AMOUNT, 1000);
   TEST(e.ok);
   TEST(e.mineUntilNextBlockIs(37));
-  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == 0);
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_FUNDING_CREDIT);
   TEST(e.mineSpend(SWAP_ESCROW_MODE_CLAIM));
   TEST(e.chain.chain.getCurrentBlockchainHeight() == 38);
-  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_CLAIM_FEE);
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
   TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == 0);
   TEST(e.mineUntilNextBlockIs(39));
-  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_CLAIM_FEE);
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
 }
 
 uint64_t escrowSpendSurplus(Blockchain& chain, uint32_t height, uint64_t escrowAmount) {
@@ -6030,12 +6113,12 @@ void testWithheldSwapFeeIsAuditedAsPendingXfg() {
   FundedEscrow e("swapfee_audit", SWAP_TEST_AMOUNT, 1000);
   TEST(e.ok);
   TEST(e.mineUntilNextBlockIs(37));
-  TEST(e.chain.chain.getPublicAuditSnapshot().swapFeeXfgPending == 0);
+  TEST(e.chain.chain.getPublicAuditSnapshot().swapFeeXfgPending == SWAP_TEST_FUNDING_CREDIT);
   TEST(e.mineSpend(SWAP_ESCROW_MODE_CLAIM));
   const Blockchain::PublicAuditSnapshot audit = e.chain.chain.getPublicAuditSnapshot();
   const uint64_t minerFee = e.chain.currency.minimumFee();
-  TEST(audit.swapFeeXfgPending == SWAP_TEST_CLAIM_FEE);
-  TEST(escrowSpendSurplus(e.chain.chain, 37, SWAP_TEST_AMOUNT) == audit.swapFeeXfgPending + minerFee);
+  TEST(audit.swapFeeXfgPending == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
+  TEST(escrowSpendSurplus(e.chain.chain, 37, SWAP_TEST_AMOUNT) == SWAP_TEST_CLAIM_CREDIT + minerFee);
   TEST(audit.xfgRemovedFromCirculation == e.chain.chain.getTotalBurnedXfg());
   TEST(e.mineUntilNextBlockIs(41));
   TEST(e.chain.chain.getPublicAuditSnapshot().swapFeeXfgPending == 0);
@@ -6090,12 +6173,29 @@ void testEscrowFundingTxWithNoSurplusIsRefusedByThePool() {
     tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
     const bool added = t.pool.add_tx(noSurplus, tvc, keptByBlock, t.chain.getCurrentBlockchainHeight());
     TEST(!added);
-    TEST(tvc.m_tx_fee_too_small);
+    TEST(tvc.m_verification_failed);
   }
   TEST(t.pool.get_transactions_count() == 0);
 
-  const Transaction withMinerFee = escrowFundingTx(source, keys, source.amount / 2, refundTimeout, t.currency.minimumFee());
-  TEST(poolAccepts(t, withMinerFee));
+  const uint64_t halfAmount = source.amount / 2;
+  const uint64_t sideFee = swapSideFee(halfAmount, true);
+  const Transaction withoutNetworkFee = escrowFundingTx(source, keys, halfAmount, refundTimeout, sideFee, 0);
+  {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    TEST(!t.pool.add_tx(withoutNetworkFee, tvc, false, t.chain.getCurrentBlockchainHeight()));
+    TEST(tvc.m_tx_fee_too_small);
+  }
+  const Transaction withNetworkFee = escrowFundingTx(source, keys, halfAmount, refundTimeout, sideFee, t.currency.minimumFee());
+  TEST(poolAccepts(t, withNetworkFee));
+}
+
+uint64_t escrowAmountLeaving(uint64_t totalInput, uint64_t networkFee, uint64_t leftover) {
+  const uint64_t budget = totalInput - networkFee - leftover;
+  const uint64_t estimate = budget / 101 * 100;
+  for (uint64_t amount = estimate > 102 ? estimate - 102 : 1; amount <= estimate + 102; ++amount) {
+    if (amount + swapSideFee(amount, false) == budget) return amount;
+  }
+  return 0;
 }
 
 XfgSwap::SwapTxBuilder::FundingInput fundingInputFrom(const OwnedCoinbaseOutput& source) {
@@ -6184,17 +6284,18 @@ void testDaemonBuiltEscrowFundingTxPaysTheFeeAndIsClaimable() {
   TEST(funding.tx.outputs[0].amount == SWAP_TEST_AMOUNT);
   TEST(funding.tx.outputs[0].target.type() == typeid(TransactionOutputSwapEscrow));
   TEST(funding.changeBelongsToTheWallet());
-  const uint64_t fundingFee = funding.paidFee();
-  TEST(fundingFee >= XfgSwap::SwapTxBuilder::MIN_FEE);
-  TEST(fundingFee - XfgSwap::SwapTxBuilder::MIN_FEE <= parameters::DEFAULT_DUST_THRESHOLD);
-  TEST(funding.changeTotal() + SWAP_TEST_AMOUNT + fundingFee == source.amount);
-  TEST(fundingFee >= t.currency.minimumFee());
-  TEST(mineBlockCarrying(t, miner, {funding.tx}, fundingFee));
+  const uint64_t paidFee = funding.paidFee();
+  const uint64_t fundingProtocolFee = swapSideFee(SWAP_TEST_AMOUNT, true);
+  const uint64_t fundingNetworkFee = paidFee - fundingProtocolFee;
+  TEST(fundingNetworkFee >= XfgSwap::SwapTxBuilder::MIN_FEE);
+  TEST(fundingNetworkFee - XfgSwap::SwapTxBuilder::MIN_FEE <= parameters::DEFAULT_DUST_THRESHOLD);
+  TEST(funding.changeTotal() + SWAP_TEST_AMOUNT + paidFee == source.amount);
+  TEST(fundingNetworkFee >= t.currency.minimumFee());
+  TEST(mineBlockCarrying(t, miner, {funding.tx}, fundingNetworkFee));
 
-  const uint64_t protocolFee = swapEscrowProtocolFee(SWAP_TEST_AMOUNT, SWAP_ESCROW_MODE_CLAIM, true);
   const uint64_t minerFee = t.currency.minimumFee();
   const Transaction claim = escrowSpendTx(getObjectHash(funding.tx), SWAP_TEST_AMOUNT, SWAP_ESCROW_MODE_CLAIM,
-                                          funding.keys, protocolFee, minerFee);
+                                          funding.keys, escrowPayout(SWAP_TEST_AMOUNT, SWAP_ESCROW_MODE_CLAIM, minerFee));
   TEST(mineBlockCarrying(t, miner, {claim}, minerFee));
 }
 
@@ -6207,11 +6308,14 @@ void testDaemonBuiltEscrowFundingTxWithoutRemainderHasNoChangeOutput() {
   const uint32_t sourceHeight = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 2;
   TEST(mineUpTo(t, miner, sourceHeight + 1));
   const OwnedCoinbaseOutput source = ownedCoinbaseOutput(t, minerAccount.getAccountKeys(), sourceHeight);
-  const DaemonBuiltFunding funding(source, source.amount - XfgSwap::SwapTxBuilder::MIN_FEE, 1000);
+  const uint64_t exactAmount = escrowAmountLeaving(source.amount, XfgSwap::SwapTxBuilder::MIN_FEE, 0);
+  TEST(exactAmount != 0);
+  const DaemonBuiltFunding funding(source, exactAmount, 1000);
   TEST(funding.built);
   TEST(funding.tx.outputs.size() == 1);
+  TEST(funding.paidFee() == swapSideFee(exactAmount, false) + XfgSwap::SwapTxBuilder::MIN_FEE);
   TEST(poolAccepts(t, funding.tx));
-  const DaemonBuiltFunding underfunded(source, source.amount - XfgSwap::SwapTxBuilder::MIN_FEE + 1, 1000);
+  const DaemonBuiltFunding underfunded(source, exactAmount + 1, 1000);
   TEST(!underfunded.built);
 }
 
@@ -6252,12 +6356,14 @@ void testDaemonBuiltFundingFromSeveralInputsIsMinedAndClaimed() {
   std::vector<XfgSwap::WalletOutput> wallet;
   for (const OwnedCoinbaseOutput& source : sources) wallet.push_back(walletOutputFrom(source));
   const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
-  const uint64_t escrowAmount = amountOf(sources[0], sources[1]) - fee - 1234567;
+  const uint64_t escrowAmount = escrowAmountLeaving(amountOf(sources[0], sources[1]), fee, 1234567);
+  TEST(escrowAmount != 0);
+  const uint64_t sideFee = swapSideFee(escrowAmount, false);
   TEST(escrowAmount > sources[0].amount && escrowAmount > sources[1].amount && escrowAmount > sources[2].amount);
 
   std::vector<XfgSwap::WalletOutput> chosen;
   std::string selectionError;
-  TEST(XfgSwap::SwapFunding::selectFundingInputs(wallet, escrowAmount + fee, chosen, selectionError));
+  TEST(XfgSwap::SwapFunding::selectFundingInputs(wallet, escrowAmount + sideFee + fee, chosen, selectionError));
   TEST(chosen.size() == 2);
 
   std::vector<OwnedCoinbaseOutput> spent;
@@ -6280,13 +6386,12 @@ void testDaemonBuiltFundingFromSeveralInputsIsMinedAndClaimed() {
   for (size_t index = 1; index < funding.tx.outputs.size(); ++index) changeAmounts.push_back(funding.tx.outputs[index].amount);
   TEST((changeAmounts == std::vector<uint64_t>{4000, 30000, 200000, 1000000}));
   TEST(funding.changeBelongsToTheWallet());
-  TEST(funding.paidFee() == fee + 567);
+  TEST(funding.paidFee() == sideFee + fee + 567);
 
-  TEST(mineBlockCarrying(t, miner, {funding.tx}, funding.paidFee()));
-  const uint64_t protocolFee = swapEscrowProtocolFee(escrowAmount, SWAP_ESCROW_MODE_CLAIM, true);
+  TEST(mineBlockCarrying(t, miner, {funding.tx}, fee + 567));
   const uint64_t minerFee = t.currency.minimumFee();
   const Transaction claim = escrowSpendTx(getObjectHash(funding.tx), escrowAmount, SWAP_ESCROW_MODE_CLAIM,
-                                          funding.keys, protocolFee, minerFee);
+                                          funding.keys, escrowPayout(escrowAmount, SWAP_ESCROW_MODE_CLAIM, minerFee));
   TEST(mineBlockCarrying(t, miner, {claim}, minerFee));
 }
 
@@ -6300,19 +6405,26 @@ void testEscrowFundingChangeBelowDustIsFoldedIntoTheFee() {
   const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
   const uint64_t threshold = parameters::DEFAULT_DUST_THRESHOLD;
 
-  const DaemonBuiltFunding dustOnly(sources[0], sources[0].amount - fee - 567, 1000);
+  const uint64_t dustOnlyAmount = escrowAmountLeaving(sources[0].amount, fee, 567);
+  TEST(dustOnlyAmount != 0);
+  const DaemonBuiltFunding dustOnly(sources[0], dustOnlyAmount, 1000);
   TEST(dustOnly.built);
   TEST(dustOnly.tx.outputs.size() == 1);
-  TEST(dustOnly.paidFee() == fee + 567);
+  TEST(dustOnly.paidFee() == swapSideFee(dustOnlyAmount, false) + fee + 567);
   TEST(poolAccepts(t, dustOnly.tx));
 
-  const DaemonBuiltFunding atThreshold(sources[1], sources[1].amount - fee - threshold, 1000);
-  TEST(atThreshold.built && atThreshold.tx.outputs.size() == 1 && atThreshold.paidFee() == fee + threshold);
+  const uint64_t atThresholdAmount = escrowAmountLeaving(sources[1].amount, fee, threshold);
+  TEST(atThresholdAmount != 0);
+  const DaemonBuiltFunding atThreshold(sources[1], atThresholdAmount, 1000);
+  TEST(atThreshold.built && atThreshold.tx.outputs.size() == 1 &&
+       atThreshold.paidFee() == swapSideFee(atThresholdAmount, false) + fee + threshold);
 
-  const DaemonBuiltFunding oneAboveThreshold(sources[2], sources[2].amount - fee - (threshold + 1), 1000);
+  const uint64_t aboveThresholdAmount = escrowAmountLeaving(sources[2].amount, fee, threshold + 1);
+  TEST(aboveThresholdAmount != 0);
+  const DaemonBuiltFunding oneAboveThreshold(sources[2], aboveThresholdAmount, 1000);
   TEST(oneAboveThreshold.built && oneAboveThreshold.tx.outputs.size() == 2);
   TEST(oneAboveThreshold.tx.outputs[1].amount == threshold);
-  TEST(oneAboveThreshold.paidFee() == fee + 1);
+  TEST(oneAboveThreshold.paidFee() == swapSideFee(aboveThresholdAmount, false) + fee + 1);
   for (const DaemonBuiltFunding* funding : {&dustOnly, &atThreshold, &oneAboveThreshold}) {
     for (size_t index = 1; index < funding->tx.outputs.size(); ++index) {
       TEST(funding->tx.outputs[index].amount > threshold || funding->tx.outputs[index].amount == threshold);
@@ -6329,11 +6441,13 @@ void testEscrowFundingWithExactCoverFromSeveralInputsHasNoChange() {
   TEST(sources.size() == 3);
   const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
   const std::vector<OwnedCoinbaseOutput> pair = {sources[0], sources[1]};
-  const DaemonBuiltFunding exact(pair, amountOf(sources[0], sources[1]) - fee, 1000);
+  const uint64_t exactAmount = escrowAmountLeaving(amountOf(sources[0], sources[1]), fee, 0);
+  TEST(exactAmount != 0);
+  const DaemonBuiltFunding exact(pair, exactAmount, 1000);
   TEST(exact.built);
   TEST(exact.tx.inputs.size() == 2);
   TEST(exact.tx.outputs.size() == 1);
-  TEST(exact.paidFee() == fee);
+  TEST(exact.paidFee() == swapSideFee(exactAmount, false) + fee);
   TEST(poolAccepts(t, exact.tx));
 }
 
@@ -6346,26 +6460,31 @@ void testEscrowFundingRefusesInsufficientFundsWithAClearError() {
   TEST(sources.size() == 3);
   const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
   const std::vector<OwnedCoinbaseOutput> pair = {sources[0], sources[1]};
-  const uint64_t oneTooMuch = amountOf(sources[0], sources[1]) - fee + 1;
+  const uint64_t oneTooMuch = escrowAmountLeaving(amountOf(sources[0], sources[1]), fee, 0) + 1;
+  TEST(oneTooMuch != 1);
+  const uint64_t oneTooMuchNeeds = oneTooMuch + swapSideFee(oneTooMuch, false) + fee;
 
   const DaemonBuiltFunding refused(pair, oneTooMuch, 1000);
   TEST(!refused.built);
   TEST(refused.refusal.find("insufficient funds") != std::string::npos);
+  TEST(refused.refusal.find(std::to_string(oneTooMuchNeeds)) != std::string::npos);
   TEST(refused.refusal.find(std::to_string(amountOf(sources[0], sources[1]))) != std::string::npos);
 
   std::vector<XfgSwap::WalletOutput> wallet = {walletOutputFrom(sources[0]), walletOutputFrom(sources[1])};
   std::vector<XfgSwap::WalletOutput> chosen;
   std::string selectionError;
-  TEST(!XfgSwap::SwapFunding::selectFundingInputs(wallet, oneTooMuch + fee, chosen, selectionError));
+  TEST(!XfgSwap::SwapFunding::selectFundingInputs(wallet, oneTooMuchNeeds, chosen, selectionError));
   TEST(selectionError.find("insufficient spendable XFG") != std::string::npos);
 }
 
-void testRefundInBlockAccruesOnePercent() {
+void testRefundInBlockAccruesNothingBeyondTheFundingFee() {
   FundedEscrow e("swapfee_refund", SWAP_TEST_AMOUNT, 36);
   TEST(e.ok);
   TEST(e.mineUntilNextBlockIs(37));
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_FUNDING_CREDIT);
   TEST(e.mineSpend(SWAP_ESCROW_MODE_REFUND));
-  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_AMOUNT / 100);
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_FUNDING_CREDIT);
+  TEST(escrowSpendSurplus(e.chain.chain, 37, SWAP_TEST_AMOUNT) == e.chain.currency.minimumFee());
 }
 
 void testEpochCloseCountsTheBoundaryBlocksOwnClaim() {
@@ -6375,9 +6494,9 @@ void testEpochCloseCountsTheBoundaryBlocksOwnClaim() {
   TEST(e.mineSpend(SWAP_ESCROW_MODE_CLAIM));
   TEST(e.chain.chain.getCurrentBlockchainHeight() == 41);
   TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == 0);
-  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == SWAP_TEST_CLAIM_FEE);
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
   const auto report = e.chain.chain.getCommitmentIndex().getEpochReport(4);
-  TEST(report.has_value() && report->swapFeesCollected == SWAP_TEST_CLAIM_FEE);
+  TEST(report.has_value() && report->swapFeesCollected == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
 }
 
 void testPopRestoresTheSwapFeeAccumulators() {
@@ -6414,7 +6533,7 @@ void testSwapFeeUndoSurvivesARestartBeforeThePop() {
   TestChain restarted(tag, true, true);
   TEST(restarted.ok);
   TEST(restarted.chain.getCurrentBlockchainHeight() == spendHeight + 1);
-  TEST(VaultCoreTestAccess::totalSwapFeesCollected(restarted.chain) == SWAP_TEST_CLAIM_FEE);
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(restarted.chain) == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
   TEST(restarted.chain.rollbackBlockchainTo(spendHeight - 1));
   TEST(VaultCoreTestAccess::totalSwapFeesCollected(restarted.chain) == 0);
   TEST(sameState("swapfee_restart_pop", before, VaultCoreTestAccess::stateFields(restarted.chain), "m_commitmentIndex"));
@@ -6443,8 +6562,8 @@ struct EscrowAfterCleanRestart {
   }
 
   Transaction spendTx(uint8_t mode) const {
-    const uint64_t protocolFee = swapEscrowProtocolFee(SWAP_TEST_AMOUNT, mode, true);
-    return escrowSpendTx(fundingTxId, SWAP_TEST_AMOUNT, mode, keys, protocolFee, restarted->currency.minimumFee());
+    return escrowSpendTx(fundingTxId, SWAP_TEST_AMOUNT, mode, keys,
+                         escrowPayout(SWAP_TEST_AMOUNT, mode, restarted->currency.minimumFee()));
   }
 
   bool mine(const Transaction& spend) {
@@ -6462,11 +6581,11 @@ void expectSpendAfterCleanRestartAccrues(const char* tag, uint32_t refundTimeout
 }
 
 void testClaimAfterACleanRestartMinesAndAccruesTheFee() {
-  expectSpendAfterCleanRestartAccrues("swapfee_cache_claim", 1000, SWAP_ESCROW_MODE_CLAIM, SWAP_TEST_CLAIM_FEE);
+  expectSpendAfterCleanRestartAccrues("swapfee_cache_claim", 1000, SWAP_ESCROW_MODE_CLAIM, SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
 }
 
 void testRefundAfterACleanRestartMinesAndAccruesTheFee() {
-  expectSpendAfterCleanRestartAccrues("swapfee_cache_refund", 36, SWAP_ESCROW_MODE_REFUND, SWAP_TEST_AMOUNT / 100);
+  expectSpendAfterCleanRestartAccrues("swapfee_cache_refund", 36, SWAP_ESCROW_MODE_REFUND, SWAP_TEST_FUNDING_CREDIT);
 }
 
 void testSpendBlockPoppedAfterACleanRestartPushesBackToTheSameState() {
@@ -6492,16 +6611,17 @@ void testV11SwapFeeSplitKeepsEveryAtom() {
   TEST(e.mineUntilNextBlockIs(40));
   const uint64_t cdFeeXfgBefore = VaultCoreTestAccess::cdFeeXfgSettledOrPending(e.chain.chain);
   TEST(e.mineSpend(SWAP_ESCROW_MODE_CLAIM));
-  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == SWAP_TEST_CLAIM_FEE);
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
   const uint64_t cdShare = VaultCoreTestAccess::cdFeeXfgSettledOrPending(e.chain.chain) - cdFeeXfgBefore;
-  const uint64_t bonusVaultShare = SWAP_TEST_CLAIM_FEE * parameters::SWAP_FEE_BONUS_VAULT_PCT_V11 / 100;
-  TEST(SWAP_TEST_CLAIM_FEE * parameters::SWAP_FEE_CD_SHARE_PCT_V11 % 100 != 0);
+  const uint64_t bonusVaultShare = SWAP_TEST_FUNDING_AND_CLAIM_CREDIT * parameters::SWAP_FEE_BONUS_VAULT_PCT_V11 / 100;
+  TEST(SWAP_TEST_FUNDING_AND_CLAIM_CREDIT * parameters::SWAP_FEE_CD_SHARE_PCT_V11 % 100 != 0);
   TEST(parameters::SWAP_FEE_TREASURY_SHARE_PCT_V11 == 0);
-  TEST(cdShare + bonusVaultShare == SWAP_TEST_CLAIM_FEE);
+  TEST(cdShare + bonusVaultShare == SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
 }
 
-void expectRebuildReproducesSwapFeeState(const char* tag, uint32_t refundTimeout, uint32_t spendHeight, uint8_t mode, uint64_t expectedFee) {
-  FundedEscrow e(tag, SWAP_TEST_AMOUNT, refundTimeout);
+void expectRebuildReproducesSwapFeeState(const char* tag, uint32_t refundTimeout, uint32_t spendHeight, uint8_t mode, uint64_t expectedFee,
+                                         uint32_t fundingAtHeight = 0) {
+  FundedEscrow e(tag, SWAP_TEST_AMOUNT, refundTimeout, fundingAtHeight);
   TEST(e.ok);
   TEST(e.mineUntilNextBlockIs(spendHeight));
   TEST(e.mineSpend(mode));
@@ -6520,11 +6640,11 @@ void expectRebuildReproducesSwapFeeState(const char* tag, uint32_t refundTimeout
 }
 
 void testRebuildCacheReproducesTheSwapFeeStateAfterAClaim() {
-  expectRebuildReproducesSwapFeeState("swapfee_rebuild_claim", 1000, 40, SWAP_ESCROW_MODE_CLAIM, SWAP_TEST_CLAIM_FEE);
+  expectRebuildReproducesSwapFeeState("swapfee_rebuild_claim", 1000, 40, SWAP_ESCROW_MODE_CLAIM, SWAP_TEST_FUNDING_AND_CLAIM_CREDIT);
 }
 
 void testRebuildCacheReproducesTheSwapFeeStateAfterARefund() {
-  expectRebuildReproducesSwapFeeState("swapfee_rebuild_refund", 36, 40, SWAP_ESCROW_MODE_REFUND, SWAP_TEST_AMOUNT / 100);
+  expectRebuildReproducesSwapFeeState("swapfee_rebuild_refund", 36, 40, SWAP_ESCROW_MODE_REFUND, SWAP_TEST_FUNDING_CREDIT);
 }
 
 void testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver() {
@@ -6540,18 +6660,100 @@ void testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver() {
   TEST(XfgSwap::SwapTxBuilder::buildClaimTx(params, destination, false, claim, prefixHash));
   TEST(claim.outputs.size() == 1);
   TEST(s.settles(claim));
-  TEST(s.fee == XfgSwap::SwapTxBuilder::MIN_FEE);
+  TEST(s.fee == NETWORK_MINIMUM_FEE);
+}
+
+void testFundingBlockAccruesTheSideFeeAndTheMinerKeepsTheNetworkFee() {
+  FundedEscrow e("swapfee_funding", SWAP_TEST_AMOUNT, 1000);
+  TEST(e.ok);
+  TEST(e.chain.chain.getCurrentBlockchainHeight() == e.fundingHeight + 1);
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_FUNDING_CREDIT);
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == 0);
+  TEST(e.chain.chain.getPublicAuditSnapshot().swapFeeXfgPending == SWAP_TEST_FUNDING_CREDIT);
+}
+
+void testMinerCannotKeepTheFundingSideFee() {
+  TestChain t("swapfee_funding_greedy", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const AccountPublicAddress miner = minerAccount.getAccountKeys().address;
+  const uint32_t sourceHeight = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 2;
+  TEST(mineUpTo(t, miner, sourceHeight + 1));
+  const OwnedCoinbaseOutput source = ownedCoinbaseOutput(t, minerAccount.getAccountKeys(), sourceHeight);
+  const uint64_t sideFee = swapSideFee(SWAP_TEST_AMOUNT, true);
+  const uint64_t networkFee = t.currency.minimumFee();
+  const Transaction funding = escrowFundingTx(source, EscrowKeys(), SWAP_TEST_AMOUNT, 1000, sideFee, networkFee);
+  TEST(poolAccepts(t, funding));
+  const uint32_t heightBefore = t.chain.getCurrentBlockchainHeight();
+  TEST(!mineAndConnect(t, blockCarrying(t, miner, {funding}, networkFee + sideFee)));
+  TEST(t.chain.getCurrentBlockchainHeight() == heightBefore);
+  TEST(mineAndConnect(t, blockCarrying(t, miner, {funding}, networkFee)));
+}
+
+void testFundingBlockOnAnEpochBoundaryClosesWithItsOwnFee() {
+  FundedEscrow e("swapfee_fund_boundary", SWAP_TEST_AMOUNT, 1000, 40);
+  TEST(e.ok);
+  TEST(e.chain.chain.getCurrentBlockchainHeight() == 41);
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == 0);
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == SWAP_TEST_FUNDING_CREDIT);
+  const auto report = e.chain.chain.getCommitmentIndex().getEpochReport(4);
+  TEST(report.has_value() && report->swapFeesCollected == SWAP_TEST_FUNDING_CREDIT);
+}
+
+void testPopOfAFundingBlockRestoresTheSwapFeeAccumulators() {
+  for (const uint32_t fundingAtHeight : {0u, 40u}) {
+    FundedEscrow e("swapfee_fund_pop_" + std::to_string(fundingAtHeight), SWAP_TEST_AMOUNT, 1000, fundingAtHeight);
+    TEST(e.ok);
+    TEST(!sameState("swapfee_fund_push_moves_state", e.stateBeforeFunding, VaultCoreTestAccess::stateFields(e.chain.chain)));
+    TEST(e.chain.chain.rollbackBlockchainTo(e.fundingHeight - 1));
+    TEST(e.chain.chain.getCurrentBlockchainHeight() == e.fundingHeight);
+    TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == 0);
+    TEST(VaultCoreTestAccess::totalSwapFeesCollected(e.chain.chain) == 0);
+    TEST(sameState("swapfee_fund_pop", e.stateBeforeFunding, VaultCoreTestAccess::stateFields(e.chain.chain), "m_commitmentIndex"));
+  }
+}
+
+void testFundingBlockPopAfterARestartRestoresTheSwapFeeAccumulators() {
+  for (const uint32_t fundingAtHeight : {0u, 40u}) {
+    const std::string tag = "swapfee_fund_restart_" + std::to_string(fundingAtHeight);
+    StateFields before;
+    uint32_t fundingHeight = 0;
+    {
+      FundedEscrow e(tag, SWAP_TEST_AMOUNT, 1000, fundingAtHeight);
+      TEST(e.ok);
+      e.chain.keepDirectory = true;
+      before = e.stateBeforeFunding;
+      fundingHeight = e.fundingHeight;
+      TEST(e.chain.chain.deinit());
+    }
+    TestChain restarted(tag, true, true);
+    TEST(restarted.ok);
+    TEST(restarted.chain.getCurrentBlockchainHeight() == fundingHeight + 1);
+    TEST(restarted.chain.rollbackBlockchainTo(fundingHeight - 1));
+    TEST(VaultCoreTestAccess::currentEpochSwapFees(restarted.chain) == 0);
+    TEST(VaultCoreTestAccess::totalSwapFeesCollected(restarted.chain) == 0);
+    TEST(sameState("swapfee_fund_restart_pop", before, VaultCoreTestAccess::stateFields(restarted.chain), "m_commitmentIndex"));
+  }
+}
+
+void testRebuildCacheReproducesTheSwapFeeStateAfterAFundingBlockOnTheBoundary() {
+  expectRebuildReproducesSwapFeeState("swapfee_rebuild_fund_boundary", 1000, 41, SWAP_ESCROW_MODE_CLAIM,
+                                      SWAP_TEST_FUNDING_CREDIT, 40);
 }
 
 void runSwapEscrowTests() {
-  testSwapEscrowClaimWithholdsTwoPercentFromTheMiner();
-  testSwapEscrowRefundWithholdsOnePercentFromTheMiner();
-  testSwapEscrowSurplusExactlyTheProtocolFeeLeavesTheMinerNothing();
+  testSwapEscrowFundingWithholdsTheSideFeeFromTheMiner();
+  testSwapEscrowFundingBelowTheClaimFloorIsRefused();
+  testSwapEscrowClaimPaysTheSideFeeOutOfItsOwnSurplus();
+  testSwapEscrowClaimBelowTheFloorIsRefused();
+  testSwapEscrowRefundWithholdsNothing();
+  testSwapEscrowAmountsWithEveryRemainderModuloOneHundred();
   testSwapEscrowSpendMustBeTheOnlyInputWithNoSettlementTag();
   testVaultKeyOutputsAreRefusedFromV11();
   testPreV11SettlementIgnoresTheSwapEscrowFeeRule();
   testClaimInBlockAccruesTheProtocolFee();
-  testRefundInBlockAccruesOnePercent();
+  testRefundInBlockAccruesNothingBeyondTheFundingFee();
   testEpochCloseCountsTheBoundaryBlocksOwnClaim();
   testPopRestoresTheSwapFeeAccumulators();
   testV11SwapFeeSplitKeepsEveryAtom();
@@ -6562,6 +6764,12 @@ void runSwapEscrowTests() {
   testRebuildCacheReproducesTheSwapFeeStateAfterAClaim();
   testRebuildCacheReproducesTheSwapFeeStateAfterARefund();
   testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();
+  testFundingBlockAccruesTheSideFeeAndTheMinerKeepsTheNetworkFee();
+  testMinerCannotKeepTheFundingSideFee();
+  testFundingBlockOnAnEpochBoundaryClosesWithItsOwnFee();
+  testPopOfAFundingBlockRestoresTheSwapFeeAccumulators();
+  testFundingBlockPopAfterARestartRestoresTheSwapFeeAccumulators();
+  testRebuildCacheReproducesTheSwapFeeStateAfterAFundingBlockOnTheBoundary();
   testWithheldSwapFeeIsAuditedAsPendingXfg();
   testEscrowFundingTxWithNoSurplusIsRefusedByThePool();
   testDaemonBuiltEscrowFundingTxPaysTheFeeAndIsClaimable();

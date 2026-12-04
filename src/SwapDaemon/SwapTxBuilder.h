@@ -75,6 +75,9 @@ public:
   static constexpr size_t MIN_RING_SIZE = 9;
   // Minimum fee in atomic units (0.001 XFG)
   static constexpr uint64_t MIN_FEE = 10000;
+  // The currency minimum fee at v11. Consensus hands exactly this to the miner of a claim, and a
+  // refund pays it as its network fee. It is not MIN_FEE: MIN_FEE is the funding and ring-spend fee.
+  static constexpr uint64_t NETWORK_MINIMUM_FEE = CryptoNote::parameters::MINIMUM_FEE;
 
   // F8: once the daemon's tip block is v11, a key-input tx carries the filler
   // 0x09 janus base of its tx secret. Fails if the daemon cannot be asked.
@@ -127,11 +130,17 @@ public:
     size_t realIndex = 0;
   };
 
-  // Everything the funding tx needs. The inputs together cover escrowAmount + fee; the
-  // remainder returns to the wallet owner as change KeyOutputs.
+  // What the wallet must hold to fund an escrow: the escrow, its side of the protocol fee
+  // (consensus withholds it from the funding tx's surplus) and the network fee. False on overflow.
+  static bool escrowFundingRequirement(uint64_t escrowAmount, uint64_t networkFee, bool testnet,
+                                       uint64_t& required);
+
+  // Everything the funding tx needs. The inputs together cover escrowAmount + the funder's side
+  // fee + fee; the remainder returns to the wallet owner as change KeyOutputs.
   struct EscrowFundingPlan {
     uint64_t escrowAmount = 0;
-    uint64_t fee = MIN_FEE;
+    uint64_t fee = MIN_FEE;          // network fee, on top of the side fee
+    bool testnet = false;
     CryptoNote::TransactionOutputSwapEscrow escrowOutput;
     std::vector<FundingInput> inputs;
     Crypto::PublicKey changeSpendKey;
@@ -142,7 +151,9 @@ public:
   // Builds the signed v11 funding tx: output 0 is the escrow output of exactly
   // escrowAmount; the change follows it, split into decimal denominations the way the
   // wallet splits change. A change remainder at or below DEFAULT_DUST_THRESHOLD is not
-  // emitted: it joins the fee. Surplus = fee (+ folded dust), so the pool accepts it.
+  // emitted: it joins the fee. Surplus = side fee + fee (+ folded dust): consensus withholds the
+  // side fee, the pool takes the rest as the network fee. An escrow whose side fee cannot pay a
+  // claim is refused here, as consensus refuses it.
   // Needs no RPC. On refusal `error` (when given) says why.
   static bool buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx,
                                    std::string* error = nullptr);
@@ -255,7 +266,8 @@ public:
                                         CryptoNote::Transaction& tx,
                                         Crypto::Hash& prefixHash);
 
-  // Protocol fee the escrow claim withholds, and the claim tx built with it.
+  // The claimer's side of the protocol fee. The claim pays the claimer amount - fee, so the
+  // surplus is exactly this fee; consensus gives the miner the minimum fee out of it.
   // Every claim site (session message, tx hash, broadcast) goes through these.
   static uint64_t claimProtocolFee(const SwapParams& params, bool testnet);
   static bool buildClaimTx(const SwapParams& params,

@@ -9,19 +9,21 @@
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | H1 escrow terms verifier, gate before CTR lock, per-field tests and mutations | t36 | 2026-12-04 | IN PROGRESS |
-| 2 | M2 persist signed funding tx before broadcast, rebroadcast on restore | t36 | 2026-12-04 | TODO |
-| 3 | M3 exclude pool-pending and reserved outputs | t36 | 2026-12-04 | TODO |
-| 4 | L4 SWAP_ESCROW_SPEND_NETWORK_FEE single constant | t36 | 2026-12-04 | TODO |
-| 5 | L5 v3 swap restore refund-only | t36 | 2026-12-04 | TODO |
-| 6 | L6 httpPost hardening | t36 | 2026-12-04 | TODO |
-| 7 | I1 claim/refund output sweep or stealth payout, core_tests end to end, live script refund path | t36 | 2026-12-04 | TODO |
+| 1 | H1 escrow terms verifier, gate before CTR lock, per-field tests and mutations | t36 | 2026-12-04 | DONE |
+| 2 | M2 persist signed funding tx before broadcast, rebroadcast on restore | t36 | 2026-12-04 | DONE |
+| 3 | M3 exclude pool-pending and reserved outputs | t36 | 2026-12-04 | DONE |
+| 4 | L4 SWAP_ESCROW_SPEND_NETWORK_FEE single constant | t36 | 2026-12-04 | DONE |
+| 5 | L5 v3 swap restore refund-only | t36 | 2026-12-04 | DONE |
+| 6 | L6 httpPost hardening | t36 | 2026-12-04 | DONE |
+| 7 | I1 claim/refund output sweep or stealth payout, core_tests end to end, live script refund path | t36 | 2026-12-04 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | TODO | |
-| Tests pass | TODO | |
-| All tasks done | TODO | |
+| Build compiles | DONE | t36 2026-12-04: ninja -C build -j2, 0 errors |
+| Tests pass | DONE | t36 2026-12-04: core_tests 8162/8162; swap daemon tests all exit 0 (escrow_claim 130/0, state_machine_spv 33/33, eth_protocol 43/0, audit_regressions 313/0); heat_e2e_tests 29/29; live script PASS |
+| All tasks done | DONE | t36 2026-12-04 |
+
+I1 side finding: RpcServer get_epoch_history skipped the newest closed epoch (1-based epoch numbers, loop started one low); fixed in the same thread, no consensus effect.
 
 ## Atomic swap protocol fee: 1% per side (funding and claim), none at refund (t35)
 

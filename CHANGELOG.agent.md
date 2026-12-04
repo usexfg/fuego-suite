@@ -9,17 +9,17 @@
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | C1 serialize swap_escrow_outputs, cache v30, tests (claim, refund, restart-pop-repush), audit of other containers | t33c | 2026-12-04 | IN PROGRESS |
-| 2 | L1 v11 swap fee split keeps every atom, test | t33c | 2026-12-04 | TODO |
-| 3 | L3 SwapDaemon funding reserve and stale text | t33c | 2026-12-04 | TODO |
-| 4 | V1 optimize RPC check | t33c | 2026-12-04 | TODO |
-| 5 | D1 docs: protocol fee scope | t33c | 2026-12-04 | TODO |
+| 1 | C1 serialize swap_escrow_outputs, cache v30, tests (claim, refund, restart-pop-repush), audit of other containers | t33c | 2026-12-04 | DONE |
+| 2 | L1 v11 swap fee split keeps every atom, test | t33c | 2026-12-04 | DONE |
+| 3 | L3 SwapDaemon funding reserve and stale text (no failing-first test: initiate needs a wallet RPC) | t33c | 2026-12-04 | DONE |
+| 4 | V1 optimize RPC check: no threshold guarantee; fundEscrow fails fast (not executed end to end) | t33c | 2026-12-04 | DONE |
+| 5 | D1 docs: protocol fee scope | t33c | 2026-12-04 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | TODO | |
-| Tests pass | TODO | |
-| All tasks done | TODO | |
+| Build compiles | DONE: full `ninja -C build -j2` rc 0, 0 errors (t33c-final-build.log) | t33c 2026-12-04 |
+| Tests pass | DONE: core_tests 7262/7262; swap escrow claim 63/0, audit regressions 313/0, eth_protocol 38/0, state_machine_spv 30/30, ring_collab 6/6, funding_gates 24/0, presig_round 9/0, xfg_spend_states 17/0, production_gates 22/0; heat_e2e_tests 29 passed | t33c 2026-12-04 |
+| All tasks done | DONE: tasks 1-5; open: V1 gap (wallet optimize ignores threshold), m_lpCommitTxGidx not cached (not same-class), L3 lowers the minimum swap size | t33c 2026-12-04 |
 
 ## Swap protocol fee derived from block data at v11 (t33)
 

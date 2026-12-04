@@ -1068,6 +1068,7 @@ target_link_libraries(test_rpc_method_names PRIVATE Common)
 # SwapDaemon test: escrow funding input selection and spendability rules
 add_executable(test_swap_funding
     SwapDaemon/tests/test_swap_funding.cpp)
+target_compile_definitions(test_swap_funding PRIVATE FUEGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(test_swap_funding PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 

@@ -310,6 +310,8 @@ struct SwapParams {
   bool escrowRefundBroadcast = false;
   // Signed once and persisted before broadcast so a lost RPC response retries
   // the same XFG transaction instead of generating a conflicting refund.
+  // Escrow funding tx hex persisted before it is broadcast; Bob rebroadcasts it until the escrow shows on chain.
+  std::string escrowFundingTxHex;
   std::string escrowRefundTxHex;
   std::string escrowRefundTxId;
   // Direct claim is signed and persisted before send, then retried unchanged

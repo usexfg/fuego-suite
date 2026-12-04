@@ -202,5 +202,11 @@ bool buildFundingInput(FuegoRpcClient& rpc, const WalletOutput& owned,
   return true;
 }
 
+PersistedBroadcast persistThenBroadcast(const std::function<bool()>& persist,
+                                        const std::function<bool()>& broadcast) {
+  if (!persist()) return PersistedBroadcast::NOT_PERSISTED;
+  return broadcast() ? PersistedBroadcast::BROADCAST : PersistedBroadcast::REJECTED;
+}
+
 }  // namespace SwapFunding
 }  // namespace XfgSwap

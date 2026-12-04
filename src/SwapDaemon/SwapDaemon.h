@@ -17,6 +17,7 @@
 #include "OfferManager.h"
 #include "StatusServer.h"
 #include "SwapTypes.h"
+#include <functional>
 #include "SwapStateMachine.h"
 #include "Spv/SpvHeaderStore.h"
 #include "SwapDatabase.h"
@@ -398,7 +399,7 @@ public:
   // Computes escrow address from params.escrowPubKey, sends XFG via
   // wallet RPC, and stores the resulting tx hash in params.
   // Returns true on success.
-  bool fundEscrow(SwapParams& params);
+  bool fundEscrow(SwapParams& params, const std::function<bool()>& persistBeforeBroadcast);
 
   // Per-state handlers extracted from processSwap for readability
   bool handlePreSigsReady(SwapStateMachine& sm);

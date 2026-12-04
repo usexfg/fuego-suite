@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -76,6 +77,13 @@ bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spend
 // included, sorted by global index) and fills the builder input.
 bool buildFundingInput(FuegoRpcClient& rpc, const WalletOutput& owned,
                        SwapTxBuilder::FundingInput& input, std::string& error);
+
+enum class PersistedBroadcast { NOT_PERSISTED, REJECTED, BROADCAST };
+
+// A funding tx is irreversible once the node has seen it, so its hash and hex are written
+// first. If the write fails the tx is never sent.
+PersistedBroadcast persistThenBroadcast(const std::function<bool()>& persist,
+                                        const std::function<bool()>& broadcast);
 
 }  // namespace SwapFunding
 }  // namespace XfgSwap

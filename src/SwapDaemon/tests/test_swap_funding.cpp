@@ -16,12 +16,15 @@
 
 #include "../FuegoRpcClient.h"
 #include "../SwapFunding.h"
+#include "../SwapStateMachine.h"
 #include "../FuegoRpcWire.h"
 #include "CryptoNoteConfig.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <random>
 #include <string>
 #include <thread>
@@ -200,6 +203,48 @@ int main() {
     check(!FuegoRpcWire::parseWalletTransfers("{\"transfers\":[]}", refs), "a body without the result envelope is refused");
     check(FuegoRpcWire::parseWalletTransfers("{\"result\":{\"transfers\":[]}}", refs) && refs.empty(),
           "an empty list parses to no refs");
+  }
+
+  // ---- the funding tx is persisted before it is broadcast
+  {
+    std::vector<std::string> order;
+    const SwapFunding::PersistedBroadcast sent = SwapFunding::persistThenBroadcast(
+        [&]() { order.push_back("persist"); return true; },
+        [&]() { order.push_back("broadcast"); return true; });
+    check(sent == SwapFunding::PersistedBroadcast::BROADCAST && order.size() == 2 &&
+              order[0] == "persist" && order[1] == "broadcast",
+          "persist runs before broadcast");
+
+    order.clear();
+    const SwapFunding::PersistedBroadcast notSent = SwapFunding::persistThenBroadcast(
+        [&]() { order.push_back("persist"); return false; },
+        [&]() { order.push_back("broadcast"); return true; });
+    check(notSent == SwapFunding::PersistedBroadcast::NOT_PERSISTED && order.size() == 1,
+          "a failed persist never broadcasts");
+
+    check(SwapFunding::persistThenBroadcast([]() { return true; }, []() { return false; }) ==
+              SwapFunding::PersistedBroadcast::REJECTED,
+          "a rejected broadcast is reported after the persist");
+
+    SwapParams params{};
+    params.swapId = std::string(64, 'a');
+    params.escrowFundingTxHex = "0102030405";
+    SwapStateMachine saved(params);
+    const SwapStateMachine restored = SwapStateMachine::deserialize(saved.serialize());
+    check(restored.params().escrowFundingTxHex == "0102030405",
+          "the persisted funding tx hex survives a restore");
+
+    std::ifstream in(std::string(FUEGO_SOURCE_DIR) + "/SwapDaemon/SwapDaemon.cpp");
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    const std::string daemon = buffer.str();
+    const size_t body = daemon.find("bool SwapDaemon::fundEscrow(");
+    const size_t persistCall = daemon.find("persistThenBroadcast(", body);
+    const size_t rawSend = daemon.find("sendRawTransaction(", body);
+    check(body != std::string::npos && persistCall != std::string::npos && persistCall < rawSend,
+          "fundEscrow reaches sendRawTransaction only through persistThenBroadcast");
+    const size_t processSwap = daemon.find("rebroadcasting the persisted funding tx");
+    check(processSwap != std::string::npos, "a restored swap rebroadcasts the persisted funding tx");
   }
 
   check(walletTransferListSurvivesSegmentedReplyWithAuth(),

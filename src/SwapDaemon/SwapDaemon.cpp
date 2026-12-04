@@ -1621,7 +1621,7 @@ bool SwapDaemon::processSwap(const std::string& swapId) {
 
 // ── Escrow funding ─────────────────────────────────────────────────────────
 
-bool SwapDaemon::fundEscrow(SwapParams& params) {
+bool SwapDaemon::fundEscrow(SwapParams& params, const std::function<bool()>& persistBeforeBroadcast) {
   m_logger(Logging::INFO) << "  Funding escrow";
   m_logger(Logging::DEBUGGING) << "  Escrow amount: " << params.xfgAmount
     << " atomic -> " << Common::podToHex(params.escrowPubKey);
@@ -1732,24 +1732,32 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
     return false;
   }
 
-  // 8. Broadcast
-  std::string txHex = SwapTxBuilder::serializeToHex(tx);
-  m_logger(Logging::INFO) << "  Broadcasting escrow tx (" << txHex.size() << " hex)";
-  if (!m_rpc.sendRawTransaction(txHex)) {
-    m_logger(Logging::ERROR) << "  sendRawTransaction failed";
-    return false;
-  }
-
+  // 8. Persist the signed tx and its id, then broadcast
+  const std::string txHex = SwapTxBuilder::serializeToHex(tx);
   Crypto::Hash txHash;
   CryptoNote::getObjectHash(tx, txHash);
   params.escrowTxHash = txHash;
-  m_logger(Logging::INFO) << "  Escrow funded: " << Common::podToHex(txHash);
-
+  params.escrowFundingTxHex = txHex;
   // The escrow output is a TransactionOutputSwapEscrow referenced directly
   // by (tx hash, output index 0). The legacy key-output global index
   // resolution does not apply; the direct claim/refund paths use the
   // funding-tx reference instead of a decoy ring.
   params.escrowOutputIndex = 0;
+
+  m_logger(Logging::INFO) << "  Broadcasting escrow tx (" << txHex.size() << " hex)";
+  const SwapFunding::PersistedBroadcast sent = SwapFunding::persistThenBroadcast(
+      persistBeforeBroadcast, [&]() { return m_rpc.sendRawTransaction(txHex); });
+  if (sent == SwapFunding::PersistedBroadcast::NOT_PERSISTED) {
+    m_logger(Logging::ERROR) << "  Cannot persist the escrow funding tx; not broadcasting";
+    params.escrowTxHash = Crypto::Hash{};
+    params.escrowFundingTxHex.clear();
+    return false;
+  }
+  if (sent == SwapFunding::PersistedBroadcast::REJECTED) {
+    m_logger(Logging::ERROR) << "  sendRawTransaction failed; the persisted tx is rebroadcast on the next tick";
+    return false;
+  }
+  m_logger(Logging::INFO) << "  Escrow funded: " << Common::podToHex(txHash);
 
   // Verify the escrow output is visible on-chain.
   bool escrowVisible = false;
@@ -2941,26 +2949,27 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
                 << swapPairToString(params.pair) << " is not ready for a new swap";
               return false;
             }
-            if (!fundEscrow(params)) {
+            const auto persistFunding = [this, &sm, &params]() {
+              const Crypto::Hash fundTxHash = params.escrowTxHash;
+              const uint32_t fundGi = params.escrowOutputIndex;
+              const std::string fundTxHex = params.escrowFundingTxHex;
+              return saveSwapMerged(sm, [fundTxHash, fundGi, fundTxHex](SwapStateMachine& latest) {
+                latest.params().escrowTxHash = fundTxHash;
+                latest.params().escrowOutputIndex = fundGi;
+                latest.params().escrowFundingTxHex = fundTxHex;
+              });
+            };
+            if (!fundEscrow(params, persistFunding)) {
               m_logger(Logging::ERROR) << "Failed to fund escrow for swap " << swapId;
-              return false;
-            }
-            // The funding tx is already broadcast (irreversible). Persist with
-            // conflict-retry: a lost update here would make the next tick fund
-            // the escrow a SECOND time.
-            const Crypto::Hash fundTxHash = params.escrowTxHash;
-            const uint32_t fundGi = params.escrowOutputIndex;
-            if (!saveSwapMerged(sm, [fundTxHash, fundGi](SwapStateMachine& latest) {
-                  latest.params().escrowTxHash = fundTxHash;
-                  latest.params().escrowOutputIndex = fundGi;
-                })) {
-              m_logger(Logging::ERROR) << "Failed to persist escrow funding for swap " << swapId;
               return false;
             }
           } else if (verifyEscrowFunding(params)) {
             sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);
             m_db.saveSwap(sm);
             m_logger(Logging::INFO) << "Swap " << swapId << " -> ADAPTOR_ESCROW_FUNDED";
+          } else if (!params.escrowFundingTxHex.empty()) {
+            m_logger(Logging::INFO) << "  Escrow not on chain yet; rebroadcasting the persisted funding tx";
+            m_rpc.sendRawTransaction(params.escrowFundingTxHex);
           }
         } else if (escrowTxKnown && verifyEscrowFunding(params)) {
           sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);

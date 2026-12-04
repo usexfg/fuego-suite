@@ -1666,6 +1666,8 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
   uint64_t inputAmount = 0;
   bool found = false;
   size_t foundOutIdx = 0;
+  bool ownedOutputSeen = false;
+  uint64_t largestOwnedOutput = 0;
 
   for (int retry = 0; retry < 200 && !found; ++retry) {
     std::this_thread::sleep_for(std::chrono::seconds(5));
@@ -1678,6 +1680,8 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
                           sizeof(Crypto::PublicKey)) == 0) {
             foundOutIdx = outIdx;
             uint64_t realAmt = optOuts[i].amount;
+            ownedOutputSeen = true;
+            largestOwnedOutput = std::max(largestOwnedOutput, realAmt);
             if (realAmt < requiredInput) break;
             std::vector<RandomOutputEntry> outs;
             if (m_rpc.getRandomOutputs(realAmt, 100, outs)) {
@@ -1700,6 +1704,15 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
           }
         }
       }
+    }
+    if (!found && ownedOutputSeen && largestOwnedOutput < requiredInput) {
+      // The optimize tx's outputs are final: waiting cannot create a larger one.
+      // The wallet's optimize RPC takes no threshold and splits what it sweeps into
+      // decimal denominations, so no output is guaranteed to cover the escrow.
+      m_logger(Logging::ERROR) << "  Optimize tx " << opt.txHash << " has no output of at least "
+        << requiredInput << " atomic (largest is " << largestOwnedOutput
+        << "); the wallet cannot fund this escrow from one output";
+      return false;
     }
     if (!found && retry % 10 == 0)
       m_logger(Logging::INFO) << "  Waiting for optimize tx confirmation... (" << retry << ")";

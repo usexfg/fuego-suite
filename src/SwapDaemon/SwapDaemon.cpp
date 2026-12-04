@@ -1632,9 +1632,16 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
     return false;
   }
 
-  // 1. Create a known output via optimize RPC
+  // 1. Create a known output via optimize RPC. The funding tx pays the network
+  // minimum fee on top of the escrow amount, so the input must cover both.
+  const uint64_t fundingFee = SwapTxBuilder::MIN_FEE;
+  if (params.xfgAmount > UINT64_MAX - fundingFee) {
+    m_logger(Logging::ERROR) << "  Escrow amount plus the network fee overflows";
+    return false;
+  }
+  const uint64_t requiredInput = params.xfgAmount + fundingFee;
   TransferResult opt;
-  if (!m_rpc.optimizeWallet(params.xfgAmount, opt)) {
+  if (!m_rpc.optimizeWallet(requiredInput, opt)) {
     m_logger(Logging::ERROR) << "  optimize RPC failed";
     return false;
   }
@@ -1657,6 +1664,7 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
   Crypto::SecretKey outputSecret;
   Crypto::KeyImage keyImage;
   uint32_t realGI = 0;
+  uint64_t inputAmount = 0;
   bool found = false;
   size_t foundOutIdx = 0;
 
@@ -1671,12 +1679,14 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
                           sizeof(Crypto::PublicKey)) == 0) {
             foundOutIdx = outIdx;
             uint64_t realAmt = optOuts[i].amount;
+            if (realAmt < requiredInput) break;
             std::vector<RandomOutputEntry> outs;
             if (m_rpc.getRandomOutputs(realAmt, 100, outs)) {
               for (auto& o : outs) {
                 if (std::memcmp(&o.outKey, &derivedKey,
                                 sizeof(Crypto::PublicKey)) == 0) {
                   realGI = static_cast<uint32_t>(o.globalIndex);
+                  inputAmount = realAmt;
                   found = true;
                   m_logger(Logging::INFO) << "  Optimize output at gi=" << realGI
                     << " amt=" << realAmt << " outIdx=" << outIdx;
@@ -1706,7 +1716,7 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
 
   // 4. Get decoy outputs
   std::vector<RandomOutputEntry> decoys;
-  if (!m_rpc.getRandomOutputs(params.xfgAmount, 9, decoys) || decoys.size() < 9) {
+  if (!m_rpc.getRandomOutputs(inputAmount, 9, decoys) || decoys.size() < 9) {
     m_logger(Logging::ERROR) << "  Insufficient decoys: " << decoys.size();
     return false;
   }
@@ -1733,25 +1743,25 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
   std::vector<uint32_t> abs;
   std::vector<Crypto::PublicKey> ringKeys;
   for (auto& r : ring) { abs.push_back(r.gi); ringKeys.push_back(r.pk); }
-  auto rel = CryptoNote::absolute_output_offsets_to_relative(abs);
 
-  // 6. Build unsigned escrow funding tx
-  CryptoNote::Transaction tx;
-  tx.version = CryptoNote::TRANSACTION_VERSION_1;
-  tx.unlockTime = 0;
-  CryptoNote::KeyPair txKey;
-  Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
-  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-  if (!SwapTxBuilder::addJanusFillerAtChainTip(m_rpc, tx, txKey.secretKey)) {
+  // 6. Plan the escrow funding tx
+  SwapTxBuilder::EscrowFundingPlan plan;
+  plan.escrowAmount = params.xfgAmount;
+  plan.fee = fundingFee;
+  plan.inputAmount = inputAmount;
+  plan.keyImage = keyImage;
+  plan.inputSecret = outputSecret;
+  plan.realIndex = realIdx;
+  plan.ringGlobalIndices = abs;
+  plan.ringPubKeys = ringKeys;
+  plan.changeSpendKey = m_makerPublicKey;
+  if (!Crypto::secret_key_to_public_key(m_makerViewSecretKey, plan.changeViewKey)) return false;
+  bool janusExpected = false;
+  if (!SwapTxBuilder::janusFillerExpectedAtTip(m_rpc, janusExpected)) {
     m_logger(Logging::ERROR) << "Cannot add the janus base filler to the escrow funding tx";
     return false;
   }
-
-  CryptoNote::KeyInput input;
-  input.amount = params.xfgAmount;
-  input.outputIndexes = rel;
-  input.keyImage = keyImage;
-  tx.inputs.push_back(input);
+  plan.janusFiller = janusExpected;
 
   // v11+ conditional escrow output: claim before the timeout via the
   // MuSig2 aggregate, refund after the timeout via the maker's key alone.
@@ -1780,31 +1790,18 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
         << " — escrow outputs activate at v11";
       return false;
     }
-    CryptoNote::TransactionOutputSwapEscrow escrowOut;
-    escrowOut.claimKey = params.escrowPubKey;
-    escrowOut.refundKey = (params.role == SwapRole::BOB)
+    plan.escrowOutput.claimKey = params.escrowPubKey;
+    plan.escrowOutput.refundKey = (params.role == SwapRole::BOB)
         ? params.ourSwapPubKey : params.peerSwapPubKey;
-    escrowOut.adaptorPoint = params.adaptorPoint;
-    escrowOut.refundTimeout = params.xfgTimeoutHeight;
-    CryptoNote::TransactionOutput escrowOutput;
-    escrowOutput.amount = params.xfgAmount;
-    escrowOutput.target = escrowOut;
-    tx.outputs.push_back(escrowOutput);
+    plan.escrowOutput.adaptorPoint = params.adaptorPoint;
+    plan.escrowOutput.refundTimeout = params.xfgTimeoutHeight;
   }
-  tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
 
-  Crypto::Hash prefixHash;
-  if (!CryptoNote::getObjectHash(
-          static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash))
+  // 7. Build and ring-sign
+  CryptoNote::Transaction tx;
+  if (!SwapTxBuilder::buildEscrowFundingTx(plan, tx)) {
+    m_logger(Logging::ERROR) << "  Cannot build the escrow funding tx";
     return false;
-
-  // 7. Ring signature
-  {
-    std::vector<const Crypto::PublicKey*> ptrs;
-    for (auto& k : ringKeys) ptrs.push_back(&k);
-    Crypto::generate_ring_signature(prefixHash, keyImage, ptrs,
-        outputSecret, realIdx,
-        const_cast<Crypto::Signature*>(tx.signatures[0].data()));
   }
 
   // 8. Broadcast

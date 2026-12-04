@@ -115,6 +115,30 @@ public:
       const std::vector<uint32_t>* ringGlobalIndices = nullptr,
       const std::vector<Crypto::PublicKey>* ringPubKeys = nullptr);
 
+  // ── Escrow funding ───────────────────────────────────────────────────
+
+  // Everything the funding tx needs. The input amount covers escrowAmount + fee;
+  // the remainder returns to the wallet owner as a change KeyOutput.
+  struct EscrowFundingPlan {
+    uint64_t escrowAmount = 0;
+    uint64_t fee = MIN_FEE;
+    CryptoNote::TransactionOutputSwapEscrow escrowOutput;
+    uint64_t inputAmount = 0;
+    Crypto::KeyImage keyImage;
+    Crypto::SecretKey inputSecret;
+    std::vector<uint32_t> ringGlobalIndices;  // absolute, sorted ascending
+    std::vector<Crypto::PublicKey> ringPubKeys;
+    size_t realIndex = 0;
+    Crypto::PublicKey changeSpendKey;
+    Crypto::PublicKey changeViewKey;
+    bool janusFiller = false;
+  };
+
+  // Builds the signed v11 funding tx: output 0 is the escrow output of exactly
+  // escrowAmount, output 1 (only when there is a remainder) is the change.
+  // Surplus = fee, so the pool accepts it. Needs no RPC.
+  static bool buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx);
+
   // ── Step 2: Collaborative key image ──────────────────────────────────
 
   // Compute this party's partial key image contribution.

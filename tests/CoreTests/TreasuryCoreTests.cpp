@@ -6093,6 +6093,86 @@ void testEscrowFundingTxWithNoSurplusIsRefusedByThePool() {
   TEST(poolAccepts(t, withMinerFee));
 }
 
+struct DaemonBuiltFunding {
+  XfgSwap::SwapTxBuilder::EscrowFundingPlan plan;
+  EscrowKeys keys;
+  AccountBase wallet;
+  Transaction tx;
+  bool built = false;
+
+  DaemonBuiltFunding(const OwnedCoinbaseOutput& source, uint64_t escrowAmount, uint32_t refundTimeout) {
+    wallet.generate();
+    plan.escrowAmount = escrowAmount;
+    plan.escrowOutput.claimKey = keys.claim.publicKey;
+    plan.escrowOutput.refundKey = keys.refund.publicKey;
+    plan.escrowOutput.adaptorPoint = generateKeyPair().publicKey;
+    plan.escrowOutput.refundTimeout = refundTimeout;
+    plan.inputAmount = source.amount;
+    Crypto::generate_key_image(source.outputKey, source.outputSecret, plan.keyImage);
+    plan.inputSecret = source.outputSecret;
+    plan.ringGlobalIndices = {source.globalIndex};
+    plan.ringPubKeys = {source.outputKey};
+    plan.changeSpendKey = wallet.getAccountKeys().address.spendPublicKey;
+    plan.changeViewKey = wallet.getAccountKeys().address.viewPublicKey;
+    built = XfgSwap::SwapTxBuilder::buildEscrowFundingTx(plan, tx);
+  }
+
+  bool changeBelongsToTheWallet() const {
+    if (tx.outputs.size() != 2) return false;
+    Crypto::PublicKey txPublicKey = getTransactionPublicKeyFromExtra(tx.extra);
+    Crypto::KeyDerivation derivation;
+    Crypto::PublicKey expected;
+    return Crypto::generate_key_derivation(txPublicKey, wallet.getAccountKeys().viewSecretKey, derivation) &&
+           Crypto::derive_public_key(derivation, 1, plan.changeSpendKey, expected) &&
+           expected == boost::get<KeyOutput>(tx.outputs[1].target).key;
+  }
+};
+
+void testDaemonBuiltEscrowFundingTxPaysTheFeeAndIsClaimable() {
+  TestChain t("t33_b2_funding", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const AccountPublicAddress miner = minerAccount.getAccountKeys().address;
+  const uint32_t sourceHeight = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 2;
+  TEST(mineUpTo(t, miner, sourceHeight + 1));
+  const OwnedCoinbaseOutput source = ownedCoinbaseOutput(t, minerAccount.getAccountKeys(), sourceHeight);
+  const DaemonBuiltFunding funding(source, SWAP_TEST_AMOUNT, 1000);
+  TEST(funding.built);
+
+  TEST(funding.tx.outputs[0].amount == SWAP_TEST_AMOUNT);
+  TEST(funding.tx.outputs[0].target.type() == typeid(TransactionOutputSwapEscrow));
+  TEST(funding.tx.outputs[1].amount == source.amount - SWAP_TEST_AMOUNT - XfgSwap::SwapTxBuilder::MIN_FEE);
+  TEST(funding.changeBelongsToTheWallet());
+
+  const uint64_t fundingFee = XfgSwap::SwapTxBuilder::MIN_FEE;
+  TEST(fundingFee >= t.currency.minimumFee());
+  TEST(mineBlockCarrying(t, miner, {funding.tx}, fundingFee));
+
+  const uint64_t protocolFee = swapEscrowProtocolFee(SWAP_TEST_AMOUNT, SWAP_ESCROW_MODE_CLAIM, true);
+  const uint64_t minerFee = t.currency.minimumFee();
+  const Transaction claim = escrowSpendTx(getObjectHash(funding.tx), SWAP_TEST_AMOUNT, SWAP_ESCROW_MODE_CLAIM,
+                                          funding.keys, protocolFee, minerFee);
+  TEST(mineBlockCarrying(t, miner, {claim}, minerFee));
+}
+
+void testDaemonBuiltEscrowFundingTxWithoutRemainderHasNoChangeOutput() {
+  TestChain t("t33_b2_exact", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const AccountPublicAddress miner = minerAccount.getAccountKeys().address;
+  const uint32_t sourceHeight = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 2;
+  TEST(mineUpTo(t, miner, sourceHeight + 1));
+  const OwnedCoinbaseOutput source = ownedCoinbaseOutput(t, minerAccount.getAccountKeys(), sourceHeight);
+  const DaemonBuiltFunding funding(source, source.amount - XfgSwap::SwapTxBuilder::MIN_FEE, 1000);
+  TEST(funding.built);
+  TEST(funding.tx.outputs.size() == 1);
+  TEST(poolAccepts(t, funding.tx));
+  const DaemonBuiltFunding underfunded(source, source.amount - XfgSwap::SwapTxBuilder::MIN_FEE + 1, 1000);
+  TEST(!underfunded.built);
+}
+
 void testRefundInBlockAccruesOnePercent() {
   FundedEscrow e("swapfee_refund", SWAP_TEST_AMOUNT, 36);
   TEST(e.ok);
@@ -6213,6 +6293,8 @@ void runSwapEscrowTests() {
   testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();
   testWithheldSwapFeeIsAuditedAsPendingXfg();
   testEscrowFundingTxWithNoSurplusIsRefusedByThePool();
+  testDaemonBuiltEscrowFundingTxPaysTheFeeAndIsClaimable();
+  testDaemonBuiltEscrowFundingTxWithoutRemainderHasNoChangeOutput();
 }
 
 int main() {

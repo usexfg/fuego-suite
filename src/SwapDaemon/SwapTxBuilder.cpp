@@ -685,6 +685,60 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
   return true;
 }
 
+bool SwapTxBuilder::buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx) {
+  if (plan.escrowAmount == 0 || plan.ringGlobalIndices.empty() ||
+      plan.ringGlobalIndices.size() != plan.ringPubKeys.size() ||
+      plan.realIndex >= plan.ringPubKeys.size()) {
+    return false;
+  }
+  const uint64_t needed = plan.escrowAmount + plan.fee;
+  if (needed < plan.escrowAmount || plan.inputAmount < needed) return false;
+  const uint64_t changeAmount = plan.inputAmount - needed;
+
+  tx = CryptoNote::Transaction{};
+  tx.version = CryptoNote::TRANSACTION_VERSION_1;
+  tx.unlockTime = 0;
+
+  CryptoNote::KeyPair txKey;
+  Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
+  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
+  if (plan.janusFiller && !CryptoNote::addJanusFillerWhenMissing(tx.extra, txKey.secretKey)) return false;
+
+  CryptoNote::KeyInput input;
+  input.amount = plan.inputAmount;
+  input.outputIndexes = CryptoNote::absolute_output_offsets_to_relative(plan.ringGlobalIndices);
+  input.keyImage = plan.keyImage;
+  tx.inputs.push_back(input);
+
+  CryptoNote::TransactionOutput escrowOutput;
+  escrowOutput.amount = plan.escrowAmount;
+  escrowOutput.target = plan.escrowOutput;
+  tx.outputs.push_back(escrowOutput);
+
+  if (changeAmount != 0) {
+    Crypto::KeyDerivation derivation;
+    CryptoNote::KeyOutput changeTarget;
+    if (!Crypto::generate_key_derivation(plan.changeViewKey, txKey.secretKey, derivation) ||
+        !Crypto::derive_public_key(derivation, tx.outputs.size(), plan.changeSpendKey, changeTarget.key)) {
+      return false;
+    }
+    CryptoNote::TransactionOutput changeOutput;
+    changeOutput.amount = changeAmount;
+    changeOutput.target = changeTarget;
+    tx.outputs.push_back(changeOutput);
+  }
+  OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
+
+  Crypto::Hash prefixHash;
+  if (!CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) return false;
+  std::vector<const Crypto::PublicKey*> ring;
+  for (const Crypto::PublicKey& key : plan.ringPubKeys) ring.push_back(&key);
+  tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
+  Crypto::generate_ring_signature(prefixHash, plan.keyImage, ring, plan.inputSecret, plan.realIndex,
+                                  tx.signatures[0].data());
+  return true;
+}
+
 uint64_t SwapTxBuilder::claimProtocolFee(const SwapParams& params, bool testnet) {
   return CryptoNote::swapEscrowProtocolFee(params.xfgAmount, CryptoNote::SWAP_ESCROW_MODE_CLAIM, testnet);
 }

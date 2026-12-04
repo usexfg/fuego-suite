@@ -1076,6 +1076,12 @@ add_executable(test_swap_min_amount
 target_link_libraries(test_swap_min_amount PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# Live driver for scripts/testnet-escrow-funding.sh (needs a running node and wallet RPC)
+add_executable(fund_escrow_live
+    SwapDaemon/tests/fund_escrow_live.cpp)
+target_link_libraries(fund_escrow_live PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon unit test: DeFiLlama /prices/current parser (canned bodies)
 add_executable(test_defillama_feed
     SwapDaemon/tests/test_defillama_feed.cpp)
@@ -1335,6 +1341,7 @@ set(_TEST_DAEMON_TARGETS
     test_rpc_method_names
     test_swap_funding
     test_swap_min_amount
+    fund_escrow_live
     test_pyth_feed
     test_swap_hashlock
     test_sol_htlc_address

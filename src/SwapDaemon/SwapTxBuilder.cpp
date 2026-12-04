@@ -731,7 +731,7 @@ bool SwapTxBuilder::buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNo
   const FundingChange change = splitFundingChange(totalInput - needed);
 
   tx = CryptoNote::Transaction{};
-  tx.version = CryptoNote::TRANSACTION_VERSION_1;
+  tx.version = CryptoNote::TRANSACTION_VERSION_2;
   tx.unlockTime = 0;
 
   CryptoNote::KeyPair txKey;

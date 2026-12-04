@@ -6149,6 +6149,11 @@ struct DaemonBuiltFunding {
     return true;
   }
 
+  bool passesTheNodesOutputRules(const Currency& currency) const {
+    std::string error;
+    return check_outs_valid(tx, &error, currency.depositMinTerm(), currency.depositMaxTerm());
+  }
+
   uint64_t changeTotal() const {
     uint64_t total = 0;
     for (size_t index = 1; index < tx.outputs.size(); ++index) total += tx.outputs[index].amount;
@@ -6174,6 +6179,7 @@ void testDaemonBuiltEscrowFundingTxPaysTheFeeAndIsClaimable() {
   const OwnedCoinbaseOutput source = ownedCoinbaseOutput(t, minerAccount.getAccountKeys(), sourceHeight);
   const DaemonBuiltFunding funding(source, SWAP_TEST_AMOUNT, 1000);
   TEST(funding.built);
+  TEST(funding.passesTheNodesOutputRules(t.currency));
 
   TEST(funding.tx.outputs[0].amount == SWAP_TEST_AMOUNT);
   TEST(funding.tx.outputs[0].target.type() == typeid(TransactionOutputSwapEscrow));
@@ -6266,6 +6272,8 @@ void testDaemonBuiltFundingFromSeveralInputsIsMinedAndClaimed() {
   TEST(funding.built);
   TEST(funding.tx.inputs.size() == 2);
   TEST(funding.tx.signatures.size() == 2);
+  TEST(funding.tx.version >= TRANSACTION_VERSION_2);
+  TEST(funding.passesTheNodesOutputRules(t.currency));
   TEST(funding.tx.outputs[0].amount == escrowAmount);
   TEST(funding.tx.outputs[0].target.type() == typeid(TransactionOutputSwapEscrow));
   std::vector<uint64_t> changeAmounts;

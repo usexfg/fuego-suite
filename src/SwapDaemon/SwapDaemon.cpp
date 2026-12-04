@@ -1742,8 +1742,7 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
   }
 
   Crypto::Hash txHash;
-  CryptoNote::getObjectHash(
-      static_cast<CryptoNote::TransactionPrefix&>(tx), txHash);
+  CryptoNote::getObjectHash(tx, txHash);
   params.escrowTxHash = txHash;
   m_logger(Logging::INFO) << "  Escrow funded: " << Common::podToHex(txHash);
 

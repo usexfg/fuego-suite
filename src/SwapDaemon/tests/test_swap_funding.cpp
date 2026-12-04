@@ -14,6 +14,7 @@
 
 // Input selection and spendability rules for escrow funding (pure functions).
 
+#include "../FuegoRpcClient.h"
 #include "../SwapFunding.h"
 #include "../FuegoRpcWire.h"
 #include "CryptoNoteConfig.h"
@@ -23,6 +24,12 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <thread>
+#include <chrono>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#include "Common/Base64.h"
 
 using namespace XfgSwap;
 
@@ -47,6 +54,61 @@ static std::string identity(const std::vector<WalletOutput>& outs) {
   for (const WalletOutput& o : outs)
     id += std::to_string(o.amount) + ":" + std::to_string(o.txHash.data[0]) + ":" + std::to_string(o.outputIndex) + ";";
   return id;
+}
+
+// A wallet RPC stand-in that answers in small TCP segments, as a real one does for a long
+// transfer list. The authenticated wallet call must read the whole body, not the first segment.
+static bool walletTransferListSurvivesSegmentedReplyWithAuth() {
+  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  address.sin_port = 0;
+  if (listener < 0 || ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 || ::listen(listener, 1) != 0) {
+    return false;
+  }
+  socklen_t length = sizeof(address);
+  ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
+  const uint16_t port = ntohs(address.sin_port);
+
+  const size_t entries = 300;
+  std::string body = "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"transfers\":[";
+  for (size_t i = 0; i < entries; ++i) {
+    if (i) body += ",";
+    body += "{\"transactionHash\":\"" + std::string(64, 'a') + "\",\"blockIndex\":" + std::to_string(i) +
+            ",\"unlockTime\":0,\"amount\":5,\"output\":false,\"time\":0,\"fee\":0,\"paymentId\":\"\",\"address\":\"\"}";
+  }
+  body += "]}}";
+
+  bool sawCredentials = false;
+  std::thread server([&] {
+    const int connection = ::accept(listener, nullptr, nullptr);
+    std::string request;
+    char buffer[2048];
+    while (request.find("\r\n\r\n") == std::string::npos) {
+      const ssize_t n = ::recv(connection, buffer, sizeof(buffer), 0);
+      if (n <= 0) break;
+      request.append(buffer, static_cast<size_t>(n));
+    }
+    sawCredentials = request.find("Authorization: Basic " + Tools::Base64::encode("maker:secret")) != std::string::npos;
+    const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                             std::to_string(body.size()) + "\r\n\r\n";
+    ::send(connection, head.data(), head.size(), MSG_NOSIGNAL);
+    for (size_t sent = 0; sent < body.size(); sent += 1000) {
+      ::send(connection, body.data() + sent, std::min<size_t>(1000, body.size() - sent), MSG_NOSIGNAL);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ::close(connection);
+  });
+
+  FuegoRpcClient client("127.0.0.1", 1);
+  client.setWalletRpc("127.0.0.1", port);
+  client.setWalletAuth("maker", "secret");
+  std::vector<FuegoRpcWire::WalletTransferRef> refs;
+  const bool parsed = client.getWalletTransfers(refs);
+  server.join();
+  ::close(listener);
+  return parsed && refs.size() == entries && sawCredentials;
 }
 
 int main() {
@@ -139,6 +201,9 @@ int main() {
     check(FuegoRpcWire::parseWalletTransfers("{\"result\":{\"transfers\":[]}}", refs) && refs.empty(),
           "an empty list parses to no refs");
   }
+
+  check(walletTransferListSurvivesSegmentedReplyWithAuth(),
+        "an authenticated wallet call returns a 300-entry transfer list sent in 1000-byte segments");
 
   std::printf("test_swap_funding: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

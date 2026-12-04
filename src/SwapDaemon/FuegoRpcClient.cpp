@@ -14,6 +14,7 @@
 
 #include "FuegoRpcClient.h"
 #include "FuegoRpcWire.h"
+#include "Common/Base64.h"
 #include "Common/JsonValue.h"
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -43,7 +44,8 @@ void FuegoRpcClient::setWalletRpc(const std::string& host, uint16_t port) {
 // ── Low-level HTTP ───────────────────────────────────────────────────
 
 std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
-                                     const std::string& path, const std::string& body) {
+                                     const std::string& path, const std::string& body,
+                                     const std::string& basicCredentials) {
   int sock = socket(AF_INET, SOCK_STREAM, 0);
   if (sock < 0) {
     throw std::runtime_error("Failed to create socket");
@@ -90,6 +92,9 @@ std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
   req << "Content-Type: application/json\r\n";
   if (!m_swapToken.empty()) {
     req << "X-Swap-Token: " << m_swapToken << "\r\n";
+  }
+  if (!basicCredentials.empty()) {
+    req << "Authorization: Basic " << Tools::Base64::encode(basicCredentials) << "\r\n";
   }
   req << "Content-Length: " << body.size() << "\r\n";
   req << "Connection: close\r\n";
@@ -198,83 +203,9 @@ std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::
   }
   body << "}";
 
-  // If auth is configured, add Authorization header
-  if (!m_walletUser.empty()) {
-    std::string auth = m_walletUser + ":" + m_walletPass;
-    // Simple base64
-    static const char kEnc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string enc;
-    size_t i = 0;
-    for (; i + 2 < auth.size(); i += 3) {
-      enc += kEnc[(auth[i] >> 2) & 0x3F];
-      enc += kEnc[((auth[i] & 0x3) << 4) | ((auth[i+1] >> 4) & 0xF)];
-      enc += kEnc[((auth[i+1] & 0xF) << 2) | ((auth[i+2] >> 6) & 0x3)];
-      enc += kEnc[auth[i+2] & 0x3F];
-    }
-    if (i < auth.size()) {
-      enc += kEnc[(auth[i] >> 2) & 0x3F];
-      if (i + 1 < auth.size()) {
-        enc += kEnc[((auth[i] & 0x3) << 4) | ((auth[i+1] >> 4) & 0xF)];
-        enc += kEnc[((auth[i+1] & 0xF) << 2)];
-        enc += '=';
-      } else {
-        enc += kEnc[(auth[i] & 0x3) << 4];
-        enc += "==";
-      }
-    }
-    std::string reqBody = body.str();
-    std::string path = FuegoRpcWire::DaemonHttp::kJsonRpc;
-    std::ostringstream req;
-    req << "POST " << path << " HTTP/1.1\r\n";
-    req << "Host: " << m_walletHost << ":" << m_walletPort << "\r\n";
-    req << "Content-Type: application/json\r\n";
-    req << "Authorization: Basic " << enc << "\r\n";
-    req << "Content-Length: " << reqBody.size() << "\r\n";
-    req << "Connection: close\r\n\r\n";
-    req << reqBody;
+  const std::string credentials = m_walletUser.empty() ? std::string() : m_walletUser + ":" + m_walletPass;
+  return httpPost(m_walletHost, m_walletPort, FuegoRpcWire::DaemonHttp::kJsonRpc, body.str(), credentials);
 
-    int sock = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0) return "";
-#ifdef _WIN32
-    DWORD tvMs = 10000;
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
-#else
-    struct timeval tv = {10, 0};
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-#endif
-    struct addrinfo hints{}, *res = nullptr;
-    hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
-    std::string ps = std::to_string(m_walletPort);
-    if (getaddrinfo(m_walletHost.c_str(), ps.c_str(), &hints, &res) != 0 || !res) {
-      ::close(sock); return "";
-    }
-    if (::connect(sock, res->ai_addr, res->ai_addrlen) < 0) {
-      freeaddrinfo(res); ::close(sock); return "";
-    }
-    freeaddrinfo(res);
-    std::string request = req.str();
-    if (::send(sock, request.c_str(), request.size(),
-#ifndef _WIN32
-               MSG_NOSIGNAL
-#else
-               0
-#endif
-               ) < 0) { ::close(sock); return ""; }
-    std::string response; char buf[4096];
-    size_t hdrEnd = std::string::npos;
-    while (hdrEnd == std::string::npos) {
-      ssize_t n = ::recv(sock, buf, sizeof(buf), 0);
-      if (n <= 0) break; response.append(buf, n); hdrEnd = response.find("\r\n\r\n");
-    }
-    if (hdrEnd == std::string::npos) { ::close(sock); return ""; }
-    size_t bodyStart = hdrEnd + 4;
-    ::close(sock);
-    return response.substr(bodyStart);
-  }
-
-  return httpPost(m_walletHost, m_walletPort, FuegoRpcWire::DaemonHttp::kJsonRpc, body.str());
 }
 
 // ── Daemon RPC methods ───────────────────────────────────────────────

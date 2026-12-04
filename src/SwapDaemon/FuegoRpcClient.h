@@ -170,7 +170,8 @@ public:
 private:
   // Synchronous HTTP POST to an arbitrary host:port
   std::string httpPost(const std::string& host, uint16_t port,
-                       const std::string& path, const std::string& body);
+                       const std::string& path, const std::string& body,
+                       const std::string& basicCredentials = "");
 
   // Convenience: JSON-RPC call to wallet RPC
   std::string walletJsonRpc(const std::string& method, const std::string& params);

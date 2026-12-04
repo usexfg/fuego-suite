@@ -1621,6 +1621,25 @@ bool SwapDaemon::processSwap(const std::string& swapId) {
 
 // ── Escrow funding ─────────────────────────────────────────────────────────
 
+namespace {
+
+class ReservedInputsGuard {
+public:
+  ReservedInputsGuard(SwapFunding::InputReservations& reservations, const std::vector<WalletOutput>& inputs)
+      : m_reservations(reservations), m_inputs(inputs) {}
+  ReservedInputsGuard(const ReservedInputsGuard&) = delete;
+  ReservedInputsGuard& operator=(const ReservedInputsGuard&) = delete;
+  ~ReservedInputsGuard() { if (!m_keep) m_reservations.release(m_inputs); }
+  void keepReserved() { m_keep = true; }
+
+private:
+  SwapFunding::InputReservations& m_reservations;
+  std::vector<WalletOutput> m_inputs;
+  bool m_keep = false;
+};
+
+}
+
 bool SwapDaemon::fundEscrow(SwapParams& params, const std::function<bool()>& persistBeforeBroadcast) {
   m_logger(Logging::INFO) << "  Funding escrow";
   m_logger(Logging::DEBUGGING) << "  Escrow amount: " << params.xfgAmount
@@ -1651,6 +1670,7 @@ bool SwapDaemon::fundEscrow(SwapParams& params, const std::function<bool()>& per
     return false;
   }
 
+  std::unique_lock<std::mutex> fundingLock(m_fundingMutex);
   std::vector<WalletOutput> spendable;
   std::string fundingError;
   if (!SwapFunding::collectSpendableOutputs(m_rpc, m_makerSecretKey, m_makerPublicKey, m_makerViewSecretKey,
@@ -1659,12 +1679,12 @@ bool SwapDaemon::fundEscrow(SwapParams& params, const std::function<bool()>& per
     return false;
   }
   std::vector<WalletOutput> chosen;
-  if (!SwapFunding::selectFundingInputs(spendable, requiredInput, chosen, fundingError)) {
+  if (!m_fundingInputs.selectAndReserve(std::move(spendable), requiredInput, chosen, fundingError)) {
     m_logger(Logging::ERROR) << "  " << fundingError;
     return false;
   }
-  m_logger(Logging::INFO) << "  Funding from " << chosen.size() << " input(s) of " << spendable.size()
-                          << " spendable output(s)";
+  ReservedInputsGuard reservedInputs(m_fundingInputs, chosen);
+  m_logger(Logging::INFO) << "  Funding from " << chosen.size() << " input(s)";
 
   // 2. Plan the escrow funding tx, one ring per input
   SwapTxBuilder::EscrowFundingPlan plan;
@@ -1754,9 +1774,11 @@ bool SwapDaemon::fundEscrow(SwapParams& params, const std::function<bool()>& per
     return false;
   }
   if (sent == SwapFunding::PersistedBroadcast::REJECTED) {
+    reservedInputs.keepReserved();
     m_logger(Logging::ERROR) << "  sendRawTransaction failed; the persisted tx is rebroadcast on the next tick";
     return false;
   }
+  fundingLock.unlock();
   m_logger(Logging::INFO) << "  Escrow funded: " << Common::podToHex(txHash);
 
   // Verify the escrow output is visible on-chain.

@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <set>
 
 namespace XfgSwap {
@@ -85,6 +86,33 @@ bool selectFundingInputs(std::vector<WalletOutput> candidates, uint64_t required
   return true;
 }
 
+void dropOutputsSpentIn(std::vector<WalletOutput>& outputs, const KeyImageSet& spendingElsewhere) {
+  outputs.erase(std::remove_if(outputs.begin(), outputs.end(),
+                               [&](const WalletOutput& output) {
+                                 return spendingElsewhere.count(output.keyImage) != 0;
+                               }),
+                outputs.end());
+}
+
+bool InputReservations::selectAndReserve(std::vector<WalletOutput> candidates, uint64_t required,
+                                         std::vector<WalletOutput>& selected, std::string& error) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  dropOutputsSpentIn(candidates, m_reserved);
+  if (!selectFundingInputs(std::move(candidates), required, selected, error)) return false;
+  for (const WalletOutput& input : selected) m_reserved.insert(input.keyImage);
+  return true;
+}
+
+void InputReservations::release(const std::vector<WalletOutput>& inputs) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  for (const WalletOutput& input : inputs) m_reserved.erase(input.keyImage);
+}
+
+size_t InputReservations::reservedCount() {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  return m_reserved.size();
+}
+
 bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spendSecret,
                              const Crypto::PublicKey& spendPublic,
                              const Crypto::SecretKey& viewSecret, uint64_t nowUnixSeconds,
@@ -100,17 +128,28 @@ bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spend
     error = "node height unavailable";
     return false;
   }
+  std::vector<Crypto::KeyImage> poolSpentImages;
+  if (!rpc.getPoolSpentKeyImages(poolSpentImages)) {
+    error = "node pool key images unavailable";
+    return false;
+  }
+  const KeyImageSet poolSpent(poolSpentImages.begin(), poolSpentImages.end());
 
   std::set<std::string> seen;
+  std::vector<std::string> spendableTxHashes;
   for (const FuegoRpcWire::WalletTransferRef& ref : refs) {
     if (!seen.insert(ref.txHashHex).second) continue;
     if (!isOutputSpendable(ref.blockHeight, ref.unlockTime, chainHeight, nowUnixSeconds)) continue;
+    spendableTxHashes.push_back(ref.txHashHex);
+  }
+  std::map<std::string, CryptoNote::Transaction> transactions;
+  if (!rpc.getTransactionsByHash(spendableTxHashes, transactions)) {
+    error = "cannot fetch the wallet's transactions from the node";
+    return false;
+  }
 
-    CryptoNote::Transaction tx;
-    if (!rpc.getTransaction(ref.txHashHex, tx)) {
-      error = "cannot fetch wallet transaction " + ref.txHashHex;
-      return false;
-    }
+  for (const std::string& txHashHex : spendableTxHashes) {
+    const CryptoNote::Transaction& tx = transactions.at(txHashHex);
     const Crypto::PublicKey txPublicKey = CryptoNote::getTransactionPublicKeyFromExtra(tx.extra);
     Crypto::KeyDerivation derivation;
     if (!Crypto::generate_key_derivation(txPublicKey, viewSecret, derivation)) continue;
@@ -131,32 +170,35 @@ bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spend
       owned.amount = output.amount;
       owned.outputIndex = static_cast<uint32_t>(outputIndex);
       owned.outputKey = targetKey;
-      if (!Common::podFromHex(ref.txHashHex, owned.txHash)) continue;
+      if (!Common::podFromHex(txHashHex, owned.txHash)) continue;
       Crypto::derive_secret_key(derivation, outputIndex, spendSecret, owned.outputSecret);
       Crypto::generate_key_image(owned.outputKey, owned.outputSecret, owned.keyImage);
 
+      if (poolSpent.count(owned.keyImage) != 0) continue;
+
       bool spent = false;
       if (!rpc.isKeyImageSpent(owned.keyImage, spent)) {
-        error = "cannot check key image of " + ref.txHashHex + ":" + std::to_string(outputIndex);
+        error = "cannot check key image of " + txHashHex + ":" + std::to_string(outputIndex);
         return false;
       }
       if (spent) continue;
 
       if (!indexesFetched) {
-        if (!rpc.getTransactionGlobalIndexes(ref.txHashHex, globalIndexes)) {
-          error = "cannot fetch global output indexes of " + ref.txHashHex;
+        if (!rpc.getTransactionGlobalIndexes(txHashHex, globalIndexes)) {
+          error = "cannot fetch global output indexes of " + txHashHex;
           return false;
         }
         indexesFetched = true;
       }
       if (outputIndex >= globalIndexes.size()) {
-        error = "node returned too few global indexes for " + ref.txHashHex;
+        error = "node returned too few global indexes for " + txHashHex;
         return false;
       }
       owned.globalIndex = globalIndexes[outputIndex];
       outputs.push_back(owned);
     }
   }
+  dropOutputsSpentIn(outputs, poolSpent);
   error.clear();
   return true;
 }

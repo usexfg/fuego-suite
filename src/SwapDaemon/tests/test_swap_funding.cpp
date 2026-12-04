@@ -25,6 +25,7 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <atomic>
 #include <random>
 #include <string>
 #include <thread>
@@ -245,6 +246,75 @@ int main() {
           "fundEscrow reaches sendRawTransaction only through persistThenBroadcast");
     const size_t processSwap = daemon.find("rebroadcasting the persisted funding tx");
     check(processSwap != std::string::npos, "a restored swap rebroadcasts the persisted funding tx");
+  }
+
+  // ---- pool-pending spends and in-flight reservations are never chosen
+  {
+    auto withImage = [](uint64_t amount, uint8_t hashByte, uint8_t imageByte) {
+      WalletOutput out = output(amount, hashByte, 0);
+      std::memset(out.keyImage.data, imageByte, sizeof(out.keyImage.data));
+      return out;
+    };
+    std::vector<WalletOutput> wallet = {withImage(900, 1, 0xA1), withImage(800, 2, 0xA2), withImage(700, 3, 0xA3)};
+    SwapFunding::KeyImageSet inPool;
+    inPool.insert(wallet[0].keyImage);
+    SwapFunding::dropOutputsSpentIn(wallet, inPool);
+    check(wallet.size() == 2 && wallet[0].amount == 800 && wallet[1].amount == 700,
+          "an output whose key image is spent in the pool is excluded");
+
+    std::vector<WalletOutput> candidates = {withImage(500, 11, 0xB1), withImage(500, 12, 0xB2),
+                                            withImage(500, 13, 0xB3), withImage(500, 14, 0xB4)};
+    SwapFunding::InputReservations reservations;
+    std::vector<WalletOutput> first, second;
+    std::string error;
+    check(reservations.selectAndReserve(candidates, 900, first, error) && first.size() == 2,
+          "the first funding reserves two inputs");
+    check(reservations.selectAndReserve(candidates, 900, second, error) && second.size() == 2,
+          "a second funding is served from the remaining outputs");
+    bool disjoint = true;
+    for (const WalletOutput& a : first)
+      for (const WalletOutput& b : second)
+        if (std::memcmp(&a.keyImage, &b.keyImage, sizeof(a.keyImage)) == 0) disjoint = false;
+    check(disjoint, "two fundings never share an input");
+    std::vector<WalletOutput> third;
+    check(!reservations.selectAndReserve(candidates, 500, third, error) && error.find("insufficient") != std::string::npos,
+          "with every output reserved a third funding is refused");
+    reservations.release(first);
+    check(reservations.selectAndReserve(candidates, 900, third, error) && third.size() == 2 &&
+              reservations.reservedCount() == 4,
+          "released inputs can be chosen again");
+
+    SwapFunding::InputReservations contended;
+    std::vector<WalletOutput> pool;
+    for (uint8_t i = 0; i < 40; ++i) pool.push_back(withImage(100, static_cast<uint8_t>(40 + i), static_cast<uint8_t>(0xC0 + i)));
+    std::vector<std::vector<WalletOutput>> taken(8);
+    std::vector<std::thread> workers;
+    for (size_t t = 0; t < taken.size(); ++t)
+      workers.emplace_back([&, t]() { std::string e; contended.selectAndReserve(pool, 500, taken[t], e); });
+    for (std::thread& worker : workers) worker.join();
+    SwapFunding::KeyImageSet seenImages;
+    size_t total = 0;
+    for (const auto& list : taken) for (const WalletOutput& o : list) { seenImages.insert(o.keyImage); ++total; }
+    check(total == 40 && seenImages.size() == 40, "eight concurrent fundings take 40 distinct outputs");
+
+    std::ifstream in(std::string(FUEGO_SOURCE_DIR) + "/SwapDaemon/SwapFunding.cpp");
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    const std::string funding = buffer.str();
+    const size_t collect = funding.find("bool collectSpendableOutputs(");
+    const size_t build = funding.find("bool buildFundingInput(");
+    const std::string collectBody = funding.substr(collect, build - collect);
+    check(collectBody.find("getPoolSpentKeyImages(") != std::string::npos &&
+              collectBody.find("poolSpent.count(owned.keyImage)") != std::string::npos,
+          "collectSpendableOutputs asks the node for pool key images and skips them");
+    check(collectBody.find("getTransactionsByHash(") != std::string::npos &&
+              collectBody.find("rpc.getTransaction(") == std::string::npos,
+          "wallet transactions are fetched in one batch, not one call per transaction");
+    std::ifstream daemonIn(std::string(FUEGO_SOURCE_DIR) + "/SwapDaemon/SwapDaemon.cpp");
+    std::stringstream daemonBuffer;
+    daemonBuffer << daemonIn.rdbuf();
+    check(daemonBuffer.str().find("m_fundingInputs.selectAndReserve(") != std::string::npos,
+          "fundEscrow reserves its inputs");
   }
 
   check(walletTransferListSurvivesSegmentedReplyWithAuth(),

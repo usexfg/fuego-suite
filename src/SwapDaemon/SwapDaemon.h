@@ -22,6 +22,7 @@
 #include "Spv/SpvHeaderStore.h"
 #include "SwapDatabase.h"
 #include "SwapTxBuilder.h"
+#include "SwapFunding.h"
 #include "SwapPeerProtocol.h"
 #include "SwapP2P.h"
 #include "FuegoRpcClient.h"
@@ -570,6 +571,8 @@ public:
     Crypto::PublicKey m_makerPublicKey;
     Crypto::SecretKey m_makerViewSecretKey;
     bool m_makerKeysSet = false;
+    std::mutex m_fundingMutex;
+    SwapFunding::InputReservations m_fundingInputs;
 
     // Publicly reachable swap P2P endpoint advertised in AFK fill results.
     std::string m_publicEndpoint;

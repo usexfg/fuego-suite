@@ -37,6 +37,7 @@ constexpr const char* kGetRandomOutsJson = "/getrandom_outs_json";
 constexpr const char* kGetOutsJson = "/get_outs_json";
 constexpr const char* kGetOutputIndexesBinary = "/get_o_indexes.bin";
 constexpr const char* kIsKeyImageSpent = "/is_key_image_spent";
+constexpr const char* kGetPoolChangesBinary = "/get_pool_changes.bin";
 constexpr const char* kGetFuegoPrice = "/get_fuego_price";
 constexpr const char* kGetAlias = "/get_alias";
 constexpr const char* kJsonRpc = "/json_rpc";
@@ -59,7 +60,7 @@ constexpr const char* kClaimAfkSwap = "claim_afk_swap";
 constexpr const char* kDaemonHttpPaths[] = {
     DaemonHttp::kGetHeight, DaemonHttp::kGetInfo, DaemonHttp::kSendRawTransaction,
     DaemonHttp::kGetTransactions, DaemonHttp::kGetRandomOutsJson, DaemonHttp::kGetOutsJson,
-    DaemonHttp::kGetOutputIndexesBinary, DaemonHttp::kIsKeyImageSpent,
+    DaemonHttp::kGetOutputIndexesBinary, DaemonHttp::kIsKeyImageSpent, DaemonHttp::kGetPoolChangesBinary,
     DaemonHttp::kGetFuegoPrice, DaemonHttp::kGetAlias, DaemonHttp::kJsonRpc};
 
 constexpr const char* kDaemonJsonRpcMethods[] = {

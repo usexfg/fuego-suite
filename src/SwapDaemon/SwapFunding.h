@@ -20,7 +20,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
+#include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -77,6 +80,30 @@ bool collectSpendableOutputs(FuegoRpcClient& rpc, const Crypto::SecretKey& spend
 // included, sorted by global index) and fills the builder input.
 bool buildFundingInput(FuegoRpcClient& rpc, const WalletOutput& owned,
                        SwapTxBuilder::FundingInput& input, std::string& error);
+
+struct KeyImageLess {
+  bool operator()(const Crypto::KeyImage& a, const Crypto::KeyImage& b) const {
+    return std::memcmp(&a, &b, sizeof(Crypto::KeyImage)) < 0;
+  }
+};
+using KeyImageSet = std::set<Crypto::KeyImage, KeyImageLess>;
+
+// Removes every output whose key image is in `spendingElsewhere` (pool-pending spends).
+void dropOutputsSpentIn(std::vector<WalletOutput>& outputs, const KeyImageSet& spendingElsewhere);
+
+// Inputs chosen by fundings that have not reached the node's pool yet. Choosing and reserving
+// happen under one lock, so two concurrent fundings never receive the same output.
+class InputReservations {
+public:
+  bool selectAndReserve(std::vector<WalletOutput> candidates, uint64_t required,
+                        std::vector<WalletOutput>& selected, std::string& error);
+  void release(const std::vector<WalletOutput>& inputs);
+  size_t reservedCount();
+
+private:
+  std::mutex m_mutex;
+  KeyImageSet m_reserved;
+};
 
 enum class PersistedBroadcast { NOT_PERSISTED, REJECTED, BROADCAST };
 

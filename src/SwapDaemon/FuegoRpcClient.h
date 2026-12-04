@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <map>
 #include <string>
 #include <cstdint>
 #include <vector>
@@ -138,8 +139,17 @@ public:
   // Per-amount global output indexes of a confirmed transaction's outputs, in output order.
   bool getTransactionGlobalIndexes(const std::string& txHashHex, std::vector<uint64_t>& indexes);
 
-  // Whether the node already has this key image spent on chain.
+  // Whether the node already has this key image spent on chain. Pool spends are not included;
+  // getPoolSpentKeyImages covers those.
   bool isKeyImageSpent(const Crypto::KeyImage& keyImage, bool& spent);
+
+  // Key images spent by every transaction in the node's pool (one /get_pool_changes.bin call).
+  bool getPoolSpentKeyImages(std::vector<Crypto::KeyImage>& keyImages);
+
+  // Chain transactions by hash in as few calls as the node's per-request cap allows. Fails if
+  // any hash is missing. The result is keyed by the transaction hash as lowercase hex.
+  bool getTransactionsByHash(const std::vector<std::string>& txHashesHex,
+                             std::map<std::string, CryptoNote::Transaction>& transactions);
 
   // Fetch a transaction by hash and extract its outputs.
   // txHashHex: 64-char hex hash. Returns false if tx not found.

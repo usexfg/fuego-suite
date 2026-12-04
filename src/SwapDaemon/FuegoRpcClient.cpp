@@ -491,6 +491,62 @@ bool FuegoRpcClient::getTransactionGlobalIndexes(const std::string& txHashHex,
   }
 }
 
+bool FuegoRpcClient::getPoolSpentKeyImages(std::vector<Crypto::KeyImage>& keyImages) {
+  try {
+    CryptoNote::COMMAND_RPC_GET_POOL_CHANGES::request request;
+    CryptoNote::COMMAND_RPC_GET_POOL_CHANGES::response response;
+    request.tailBlockId = Crypto::Hash{};
+    const std::string reply = daemonPost(FuegoRpcWire::DaemonHttp::kGetPoolChangesBinary,
+                                         CryptoNote::storeToBinaryKeyValue(request));
+    if (!CryptoNote::loadFromBinaryKeyValue(response, reply)) return false;
+    if (response.status != "OK") return false;
+    keyImages.clear();
+    for (const CryptoNote::BinaryArray& blob : response.addedTxs) {
+      CryptoNote::Transaction tx;
+      if (!CryptoNote::fromBinaryArray(tx, blob)) return false;
+      for (const CryptoNote::TransactionInput& input : tx.inputs) {
+        if (input.type() == typeid(CryptoNote::KeyInput))
+          keyImages.push_back(boost::get<CryptoNote::KeyInput>(input).keyImage);
+      }
+    }
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::getTransactionsByHash(const std::vector<std::string>& txHashesHex,
+                                           std::map<std::string, CryptoNote::Transaction>& transactions) {
+  constexpr size_t NODE_TX_HASHES_PER_REQUEST = 100;
+  try {
+    transactions.clear();
+    for (size_t begin = 0; begin < txHashesHex.size(); begin += NODE_TX_HASHES_PER_REQUEST) {
+      const size_t end = std::min(txHashesHex.size(), begin + NODE_TX_HASHES_PER_REQUEST);
+      std::ostringstream body;
+      body << "{\"txs_hashes\":[";
+      for (size_t i = begin; i < end; ++i) body << (i == begin ? "" : ",") << "\"" << txHashesHex[i] << "\"";
+      body << "]}";
+      const Common::JsonValue json =
+          Common::JsonValue::fromString(daemonPost(FuegoRpcWire::DaemonHttp::kGetTransactions, body.str()));
+      if (!json.isObject() || !json.contains("txs_as_hex") || !json("txs_as_hex").isArray()) return false;
+      if (json.contains("missed_tx") && json("missed_tx").isArray() && json("missed_tx").size() > 0) return false;
+      const Common::JsonValue& blobs = json("txs_as_hex");
+      if (blobs.size() != end - begin) return false;
+      for (size_t i = 0; i < blobs.size(); ++i) {
+        std::vector<uint8_t> blob;
+        CryptoNote::Transaction tx;
+        if (!Common::fromHex(blobs[i].getString(), blob) || !CryptoNote::fromBinaryArray(tx, blob)) return false;
+        transactions[Common::podToHex(CryptoNote::getObjectHash(tx))] = tx;
+      }
+    }
+    for (const std::string& hash : txHashesHex)
+      if (transactions.find(hash) == transactions.end()) return false;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 bool FuegoRpcClient::isKeyImageSpent(const Crypto::KeyImage& keyImage, bool& spent) {
   try {
     std::ostringstream body;

@@ -1,3 +1,26 @@
+## Atomic swap protocol fee: 1% per side (funding and claim), none at refund (t35)
+
+**Feature name**: v11 swap fee split per side: funding withholds sideFee(x) from the funding tx surplus (R1); the claim pays x - sideFee(x) with surplus exactly sideFee(x), miner gets the minimum fee and the rest accrues (R2); refund withholds nothing (R3); SwapDaemon and SwapTxBuilder follow; amount protocol version 3 -> 4
+**Agent**: Claude Code (thread t35, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: block major version >= 11 only (mainnet 1,111,111 / testnet 30). Pre-v11 validation and accrual are untouched. Block cache archive version 30 -> 31 (forces a rebuild).
+**Assumptions**: owner-approved rules R1-R3 in the t35 task message; sideFee(x) = floor(x * SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR) with 128-bit math; currency minimum fee 8000 atoms and dust 1000 atoms; the v11 minimum fee is read as minimumFee(BLOCK_MAJOR_VERSION_11); the network fee of a funding tx is mempool policy (the pool checks the surplus left after the protocol fee), consensus only requires the protocol fee to be covered, as for every other v11 tx; multi-escrow and exact-surplus decisions are recorded in the evidence log.
+**Evidence**: /home/claude/out/t35.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | R1-R3 consensus rules in validateSettlement, accrual credit, cache v31 | t35 | 2026-12-04 | IN PROGRESS |
+| 2 | SwapDaemon / SwapTxBuilder: funding cover, claim output and fee, refund output, MIN_FEE audit, protocol version 4, session message equality | t35 | 2026-12-04 | TODO |
+| 3 | Tests (a)-(f) failing first, mutations; existing t33/t34 tests updated | t35 | 2026-12-04 | IN PROGRESS |
+| 4 | Live script scripts/testnet-escrow-funding.sh updated and run (g) | t35 | 2026-12-04 | TODO |
+| 5 | Docs: AGENTS.md, RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md, V11_LAUNCH_TODO.md | t35 | 2026-12-04 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | TODO | |
+| Tests pass | TODO | |
+| All tasks done | TODO | |
+
 ## SwapDaemon direct escrow funding from several inputs, RPC method names, minimum swap (t34)
 
 **Feature name**: T1 FuegoRpcClient method names match the server tables; T2 multi-input escrow funding (no optimize); T3 minimum swap amount whose 1% fee is above dust

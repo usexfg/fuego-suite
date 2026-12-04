@@ -623,6 +623,7 @@ func main() {
 	mux.HandleFunc("/amm_quote", proxyHandler(daemonProxy))
 	mux.HandleFunc("/get_limit_orders", proxyHandler(daemonProxy))
 	mux.HandleFunc("/get_fuego_price", proxyHandler(daemonProxy))
+	mux.HandleFunc("/network_summary", proxyHandler(daemonProxy))
 	mux.HandleFunc("/getswapprice", proxyHandler(daemonProxy))
 
 	// Swap daemon status (offers + active swaps JSON from xfg-swapd HTTP root)

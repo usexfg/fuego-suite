@@ -214,6 +214,7 @@ std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction
   { "/heat_metrics", { jsonMethod<COMMAND_RPC_GET_HEAT_METRICS>(&RpcServer::on_get_heat_metrics), true } },
   { "/amm_quote",    { jsonMethod<COMMAND_RPC_AMM_QUOTE>(&RpcServer::on_amm_quote), true } },
   { "/amm_pool_info", { jsonMethod<COMMAND_RPC_AMM_POOL_INFO>(&RpcServer::on_amm_pool_info), true } },
+  { "/get_network_summary", { jsonMethod<COMMAND_RPC_GET_NETWORK_SUMMARY>(&RpcServer::on_get_network_summary), true } },
   { "/get_fuego_price", { jsonMethod<COMMAND_RPC_GET_FUEGO_PRICE>(&RpcServer::on_get_fuego_price), true } },
 
   // Limit order endpoints
@@ -3185,6 +3186,44 @@ bool RpcServer::on_get_fuego_price(const COMMAND_RPC_GET_FUEGO_PRICE::request& /
     res.status = "Failed";
   }
   return true;
+}
+
+bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::request& /*req*/,
+                                      COMMAND_RPC_GET_NETWORK_SUMMARY::response& res) {
+  try {
+    // Single pull: compose the standalone sub-handlers so the aggregate carries
+    // exactly the same data, at the same fidelity, as the individual endpoints.
+    COMMAND_RPC_GET_HEAT_METRICS::response heat;
+    on_get_heat_metrics(COMMAND_RPC_GET_HEAT_METRICS::request(), heat);
+    res.heat = heat;
+
+    COMMAND_RPC_AMM_POOL_INFO::response amm;
+    on_amm_pool_info(COMMAND_RPC_AMM_POOL_INFO::request(), amm);
+    res.amm = amm;
+
+    COMMAND_RPC_GET_TREASURY_INFO::response treasury;
+    on_get_treasury_info(COMMAND_RPC_GET_TREASURY_INFO::request(), treasury);
+    res.treasury = treasury;
+
+    COMMAND_RPC_GET_FUEGO_PRICE::response price;
+    on_get_fuego_price(COMMAND_RPC_GET_FUEGO_PRICE::request(), price);
+    res.price = price;
+
+    res.height = m_core.get_current_blockchain_height();
+    res.status = (heat.status == CORE_RPC_STATUS_OK && amm.status == CORE_RPC_STATUS_OK &&
+                  treasury.status == CORE_RPC_STATUS_OK && price.status == CORE_RPC_STATUS_OK)
+                     ? CORE_RPC_STATUS_OK
+                     : "Failed";
+    res.note = "Single-pull aggregate of HEAT metrics, AMM pool, price and treasury. "
+               "Groups: heat (HEAT supply, burn/mint volume, redemption rate), "
+               "amm (pool reserves, spot price, swap fees, LP shares), price (XFG/HEAT "
+               "ratio, HEARTHSTONE USD, implied XFG USD), treasury (fee pool, bonus "
+               "vault, burn tallies).";
+    return true;
+  } catch (...) {
+    res.status = "Failed";
+    return false;
+  }
 }
 
 bool RpcServer::on_get_limit_orders(const COMMAND_RPC_GET_LIMIT_ORDERS::request& req,

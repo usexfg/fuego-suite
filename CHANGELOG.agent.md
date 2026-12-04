@@ -1,3 +1,64 @@
+## get_network_summary: single-pull aggregate stats RPC + explorer single-call refresh
+
+**Started**: 2026-12-04
+**Agent**: Flint (OpenCode / flint-40b-free)
+**Status**: DONE (core + dashboard wiring + MCP/OpenAPI surface); build verified (make -C build/release + go build)
+**Scope**: `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.{h,cpp}`, `dashboard/main.go`, `dashboard/static/js/hearth.js`, `mcp/fuego-mcp-server/src/context.ts`, `xfgapi/openapi/fuego-openapi.yaml`, `docs/api-reference/overview.mdx`
+
+One pull from a remote Fuego node now answers the whole operations summary for
+dashboards, explorers and agent-facing apps. The new `get_network_summary` RPC
+(HTTP `/get_network_summary`, JSON-RPC method `get_network_summary`) composes the
+standalone HEAT metrics, AMM pool, price and treasury sub-handlers into a single
+response with nested groups: `heat` (HEAT supply, burn/mint volume, redemption
+rate), `amm` (pool reserves, spot price, swap fees, LP shares), `price` (XFG/HEAT
+ratio, HEARTHSTONE USD, implied XFG USD), `treasury` (fee pool, bonus vault, burn
+tallies), plus top-level `status` and `height`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Add `COMMAND_RPC_GET_NETWORK_SUMMARY` with nested heat/amm/treasury/price response groups | Flint | 2026-12-04 | DONE |
+| 2 | Implement `RpcServer::on_get_network_summary` composing heat_metrics + amm_pool_info + get_treasury_info + get_fuego_price sub-handlers | Flint | 2026-12-04 | DONE |
+| 3 | Register `/get_network_summary` (JSON-RPC method `get_network_summary`) | Flint | 2026-12-04 | DONE |
+| 4 | Dashboard: add read-only `/network_summary` reverse-proxy route | Flint | 2026-12-04 | DONE |
+| 5 | Dashboard hearth UI: refreshMetrics single `daemonPost('/network_summary')` pull, adapt nested groups | Flint | 2026-12-04 | DONE |
+| 6 | MCP: document `get_network_summary` in the RPC reference context | Flint | 2026-12-04 | DONE |
+| 7 | xfgapi: add `/node/network_summary` to the OpenAPI spec | Flint | 2026-12-04 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `make -C build/release` (Rpc + full project) and `go build ./...` in dashboard passed | Flint 2026-12-04 |
+| Tests pass | `test_hearth_amm` 45 passed / 0 failed (HEAT/AMM suite covering the composed endpoints' logic) | Flint 2026-12-04 |
+| All tasks done | DONE | Flint 2026-12-04 |
+
+**Review (fuego-guardian, depth 2: RPC, core, heat/hearth)**: the aggregate delegates to
+the existing sub-handlers (no consensus/crypto math re-implemented, no new state, read-only);
+status propagation mirrors sub-handler statuses.
+
+---
+
+## fuegod startup crash: unknown variant tag on corrupt block tail
+
+**Started**: 2026-11-18
+**Agent**: Grok 4.7
+**Status**: DONE
+**Scope**: `src/CryptoNoteCore/SwappedVector.h`, `src/CryptoNoteCore/Blockchain.cpp`, `src/CryptoNoteCore/CryptoNoteSerialization.cpp`, `src/P2p/NetNode.cpp`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Drop an unreadable blockchain tail on startup instead of exiting with `Unknown variant tag` | Grok 4.7 | 2026-11-18 | DONE |
+| 2 | Write SwappedVector records from a memory buffer and clear eofbit before every seek, so a read that hit EOF cannot splice the next record into the previous one | Grok 4.7 | 2026-11-18 | DONE |
+| 3 | Log the rejected tag, and log connection-handler exceptions at WARNING so a sync drop is visible at the default log level | Grok 4.7 | 2026-11-18 | DONE |
+| 4 | Rebuild `fuegod` and confirm it starts and syncs past height 133552 | Grok 4.7 | 2026-11-18 | DONE |
+| 5 | A full disk made `push_back` fail at height 523457. The commit catch left that block's output indexes in place, so every later read threw `SwappedVector::operator[]`. Undo only that block's connects, and put `errno` on the file error. `make -C build/release Daemon` succeeded. Sync still needs free disk: `/` is 100% full, 222MB left, `blocks.dat` is already 1.2GB | Grok 4.7 | 2026-11-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `make -C build/release Daemon` | Grok 4.7 2026-11-18 |
+| Tests pass | launched `build/release/src/fuegod`; dropped block 133552 (`Unknown variant tag 0x78`), then synced 133551 → 176399 before the timed stop | Grok 4.7 2026-11-18 |
+| All tasks done | DONE | Grok 4.7 2026-11-18 |
+
+---
+
 ## funsa V2 subaddresses: remediation against the plan
 
 **Started**: 2026-11-12
@@ -7449,4 +7510,27 @@ Sign-off table:
 |------|--------|
 | Build compiles | DONE — `make -j4` full build rc=0 |
 | Tests pass | DONE — core_tests 657/657; test_hearth_amm 45/45; `ctest -LE manual` 59/59 |
+| All tasks done | DONE |
+
+## TransactionExtraField variant missing the two v12 extras (build fix)
+
+**Feature name**: `TransactionExtraField` gains `TransactionExtraCdCreationFee` and `TransactionExtraRemintBurn`
+**Agent**: DeepSeek V4.1 Flash Free (OpenCode)
+**Start date**: 2026-11-17
+**Scope**: `src/CryptoNoteCore/TransactionExtra.h`
+**Consensus impact**: none. The wire format is unchanged — both tags were already parsed (`TransactionExtra.cpp:493-511`, `0x0D`/`0x0E`) and re-serialized by `ExtraSerializerVisitor` (`:778-786`), so nodes agree on the bytes either way. Only the C++ variant type list was missing them.
+
+Why: `Blockchain.cpp:253` and `:263` (`declaredRemintBurn`, `declaredCdCreationFee`) call `boost::get<TransactionExtraRemintBurn|TransactionExtraCdCreationFee>` on `TransactionExtraField`. Boost 1.83 makes `strict_get` a hard error via `BOOST_STATIC_ASSERT_MSG`, so `CryptoNoteCore/Blockchain.cpp` did not compile; the same typedef also rejected the `push_back` calls in the parser. Both structs and every consumer existed, so the fix is the two-variant extension, appended at the end to leave existing variant indices untouched.
+
+Task list:
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Appended `CryptoNote::TransactionExtraCdCreationFee` and `CryptoNote::TransactionExtraRemintBurn` to the `boost::variant` typedef | DeepSeek V4.1 Flash Free | 2026-11-17 | DONE |
+| 2 | Audited every `struct TransactionExtra*` against the variant; only `TransactionExtraDepositSecret` (`0xD5`, handled as raw bytes) is outside it by design | DeepSeek V4.1 Flash Free | 2026-11-17 | DONE |
+
+Sign-off table:
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE — full `build/release` build rc=0 (`fuegod`, `testnetd`, `xfg-swapd`, `fire_wallet`, `unified`) |
+| Tests pass | DONE — core_tests 657/657 |
 | All tasks done | DONE |

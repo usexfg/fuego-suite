@@ -402,13 +402,16 @@ const Hearth = (() => {
   }
 
   async function refreshMetrics() {
-    const [pool, heat, price] = await Promise.allSettled([
-      App.daemonPost('/amm_pool_info'), App.daemonPost('/heat_metrics'),
-      App.daemonPost('/get_fuego_price')
-    ]);
-    updatePoolInfo(pool.status === 'fulfilled' ? pool.value : null);
-    updateHeatMetrics(heat.status === 'fulfilled' ? heat.value : null);
-    updateReferencePrice(price.status === 'fulfilled' ? price.value : null);
+    // Single pull: the daemon aggregates HEAT metrics + AMM pool + price + treasury
+    // into one /network_summary response instead of three parallel calls.
+    try {
+      const data = await App.daemonPost('/network_summary');
+      updatePoolInfo(data.amm || data);
+      updateHeatMetrics(data.heat || data);
+      updateReferencePrice(data.price || data);
+    } catch (e) {
+      // Keep the last good values when the aggregate pull fails.
+    }
   }
 
   // ── Order Console ──

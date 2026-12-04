@@ -2853,6 +2853,38 @@ struct COMMAND_RPC_GET_FUEGO_PRICE {
   };
 };
 
+/** @brief Aggregate single-pull snapshot: HEAT metrics, AMM pool, price and treasury.
+ *
+ *  Combines the standalone HEAT / AMM / price / treasury sub-responses into one payload
+ *  so dashboards, explorers, bots and agent-facing apps can answer a whole operations
+ *  summary (HEAT supply, burn/mint volume, redemption rate, pool spot and swap fees,
+ *  XFG/HEAT price, HEARTHSTONE USD peg, treasury/fee pool) from a single RPC call
+ *  against a remote node, instead of one call per endpoint.
+ */
+struct COMMAND_RPC_GET_NETWORK_SUMMARY {
+  typedef EMPTY_STRUCT request;
+
+  struct response {
+    std::string status;
+    uint64_t height = 0;
+    COMMAND_RPC_GET_HEAT_METRICS::response heat;
+    COMMAND_RPC_AMM_POOL_INFO::response amm;
+    COMMAND_RPC_GET_TREASURY_INFO::response treasury;
+    COMMAND_RPC_GET_FUEGO_PRICE::response price;
+    std::string note;
+
+    void serialize(ISerializer &s) {
+      KV_MEMBER(status)
+      KV_MEMBER(height)
+      KV_MEMBER(heat)
+      KV_MEMBER(amm)
+      KV_MEMBER(treasury)
+      KV_MEMBER(price)
+      KV_MEMBER(note)
+    }
+  };
+};
+
 struct COMMAND_RPC_ADD_SWAP_FEE {
   struct request {
     uint64_t amount;

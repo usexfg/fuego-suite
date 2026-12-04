@@ -434,6 +434,8 @@ public:
   bool broadcastEscrowRefundDirect(SwapStateMachine& sm);
   bool refundFundedLeg(SwapStateMachine& sm, uint32_t currentHeight);
   bool holdRefundOnlySwap(SwapStateMachine& sm);
+  void reservePersistedFundingInputs();
+  bool failSwapWhoseFundingTxIsDead(SwapStateMachine& sm);
   bool walletPayoutAddress(PayoutAddress& address) const;
   static PeerMessage keyExchangeFor(const SwapParams& params);
   static bool hasFundsLocked(const SwapParams& params);

@@ -34,6 +34,11 @@
 #include <netinet/in.h>
 #include <unistd.h>
 #include "Common/Base64.h"
+#include "Common/StringTools.h"
+#include "CryptoNoteCore/CryptoNoteSerialization.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
+#include "Serialization/BinarySerializationTools.h"
+#include <memory>
 
 using namespace XfgSwap;
 
@@ -338,6 +343,70 @@ int main() {
     daemonBuffer << daemonIn.rdbuf();
     check(daemonBuffer.str().find("m_fundingInputs.selectAndReserve(") != std::string::npos,
           "fundEscrow reserves its inputs");
+  }
+
+  // ---- persisted funding txs: key images survive a restart, rejection is classified from the chain
+  {
+    const auto imageOf = [](uint8_t seed) {
+      Crypto::KeyImage image;
+      std::memset(&image, seed, sizeof(image));
+      return image;
+    };
+    CryptoNote::Transaction fundingTx;
+    fundingTx.version = CryptoNote::TRANSACTION_VERSION_2;
+    for (const uint8_t seed : {0x41, 0x42}) {
+      CryptoNote::KeyInput input;
+      input.amount = 1000;
+      input.keyImage = imageOf(seed);
+      fundingTx.inputs.push_back(input);
+    }
+    const std::string fundingHex = Common::toHex(CryptoNote::storeToBinary(fundingTx));
+    SwapFunding::KeyImageSet images;
+    check(SwapFunding::fundingTxKeyImages(fundingHex, images) && images.size() == 2 &&
+              images.count(imageOf(0x41)) == 1 && images.count(imageOf(0x42)) == 1,
+          "a persisted funding tx yields the key image of every input");
+    SwapFunding::KeyImageSet unparsed;
+    check(!SwapFunding::fundingTxKeyImages("00", unparsed), "garbage is not a funding tx");
+
+    SwapFunding::InputReservations restarted;
+    restarted.reserveKeyImages(images);
+    std::vector<WalletOutput> wallet = {output(500, 1, 0), output(500, 2, 0)};
+    wallet[0].keyImage = imageOf(0x41);
+    wallet[1].keyImage = imageOf(0x43);
+    std::vector<WalletOutput> chosen;
+    std::string error;
+    check(restarted.reservedCount() == 2 && restarted.selectAndReserve(wallet, 400, chosen, error) &&
+              chosen.size() == 1 && std::memcmp(&chosen[0].keyImage, &wallet[1].keyImage, sizeof(Crypto::KeyImage)) == 0,
+          "inputs of a persisted funding tx stay reserved after a restart and are not selected again");
+    restarted.releaseKeyImages(images);
+    check(restarted.reservedCount() == 1, "releasing a failed funding tx's key images frees exactly them");
+
+    using Presence = TxPresence;
+    const auto probeOf = [&](std::vector<Presence> presences, bool spent, bool queryWorks) {
+      auto remaining = std::make_shared<std::vector<Presence>>(std::move(presences));
+      SwapFunding::FundingTxProbe probe;
+      probe.presence = [remaining]() {
+        const Presence next = remaining->front();
+        if (remaining->size() > 1) remaining->erase(remaining->begin());
+        return next;
+      };
+      probe.keyImageSpent = [spent, queryWorks](const Crypto::KeyImage&, bool& out) { out = spent; return queryWorks; };
+      return probe;
+    };
+    using Fate = SwapFunding::FundingTxFate;
+    check(SwapFunding::classifyRejectedFundingTx(probeOf({Presence::ABSENT}, true, true), images) == Fate::DEAD_DOUBLE_SPEND,
+          "absent tx with an input already spent on chain is a proven double spend");
+    check(SwapFunding::classifyRejectedFundingTx(probeOf({Presence::PRESENT}, true, true), images) == Fate::LIVE,
+          "a tx on the chain is live (its own spend of the key image is not a double spend)");
+    check(SwapFunding::classifyRejectedFundingTx(probeOf({Presence::ABSENT, Presence::PRESENT}, true, true), images) ==
+              Fate::UNPROVEN,
+          "a tx mined between the probes is not declared dead");
+    check(SwapFunding::classifyRejectedFundingTx(probeOf({Presence::ABSENT}, false, true), images) == Fate::UNPROVEN,
+          "a rejection with no input spent on chain is not proof (full pool, unsynced node)");
+    check(SwapFunding::classifyRejectedFundingTx(probeOf({Presence::ABSENT}, true, false), images) == Fate::UNPROVEN,
+          "a failed key image query is not proof");
+    check(SwapFunding::classifyRejectedFundingTx(probeOf({Presence::UNKNOWN}, true, true), images) == Fate::UNPROVEN,
+          "an unreadable chain is not proof");
   }
 
   check(walletTransferListSurvivesSegmentedReplyWithAuth(),

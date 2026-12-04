@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "FuegoRpcClient.h"
 #include "SwapTxBuilder.h"
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
@@ -28,8 +29,6 @@
 #include <vector>
 
 namespace XfgSwap {
-
-class FuegoRpcClient;
 
 // A key output the wallet owns and can spend, with everything a ring signature needs.
 // The one-time secret is wiped when the object is destroyed.
@@ -105,12 +104,29 @@ public:
   bool selectAndReserve(std::vector<WalletOutput> candidates, uint64_t required,
                         std::vector<WalletOutput>& selected, std::string& error);
   void release(const std::vector<WalletOutput>& inputs);
+  void reserveKeyImages(const KeyImageSet& keyImages);
+  void releaseKeyImages(const KeyImageSet& keyImages);
   size_t reservedCount();
 
 private:
   std::mutex m_mutex;
   KeyImageSet m_reserved;
 };
+
+// Key images of every input of a serialized funding tx.
+bool fundingTxKeyImages(const std::string& txHex, KeyImageSet& keyImages);
+
+// What the chain proves about a funding tx the node has not accepted. DEAD_DOUBLE_SPEND needs the
+// tx absent from the main chain both before and after finding one of its key images spent on the
+// main chain: that spend belongs to another tx, so this one can never confirm. A rejection
+// without that proof stays UNPROVEN, because "Failed" alone also covers a full pool or a node
+// that is not synced.
+enum class FundingTxFate { LIVE, UNPROVEN, DEAD_DOUBLE_SPEND };
+struct FundingTxProbe {
+  std::function<TxPresence()> presence;
+  std::function<bool(const Crypto::KeyImage&, bool&)> keyImageSpent;
+};
+FundingTxFate classifyRejectedFundingTx(const FundingTxProbe& probe, const KeyImageSet& keyImages);
 
 enum class PersistedBroadcast { NOT_PERSISTED, REJECTED, BROADCAST };
 

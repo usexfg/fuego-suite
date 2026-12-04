@@ -546,6 +546,8 @@ void SwapDaemon::start(uint16_t p2pPort, const std::string& p2pBind) {
   m_priceWorker.pollOnce(static_cast<int64_t>(std::time(nullptr)));
   m_priceWorker.start();
 
+  reservePersistedFundingInputs();
+
   std::vector<std::string> swapIds = m_db.listSwaps();
   int recovered = 0;
   int autoRefunded = 0;
@@ -2933,6 +2935,46 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
   return true;
 }
 
+void SwapDaemon::reservePersistedFundingInputs() {
+  for (const std::string& swapId : m_db.listSwaps()) {
+    SwapStateMachine sm;
+    if (!m_db.loadSwap(swapId, sm) || sm.isTerminal()) continue;
+    const SwapParams& params = sm.params();
+    if (params.escrowFundingTxHex.empty() || sm.currentState() >= SwapState::ADAPTOR_ESCROW_FUNDED) continue;
+    SwapFunding::KeyImageSet keyImages;
+    if (!SwapFunding::fundingTxKeyImages(params.escrowFundingTxHex, keyImages)) {
+      m_logger(Logging::ERROR) << "Swap " << swapId << " has a persisted funding tx that cannot be parsed; its inputs stay unreserved";
+      continue;
+    }
+    m_fundingInputs.reserveKeyImages(keyImages);
+    m_logger(Logging::INFO) << "Swap " << swapId << ": reserved " << keyImages.size()
+      << " input(s) of the unconfirmed escrow funding tx " << Common::podToHex(params.escrowTxHash);
+  }
+}
+
+bool SwapDaemon::failSwapWhoseFundingTxIsDead(SwapStateMachine& sm) {
+  SwapParams& params = sm.params();
+  SwapFunding::KeyImageSet keyImages;
+  if (!SwapFunding::fundingTxKeyImages(params.escrowFundingTxHex, keyImages)) return false;
+  const std::string txHashHex = Common::podToHex(params.escrowTxHash);
+  SwapFunding::FundingTxProbe probe;
+  probe.presence = [&]() { return m_rpc.probeTransactionOnChain(txHashHex); };
+  probe.keyImageSpent = [&](const Crypto::KeyImage& keyImage, bool& spent) { return m_rpc.isKeyImageSpent(keyImage, spent); };
+  if (SwapFunding::classifyRejectedFundingTx(probe, keyImages) != SwapFunding::FundingTxFate::DEAD_DOUBLE_SPEND) {
+    return false;
+  }
+  m_logger(Logging::ERROR) << "Swap " << params.swapId << ": the node rejects escrow funding tx " << txHashHex
+    << ", the tx is not on the chain and one of its inputs is already spent on the chain by another tx. "
+       "The escrow never existed, so no refund is needed; failing the swap and releasing its inputs";
+  params.escrowTxHash = Crypto::Hash{};
+  params.escrowOutputIndex = 0;
+  params.escrowFundingTxHex.clear();
+  sm.transition(SwapState::FAILED);
+  m_db.saveSwap(sm);
+  m_fundingInputs.releaseKeyImages(keyImages);
+  return true;
+}
+
 bool SwapDaemon::keepsOriginalClaimPath(const SwapParams& params) {
   return params.amountProtocolVersion == AMOUNT_PROTOCOL_PER_SIDE_FEE && !params.ctrLockTxId.empty();
 }
@@ -3060,7 +3102,7 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
             m_logger(Logging::INFO) << "Swap " << swapId << " -> ADAPTOR_ESCROW_FUNDED";
           } else if (!params.escrowFundingTxHex.empty()) {
             m_logger(Logging::INFO) << "  Escrow not on chain yet; rebroadcasting the persisted funding tx";
-            m_rpc.sendRawTransaction(params.escrowFundingTxHex);
+            if (!m_rpc.sendRawTransaction(params.escrowFundingTxHex)) failSwapWhoseFundingTxIsDead(sm);
           }
         } else if (escrowTxKnown && verifyEscrowFunding(params)) {
           sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);

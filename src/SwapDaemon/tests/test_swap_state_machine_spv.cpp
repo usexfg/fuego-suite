@@ -43,6 +43,8 @@ struct SwapDaemonTestAccess {
   static bool handleCtrLocked(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleCtrLocked(sm); }
   static bool handleWaitingSpv(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleWaitingSpv(sm); }
   static bool handlePreSigsReady(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handlePreSigsReady(sm); }
+  static void reservePersistedFundingInputs(SwapDaemon& daemon) { daemon.reservePersistedFundingInputs(); }
+  static size_t reservedFundingInputs(SwapDaemon& daemon) { return daemon.m_fundingInputs.reservedCount(); }
   static bool processSwap(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.processSwap(sm); }
   static bool holdRefundOnlySwap(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.holdRefundOnlySwap(sm); }
   static bool keepsOriginalClaimPath(const SwapParams& params) { return SwapDaemon::keepsOriginalClaimPath(params); }
@@ -1391,6 +1393,137 @@ static bool test_lock_gate_needs_escrow_depth() {
   return ok;
 }
 
+namespace {
+class FundingRejectingNode {
+public:
+  FundingRejectingNode(bool inputSpentOnChain) {
+    m_server.Post(FuegoRpcWire::DaemonHttp::kGetHeight, [](const httplib::Request&, httplib::Response& response) {
+      response.set_content("{\"height\":1000,\"status\":\"OK\"}", "application/json");
+    });
+    m_server.Post(FuegoRpcWire::DaemonHttp::kSendRawTransaction, [](const httplib::Request&, httplib::Response& response) {
+      response.set_content("{\"status\":\"Failed\"}", "application/json");
+    });
+    m_server.Post(FuegoRpcWire::DaemonHttp::kGetTransactions, [](const httplib::Request&, httplib::Response& response) {
+      response.set_content("{\"missed_tx\":[\"x\"],\"txs_as_hex\":[],\"status\":\"OK\"}", "application/json");
+    });
+    m_server.Post(FuegoRpcWire::DaemonHttp::kIsKeyImageSpent, [inputSpentOnChain](const httplib::Request&, httplib::Response& response) {
+      response.set_content(std::string("{\"spent\":") + (inputSpentOnChain ? "true" : "false") + ",\"status\":\"OK\"}", "application/json");
+    });
+    m_port = m_server.bind_to_any_port("127.0.0.1");
+    m_thread = std::thread([this] { m_server.listen_after_bind(); });
+    while (!m_server.is_running()) std::this_thread::yield();
+  }
+  ~FundingRejectingNode() {
+    m_server.stop();
+    if (m_thread.joinable()) m_thread.join();
+  }
+  int port() const { return m_port; }
+
+private:
+  httplib::Server m_server;
+  std::thread m_thread;
+  int m_port = 0;
+};
+
+std::string persistedFundingTxHex(uint8_t keyImageSeed) {
+  CryptoNote::Transaction tx;
+  tx.version = CryptoNote::TRANSACTION_VERSION_2;
+  CryptoNote::KeyInput input;
+  input.amount = 1000;
+  std::memset(&input.keyImage, keyImageSeed, sizeof(input.keyImage));
+  tx.inputs.push_back(input);
+  return Common::toHex(CryptoNote::storeToBinary(tx));
+}
+
+SwapParams bobWithPersistedFundingTx(const std::string& swapId, uint8_t keyImageSeed) {
+  SwapParams params{};
+  params.swapId = swapId;
+  params.pair = SwapPair::BTC;
+  params.role = SwapRole::BOB;
+  std::memset(&params.escrowTxHash, keyImageSeed, sizeof(params.escrowTxHash));
+  params.escrowFundingTxHex = persistedFundingTxHex(keyImageSeed);
+  return params;
+}
+}
+
+static bool test_unconfirmed_funding_inputs_stay_reserved_across_restart() {
+  std::cout << "  test_unconfirmed_funding_inputs_stay_reserved_across_restart... ";
+  namespace fs = std::filesystem;
+  const fs::path base = fs::temp_directory_path() /
+      ("xfg-funding-restart-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(base);
+  bool ok = true;
+  auto expect = [&](bool condition, const std::string& label) {
+    if (!condition) { std::cout << " [" << label << "]"; ok = false; }
+  };
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  {
+    SwapDaemon first("127.0.0.1", 1, base.string(), logger);
+    first.database().setEncryptionKey("funding-restart-key");
+    SwapStateMachine pending(bobWithPersistedFundingTx("pending-funding", 0x51));
+    pending.transition(SwapState::ADAPTOR_KEYS_EXCHANGED);
+    first.database().saveSwap(pending);
+    SwapStateMachine confirmed(bobWithPersistedFundingTx("confirmed-funding", 0x52));
+    confirmed.transition(SwapState::ADAPTOR_KEYS_EXCHANGED);
+    confirmed.transition(SwapState::ADAPTOR_ESCROW_FUNDED);
+    first.database().saveSwap(confirmed);
+  }
+  SwapDaemon restarted("127.0.0.1", 1, base.string(), logger);
+  restarted.database().setEncryptionKey("funding-restart-key");
+  expect(SwapDaemonTestAccess::reservedFundingInputs(restarted) == 0, "a fresh daemon holds no reservation before load");
+  SwapDaemonTestAccess::reservePersistedFundingInputs(restarted);
+  expect(SwapDaemonTestAccess::reservedFundingInputs(restarted) == 1,
+         "load reserves the key image of the unconfirmed funding tx and not of the confirmed one");
+  std::error_code ignored;
+  fs::remove_all(base, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
+static bool test_dead_funding_tx_fails_the_swap_and_frees_its_inputs() {
+  std::cout << "  test_dead_funding_tx_fails_the_swap_and_frees_its_inputs... ";
+  namespace fs = std::filesystem;
+  const fs::path base = fs::temp_directory_path() /
+      ("xfg-funding-dead-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(base);
+  bool ok = true;
+  auto expect = [&](bool condition, const std::string& label) {
+    if (!condition) { std::cout << " [" << label << "]"; ok = false; }
+  };
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  for (const bool inputSpentOnChain : {false, true}) {
+    const std::string swapId = inputSpentOnChain ? "double-spent" : "merely-rejected";
+    FundingRejectingNode node(inputSpentOnChain);
+    SwapDaemon daemon("127.0.0.1", node.port(), (base / swapId).string(), logger);
+    daemon.database().setEncryptionKey("funding-dead-key");
+    SwapStateMachine sm(bobWithPersistedFundingTx(swapId, 0x61));
+    sm.transition(SwapState::ADAPTOR_KEYS_EXCHANGED);
+    daemon.database().saveSwap(sm);
+    SwapDaemonTestAccess::reservePersistedFundingInputs(daemon);
+    expect(SwapDaemonTestAccess::reservedFundingInputs(daemon) == 1, swapId + ": inputs reserved from the persisted tx");
+
+    SwapDaemonTestAccess::processSwap(daemon, sm);
+    SwapStateMachine archived;
+    const bool stillActive = daemon.database().loadSwap(swapId, archived);
+    if (inputSpentOnChain) {
+      expect(sm.currentState() == SwapState::FAILED && !stillActive, "a proven double spend moves the swap to a terminal state");
+      expect(sm.params().escrowFundingTxHex.empty(), "the persisted funding hex is cleared");
+      Crypto::Hash zeroHash{};
+      expect(std::memcmp(&sm.params().escrowTxHash, &zeroHash, sizeof(zeroHash)) == 0, "the persisted funding hash is cleared");
+      expect(SwapDaemonTestAccess::reservedFundingInputs(daemon) == 0, "the reservations are released");
+    } else {
+      expect(sm.currentState() == SwapState::ADAPTOR_KEYS_EXCHANGED && stillActive &&
+                 !sm.params().escrowFundingTxHex.empty(),
+             "a rejection with no proof leaves the swap and its persisted tx alone");
+      expect(SwapDaemonTestAccess::reservedFundingInputs(daemon) == 1, "an unproven rejection keeps the inputs reserved");
+    }
+  }
+  std::error_code ignored;
+  fs::remove_all(base, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 static bool test_point_lock_notice_keeps_the_whole_state(const std::string& statePrefix, SwapPair counterChain) {
   std::cout << "  test_point_lock_notice_keeps_the_whole_state (" << statePrefix << ")... ";
   namespace fs = std::filesystem;
@@ -1604,7 +1737,7 @@ static bool test_ring_round1_carries_janus_filler() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 34;
+  int pass = 0, total = 36;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1631,6 +1764,8 @@ int main() {
   if (test_point_lock_requires_cross_curve_proof()) ++pass;
   if (test_point_lock_gate_needs_verified_proof()) ++pass;
   if (test_lock_gate_needs_escrow_depth()) ++pass;
+  if (test_unconfirmed_funding_inputs_stay_reserved_across_restart()) ++pass;
+  if (test_dead_funding_tx_fails_the_swap_and_frees_its_inputs()) ++pass;
   if (test_point_lock_notice_keeps_the_whole_state("tr1:", SwapPair::BTC)) ++pass;
   if (test_point_lock_notice_keeps_the_whole_state("bs1:", SwapPair::BCH)) ++pass;
   if (test_point_lock_notice_keeps_the_whole_state("ptlc:", SwapPair::SOL)) ++pass;

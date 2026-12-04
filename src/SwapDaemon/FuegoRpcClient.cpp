@@ -545,6 +545,21 @@ bool FuegoRpcClient::getTransactionsByHash(const std::vector<std::string>& txHas
   }
 }
 
+TxPresence FuegoRpcClient::probeTransactionOnChain(const std::string& txHashHex) {
+  try {
+    const Common::JsonValue json = Common::JsonValue::fromString(
+        daemonPost(FuegoRpcWire::DaemonHttp::kGetTransactions, "{\"txs_hashes\":[\"" + txHashHex + "\"]}"));
+    if (!json.isObject()) return TxPresence::UNKNOWN;
+    if (json.contains("missed_tx") && json("missed_tx").isArray() && json("missed_tx").size() > 0)
+      return TxPresence::ABSENT;
+    if (json.contains("txs_as_hex") && json("txs_as_hex").isArray() && json("txs_as_hex").size() > 0)
+      return TxPresence::PRESENT;
+    return TxPresence::UNKNOWN;
+  } catch (const std::exception&) {
+    return TxPresence::UNKNOWN;
+  }
+}
+
 bool FuegoRpcClient::isKeyImageSpent(const Crypto::KeyImage& keyImage, bool& spent) {
   try {
     std::ostringstream body;

@@ -17,6 +17,8 @@
 #include "Common/StringTools.h"
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteBasic.h"
+#include "CryptoNoteCore/CryptoNoteSerialization.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 
 #include <openssl/crypto.h>
@@ -128,6 +130,16 @@ bool InputReservations::selectAndReserve(std::vector<WalletOutput> candidates, u
 void InputReservations::release(const std::vector<WalletOutput>& inputs) {
   std::lock_guard<std::mutex> lock(m_mutex);
   for (const WalletOutput& input : inputs) m_reserved.erase(input.keyImage);
+}
+
+void InputReservations::reserveKeyImages(const KeyImageSet& keyImages) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_reserved.insert(keyImages.begin(), keyImages.end());
+}
+
+void InputReservations::releaseKeyImages(const KeyImageSet& keyImages) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  for (const Crypto::KeyImage& keyImage : keyImages) m_reserved.erase(keyImage);
 }
 
 size_t InputReservations::reservedCount() {
@@ -274,3 +286,34 @@ PersistedBroadcast persistThenBroadcast(const std::function<bool()>& persist,
 
 }  // namespace SwapFunding
 }  // namespace XfgSwap
+
+namespace XfgSwap {
+namespace SwapFunding {
+
+bool fundingTxKeyImages(const std::string& txHex, KeyImageSet& keyImages) {
+  keyImages.clear();
+  std::vector<uint8_t> blob;
+  CryptoNote::Transaction tx;
+  if (!Common::fromHex(txHex, blob) || !CryptoNote::fromBinaryArray(tx, blob)) return false;
+  for (const CryptoNote::TransactionInput& input : tx.inputs) {
+    const CryptoNote::KeyInput* keyInput = boost::get<CryptoNote::KeyInput>(&input);
+    if (!keyInput) return false;
+    keyImages.insert(keyInput->keyImage);
+  }
+  return !keyImages.empty();
+}
+
+FundingTxFate classifyRejectedFundingTx(const FundingTxProbe& probe, const KeyImageSet& keyImages) {
+  const TxPresence before = probe.presence();
+  if (before == TxPresence::PRESENT) return FundingTxFate::LIVE;
+  if (before == TxPresence::UNKNOWN) return FundingTxFate::UNPROVEN;
+  for (const Crypto::KeyImage& keyImage : keyImages) {
+    bool spent = false;
+    if (!probe.keyImageSpent(keyImage, spent) || !spent) continue;
+    return probe.presence() == TxPresence::ABSENT ? FundingTxFate::DEAD_DOUBLE_SPEND : FundingTxFate::UNPROVEN;
+  }
+  return FundingTxFate::UNPROVEN;
+}
+
+}
+}

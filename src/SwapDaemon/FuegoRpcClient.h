@@ -53,6 +53,8 @@ struct TransferResult {
 };
 
 // Minimal parsed output from a fetched transaction.
+enum class TxPresence { PRESENT, ABSENT, UNKNOWN };
+
 struct TxOutputInfo {
   uint64_t amount;
   Crypto::PublicKey targetKey;  // KeyOutput target public key
@@ -148,6 +150,10 @@ public:
   // Whether the node already has this key image spent on chain. Pool spends are not included;
   // getPoolSpentKeyImages covers those.
   bool isKeyImageSpent(const Crypto::KeyImage& keyImage, bool& spent);
+
+  // ABSENT only on an explicit missed_tx answer; any transport or parse failure is UNKNOWN.
+  // The pool is not consulted.
+  TxPresence probeTransactionOnChain(const std::string& txHashHex);
 
   // Key images spent by every transaction in the node's pool (one /get_pool_changes.bin call).
   bool getPoolSpentKeyImages(std::vector<Crypto::KeyImage>& keyImages);

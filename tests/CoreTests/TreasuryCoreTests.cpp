@@ -6650,17 +6650,26 @@ void testRebuildCacheReproducesTheSwapFeeStateAfterARefund() {
 void testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver() {
   SwapEscrowSettlement s("daemonclaim");
   TEST(s.chain.ok);
-  XfgSwap::SwapParams params;
-  params.xfgAmount = 100 * parameters::COIN;
-  std::memset(params.escrowTxHash.data, 0xAB, sizeof(params.escrowTxHash.data));
   Crypto::PublicKey destination{};
   std::memset(&destination, 0x11, sizeof(destination));
-  Transaction claim;
-  Crypto::Hash prefixHash;
-  TEST(XfgSwap::SwapTxBuilder::buildClaimTx(params, destination, false, claim, prefixHash));
-  TEST(claim.outputs.size() == 1);
-  TEST(s.settles(claim));
-  TEST(s.fee == NETWORK_MINIMUM_FEE);
+  for (const uint64_t amount : {100 * parameters::COIN, uint64_t{12345600}, uint64_t{12345649}, uint64_t{12345650},
+                                uint64_t{12345699}, FIRST_AMOUNT_THAT_PAYS_A_CLAIM}) {
+    XfgSwap::SwapParams params;
+    params.xfgAmount = amount;
+    std::memset(params.escrowTxHash.data, 0xAB, sizeof(params.escrowTxHash.data));
+    Transaction claim;
+    Crypto::Hash prefixHash;
+    TEST(XfgSwap::SwapTxBuilder::buildClaimTx(params, destination, false, claim, prefixHash));
+    TEST(claim.outputs.size() == 1);
+    TEST(claim.outputs[0].amount == amount - swapSideFee(amount, false));
+    TEST(s.settles(claim));
+    TEST(s.fee == NETWORK_MINIMUM_FEE);
+  }
+  XfgSwap::SwapParams belowTheFloor;
+  belowTheFloor.xfgAmount = FIRST_AMOUNT_THAT_PAYS_A_CLAIM - 1;
+  Transaction unbuilt;
+  Crypto::Hash unusedPrefix;
+  TEST(!XfgSwap::SwapTxBuilder::buildClaimTx(belowTheFloor, destination, false, unbuilt, unusedPrefix));
 }
 
 void testFundingBlockAccruesTheSideFeeAndTheMinerKeepsTheNetworkFee() {

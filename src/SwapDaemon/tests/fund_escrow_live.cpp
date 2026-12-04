@@ -77,8 +77,15 @@ int main(int argc, char** argv) {
   const uint64_t fee = SwapTxBuilder::MIN_FEE;
   const uint64_t changeWanted = 1234567;
   if (outputs.size() < 3 || outputs[1].amount <= fee + changeWanted) return fail("wallet has too few outputs for a multi-input escrow");
-  const uint64_t escrowAmount = outputs[0].amount + outputs[1].amount - fee - changeWanted;
-  std::printf("escrow amount %llu needs both of the two largest outputs\n", static_cast<unsigned long long>(escrowAmount));
+  const uint64_t budget = outputs[0].amount + outputs[1].amount - fee - changeWanted;
+  uint64_t escrowAmount = 0;
+  for (uint64_t candidate = budget / 101 * 100 - 102; candidate <= budget / 101 * 100 + 102; ++candidate) {
+    if (candidate + CryptoNote::swapSideFee(candidate, true) == budget) escrowAmount = candidate;
+  }
+  if (escrowAmount == 0) return fail("no escrow amount leaves exactly the wanted change after the side fee");
+  const uint64_t fundingSideFee = CryptoNote::swapSideFee(escrowAmount, true);
+  std::printf("escrow amount %llu, funder side fee %llu, needs both of the two largest outputs\n",
+              static_cast<unsigned long long>(escrowAmount), static_cast<unsigned long long>(fundingSideFee));
 
   ChainClientConfig config;
   config.xfgWalletRpcHost = "127.0.0.1";
@@ -128,7 +135,7 @@ int main(int argc, char** argv) {
       funding.outputs[0].amount != escrowAmount) {
     return fail("output 0 is not the exact escrow");
   }
-  if (inputTotal - outputTotal != fee + 567) return fail("fee is not MIN_FEE plus the folded dust");
+  if (inputTotal - outputTotal != fundingSideFee + fee + 567) return fail("surplus is not side fee plus MIN_FEE plus the folded dust");
 
   CryptoNote::Transaction claim;
   Crypto::Hash prefixHash;
@@ -136,6 +143,14 @@ int main(int argc, char** argv) {
   Crypto::SecretKey payoutSecret;
   Crypto::generate_keys(payoutKey, payoutSecret);
   if (!SwapTxBuilder::buildClaimTx(params, payoutKey, true, claim, prefixHash)) return fail("claim build");
+  if (claim.outputs.size() != 1 || claim.outputs[0].amount != escrowAmount - fundingSideFee) {
+    return fail("claim output is not the escrow amount minus the side fee");
+  }
+  std::printf("claim pays %llu of %llu (side fee %llu stays as surplus)\n",
+              static_cast<unsigned long long>(claim.outputs[0].amount), static_cast<unsigned long long>(escrowAmount),
+              static_cast<unsigned long long>(fundingSideFee));
+  std::printf("expected protocol credit %llu\n",
+              static_cast<unsigned long long>(fundingSideFee + fundingSideFee - CryptoNote::parameters::MINIMUM_FEE));
   Crypto::Signature signature;
   Crypto::generate_signature(prefixHash, claimPublic, claimSecret, signature);
   claim.signatures.push_back({signature});

@@ -329,6 +329,13 @@ int main() {
     CHECK(!deserializePeerMessage(serializePeerMessage(treasuryOutputOffer), refused),
           "an offer on the treasury-output amount protocol is refused");
 
+    PeerMessage twoPercentAtClaimOffer = kx;
+    twoPercentAtClaimOffer.keyExchange.amountProtocolVersion = AMOUNT_PROTOCOL_WITHHELD_FEE;
+    PeerMessage refusedTwoPercent{};
+    CHECK(!deserializePeerMessage(serializePeerMessage(twoPercentAtClaimOffer), refusedTwoPercent),
+          "an offer on the 2%-at-claim amount protocol 3 is refused");
+    CHECK(AMOUNT_PROTOCOL_PER_SIDE_FEE == 4, "the per-side fee amount protocol is version 4");
+
     // A v1 key exchange contains no amount binding and must remain visibly v1
     // after decoding so the receiving v2 state machine can reject it.
     PeerMessage legacy{};

@@ -2,8 +2,11 @@
 # usage: testnet-escrow-funding.sh [bin-dir]   (default: build/src)
 # Two loopback testnet nodes, one fire_wallet RPC, and the SwapDaemon funding path
 # (SwapDaemon::fundEscrow) driven by fund_escrow_live. The wallet's mined coinbase outputs are
-# spent together into a v11 swap escrow, the funding tx is mined, the escrow is claimed (the node
-# only accepts that when it indexed the escrow output), and both nodes must show both txs.
+# spent together into a v11 swap escrow, the funding tx is mined (surplus = the funder's 1% side fee
+# plus the network fee), the escrow is claimed (the claimer gets x minus the 1% side fee, the node
+# only accepts that when it indexed the escrow output), and both nodes must show both txs. The
+# protocol credit the node reports (epoch history plus pending) must equal the funding side fee plus
+# the claim side fee less the 8000-atom miner fee.
 # The counterparty chain is not exercised. Env: PORT_BASE (default 33000), KEEP_WORK=1.
 set -uo pipefail
 
@@ -134,6 +137,15 @@ main() {
   stop_mining
   [ "$driver_status" -eq 0 ] || fail "fund_escrow_live exited $driver_status"
   grep -q '^LIVE OK' "$WORK/logs/driver.out" || fail "driver did not report LIVE OK"
+
+  local expected_credit reported_credit
+  expected_credit=$(sed -n 's/^expected protocol credit //p' "$WORK/logs/driver.out" | head -n 1)
+  [ -n "$expected_credit" ] || fail "driver did not report the expected protocol credit"
+  reported_credit=$(( $(node_get 1 get_public_audit | jq -r '.swap_fee_xfg_pending // 0') +
+    $(node_get 1 get_epoch_history '{"count":1000}' | jq -r '[.epochs[].swap_fees_collected] | add // 0') ))
+  [ "$reported_credit" -eq "$expected_credit" ] ||
+    fail "protocol credit on node 1 is $reported_credit, expected $expected_credit"
+  log "protocol credit $reported_credit atoms = funding side fee + claim side fee - 8000"
 
   local funding claim
   funding=$(sed -n 's/^funding tx //p' "$WORK/logs/driver.out" | head -n 1)

@@ -66,10 +66,15 @@ static void testConstantAndPredicate() {
   check(!isSwapAmountAtLeastMinimum(999999), "999,999 is below the minimum");
   check(isSwapAmountAtLeastMinimum(1000000), "1,000,000 is accepted");
   check(isSwapAmountAtLeastMinimum(1000001), "1,000,001 is accepted");
-  const uint64_t feeShare = CryptoNote::swapEscrowProtocolFee(MINIMUM_SWAP_XFG_AMOUNT, CryptoNote::SWAP_ESCROW_MODE_REFUND, true);
-  check(feeShare == 10000, "the consensus fee on the minimum swap is 10,000 atoms");
+  const uint64_t feeShare = CryptoNote::swapSideFee(MINIMUM_SWAP_XFG_AMOUNT, true);
+  check(feeShare == 10000, "each side's consensus fee on the minimum swap is 10,000 atoms");
   check(feeShare >= CryptoNote::parameters::MINIMUM_FEE + CryptoNote::parameters::DEFAULT_DUST_THRESHOLD + 1,
         "that fee covers the claim network fee and leaves more than dust");
+  check(CryptoNote::swapEscrowAmountPaysClaim(MINIMUM_SWAP_XFG_AMOUNT, true, CryptoNote::parameters::MINIMUM_FEE),
+        "the minimum swap is above the consensus escrow floor");
+  check(CryptoNote::swapEscrowAmountPaysClaim(900100, true, CryptoNote::parameters::MINIMUM_FEE) &&
+        !CryptoNote::swapEscrowAmountPaysClaim(900099, true, CryptoNote::parameters::MINIMUM_FEE),
+        "the consensus escrow floor is 900,100 atoms");
 }
 
 static std::string rpcInitiateMessage(RpcServer& server, uint64_t amount) {

@@ -153,7 +153,7 @@ static bool test_refund_signature() {
     CryptoNote::KeyOutput ko;
     ko.key = bob.ourSwapPubKey;
     CryptoNote::TransactionOutput o;
-    o.amount = bob.xfgAmount - 100000;
+    o.amount = bob.xfgAmount - SwapTxBuilder::NETWORK_MINIMUM_FEE;
     o.target = ko;
     tx.outputs.push_back(o);
     CryptoNote::getObjectHash(
@@ -236,62 +236,61 @@ static bool test_serialization_roundtrip() {
 }
 
 static bool test_claim_fee_rounding() {
-  std::cout << "[5] Claim fee: signed prefix equals broadcast prefix, fee table\n";
-  struct Row { uint64_t amount; uint64_t claimFee; uint64_t refundFee; };
+  std::cout << "[5] Side fee table; signed claim prefix equals broadcast claim prefix for every remainder\n";
+  struct Row { uint64_t amount; uint64_t sideFee; };
   const Row table[] = {
-    {100000000, 2000000, 1000000},
-    {100000050, 2000000, 1000000},
-    {100000099, 2000000, 1000000},
-    {1, 0, 0},
-    {150, 2, 1},
-    {99, 0, 0},
-    {199, 2, 1},
+    {100000000, 1000000},
+    {100000050, 1000000},
+    {100000099, 1000000},
+    {1, 0},
+    {150, 1},
+    {99, 0},
+    {199, 1},
   };
   for (const Row& row : table) {
-    CHECK(CryptoNote::swapEscrowProtocolFee(row.amount, CryptoNote::SWAP_ESCROW_MODE_CLAIM, false) == row.claimFee,
-          "claim fee table, amount " << row.amount);
-    CHECK(CryptoNote::swapEscrowProtocolFee(row.amount, CryptoNote::SWAP_ESCROW_MODE_REFUND, false) == row.refundFee,
-          "refund fee table, amount " << row.amount);
-    CHECK(CryptoNote::swapEscrowProtocolFee(row.amount, CryptoNote::SWAP_ESCROW_MODE_CLAIM, true) == row.claimFee,
-          "testnet claim fee table, amount " << row.amount);
+    CHECK(CryptoNote::swapSideFee(row.amount, false) == row.sideFee, "side fee table, amount " << row.amount);
+    CHECK(CryptoNote::swapSideFee(row.amount, true) == row.sideFee, "testnet side fee table, amount " << row.amount);
   }
-  CHECK(CryptoNote::swapEscrowProtocolFee(UINT64_MAX, CryptoNote::SWAP_ESCROW_MODE_CLAIM, false) ==
-        2 * (UINT64_MAX / 100), "128-bit multiply does not overflow at UINT64_MAX");
+  CHECK(CryptoNote::swapSideFee(UINT64_MAX, false) == UINT64_MAX / 100,
+        "128-bit multiply does not overflow at UINT64_MAX");
 
-  const uint64_t amounts[] = {100000000, 100000050, 100000099, 1, 150, 2000000};
+  const uint64_t amounts[] = {100000000, 100000050, 100000099, 12345600, 12345649, 12345650, 12345699,
+                              900099, 900100, 1, 150, 2000000};
   for (uint64_t amount : amounts) {
     SwapParams alice, bob;
     if (!setupKeys(alice, bob)) { CHECK(false, "setup"); return false; }
     alice.xfgAmount = bob.xfgAmount = amount;
     std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
     std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
-  
+
     CryptoNote::Transaction signedTx, broadcastTx;
     Crypto::Hash signedPrefix, broadcastPrefix;
     const bool signedBuilt = SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, false, signedTx, signedPrefix);
     alice.protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
     const bool broadcastBuilt = SwapTxBuilder::buildDeterministicClaimTx(
         alice, alice.ourSwapPubKey, alice.protocolFee, broadcastTx, broadcastPrefix);
-    if (!signedBuilt || !broadcastBuilt) {
-      CHECK(amount <= SwapTxBuilder::claimProtocolFee(alice, false) + SwapTxBuilder::MIN_FEE, "unbuildable only when amount cannot cover the fee, amount " << amount);
-      continue;
-    }
+    const bool payable = CryptoNote::swapEscrowAmountPaysClaim(amount, false, SwapTxBuilder::NETWORK_MINIMUM_FEE);
+    CHECK(signedBuilt == payable && broadcastBuilt == payable,
+          "a claim builds exactly when the side fee can pay it, amount " << amount);
+    if (!signedBuilt || !broadcastBuilt) continue;
     CHECK(std::memcmp(&signedPrefix, &broadcastPrefix, sizeof(signedPrefix)) == 0,
           "signed claim prefix equals broadcast claim prefix, amount " << amount);
+    CHECK(signedTx.outputs.size() == 1 && signedTx.outputs[0].amount == amount - CryptoNote::swapSideFee(amount, false),
+          "claim pays amount - side fee, amount " << amount);
   }
   return true;
 }
 
-static bool test_claim_pays_one_output_and_leaves_fee_plus_min_fee() {
-  std::cout << "[6] Claim tx: one output, surplus is protocol fee + network fee, both roles identical\n";
-  const uint64_t amounts[] = {100000000, 12345650, 2000000};
+static bool test_claim_pays_one_output_and_leaves_exactly_the_side_fee() {
+  std::cout << "[6] Claim tx: one output of amount - side fee, so the surplus is exactly the side fee, both roles identical\n";
+  const uint64_t amounts[] = {100000000, 12345650, 12345600, 12345649, 12345699, 2000000, 900100};
   for (uint64_t amount : amounts) {
     SwapParams alice, bob;
     if (!setupKeys(alice, bob)) { CHECK(false, "setup"); return false; }
     alice.xfgAmount = bob.xfgAmount = amount;
     std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
     std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
-      const uint64_t protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
+    const uint64_t protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
 
     CryptoNote::Transaction txA, txB;
     Crypto::Hash prefixA, prefixB;
@@ -300,17 +299,19 @@ static bool test_claim_pays_one_output_and_leaves_fee_plus_min_fee() {
           "both roles build the claim, amount " << amount);
     CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "identical prefixes, amount " << amount);
     CHECK(txA.outputs.size() == 1, "single output, amount " << amount);
-    CHECK(!txA.outputs.empty() && txA.outputs[0].amount == amount - protocolFee - SwapTxBuilder::MIN_FEE,
-          "output is amount - protocol fee - network fee, amount " << amount);
+    CHECK(!txA.outputs.empty() && amount - txA.outputs[0].amount == protocolFee,
+          "surplus is exactly the side fee, amount " << amount);
   }
 
-  SwapParams tiny, unused;
-  if (!setupKeys(tiny, unused)) { CHECK(false, "setup"); return false; }
-  tiny.xfgAmount = 10000;
-  CryptoNote::Transaction tx;
-  Crypto::Hash prefix;
-  CHECK(!SwapTxBuilder::buildClaimTx(tiny, tiny.ourSwapPubKey, false, tx, prefix),
-        "amount that cannot cover protocol fee + network fee is refused");
+  for (const uint64_t tooSmall : {uint64_t{10000}, uint64_t{900099}}) {
+    SwapParams tiny, unused;
+    if (!setupKeys(tiny, unused)) { CHECK(false, "setup"); return false; }
+    tiny.xfgAmount = tooSmall;
+    CryptoNote::Transaction tx;
+    Crypto::Hash prefix;
+    CHECK(!SwapTxBuilder::buildClaimTx(tiny, tiny.ourSwapPubKey, false, tx, prefix),
+          "amount whose side fee cannot pay a claim is refused, amount " << tooSmall);
+  }
   return true;
 }
 
@@ -364,7 +365,7 @@ int main() {
   test_escrow_key_image_determinism();
   test_serialization_roundtrip();
   test_claim_fee_rounding();
-  test_claim_pays_one_output_and_leaves_fee_plus_min_fee();
+  test_claim_pays_one_output_and_leaves_exactly_the_side_fee();
   test_presig_round_refuses_a_claim_prefix_the_peer_did_not_build();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;

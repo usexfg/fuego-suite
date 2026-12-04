@@ -419,7 +419,7 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
     }
     if (!isSwapAmountAtLeastMinimum(xfgAmount)) {
       return rpcError(-32602, "xfg_amount " + std::to_string(xfgAmount) + " is below the minimum swap amount of " +
-                                  std::to_string(MIN_SWAP_XFG_ATOMS) + " atomic units");
+                                  std::to_string(MINIMUM_SWAP_XFG_AMOUNT) + " atomic units");
     }
     if (ctrAmount == 0) {
       return rpcError(-32602, "ctr_amount must be > 0");

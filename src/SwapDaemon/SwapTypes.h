@@ -36,22 +36,17 @@ constexpr uint8_t AMOUNT_PROTOCOL_LEGACY_COOPERATIVE = 1;
 constexpr uint8_t AMOUNT_PROTOCOL_TREASURY_OUTPUT = 2;
 constexpr uint8_t AMOUNT_PROTOCOL_WITHHELD_FEE = 3;
 
-// The smallest swap whose protocol fee (SWAP_FEE_RATE_BPS of the amount, rounded down) is
-// above the dust threshold. Owner decision: below this the fee rounds into dust.
-constexpr uint64_t MIN_SWAP_XFG_ATOMS =
-    (CryptoNote::parameters::DEFAULT_DUST_THRESHOLD + 1) * CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR /
-    CryptoNote::parameters::SWAP_FEE_RATE_BPS;
-static_assert(MIN_SWAP_XFG_ATOMS == 100100, "minimum swap is 100,100 atoms (0.010010 XFG)");
-static_assert(MIN_SWAP_XFG_ATOMS * CryptoNote::parameters::SWAP_FEE_RATE_BPS /
-                      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR >
-                  CryptoNote::parameters::DEFAULT_DUST_THRESHOLD,
-              "the fee on the minimum swap is above dust");
-static_assert((MIN_SWAP_XFG_ATOMS - 1) * CryptoNote::parameters::SWAP_FEE_RATE_BPS /
-                      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR <=
-                  CryptoNote::parameters::DEFAULT_DUST_THRESHOLD,
-              "one atom less and the fee is dust");
+// Owner decision: the smallest accepted swap is 0.1 XFG. The claimer's SWAP_FEE_RATE_BPS share of
+// it must cover the claim network fee and still leave more than dust.
+constexpr uint64_t MINIMUM_SWAP_XFG_AMOUNT = CryptoNote::parameters::COIN / 10;
+constexpr uint64_t SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CLAIM_FEE_AND_LEAVES_NON_DUST =
+    (CryptoNote::parameters::MINIMUM_FEE + CryptoNote::parameters::DEFAULT_DUST_THRESHOLD + 1) *
+    CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR / CryptoNote::parameters::SWAP_FEE_RATE_BPS;
+static_assert(MINIMUM_SWAP_XFG_AMOUNT == 1000000, "minimum swap is 0.1 XFG = 1,000,000 atoms");
+static_assert(MINIMUM_SWAP_XFG_AMOUNT >= SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CLAIM_FEE_AND_LEAVES_NON_DUST,
+              "the fee share of the minimum swap covers the claim network fee and leaves more than dust");
 
-constexpr bool isSwapAmountAtLeastMinimum(uint64_t xfgAtoms) { return xfgAtoms >= MIN_SWAP_XFG_ATOMS; }
+constexpr bool isSwapAmountAtLeastMinimum(uint64_t xfgAtoms) { return xfgAtoms >= MINIMUM_SWAP_XFG_AMOUNT; }
 
 constexpr bool isDirectEscrowAmountProtocol(uint8_t version) {
   return version >= AMOUNT_PROTOCOL_TREASURY_OUTPUT;

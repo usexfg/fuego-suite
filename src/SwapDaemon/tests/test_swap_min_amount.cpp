@@ -50,9 +50,9 @@ static void check(bool condition, const std::string& label) {
   }
 }
 
-static const uint64_t kBelow = MIN_SWAP_XFG_ATOMS - 1;
-static const uint64_t kAt = MIN_SWAP_XFG_ATOMS;
-static const uint64_t kAbove = MIN_SWAP_XFG_ATOMS + 1;
+static const uint64_t kBelow = MINIMUM_SWAP_XFG_AMOUNT - 1;
+static const uint64_t kAt = MINIMUM_SWAP_XFG_AMOUNT;
+static const uint64_t kAbove = MINIMUM_SWAP_XFG_AMOUNT + 1;
 static const char* kRefusal = "below the minimum swap amount";
 
 static std::filesystem::path freshDir(const std::string& tag) {
@@ -61,14 +61,15 @@ static std::filesystem::path freshDir(const std::string& tag) {
 }
 
 static void testConstantAndPredicate() {
-  check(MIN_SWAP_XFG_ATOMS == 100100, "minimum swap is 100,100 atoms");
-  check(!isSwapAmountAtLeastMinimum(100099), "100,099 is below the minimum");
-  check(isSwapAmountAtLeastMinimum(100100), "100,100 is accepted");
-  check(isSwapAmountAtLeastMinimum(100101), "100,101 is accepted");
-  check(CryptoNote::swapEscrowProtocolFee(100100, CryptoNote::SWAP_ESCROW_MODE_REFUND, true) == 1001,
-        "the consensus refund fee on 100,100 is 1,001 atoms, above dust");
-  check(CryptoNote::swapEscrowProtocolFee(100099, CryptoNote::SWAP_ESCROW_MODE_REFUND, true) == 1000,
-        "the consensus refund fee on 100,099 is 1,000 atoms, dust");
+  check(MINIMUM_SWAP_XFG_AMOUNT == CryptoNote::parameters::COIN / 10, "minimum swap is 0.1 XFG");
+  check(MINIMUM_SWAP_XFG_AMOUNT == 1000000, "minimum swap is 1,000,000 atoms");
+  check(!isSwapAmountAtLeastMinimum(999999), "999,999 is below the minimum");
+  check(isSwapAmountAtLeastMinimum(1000000), "1,000,000 is accepted");
+  check(isSwapAmountAtLeastMinimum(1000001), "1,000,001 is accepted");
+  const uint64_t feeShare = CryptoNote::swapEscrowProtocolFee(MINIMUM_SWAP_XFG_AMOUNT, CryptoNote::SWAP_ESCROW_MODE_REFUND, true);
+  check(feeShare == 10000, "the consensus fee on the minimum swap is 10,000 atoms");
+  check(feeShare >= CryptoNote::parameters::MINIMUM_FEE + CryptoNote::parameters::DEFAULT_DUST_THRESHOLD + 1,
+        "that fee covers the claim network fee and leaves more than dust");
 }
 
 static std::string rpcInitiateMessage(RpcServer& server, uint64_t amount) {
@@ -85,9 +86,9 @@ static void testRpcInitiate() {
   {
     SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
     RpcServer server(daemon, logger, std::string(64, 'a'));
-    check(rpcInitiateMessage(server, kBelow).find(kRefusal) != std::string::npos, "RPC initiate refuses 100,099");
-    check(rpcInitiateMessage(server, kAt).find(kRefusal) == std::string::npos, "RPC initiate gets past the amount rule at 100,100");
-    check(rpcInitiateMessage(server, kAbove).find(kRefusal) == std::string::npos, "RPC initiate gets past the amount rule at 100,101");
+    check(rpcInitiateMessage(server, kBelow).find(kRefusal) != std::string::npos, "RPC initiate refuses 999,999");
+    check(rpcInitiateMessage(server, kAt).find(kRefusal) == std::string::npos, "RPC initiate gets past the amount rule at 1,000,000");
+    check(rpcInitiateMessage(server, kAbove).find(kRefusal) == std::string::npos, "RPC initiate gets past the amount rule at 1,000,001");
   }
   std::filesystem::remove_all(dir);
 }
@@ -154,9 +155,9 @@ static void testManagedOffers() {
     const std::string json = R"({"offers":[{"pair":3,"xfgAmount":)" + std::to_string(amount) + R"(,"slippagePct":5}]})";
     return manager.loadConfigFromJson(json) ? manager.activeOfferCount() : size_t(999);
   };
-  check(managerLoading(kBelow) == 0, "a managed offer of 100,099 is not loaded");
-  check(managerLoading(kAt) == 1, "a managed offer of 100,100 is loaded");
-  check(managerLoading(kAbove) == 1, "a managed offer of 100,101 is loaded");
+  check(managerLoading(kBelow) == 0, "a managed offer of 999,999 is not loaded");
+  check(managerLoading(kAt) == 1, "a managed offer of 1,000,000 is loaded");
+  check(managerLoading(kAbove) == 1, "a managed offer of 1,000,001 is loaded");
 }
 
 int main() {

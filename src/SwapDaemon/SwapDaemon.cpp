@@ -1019,7 +1019,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
   }
   if (!isSwapAmountAtLeastMinimum(params.xfgAmount)) {
     m_logger(Logging::ERROR) << "XFG amount " << params.xfgAmount << " is below the minimum swap amount of "
-                             << MIN_SWAP_XFG_ATOMS << " atomic units";
+                             << MINIMUM_SWAP_XFG_AMOUNT << " atomic units";
     return false;
   }
 
@@ -1320,7 +1320,7 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
 
   if (!isSwapAmountAtLeastMinimum(sm.params().xfgAmount)) {
     const std::string msg = "XFG amount " + std::to_string(sm.params().xfgAmount) +
-                            " is below the minimum swap amount of " + std::to_string(MIN_SWAP_XFG_ATOMS) +
+                            " is below the minimum swap amount of " + std::to_string(MINIMUM_SWAP_XFG_AMOUNT) +
                             " atomic units";
     m_logger(Logging::ERROR) << msg;
     return {false, msg};
@@ -4594,7 +4594,7 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   }
   if (!isSwapAmountAtLeastMinimum(fillAmount)) {
     m_logger(Logging::ERROR) << "Offer " << offerId << " fill of " << fillAmount
-                             << " is below the minimum swap amount of " << MIN_SWAP_XFG_ATOMS << " atomic units";
+                             << " is below the minimum swap amount of " << MINIMUM_SWAP_XFG_AMOUNT << " atomic units";
     return false;
   }
 

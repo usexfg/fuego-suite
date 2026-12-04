@@ -83,7 +83,7 @@ bool OfferManager::loadConfigFromJson(const std::string& json) {
       }
       if (!isSwapAmountAtLeastMinimum(mo.xfgAmount)) {
         m_logger(Logging::ERROR) << "Managed offer skipped: xfgAmount " << mo.xfgAmount
-                                 << " is below the minimum swap amount of " << MIN_SWAP_XFG_ATOMS << " atomic units";
+                                 << " is below the minimum swap amount of " << MINIMUM_SWAP_XFG_AMOUNT << " atomic units";
         continue;
       }
       if (mo.slippagePct > 100) {

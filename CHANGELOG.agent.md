@@ -4,7 +4,7 @@
 **Agent**: Claude Code (thread t34, Sonnet)
 **Start date**: 2026-12-04
 **Consensus impact**: none. Daemon side only.
-**Assumptions**: the daemon already holds the maker spend and view secrets (config xfgViewKeyHex, setMakerKeys), so the custody model is unchanged and no wallet RPC is added; the wallet's output set is derived from wallet get_transfers (hashes) plus the node (tx blob, global indexes, key image spent); minimum swap 100,100 atoms is the owner's decision.
+**Assumptions**: the daemon already holds the maker spend and view secrets (config xfgViewKeyHex, setMakerKeys), so the custody model is unchanged and no wallet RPC is added; the wallet's output set is derived from wallet get_transfers (hashes) plus the node (tx blob, global indexes, key image spent); minimum swap 0.1 XFG (1,000,000 atoms, MINIMUM_SWAP_XFG_AMOUNT) is the owner's decision, revised from 100,100 by the coordinator.
 **Evidence**: /home/claude/out/t34.md
 
 | # | Task | Owner | Date | Status |
@@ -13,13 +13,13 @@
 | 2 | T2 multi-input funding, remove optimize path | t34 | 2026-12-04 | DONE |
 | 3 | T3 minimum swap constant, enforcement, static_assert, boundary tests | t34 | 2026-12-04 | DONE |
 | 4 | T4 core_tests funding scenarios | t34 | 2026-12-04 | DONE |
-| 5 | T5 local funding run | t34 | 2026-12-04 | TODO |
+| 5 | T5 local funding run (live run9 PASS; also found version-1 funding tx and prefix-hash escrow id) | t34 | 2026-12-04 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | TODO | |
-| Tests pass | TODO | |
-| All tasks done | TODO | |
+| Build compiles | DONE: full ninja -j2, 0 errors | t34 2026-12-04 |
+| Tests pass | DONE: core_tests 7508/7508 alone, heat_e2e_tests 29/29, test_swap_min_amount 25/0, daemon test_* all pass except 6 needing live services or arguments (evm_anvil_gate, sol_e2e, sol_validator_gate, utxo_regtest, xmr_live_e2e, price_status) | t34 2026-12-04 |
+| All tasks done | DONE | t34 2026-12-04 |
 
 ## Guardian findings on t33: block cache swap escrow index, v11 fee split remainder, funding reserve, optimize check (t33c)
 

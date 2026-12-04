@@ -314,6 +314,49 @@ static bool test_claim_pays_one_output_and_leaves_fee_plus_min_fee() {
   return true;
 }
 
+static bool presigsVerifyOnBothSides(SwapParams& alice, SwapParams& bob,
+                                     const Crypto::Hash& aliceMessage, const Crypto::Hash& bobMessage) {
+  adaptor_session_init(alice, aliceMessage, true);
+  adaptor_session_init(bob, bobMessage, true);
+  adaptor_partial_sign(alice);
+  adaptor_partial_sign(bob);
+  alice.musig2.peerPartialSig = bob.musig2.ourPartialSig;
+  bob.musig2.peerPartialSig = alice.musig2.ourPartialSig;
+  const bool aliceAccepts = adaptor_partial_verify(alice);
+  const bool bobAccepts = adaptor_partial_verify(bob);
+  return aliceAccepts && bobAccepts;
+}
+
+static bool test_presig_round_refuses_a_claim_prefix_the_peer_did_not_build() {
+  std::cout << "[7] Presig round: peers that build different claim prefixes never verify each other\n";
+  SwapParams alice, bob;
+  if (!setupKeys(alice, bob)) { CHECK(false, "setup"); return false; }
+  std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
+  std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
+
+  CryptoNote::Transaction aliceTx, bobTx, shiftedTx;
+  Crypto::Hash alicePrefix, bobPrefix, shiftedPrefix;
+  const bool built =
+      SwapTxBuilder::buildClaimTx(alice, alice.ourSwapPubKey, false, aliceTx, alicePrefix) &&
+      SwapTxBuilder::buildClaimTx(bob, bob.peerSwapPubKey, false, bobTx, bobPrefix) &&
+      SwapTxBuilder::buildDeterministicClaimTx(
+          bob, bob.peerSwapPubKey, SwapTxBuilder::claimProtocolFee(bob, false) + 1, shiftedTx, shiftedPrefix);
+  CHECK(built, "claim prefixes build");
+  CHECK(std::memcmp(&alicePrefix, &shiftedPrefix, sizeof(alicePrefix)) != 0,
+        "a one-atomic-unit fee difference changes the prefix");
+
+  CHECK(presigsVerifyOnBothSides(alice, bob, alicePrefix, bobPrefix),
+        "control: both roles build the claim with buildClaimTx and the presigs verify");
+
+  SwapParams aliceAgain, bobAgain;
+  if (!setupKeys(aliceAgain, bobAgain)) { CHECK(false, "setup"); return false; }
+  std::memset(aliceAgain.escrowTxHash.data, 0xAB, sizeof(aliceAgain.escrowTxHash.data));
+  std::memset(bobAgain.escrowTxHash.data, 0xAB, sizeof(bobAgain.escrowTxHash.data));
+  CHECK(!presigsVerifyOnBothSides(aliceAgain, bobAgain, alicePrefix, shiftedPrefix),
+        "Alice's prefix with a different fee: the peer partial signature is refused");
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
@@ -322,6 +365,7 @@ int main() {
   test_serialization_roundtrip();
   test_claim_fee_rounding();
   test_claim_pays_one_output_and_leaves_fee_plus_min_fee();
+  test_presig_round_refuses_a_claim_prefix_the_peer_did_not_build();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

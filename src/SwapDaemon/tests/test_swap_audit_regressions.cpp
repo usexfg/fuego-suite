@@ -18,12 +18,15 @@
 #include <algorithm>
 #include <cstring>
 #include <iostream>
+#include <set>
+#include <string>
 
 #include "crypto/dleq.h"
 #include "SwapDaemon/AdaptorSwap.h"
 #include "crypto/secp_adaptor.h"
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
+#include "SwapDaemon/SwapStateMachine.h"
 #include "SwapDaemon/SwapTimelock.h"
 #include "SwapDaemon/SwapTypes.h"
 
@@ -229,12 +232,37 @@ static void testAdaptorDleqRejectsCrossSwapReplay() {
         "the legitimate counterparty still accepts it");
 }
 
+// ── Claim prefix agreement precedes the counterparty lock (t33 T6) ───────────
+
+static void testCounterpartyLockIsUnreachableBeforeThePresigRound() {
+  std::cout << "\nt33 T6: ADAPTOR_CTR_LOCKED is reachable only through ADAPTOR_PRESIGS_READY, every pair\n";
+  std::set<XfgSwap::SwapChainFamily> families;
+  for (const XfgSwap::SwapPairDescriptor& descriptor : XfgSwap::SWAP_PAIR_CATALOG) {
+    families.insert(descriptor.family);
+
+    XfgSwap::SwapParams params;
+    params.pair = descriptor.pair;
+    XfgSwap::SwapStateMachine machine(params);
+    const std::string pairName = descriptor.key;
+    CHECK(machine.transition(XfgSwap::SwapState::ADAPTOR_KEYS_EXCHANGED), pairName << ": keys exchanged");
+    CHECK(!machine.transition(XfgSwap::SwapState::ADAPTOR_CTR_LOCKED),
+          pairName << ": no lock straight after the key exchange");
+    CHECK(machine.transition(XfgSwap::SwapState::ADAPTOR_ESCROW_FUNDED), pairName << ": escrow funded");
+    CHECK(!machine.transition(XfgSwap::SwapState::ADAPTOR_CTR_LOCKED),
+          pairName << ": no lock while the escrow is funded but the presigs are not ready");
+    CHECK(machine.transition(XfgSwap::SwapState::ADAPTOR_PRESIGS_READY), pairName << ": presigs ready");
+    CHECK(machine.transition(XfgSwap::SwapState::ADAPTOR_CTR_LOCKED), pairName << ": lock after the presigs");
+  }
+  CHECK(families.size() == 7, "the catalog spans all seven chain families");
+}
+
 int main() {
   std::cout << "Swap security audit regressions\n===============================\n";
   testAdaptorExtractBindsToPublishedPoint();
   testLockTimeoutFloor();
   testDleqIsBoundToItsSwap();
   testAdaptorDleqRejectsCrossSwapReplay();
+  testCounterpartyLockIsUnreachableBeforeThePresigRound();
   std::cout << "\n===============================\n"
             << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;

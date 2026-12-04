@@ -1642,6 +1642,7 @@ public:
   static void clearSpots(Blockchain& c) { c.m_blockSpotHistory.clear(); }
   static uint64_t currentEpochSwapFees(const Blockchain& c) { return c.m_currentEpochSwapFees; }
   static uint64_t totalSwapFeesCollected(const Blockchain& c) { return c.m_totalSwapFeesCollected; }
+  static size_t swapEscrowIndexAmounts(const Blockchain& c) { return c.m_indexManager.swapEscrowOutputs().data().size(); }
   static void setCurrentEpochSwapFees(Blockchain& c, uint64_t v) { c.m_currentEpochSwapFees = v; }
   static void setCdFeeHeatInAccumulator(Blockchain& c, uint64_t v) { c.m_ammPool.cdHearthFeeAccumulator += v; }
   static uint64_t twapAccumulatorLow(const Blockchain& c) { return static_cast<uint64_t>(c.m_twapAccumulator); }
@@ -6233,6 +6234,72 @@ void testSwapFeeUndoSurvivesARestartBeforeThePop() {
   TEST(sameState("swapfee_restart_pop", before, VaultCoreTestAccess::stateFields(restarted.chain), "m_commitmentIndex"));
 }
 
+struct EscrowAfterCleanRestart {
+  EscrowKeys keys;
+  Crypto::Hash fundingTxId;
+  AccountPublicAddress miner;
+  std::unique_ptr<TestChain> restarted;
+  bool ok = false;
+
+  EscrowAfterCleanRestart(const std::string& tag, uint32_t refundTimeout, uint32_t heightAtRestart) {
+    {
+      FundedEscrow e(tag, SWAP_TEST_AMOUNT, refundTimeout);
+      if (!e.ok) return;
+      e.chain.keepDirectory = true;
+      if (!e.mineUntilNextBlockIs(heightAtRestart)) return;
+      keys = e.keys;
+      fundingTxId = e.fundingTxId;
+      miner = e.miner;
+      if (!e.chain.chain.deinit()) return;
+    }
+    restarted = std::make_unique<TestChain>(tag, true, true);
+    ok = restarted->ok && restarted->chain.getCurrentBlockchainHeight() == heightAtRestart;
+  }
+
+  Transaction spendTx(uint8_t mode) const {
+    const uint64_t protocolFee = swapEscrowProtocolFee(SWAP_TEST_AMOUNT, mode, true);
+    return escrowSpendTx(fundingTxId, SWAP_TEST_AMOUNT, mode, keys, protocolFee, restarted->currency.minimumFee());
+  }
+
+  bool mine(const Transaction& spend) {
+    return mineBlockCarrying(*restarted, miner, {spend}, restarted->currency.minimumFee());
+  }
+};
+
+void expectSpendAfterCleanRestartAccrues(const char* tag, uint32_t refundTimeout, uint8_t mode, uint64_t expectedFee) {
+  EscrowAfterCleanRestart e(tag, refundTimeout, 37);
+  TEST(e.ok);
+  TEST(VaultCoreTestAccess::swapEscrowIndexAmounts(e.restarted->chain) == 1);
+  TEST(e.mine(e.spendTx(mode)));
+  TEST(e.restarted->chain.getCurrentBlockchainHeight() == 38);
+  TEST(VaultCoreTestAccess::currentEpochSwapFees(e.restarted->chain) == expectedFee);
+}
+
+void testClaimAfterACleanRestartMinesAndAccruesTheFee() {
+  expectSpendAfterCleanRestartAccrues("swapfee_cache_claim", 1000, SWAP_ESCROW_MODE_CLAIM, SWAP_TEST_CLAIM_FEE);
+}
+
+void testRefundAfterACleanRestartMinesAndAccruesTheFee() {
+  expectSpendAfterCleanRestartAccrues("swapfee_cache_refund", 36, SWAP_ESCROW_MODE_REFUND, SWAP_TEST_AMOUNT / 100);
+}
+
+void testSpendBlockPoppedAfterACleanRestartPushesBackToTheSameState() {
+  EscrowAfterCleanRestart e("swapfee_cache_repush", 1000, 40);
+  TEST(e.ok);
+  TestChain& chain = *e.restarted;
+  const uint64_t minerFee = chain.currency.minimumFee();
+  const Transaction spend = e.spendTx(SWAP_ESCROW_MODE_CLAIM);
+  TEST(poolAccepts(chain, spend));
+  const Block spendBlock = blockCarrying(chain, e.miner, {spend}, minerFee);
+  TEST(mineAndConnect(chain, spendBlock));
+  const StateFields afterFirstPush = VaultCoreTestAccess::stateFields(chain.chain);
+  TEST(chain.chain.rollbackBlockchainTo(39));
+  TEST(chain.chain.getCurrentBlockchainHeight() == 40);
+  TEST(VaultCoreTestAccess::totalSwapFeesCollected(chain.chain) == 0);
+  TEST(mineAndConnect(chain, spendBlock));
+  TEST(sameState("swapfee_cache_repush", afterFirstPush, VaultCoreTestAccess::stateFields(chain.chain), "m_commitmentIndex"));
+}
+
 void expectRebuildReproducesSwapFeeState(const char* tag, uint32_t refundTimeout, uint32_t spendHeight, uint8_t mode, uint64_t expectedFee) {
   FundedEscrow e(tag, SWAP_TEST_AMOUNT, refundTimeout);
   TEST(e.ok);
@@ -6288,6 +6355,9 @@ void runSwapEscrowTests() {
   testEpochCloseCountsTheBoundaryBlocksOwnClaim();
   testPopRestoresTheSwapFeeAccumulators();
   testSwapFeeUndoSurvivesARestartBeforeThePop();
+  testClaimAfterACleanRestartMinesAndAccruesTheFee();
+  testRefundAfterACleanRestartMinesAndAccruesTheFee();
+  testSpendBlockPoppedAfterACleanRestartPushesBackToTheSameState();
   testRebuildCacheReproducesTheSwapFeeStateAfterAClaim();
   testRebuildCacheReproducesTheSwapFeeStateAfterARefund();
   testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();

@@ -1,3 +1,26 @@
+## Guardian findings on t33: block cache swap escrow index, v11 fee split remainder, funding reserve, optimize check (t33c)
+
+**Feature name**: C1 block cache persists the swap escrow index (cache v30); L1 v11 swap fee split keeps every atom; L3 SwapDaemon funding reserve matches the escrow-spend fee; V1 optimize RPC check; D1 protocol-fee scope docs
+**Agent**: Claude Code (thread t33c, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: C1 block cache archive version 29 -> 30 (forces one rebuild; no rule change). L1 changes the v11+ epoch-close swap fee split only (pre-v11 byte-identical). L3, V1, D1 do not touch consensus.
+**Assumptions**: spec is the task message; the cache serializer's discipline is a plain container serialize placed so a short or corrupt read leaves loaded() false and forces rebuildCache(); treasury share of swap fees is 0 at v11 (verified in L1).
+**Evidence**: /home/claude/out/t33.md (section t33c)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | C1 serialize swap_escrow_outputs, cache v30, tests (claim, refund, restart-pop-repush), audit of other containers | t33c | 2026-12-04 | IN PROGRESS |
+| 2 | L1 v11 swap fee split keeps every atom, test | t33c | 2026-12-04 | TODO |
+| 3 | L3 SwapDaemon funding reserve and stale text | t33c | 2026-12-04 | TODO |
+| 4 | V1 optimize RPC check | t33c | 2026-12-04 | TODO |
+| 5 | D1 docs: protocol fee scope | t33c | 2026-12-04 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | TODO | |
+| Tests pass | TODO | |
+| All tasks done | TODO | |
+
 ## Swap protocol fee derived from block data at v11 (t33)
 
 **Feature name**: swap escrow fee withheld from the escrow spend's XFG surplus (v11+), per-block accrual with undo record, `/addswapfee` retired, SwapDaemon builders without treasury output, claim-fee rounding fix

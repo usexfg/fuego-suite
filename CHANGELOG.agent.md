@@ -12,7 +12,7 @@
 | 1 | T1 method-name audit, fixes, unit test against the server tables | t34 | 2026-12-04 | DONE |
 | 2 | T2 multi-input funding, remove optimize path | t34 | 2026-12-04 | DONE |
 | 3 | T3 minimum swap constant, enforcement, static_assert, boundary tests | t34 | 2026-12-04 | DONE |
-| 4 | T4 core_tests funding scenarios | t34 | 2026-12-04 | TODO |
+| 4 | T4 core_tests funding scenarios | t34 | 2026-12-04 | DONE |
 | 5 | T5 local funding run | t34 | 2026-12-04 | TODO |
 
 | Gate | Status | Signed |

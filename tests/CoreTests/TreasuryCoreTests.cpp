@@ -21,6 +21,7 @@
 #include "CryptoNoteCore/FuegoCostIndex.h"
 #include "Treasury/VaultUtxoSet.h"
 #include "Treasury/VaultKeys.h"
+#include "SwapDaemon/SwapFunding.h"
 #include "SwapDaemon/SwapTxBuilder.h"
 #include "SwapDaemon/SwapTypes.h"
 #include "Common/Int128.h"
@@ -5846,6 +5847,7 @@ struct OwnedCoinbaseOutput {
   Crypto::PublicKey outputKey;
   Crypto::SecretKey outputSecret;
   uint32_t globalIndex = 0;
+  Crypto::Hash txHash{};
 };
 
 OwnedCoinbaseOutput ownedCoinbaseOutput(TestChain& t, const AccountKeys& miner, uint32_t height) {
@@ -5861,6 +5863,7 @@ OwnedCoinbaseOutput ownedCoinbaseOutput(TestChain& t, const AccountKeys& miner, 
   std::vector<uint32_t> globalIndexes;
   TEST(t.chain.getTransactionOutputGlobalIndexes(getObjectHash(coinbase), globalIndexes));
   owned.globalIndex = globalIndexes.at(0);
+  owned.txHash = getObjectHash(coinbase);
   return owned;
 }
 
@@ -6206,6 +6209,149 @@ void testDaemonBuiltEscrowFundingTxWithoutRemainderHasNoChangeOutput() {
   TEST(!underfunded.built);
 }
 
+XfgSwap::WalletOutput walletOutputFrom(const OwnedCoinbaseOutput& source) {
+  XfgSwap::WalletOutput output;
+  output.amount = source.amount;
+  output.globalIndex = source.globalIndex;
+  output.txHash = source.txHash;
+  output.outputIndex = 0;
+  output.outputKey = source.outputKey;
+  output.outputSecret = source.outputSecret;
+  Crypto::generate_key_image(source.outputKey, source.outputSecret, output.keyImage);
+  return output;
+}
+
+std::vector<OwnedCoinbaseOutput> threeOwnedCoinbaseOutputs(TestChain& t, const AccountBase& minerAccount) {
+  const AccountPublicAddress miner = minerAccount.getAccountKeys().address;
+  const uint32_t firstHeight = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 2;
+  std::vector<OwnedCoinbaseOutput> sources;
+  if (!mineUpTo(t, miner, firstHeight + 6)) return sources;
+  for (uint32_t offset = 0; offset < 3; ++offset) {
+    sources.push_back(ownedCoinbaseOutput(t, minerAccount.getAccountKeys(), firstHeight + offset));
+  }
+  return sources;
+}
+
+uint64_t amountOf(const OwnedCoinbaseOutput& a, const OwnedCoinbaseOutput& b) { return a.amount + b.amount; }
+
+void testDaemonBuiltFundingFromSeveralInputsIsMinedAndClaimed() {
+  TestChain t("t34_t4_multi", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const AccountPublicAddress miner = minerAccount.getAccountKeys().address;
+  const std::vector<OwnedCoinbaseOutput> sources = threeOwnedCoinbaseOutputs(t, minerAccount);
+  TEST(sources.size() == 3);
+
+  std::vector<XfgSwap::WalletOutput> wallet;
+  for (const OwnedCoinbaseOutput& source : sources) wallet.push_back(walletOutputFrom(source));
+  const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
+  const uint64_t escrowAmount = amountOf(sources[0], sources[1]) - fee - 1234567;
+  TEST(escrowAmount > sources[0].amount && escrowAmount > sources[1].amount && escrowAmount > sources[2].amount);
+
+  std::vector<XfgSwap::WalletOutput> chosen;
+  std::string selectionError;
+  TEST(XfgSwap::SwapFunding::selectFundingInputs(wallet, escrowAmount + fee, chosen, selectionError));
+  TEST(chosen.size() == 2);
+
+  std::vector<OwnedCoinbaseOutput> spent;
+  for (const XfgSwap::WalletOutput& pick : chosen) {
+    for (const OwnedCoinbaseOutput& source : sources) {
+      if (source.txHash == pick.txHash) spent.push_back(source);
+    }
+  }
+  TEST(spent.size() == 2);
+
+  const DaemonBuiltFunding funding(spent, escrowAmount, 1000);
+  TEST(funding.built);
+  TEST(funding.tx.inputs.size() == 2);
+  TEST(funding.tx.signatures.size() == 2);
+  TEST(funding.tx.outputs[0].amount == escrowAmount);
+  TEST(funding.tx.outputs[0].target.type() == typeid(TransactionOutputSwapEscrow));
+  std::vector<uint64_t> changeAmounts;
+  for (size_t index = 1; index < funding.tx.outputs.size(); ++index) changeAmounts.push_back(funding.tx.outputs[index].amount);
+  TEST((changeAmounts == std::vector<uint64_t>{4000, 30000, 200000, 1000000}));
+  TEST(funding.changeBelongsToTheWallet());
+  TEST(funding.paidFee() == fee + 567);
+
+  TEST(mineBlockCarrying(t, miner, {funding.tx}, funding.paidFee()));
+  const uint64_t protocolFee = swapEscrowProtocolFee(escrowAmount, SWAP_ESCROW_MODE_CLAIM, true);
+  const uint64_t minerFee = t.currency.minimumFee();
+  const Transaction claim = escrowSpendTx(getObjectHash(funding.tx), escrowAmount, SWAP_ESCROW_MODE_CLAIM,
+                                          funding.keys, protocolFee, minerFee);
+  TEST(mineBlockCarrying(t, miner, {claim}, minerFee));
+}
+
+void testEscrowFundingChangeBelowDustIsFoldedIntoTheFee() {
+  TestChain t("t34_t4_dust", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const std::vector<OwnedCoinbaseOutput> sources = threeOwnedCoinbaseOutputs(t, minerAccount);
+  TEST(sources.size() == 3);
+  const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
+  const uint64_t threshold = parameters::DEFAULT_DUST_THRESHOLD;
+
+  const DaemonBuiltFunding dustOnly(sources[0], sources[0].amount - fee - 567, 1000);
+  TEST(dustOnly.built);
+  TEST(dustOnly.tx.outputs.size() == 1);
+  TEST(dustOnly.paidFee() == fee + 567);
+  TEST(poolAccepts(t, dustOnly.tx));
+
+  const DaemonBuiltFunding atThreshold(sources[1], sources[1].amount - fee - threshold, 1000);
+  TEST(atThreshold.built && atThreshold.tx.outputs.size() == 1 && atThreshold.paidFee() == fee + threshold);
+
+  const DaemonBuiltFunding oneAboveThreshold(sources[2], sources[2].amount - fee - (threshold + 1), 1000);
+  TEST(oneAboveThreshold.built && oneAboveThreshold.tx.outputs.size() == 2);
+  TEST(oneAboveThreshold.tx.outputs[1].amount == threshold);
+  TEST(oneAboveThreshold.paidFee() == fee + 1);
+  for (const DaemonBuiltFunding* funding : {&dustOnly, &atThreshold, &oneAboveThreshold}) {
+    for (size_t index = 1; index < funding->tx.outputs.size(); ++index) {
+      TEST(funding->tx.outputs[index].amount > threshold || funding->tx.outputs[index].amount == threshold);
+    }
+  }
+}
+
+void testEscrowFundingWithExactCoverFromSeveralInputsHasNoChange() {
+  TestChain t("t34_t4_exact", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const std::vector<OwnedCoinbaseOutput> sources = threeOwnedCoinbaseOutputs(t, minerAccount);
+  TEST(sources.size() == 3);
+  const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
+  const std::vector<OwnedCoinbaseOutput> pair = {sources[0], sources[1]};
+  const DaemonBuiltFunding exact(pair, amountOf(sources[0], sources[1]) - fee, 1000);
+  TEST(exact.built);
+  TEST(exact.tx.inputs.size() == 2);
+  TEST(exact.tx.outputs.size() == 1);
+  TEST(exact.paidFee() == fee);
+  TEST(poolAccepts(t, exact.tx));
+}
+
+void testEscrowFundingRefusesInsufficientFundsWithAClearError() {
+  TestChain t("t34_t4_short", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const std::vector<OwnedCoinbaseOutput> sources = threeOwnedCoinbaseOutputs(t, minerAccount);
+  TEST(sources.size() == 3);
+  const uint64_t fee = XfgSwap::SwapTxBuilder::MIN_FEE;
+  const std::vector<OwnedCoinbaseOutput> pair = {sources[0], sources[1]};
+  const uint64_t oneTooMuch = amountOf(sources[0], sources[1]) - fee + 1;
+
+  const DaemonBuiltFunding refused(pair, oneTooMuch, 1000);
+  TEST(!refused.built);
+  TEST(refused.refusal.find("insufficient funds") != std::string::npos);
+  TEST(refused.refusal.find(std::to_string(amountOf(sources[0], sources[1]))) != std::string::npos);
+
+  std::vector<XfgSwap::WalletOutput> wallet = {walletOutputFrom(sources[0]), walletOutputFrom(sources[1])};
+  std::vector<XfgSwap::WalletOutput> chosen;
+  std::string selectionError;
+  TEST(!XfgSwap::SwapFunding::selectFundingInputs(wallet, oneTooMuch + fee, chosen, selectionError));
+  TEST(selectionError.find("insufficient spendable XFG") != std::string::npos);
+}
+
 void testRefundInBlockAccruesOnePercent() {
   FundedEscrow e("swapfee_refund", SWAP_TEST_AMOUNT, 36);
   TEST(e.ok);
@@ -6412,6 +6558,10 @@ void runSwapEscrowTests() {
   testEscrowFundingTxWithNoSurplusIsRefusedByThePool();
   testDaemonBuiltEscrowFundingTxPaysTheFeeAndIsClaimable();
   testDaemonBuiltEscrowFundingTxWithoutRemainderHasNoChangeOutput();
+  testDaemonBuiltFundingFromSeveralInputsIsMinedAndClaimed();
+  testEscrowFundingChangeBelowDustIsFoldedIntoTheFee();
+  testEscrowFundingWithExactCoverFromSeveralInputsHasNoChange();
+  testEscrowFundingRefusesInsufficientFundsWithAClearError();
 }
 
 int main() {

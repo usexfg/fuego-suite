@@ -6036,6 +6036,63 @@ void testWithheldSwapFeeIsAuditedAsPendingXfg() {
   TEST(e.chain.chain.getPublicAuditSnapshot().swapFeeXfgPending == 0);
 }
 
+Transaction daemonShapedEscrowFundingTx(const OwnedCoinbaseOutput& source, const EscrowKeys& keys, uint32_t refundTimeout) {
+  Transaction tx{};
+  tx.version = TRANSACTION_VERSION_1;
+  Crypto::KeyImage image;
+  Crypto::generate_key_image(source.outputKey, source.outputSecret, image);
+  KeyInput in{};
+  in.amount = source.amount;
+  in.outputIndexes = {source.globalIndex};
+  in.keyImage = image;
+  tx.inputs.push_back(in);
+  TransactionOutputSwapEscrow escrow{};
+  escrow.claimKey = keys.claim.publicKey;
+  escrow.refundKey = keys.refund.publicKey;
+  escrow.adaptorPoint = generateKeyPair().publicKey;
+  escrow.refundTimeout = refundTimeout;
+  TransactionOutput escrowOut;
+  escrowOut.amount = source.amount;
+  escrowOut.target = escrow;
+  tx.outputs.push_back(escrowOut);
+  addTransactionPublicKeyToExtra(tx.extra, generateKeyPair().publicKey);
+  const Crypto::PublicKey* ring[] = {&source.outputKey};
+  std::vector<Crypto::Signature> signatures(1);
+  Crypto::generate_ring_signature(transactionPrefixHashOf(tx), image, ring, 1, source.outputSecret, 0, signatures.data());
+  tx.signatures.push_back(signatures);
+  return tx;
+}
+
+void testEscrowFundingTxWithNoSurplusIsRefusedByThePool() {
+  TestChain t("t33_t9_pool", true);
+  TEST(t.ok);
+  AccountBase minerAccount;
+  minerAccount.generate();
+  const AccountPublicAddress miner = minerAccount.getAccountKeys().address;
+  const uint32_t sourceHeight = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 2;
+  TEST(mineUpTo(t, miner, sourceHeight + 1));
+  const OwnedCoinbaseOutput source = ownedCoinbaseOutput(t, minerAccount.getAccountKeys(), sourceHeight);
+  const EscrowKeys keys;
+  const uint32_t refundTimeout = 1000;
+
+  const Transaction noSurplus = daemonShapedEscrowFundingTx(source, keys, refundTimeout);
+  uint64_t inputs = 0, outputs = 0;
+  for (const TransactionInput& input : noSurplus.inputs) inputs += boost::get<KeyInput>(input).amount;
+  for (const TransactionOutput& output : noSurplus.outputs) outputs += output.amount;
+  TEST(inputs == outputs);
+
+  for (bool keptByBlock : {false, true}) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    const bool added = t.pool.add_tx(noSurplus, tvc, keptByBlock, t.chain.getCurrentBlockchainHeight());
+    TEST(!added);
+    TEST(tvc.m_tx_fee_too_small);
+  }
+  TEST(t.pool.get_transactions_count() == 0);
+
+  const Transaction withMinerFee = escrowFundingTx(source, keys, source.amount / 2, refundTimeout, t.currency.minimumFee());
+  TEST(poolAccepts(t, withMinerFee));
+}
+
 void testRefundInBlockAccruesOnePercent() {
   FundedEscrow e("swapfee_refund", SWAP_TEST_AMOUNT, 36);
   TEST(e.ok);
@@ -6126,6 +6183,7 @@ void runSwapEscrowTests() {
   testSwapFeeUndoSurvivesARestartBeforeThePop();
   testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();
   testWithheldSwapFeeIsAuditedAsPendingXfg();
+  testEscrowFundingTxWithNoSurplusIsRefusedByThePool();
 }
 
 int main() {

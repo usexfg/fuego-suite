@@ -336,6 +336,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/Decred/DcrChainClient.cpp
     SwapDaemon/Decred/DcrHtlcScript.cpp
     SwapDaemon/Ton/TonRpcClient.cpp
+    SwapDaemon/Ton/TonChainClient.cpp
     SwapDaemon/Ton/TonCell.cpp
     SwapDaemon/Sia/SiaRpcClient.cpp
     SwapDaemon/Sia/SiaHtlcScript.cpp
@@ -622,6 +623,12 @@ set_target_properties(test_sol_validator_gate PROPERTIES
 add_executable(test_sol_point_claim
     SwapDaemon/tests/test_sol_point_claim.cpp)
 target_link_libraries(test_sol_point_claim PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
+# Bob-side lock verification of the Sol, TON and SIA clients fails closed.
+add_executable(test_lock_verifiers_fail_closed
+    SwapDaemon/tests/test_lock_verifiers_fail_closed.cpp)
+target_link_libraries(test_lock_verifiers_fail_closed PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
 # R12a X7: BCH P2SH point lock script, spends and state.
@@ -978,6 +985,7 @@ add_executable(SwapDaemon
     SwapDaemon/Decred/DcrChainClient.cpp
     SwapDaemon/Decred/DcrHtlcScript.cpp
     SwapDaemon/Ton/TonRpcClient.cpp
+    SwapDaemon/Ton/TonChainClient.cpp
     SwapDaemon/Ton/TonCell.cpp
     SwapDaemon/Sia/SiaRpcClient.cpp
     SwapDaemon/Sia/SiaHtlcScript.cpp
@@ -1381,6 +1389,7 @@ set(_TEST_DAEMON_TARGETS
     test_bch_schnorr_adaptor
     test_bch_point_lock
     test_sol_point_claim
+    test_lock_verifiers_fail_closed
     test_utxo_point_lock
     test_bch_htlc
     test_bch_chain_client

@@ -11,7 +11,7 @@
 | 1 | HA escrow depth before ESCROW_FUNDED and lock, margin includes depth | t37 | 2026-12-04 | DONE |
 | 2 | HB v4 locked swap keeps claim path (v3 stays refund-only) | t37 | 2026-12-04 | DONE |
 | 3 | M1 reservations persist across restart; proven-dead funding tx fails swap cleanly | t37 | 2026-12-04 | DONE |
-| 4 | M2 Sol/TON/SIA verifyLock fail closed with runway | t37 | 2026-12-04 | TODO |
+| 4 | M2 Sol/TON/SIA verifyLock fail closed with runway | t37 | 2026-12-04 | DONE |
 | 5 | M3 timelock margin max(3600s, confirmations x block time + XFG runway) | t37 | 2026-12-04 | TODO |
 | 6 | M4 paged collectSpendableOutputs | t37 | 2026-12-04 | TODO |
 | 7 | D1 dust-free swap amounts | t37 | 2026-12-04 | TODO |

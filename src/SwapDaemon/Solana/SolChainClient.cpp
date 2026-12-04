@@ -232,14 +232,7 @@ ChainClientResult SolChainClient::verifyPointLock(const SwapParams& params) {
   return ChainClientResult::ok(params.ctrLockTxId);
 }
 
-ChainClientResult SolChainClient::verifyLock(const SwapParams& params) {
-  // Pure PTLC locks announce themselves via chainState prefix "ptlc:" and are
-  // verified against the bound adaptor point; legacy HTLC keeps the hash path.
-  if (usesPointLock(params)) return verifyPointLock(params);
-
-  SolHtlcInfo info;
-  if (!m_rpc->getHtlcState(params.ctrLockTxId, info))
-    return ChainClientResult::fail("SOL verifyLock: cannot read HTLC account state");
+ChainClientResult SolChainClient::judgeHashLock(const SolHtlcInfo& info, const SwapParams& params, uint64_t tipSlot) {
   if (info.claimed || info.refunded)
     return ChainClientResult::fail("SOL verifyLock: HTLC already claimed/refunded");
   if (info.amount < params.ctrAmount64())
@@ -257,24 +250,45 @@ ChainClientResult SolChainClient::verifyLock(const SwapParams& params) {
       return ChainClientResult::fail("SOL verifyLock: no hashLock or adaptorSecret");
     expectedHash = Common::podToHex(params.hashLock);
   }
-  // Normalize hex case for compare
-  auto lower = [](std::string s) {
-    for (char& c : s) if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
-    return s;
-  };
   if (lowerHex(info.hashLock) != lowerHex(expectedHash))
     return ChainClientResult::fail("SOL verifyLock: hash_lock mismatch");
 
-  if (params.ctrTimeoutBlock > 0 && info.timeoutSlot != 0 &&
-      info.timeoutSlot != params.ctrTimeoutBlock) {
+  if (params.ctrTimeoutBlock == 0)
+    return ChainClientResult::fail("SOL verifyLock: no negotiated timeout slot to compare with");
+  if (info.timeoutSlot == 0)
+    return ChainClientResult::fail("SOL verifyLock: the escrow carries no timeout slot");
+  if (info.timeoutSlot != params.ctrTimeoutBlock)
     return ChainClientResult::fail("SOL verifyLock: timeout_slot mismatch");
-  }
-  if (!params.ctrAddress.empty() && !info.recipient.empty() && !isAccount(info.recipient, params.ctrAddress)) {
-    // Recipient may be base58; case-sensitive compare preferred for base58
-    if (info.recipient != params.ctrAddress)
-      return ChainClientResult::fail("SOL verifyLock: recipient mismatch");
+
+  if (params.ctrAddress.empty())
+    return ChainClientResult::fail("SOL verifyLock: no negotiated recipient to compare with");
+  if (info.recipient.empty())
+    return ChainClientResult::fail("SOL verifyLock: the escrow carries no recipient");
+  if (!isAccount(info.recipient, params.ctrAddress) && info.recipient != params.ctrAddress)
+    return ChainClientResult::fail("SOL verifyLock: recipient mismatch");
+
+  uint64_t window = 0;
+  if (!minimumCounterpartyWindowBlocks(SwapPair::SOL, params.requiredConfirmations, window) ||
+      tipSlot > UINT64_MAX - window || info.timeoutSlot < tipSlot + window) {
+    return ChainClientResult::fail("SOL verifyLock: timeout slot " + std::to_string(info.timeoutSlot) +
+                                   " leaves fewer than " + std::to_string(window) +
+                                   " slots to claim from slot " + std::to_string(tipSlot));
   }
   return ChainClientResult::ok(params.ctrLockTxId);
+}
+
+ChainClientResult SolChainClient::verifyLock(const SwapParams& params) {
+  // Pure PTLC locks announce themselves via chainState prefix "ptlc:" and are
+  // verified against the bound adaptor point; legacy HTLC keeps the hash path.
+  if (usesPointLock(params)) return verifyPointLock(params);
+
+  SolHtlcInfo info;
+  if (!m_rpc->getHtlcState(params.ctrLockTxId, info))
+    return ChainClientResult::fail("SOL verifyLock: cannot read HTLC account state");
+  uint64_t tipSlot = 0;
+  if (!m_rpc->getSlot(tipSlot))
+    return ChainClientResult::fail("SOL verifyLock: current slot unavailable");
+  return judgeHashLock(info, params, tipSlot);
 }
 
 ChainClientResult SolChainClient::claim(const SwapParams& params) {

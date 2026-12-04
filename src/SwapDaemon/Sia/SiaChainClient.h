@@ -26,6 +26,12 @@ public:
   std::string tryExtractClaimedSecret(const SwapParams& params) override;
   bool getCurrentHeight(uint64_t& height) override;
 
+  // The lock decision on a transaction already read from the wallet. The lock is a plain send
+  // that carries its hashlock and timeout in the memo; amount, recipient, memo and timeout must
+  // all be present and equal to the negotiated values. The wallet history lookup does not decode
+  // them yet, so verifyLock refuses every lock until it does.
+  static ChainClientResult judgeLock(const SiaTxInfo& info, const SwapParams& params, uint64_t tipHeight);
+
 private:
   std::unique_ptr<SiaRpcClient> m_rpc;
 };

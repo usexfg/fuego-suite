@@ -4,6 +4,7 @@
 #include "SiaHtlcScript.h"
 #include "Common/StringTools.h"
 #include "../SwapHashLock.h"
+#include "../SwapTimelock.h"
 
 namespace XfgSwap {
 
@@ -47,23 +48,64 @@ ChainClientResult SiaChainClient::lock(const SwapParams& params) {
   return ChainClientResult::okWithState(txid, hashHex);
 }
 
+ChainClientResult SiaChainClient::judgeLock(const SiaTxInfo& info, const SwapParams& params, uint64_t tipHeight) {
+  if (!info.confirmed)
+    return ChainClientResult::fail("SIA verifyLock: tx not found/confirmed");
+
+  if (params.ctrAmount64() == 0)
+    return ChainClientResult::fail("SIA verifyLock: no negotiated amount to compare with");
+  if (info.amountHastings == 0)
+    return ChainClientResult::fail("SIA verifyLock: the lock tx amount was not decoded");
+  if (info.amountHastings < params.ctrAmount64())
+    return ChainClientResult::fail("SIA verifyLock: amount too low");
+
+  if (params.ctrAddress.empty())
+    return ChainClientResult::fail("SIA verifyLock: no negotiated recipient to compare with");
+  if (info.recipient.empty())
+    return ChainClientResult::fail("SIA verifyLock: the lock tx recipient was not decoded");
+  if (info.recipient != params.ctrAddress)
+    return ChainClientResult::fail("SIA verifyLock: recipient mismatch");
+
+  std::string expectedHash;
+  if (!isZeroSecret(params.adaptorSecret)) {
+    expectedHash = siaHashLockHex(params.adaptorSecret);
+  } else {
+    bool nz = false;
+    for (size_t i = 0; i < sizeof(params.hashLock); ++i)
+      if (reinterpret_cast<const uint8_t*>(&params.hashLock)[i]) { nz = true; break; }
+    if (!nz) return ChainClientResult::fail("SIA verifyLock: no hashLock or adaptorSecret to compare with");
+    expectedHash = Common::podToHex(params.hashLock);
+  }
+  if (params.ctrTimeoutBlock == 0)
+    return ChainClientResult::fail("SIA verifyLock: no negotiated timeout to compare with");
+  if (info.memo.empty())
+    return ChainClientResult::fail("SIA verifyLock: the lock tx memo was not decoded");
+  const std::string expectedMemo = "xfg-htlc:hashlock:" + expectedHash + ":timeout:" +
+                                   std::to_string(params.ctrTimeoutBlock);
+  if (info.memo != expectedMemo)
+    return ChainClientResult::fail("SIA verifyLock: the memo does not carry the negotiated hashlock and timeout");
+
+  uint64_t window = 0;
+  if (!minimumCounterpartyWindowBlocks(SwapPair::SIA, params.requiredConfirmations, window) ||
+      tipHeight > UINT64_MAX - window || params.ctrTimeoutBlock < tipHeight + window) {
+    return ChainClientResult::fail("SIA verifyLock: timeout " + std::to_string(params.ctrTimeoutBlock) +
+                                   " leaves fewer than " + std::to_string(window) +
+                                   " blocks to claim from block " + std::to_string(tipHeight));
+  }
+  return ChainClientResult::ok(params.ctrLockTxId);
+}
+
 ChainClientResult SiaChainClient::verifyLock(const SwapParams& params) {
   if (!m_rpc) return ChainClientResult::fail("SIA verifyLock: no RPC");
   if (params.ctrLockTxId.empty())
     return ChainClientResult::fail("SIA verifyLock: no ctrLockTxId");
   SiaTxInfo info;
-  if (!m_rpc->getTransaction(params.ctrLockTxId, info) || !info.confirmed)
+  if (!m_rpc->getTransaction(params.ctrLockTxId, info))
     return ChainClientResult::fail("SIA verifyLock: tx not found/confirmed");
-  // Amount verification requires full tx decode; accept confirmed lock tx + chainState hashlock.
-  if (params.chainState.empty() && isZeroSecret(params.adaptorSecret)) {
-    // require some hashlock binding
-    bool nz = false;
-    for (size_t i = 0; i < sizeof(params.hashLock); ++i)
-      if (reinterpret_cast<const uint8_t*>(&params.hashLock)[i]) { nz = true; break; }
-    if (!nz)
-      return ChainClientResult::fail("SIA verifyLock: missing hashLock binding");
-  }
-  return ChainClientResult::ok(params.ctrLockTxId);
+  uint64_t tipHeight = 0;
+  if (!m_rpc->getBlockHeight(tipHeight))
+    return ChainClientResult::fail("SIA verifyLock: current block height unavailable");
+  return judgeLock(info, params, tipHeight);
 }
 
 ChainClientResult SiaChainClient::claim(const SwapParams& params) {

@@ -28,6 +28,11 @@ public:
   std::string tryExtractClaimedSecret(const SwapParams& params) override;
   bool getCurrentHeight(uint64_t& height) override;
 
+  // The lock decision on contract state already read from the chain. A state the contract
+  // did not report in full (balance-only fallback, empty hash, zero timeout, empty recipient)
+  // is refused.
+  static ChainClientResult judgeLock(const TonHtlcState& state, const SwapParams& params, uint64_t tipSeqno);
+
 private:
   std::unique_ptr<TonRpcClient> m_rpc;
   std::string m_walletKeyHex;

@@ -17,9 +17,9 @@
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | DONE | |
-| Tests pass | DONE | |
-| All tasks done | DONE | |
+| Build compiles | DONE: full `ninja -C build -j2` 0 errors (/home/claude/out/t35-final-build.log) | t35 2026-12-04 |
+| Tests pass | DONE: core_tests alone 8009/8009; swap escrow core subset 1613/1613; test_swap_escrow_claim 97/0, test_swap_audit_regressions 313/0, test_eth_protocol 40/0, test_swap_min_amount 27/0, all other swap daemon test_* rc 0 except 6 needing live services; heat_e2e_tests 29 passed; live testnet-escrow-funding.sh PASS with claim and credit check; 11 mutations each fail then restore | t35 2026-12-04 |
+| All tasks done | DONE | t35 2026-12-04 |
 
 ## SwapDaemon direct escrow funding from several inputs, RPC method names, minimum swap (t34)
 

@@ -6723,6 +6723,27 @@ void testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver() {
   TEST(!XfgSwap::SwapTxBuilder::buildClaimTx(belowTheFloor, false, unbuilt, unusedPrefix));
 }
 
+void testRestoredV4RawKeyClaimStillSettlesUnderCurrentConsensus() {
+  SwapEscrowSettlement s("v4rawclaim");
+  TEST(s.chain.ok);
+  Crypto::Hash escrowTxHash;
+  std::memset(escrowTxHash.data, 0xAB, sizeof(escrowTxHash.data));
+  for (const uint64_t amount : {100 * parameters::COIN, uint64_t{12345600}, uint64_t{12345699}, FIRST_AMOUNT_THAT_PAYS_A_CLAIM}) {
+    XfgSwap::SwapParams params = swapParamsPayingTo(XfgSwap::PayoutAddress{}, amount, escrowTxHash);
+    params.role = XfgSwap::SwapRole::ALICE;
+    params.amountProtocolVersion = XfgSwap::AMOUNT_PROTOCOL_PER_SIDE_FEE;
+    Transaction claim;
+    Crypto::Hash prefixHash;
+    TEST(XfgSwap::SwapTxBuilder::buildClaimTx(params, false, claim, prefixHash));
+    TEST(claim.outputs.size() == 1);
+    const KeyOutput* paid = boost::get<KeyOutput>(&claim.outputs.at(0).target);
+    TEST(paid != nullptr && std::memcmp(&paid->key, &params.ourSwapPubKey, sizeof(paid->key)) == 0);
+    TEST(get_outs_money_amount(claim) == amount - swapSideFee(amount, false));
+    TEST(s.settles(claim));
+    TEST(s.fee == NETWORK_MINIMUM_FEE);
+  }
+}
+
 OwnedCoinbaseOutput ownedOutputOf(TestChain& t, const Transaction& tx, size_t index, const AccountKeys& owner) {
   Crypto::KeyDerivation derivation;
   TEST(Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(tx.extra), owner.viewSecretKey, derivation));
@@ -6894,6 +6915,7 @@ void runSwapEscrowTests() {
   testRebuildCacheReproducesTheSwapFeeStateAfterAClaim();
   testRebuildCacheReproducesTheSwapFeeStateAfterARefund();
   testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();
+  testRestoredV4RawKeyClaimStillSettlesUnderCurrentConsensus();
   testFundingBlockAccruesTheSideFeeAndTheMinerKeepsTheNetworkFee();
   testMinerCannotKeepTheFundingSideFee();
   testFundingBlockOnAnEpochBoundaryClosesWithItsOwnFee();

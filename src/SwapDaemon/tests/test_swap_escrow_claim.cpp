@@ -465,6 +465,41 @@ static bool test_claim_prefix_commits_to_the_payout_address_and_hides_it_from_ou
   return true;
 }
 
+static bool test_v4_claim_keeps_the_raw_key_shape_the_presigs_commit_to() {
+  std::cout << "[v4] A restored v4 swap claims with its original raw-key claim shape\n";
+  SwapParams alice, bob;
+  if (!setupKeys(alice, bob)) { std::cerr << "  FAIL: setup\n"; return false; }
+  for (SwapParams* side : {&alice, &bob}) {
+    std::memset(side->escrowTxHash.data, 0xAB, sizeof(side->escrowTxHash.data));
+    side->amountProtocolVersion = AMOUNT_PROTOCOL_PER_SIDE_FEE;
+  }
+  const uint64_t protocolFee = SwapTxBuilder::claimProtocolFee(alice, false);
+  CryptoNote::Transaction txA, txB;
+  Crypto::Hash prefixA, prefixB;
+  CHECK(SwapTxBuilder::buildClaimTx(alice, false, txA, prefixA) &&
+        SwapTxBuilder::buildClaimTx(bob, false, txB, prefixB), "v4 claim builds for both roles");
+  CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "v4 claim prefix is the same for both roles");
+  CHECK(txA.outputs.size() == 1, "v4 claim has exactly one output");
+  const auto* paid = txA.outputs.empty() ? nullptr : boost::get<CryptoNote::KeyOutput>(&txA.outputs[0].target);
+  CHECK(paid && std::memcmp(&paid->key, &alice.ourSwapPubKey, sizeof(paid->key)) == 0,
+        "v4 claim pays Alice's raw swap key");
+  CHECK(!txA.outputs.empty() && txA.outputs[0].amount == alice.xfgAmount - protocolFee,
+        "v4 claim pays exactly amount - sideFee, so the surplus is exactly the side fee");
+
+  SwapParams currentAlice = alice;
+  currentAlice.amountProtocolVersion = AMOUNT_PROTOCOL_STEALTH_PAYOUT;
+  CryptoNote::Transaction txV5;
+  Crypto::Hash prefixV5;
+  CHECK(SwapTxBuilder::buildClaimTx(currentAlice, false, txV5, prefixV5) &&
+        std::memcmp(&prefixV5, &prefixA, sizeof(prefixA)) != 0, "the v5 claim is a different prefix");
+
+  runSession(alice, bob, prefixA);
+  Crypto::Signature claimSig = adaptor_aggregate(bob, true);
+  CHECK(Crypto::check_signature(prefixA, alice.escrowPubKey, claimSig),
+        "presigs over the v4 prefix aggregate to a valid claim signature");
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
@@ -476,6 +511,7 @@ int main() {
   test_presig_round_refuses_a_claim_prefix_the_peer_did_not_build();
   test_claim_and_refund_pay_the_wallet();
   test_claim_prefix_commits_to_the_payout_address_and_hides_it_from_outsiders();
+  test_v4_claim_keeps_the_raw_key_shape_the_presigs_commit_to();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

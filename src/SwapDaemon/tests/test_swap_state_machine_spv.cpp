@@ -44,6 +44,8 @@ struct SwapDaemonTestAccess {
   static bool handleWaitingSpv(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleWaitingSpv(sm); }
   static bool handlePreSigsReady(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handlePreSigsReady(sm); }
   static bool processSwap(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.processSwap(sm); }
+  static bool holdRefundOnlySwap(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.holdRefundOnlySwap(sm); }
+  static bool keepsOriginalClaimPath(const SwapParams& params) { return SwapDaemon::keepsOriginalClaimPath(params); }
   static PeerMessage keyExchangeFor(const SwapParams& params) { return SwapDaemon::keyExchangeFor(params); }
   static bool walletPayoutAddress(const SwapDaemon& daemon, PayoutAddress& address) { return daemon.walletPayoutAddress(address); }
 };
@@ -1044,6 +1046,25 @@ static bool test_retired_amount_protocol_swaps_restore_refund_only() {
   SwapStateMachine aliceSm = restoredSwap(daemon, aliceLocked);
   expect(SwapDaemonTestAccess::processSwap(daemon, aliceSm) && stateOf("v3-alice-locked") == SwapState::ADAPTOR_KEYS_EXCHANGED,
          "a v3 Alice lock with no recorded deadline is refused, not failed, because funds are locked");
+
+  SwapParams v3Locked = retiredProtocolParams("v3-bob-notice", SwapRole::BOB, AMOUNT_PROTOCOL_WITHHELD_FEE);
+  v3Locked.ctrLockTxId = "lock";
+  expect(!SwapDaemonTestAccess::keepsOriginalClaimPath(v3Locked),
+         "a v3 swap is never given back its claim path (its claim pays 2%, which consensus now refuses)");
+  for (const SwapRole role : {SwapRole::ALICE, SwapRole::BOB}) {
+    const std::string tag = role == SwapRole::ALICE ? "v4-alice-locked" : "v4-bob-locked";
+    SwapParams v4Locked = retiredProtocolParams(tag, role, AMOUNT_PROTOCOL_PER_SIDE_FEE);
+    v4Locked.ctrLockTxId = "lock";
+    v4Locked.ctrTimeoutBlock = 0;
+    SwapStateMachine v4Sm = restoredSwap(daemon, v4Locked);
+    expect(!SwapDaemonTestAccess::holdRefundOnlySwap(daemon, v4Sm),
+           tag + ": a v4 swap with the counterparty lock placed is not held refund-only");
+  }
+  SwapParams v4Funded = retiredProtocolParams("v4-bob-funded-no-lock", SwapRole::BOB, AMOUNT_PROTOCOL_PER_SIDE_FEE);
+  v4Funded.escrowFundingTxHex = "00";
+  SwapStateMachine v4FundedSm = restoredSwap(daemon, v4Funded);
+  expect(SwapDaemonTestAccess::holdRefundOnlySwap(daemon, v4FundedSm),
+         "a v4 swap whose counterparty has not locked stays refund-only");
 
   SwapStateMachine rawKeyPayout = restoredSwap(daemon, retiredProtocolParams("v4-unfunded", SwapRole::BOB, AMOUNT_PROTOCOL_PER_SIDE_FEE));
   SwapStateMachine archivedV4;

@@ -2933,6 +2933,10 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
   return true;
 }
 
+bool SwapDaemon::keepsOriginalClaimPath(const SwapParams& params) {
+  return params.amountProtocolVersion == AMOUNT_PROTOCOL_PER_SIDE_FEE && !params.ctrLockTxId.empty();
+}
+
 bool SwapDaemon::hasFundsLocked(const SwapParams& params) {
   static const Crypto::Hash ZERO_HASH{};
   if (params.role == SwapRole::BOB)
@@ -2944,6 +2948,12 @@ bool SwapDaemon::hasFundsLocked(const SwapParams& params) {
 bool SwapDaemon::holdRefundOnlySwap(SwapStateMachine& sm) {
   const SwapParams& params = sm.params();
   if (!isRefundOnlyAmountProtocol(params.amountProtocolVersion)) return false;
+  if (keepsOriginalClaimPath(params)) {
+    m_logger(Logging::WARNING) << "Swap " << params.swapId << " uses retired amount protocol v"
+      << static_cast<int>(params.amountProtocolVersion)
+      << " with the counterparty lock placed; keeping its original claim path (the claim pays a raw swap key)";
+    return false;
+  }
 
   if (!hasFundsLocked(params)) {
     m_logger(Logging::WARNING) << "Swap " << params.swapId << " uses retired amount protocol v"

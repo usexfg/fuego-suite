@@ -437,6 +437,7 @@ public:
   bool walletPayoutAddress(PayoutAddress& address) const;
   static PeerMessage keyExchangeFor(const SwapParams& params);
   static bool hasFundsLocked(const SwapParams& params);
+  static bool keepsOriginalClaimPath(const SwapParams& params);
 
   // The deterministic claim tx prefix hash — the presig session message
   // for v11+ escrow swaps (identical on both sides).

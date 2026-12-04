@@ -689,10 +689,55 @@ bool SwapTxBuilder::appendStealthPayout(CryptoNote::Transaction& tx, const Payou
   return true;
 }
 
+bool SwapTxBuilder::buildRawKeyClaimTx(const SwapParams& params,
+                                       uint64_t protocolFee,
+                                       CryptoNote::Transaction& tx,
+                                       Crypto::Hash& prefixHash) {
+  if (protocolFee >= params.xfgAmount || protocolFee < CryptoNote::swapSideFeeFloor(CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE)) return false;
+  tx = CryptoNote::Transaction{};
+  tx.version = CryptoNote::TRANSACTION_VERSION_2;
+  tx.unlockTime = 0;
+
+  std::vector<uint8_t> seedBuf;
+  const char domainSeparator[] = "fuego-swap-claim-txkey";
+  seedBuf.insert(seedBuf.end(), domainSeparator, domainSeparator + sizeof(domainSeparator) - 1);
+  seedBuf.insert(seedBuf.end(), params.escrowTxHash.data,
+                 params.escrowTxHash.data + sizeof(params.escrowTxHash.data));
+  Crypto::Hash seedHash;
+  Crypto::cn_fast_hash(seedBuf.data(), seedBuf.size(), seedHash);
+  Crypto::SecretKey seed;
+  std::memcpy(&seed, &seedHash, sizeof(Crypto::SecretKey));
+  CryptoNote::KeyPair txKey;
+  Crypto::generate_keys_from_seed(txKey.publicKey, txKey.secretKey, seed);
+  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
+  OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
+  OPENSSL_cleanse(&seed, sizeof(seed));
+
+  CryptoNote::TransactionInputSwapEscrow in;
+  in.amount = params.xfgAmount;
+  in.escrowTxId = params.escrowTxHash;
+  in.escrowOutputIndex = 0;
+  in.mode = 0; // claim
+  in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 0);
+  tx.inputs.push_back(in);
+
+  CryptoNote::KeyOutput claimerKeyOutput;
+  claimerKeyOutput.key = (params.role == SwapRole::BOB) ? params.peerSwapPubKey : params.ourSwapPubKey;
+  CryptoNote::TransactionOutput out;
+  out.amount = params.xfgAmount - protocolFee;
+  out.target = claimerKeyOutput;
+  tx.outputs.push_back(out);
+
+  return CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash);
+}
+
 bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
                                               uint64_t protocolFee,
                                               CryptoNote::Transaction& tx,
                                               Crypto::Hash& prefixHash) {
+  if (params.amountProtocolVersion == AMOUNT_PROTOCOL_PER_SIDE_FEE) {
+    return buildRawKeyClaimTx(params, protocolFee, tx, prefixHash);
+  }
   if (protocolFee >= params.xfgAmount || protocolFee < CryptoNote::swapSideFeeFloor(CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE)) return false;
   tx = CryptoNote::Transaction{};
   tx.version = CryptoNote::TRANSACTION_VERSION_2;

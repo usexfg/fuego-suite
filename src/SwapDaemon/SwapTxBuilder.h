@@ -274,6 +274,14 @@ public:
   // swap keys and the escrow tx hash, and the outputs pay params.claimPayout, so both parties
   // construct byte-identical transactions and the MuSig2 presig session can commit to this
   // exact prefix at presig time.
+  // Swaps restored at amount protocol v4 were pre-signed over the original claim shape: one
+  // KeyOutput to the claimer's raw swap key, the tx key derived from the escrow tx hash alone.
+  // buildDeterministicClaimTx selects this shape for them so the stored presigs still verify.
+  static bool buildRawKeyClaimTx(const SwapParams& params,
+                                 uint64_t protocolFee,
+                                 CryptoNote::Transaction& tx,
+                                 Crypto::Hash& prefixHash);
+
   static bool buildDeterministicClaimTx(const SwapParams& params,
                                         uint64_t protocolFee,
                                         CryptoNote::Transaction& tx,

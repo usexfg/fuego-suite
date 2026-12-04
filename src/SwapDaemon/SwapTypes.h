@@ -49,6 +49,10 @@ static_assert(MINIMUM_SWAP_XFG_AMOUNT >= SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CL
 
 constexpr bool isSwapAmountAtLeastMinimum(uint64_t xfgAtoms) { return xfgAtoms >= MINIMUM_SWAP_XFG_AMOUNT; }
 
+constexpr bool isRefundOnlyAmountProtocol(uint8_t version) {
+  return version == AMOUNT_PROTOCOL_WITHHELD_FEE;
+}
+
 constexpr bool isDirectEscrowAmountProtocol(uint8_t version) {
   return version >= AMOUNT_PROTOCOL_TREASURY_OUTPUT;
 }

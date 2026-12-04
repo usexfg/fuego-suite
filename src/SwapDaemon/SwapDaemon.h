@@ -433,6 +433,8 @@ public:
   bool broadcastEscrowClaimDirect(SwapStateMachine& sm);
   bool broadcastEscrowRefundDirect(SwapStateMachine& sm);
   bool refundFundedLeg(SwapStateMachine& sm, uint32_t currentHeight);
+  bool holdRefundOnlySwap(SwapStateMachine& sm);
+  static bool hasFundsLocked(const SwapParams& params);
 
   // The deterministic claim tx prefix hash — the presig session message
   // for v11+ escrow swaps (identical on both sides).

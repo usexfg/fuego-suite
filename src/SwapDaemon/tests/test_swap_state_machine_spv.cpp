@@ -20,6 +20,11 @@
 #include "SwapDaemon/SwapPeerProtocol.h"
 #include "Logging/ConsoleLogger.h"
 #include <HTTP/httplib.h>
+#include "CryptoNoteCore/CryptoNoteTools.h"
+#include "CryptoNoteCore/CryptoNoteSerialization.h"
+#include "Serialization/BinarySerializationTools.h"
+#include "Common/StringTools.h"
+#include <thread>
 
 using namespace XfgSwap;
 
@@ -37,6 +42,7 @@ struct SwapDaemonTestAccess {
   static bool handleCtrLocked(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleCtrLocked(sm); }
   static bool handleWaitingSpv(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleWaitingSpv(sm); }
   static bool handlePreSigsReady(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handlePreSigsReady(sm); }
+  static bool processSwap(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.processSwap(sm); }
 };
 struct RpcServerTestAccess {
   static std::string dispatch(RpcServer& server, const std::string& request) {
@@ -875,6 +881,74 @@ static bool test_unsent_claim_keeps_xfg_refund_open() {
 }
 
 namespace {
+SwapStateMachine restoredSwap(SwapDaemon& daemon, const SwapParams& params) {
+  SwapStateMachine sm(params);
+  sm.transition(SwapState::ADAPTOR_KEYS_EXCHANGED);
+  daemon.database().saveSwap(sm);
+  SwapStateMachine loaded;
+  daemon.database().loadSwap(params.swapId, loaded);
+  return loaded;
+}
+
+SwapParams retiredProtocolParams(const std::string& swapId, SwapRole role, uint8_t protocol) {
+  SwapParams params{};
+  params.swapId = swapId;
+  params.pair = SwapPair::BTC;
+  params.role = role;
+  params.amountProtocolVersion = protocol;
+  return params;
+}
+}
+
+static bool test_retired_amount_protocol_swaps_restore_refund_only() {
+  std::cout << "  test_retired_amount_protocol_swaps_restore_refund_only... ";
+  namespace fs = std::filesystem;
+  const fs::path base = fs::temp_directory_path() /
+      ("xfg-refund-only-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directories(base);
+  bool ok = true;
+  auto expect = [&](bool condition, const std::string& label) {
+    if (!condition) { std::cout << " [" << label << "]"; ok = false; }
+  };
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  SwapDaemon daemon("127.0.0.1", 1, base.string(), logger);
+  daemon.database().setEncryptionKey("refund-only-test-key");
+  const auto stateOf = [&](const std::string& id) {
+    SwapStateMachine persisted;
+    daemon.database().loadSwap(id, persisted);
+    return persisted.currentState();
+  };
+
+  SwapStateMachine unfunded = restoredSwap(daemon, retiredProtocolParams("v3-unfunded", SwapRole::BOB, AMOUNT_PROTOCOL_WITHHELD_FEE));
+  expect(unfunded.params().amountProtocolVersion == AMOUNT_PROTOCOL_WITHHELD_FEE, "a v3 record restores as v3");
+  SwapStateMachine archivedCopy;
+  expect(SwapDaemonTestAccess::processSwap(daemon, unfunded) && unfunded.currentState() == SwapState::FAILED &&
+             !daemon.database().loadSwap("v3-unfunded", archivedCopy),
+         "a v3 swap that locked nothing is failed and archived, not advanced");
+
+  SwapParams funded = retiredProtocolParams("v3-funded", SwapRole::BOB, AMOUNT_PROTOCOL_WITHHELD_FEE);
+  funded.escrowFundingTxHex = "00";
+  SwapStateMachine fundedSm = restoredSwap(daemon, funded);
+  expect(SwapDaemonTestAccess::processSwap(daemon, fundedSm) && stateOf("v3-funded") == SwapState::ADAPTOR_KEYS_EXCHANGED,
+         "a funded v3 swap is held without advancing, so only the refund path remains");
+
+  SwapParams aliceLocked = retiredProtocolParams("v3-alice-locked", SwapRole::ALICE, AMOUNT_PROTOCOL_WITHHELD_FEE);
+  aliceLocked.ctrLockTxId = "lock";
+  SwapStateMachine aliceSm = restoredSwap(daemon, aliceLocked);
+  expect(SwapDaemonTestAccess::processSwap(daemon, aliceSm) && stateOf("v3-alice-locked") == SwapState::ADAPTOR_KEYS_EXCHANGED,
+         "a v3 Alice lock with no recorded deadline is refused, not failed, because funds are locked");
+
+  SwapStateMachine current = restoredSwap(daemon, retiredProtocolParams("v4-unfunded", SwapRole::BOB, AMOUNT_PROTOCOL_PER_SIDE_FEE));
+  SwapDaemonTestAccess::processSwap(daemon, current);
+  expect(stateOf("v4-unfunded") == SwapState::ADAPTOR_KEYS_EXCHANGED, "the current protocol is not held");
+
+  std::error_code ignored;
+  fs::remove_all(base, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
+namespace {
 struct AdaptorPair {
   SwapParams alice{};
   SwapParams bob{};
@@ -969,6 +1043,9 @@ public:
   ChainClientResult verifyReserveProof(const std::string&, uint64_t, const std::string&) override {
     return ChainClientResult::fail("not scripted");
   }
+  bool getCurrentHeight(uint64_t& height) override { height = CTR_TIP; return true; }
+
+  static constexpr uint64_t CTR_TIP = 100;
 
 private:
   int& m_lockCalls;
@@ -1056,6 +1133,47 @@ static bool test_point_lock_requires_cross_curve_proof() {
   return ok;
 }
 
+
+namespace {
+class EscrowFundingNode {
+public:
+  explicit EscrowFundingNode(const SwapParams& funded) {
+    CryptoNote::TransactionOutputSwapEscrow escrow;
+    escrow.claimKey = funded.escrowPubKey;
+    escrow.refundKey = funded.peerSwapPubKey;
+    escrow.adaptorPoint = funded.adaptorPoint;
+    escrow.refundTimeout = XFG_TIP + 100000;
+    CryptoNote::Transaction tx;
+    tx.version = 2;
+    tx.unlockTime = 0;
+    tx.outputs.push_back(CryptoNote::TransactionOutput{funded.xfgAmount, escrow});
+    m_fundingTxHex = Common::toHex(CryptoNote::storeToBinary(tx));
+    m_server.Post(FuegoRpcWire::DaemonHttp::kGetHeight, [](const httplib::Request&, httplib::Response& response) {
+      response.set_content("{\"height\":" + std::to_string(XFG_TIP) + ",\"status\":\"OK\"}", "application/json");
+    });
+    m_server.Post(FuegoRpcWire::DaemonHttp::kGetTransactions, [this](const httplib::Request&, httplib::Response& response) {
+      response.set_content("{\"txs_as_hex\":[\"" + m_fundingTxHex + "\"],\"status\":\"OK\"}", "application/json");
+    });
+    m_port = m_server.bind_to_any_port("127.0.0.1");
+    m_thread = std::thread([this] { m_server.listen_after_bind(); });
+    while (!m_server.is_running()) std::this_thread::yield();
+  }
+  ~EscrowFundingNode() {
+    m_server.stop();
+    if (m_thread.joinable()) m_thread.join();
+  }
+  int port() const { return m_port; }
+
+  static constexpr uint32_t XFG_TIP = 1000;
+
+private:
+  httplib::Server m_server;
+  std::thread m_thread;
+  std::string m_fundingTxHex;
+  int m_port = 0;
+};
+}
+
 static bool test_point_lock_gate_needs_verified_proof() {
   std::cout << "  test_point_lock_gate_needs_verified_proof... ";
   namespace fs = std::filesystem;
@@ -1070,13 +1188,16 @@ static bool test_point_lock_gate_needs_verified_proof() {
     alice.secpPubHex = pair.bob.secpPubHex;
     alice.lockType = SwapLockType::PTLC;
     alice.crossCurveProofVerified = verified;
+    alice.ctrTimeoutBlock = PointLockClient::CTR_TIP + 10;
+    std::memset(&alice.escrowTxHash, 0x77, sizeof(alice.escrowTxHash));
     SwapStateMachine sm(alice);
     sm.transition(SwapState::ADAPTOR_KEYS_EXCHANGED);
     sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);
     sm.transition(SwapState::ADAPTOR_PRESIGS_READY);
     Logging::ConsoleLogger logger(Logging::FATAL);
     int lockCalls = 0;
-    SwapDaemon daemon("127.0.0.1", 1, (base / alice.swapId).string(), logger);
+    EscrowFundingNode node(alice);
+    SwapDaemon daemon("127.0.0.1", node.port(), (base / alice.swapId).string(), logger);
     SwapDaemonTestAccess::registerChain(daemon, SwapPair::ETH, std::make_unique<PointLockClient>(lockCalls));
     SwapDaemonTestAccess::handlePreSigsReady(daemon, sm);
     if ((lockCalls == 1) != verified) {
@@ -1303,7 +1424,7 @@ static bool test_ring_round1_carries_janus_filler() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 30;
+  int pass = 0, total = 31;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1323,6 +1444,7 @@ int main() {
   if (test_non_evm_overflow_rejected_before_record_creation()) ++pass;
   if (test_expected_peer_key_is_not_a_completed_exchange()) ++pass;
   if (test_unsent_claim_keeps_xfg_refund_open()) ++pass;
+  if (test_retired_amount_protocol_swaps_restore_refund_only()) ++pass;
   if (test_peer_cannot_select_disabled_pure_ptlc()) ++pass;
   if (test_point_lock_requires_cross_curve_proof()) ++pass;
   if (test_point_lock_gate_needs_verified_proof()) ++pass;

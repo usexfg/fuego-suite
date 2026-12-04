@@ -2906,6 +2906,36 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
   return true;
 }
 
+bool SwapDaemon::hasFundsLocked(const SwapParams& params) {
+  static const Crypto::Hash ZERO_HASH{};
+  if (params.role == SwapRole::BOB)
+    return std::memcmp(&params.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) != 0 ||
+           !params.escrowFundingTxHex.empty();
+  return !params.ctrLockTxId.empty();
+}
+
+bool SwapDaemon::holdRefundOnlySwap(SwapStateMachine& sm) {
+  const SwapParams& params = sm.params();
+  if (!isRefundOnlyAmountProtocol(params.amountProtocolVersion)) return false;
+
+  if (!hasFundsLocked(params)) {
+    m_logger(Logging::WARNING) << "Swap " << params.swapId << " uses retired amount protocol v"
+      << static_cast<int>(params.amountProtocolVersion) << " and has locked nothing; failing it";
+    sm.transition(SwapState::FAILED);
+    m_db.saveSwap(sm);
+    return true;
+  }
+  if (params.role == SwapRole::ALICE && params.ctrTimeoutBlock == 0) {
+    m_logger(Logging::ERROR) << "Swap " << params.swapId << " uses retired amount protocol v"
+      << static_cast<int>(params.amountProtocolVersion)
+      << " and has a counterparty lock with no recorded refund deadline; refund is impossible, refusing to advance it";
+    return true;
+  }
+  m_logger(Logging::WARNING) << "Swap " << params.swapId << " uses retired amount protocol v"
+    << static_cast<int>(params.amountProtocolVersion) << "; refund-only, no claim path will run";
+  return true;
+}
+
 bool SwapDaemon::processSwap(SwapStateMachine& sm) {
   const std::string& swapId = sm.params().swapId;
 
@@ -2914,6 +2944,8 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
       << " is in terminal state: " << swapStateToString(sm.currentState());
     return true;
   }
+
+  if (holdRefundOnlySwap(sm)) return true;
 
   uint32_t currentHeight = 0;
   if (!m_rpc.getHeight(currentHeight)) {

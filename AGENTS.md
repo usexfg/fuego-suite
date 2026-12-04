@@ -63,7 +63,7 @@ are actively wanted: if you can see one, propose it. What follows are the two
 implemented, and then the hard rules on what may never fund yield.
 
 1. **Hearth swap fee — 1% taker fee** (`HEARTH_FEE_BPS = 100`), on-chain Hearth fills. Split **30% → CD yield / 70% → maker rebate** at v11 (auction makers; the pool/LPs when it is the counterparty). **v12 flips to 70% CD / 30% maker.**
-2. **Atomic swap fee — 1% + 1% = 2% per cross-chain swap** (`SWAP_FEE_RATE_BPS = 100` initiation + claim), via SwapXFG TUI or DeXFG tab in Fuego-Wallet GUI. Split **80% CD Yield / 20% Bonus Vault** at v11+ (pre-v11 replay: 69/11/20, treasury leg now 0). From v11 the 80% share, like the XFG side of a Hearth fee, buys pool HEAT up to the 3.33% price band at the epoch close and mints the rest (see Hearth).
+2. **Atomic swap fee — 2% of a claimed escrow, 1% of a refunded one** (`SWAP_FEE_RATE_BPS = 100`; claim 2 x floor(x/100), refund 1 x floor(x/100)), via SwapXFG TUI or DeXFG tab in Fuego-Wallet GUI. From v11 consensus derives it from the block: a `TransactionInputSwapEscrow` spend must leave at least that fee as surplus (inputs minus outputs), and `validateSettlement` withholds it from the miner into `m_currentEpochSwapFees` (audit field `swap_fee_xfg_pending`). The spend has one output; there is no treasury output and no `/addswapfee` call. Escrows funded by 1.10.x (cooperative 2-of-2) pay no protocol fee at v11. Split **80% CD Yield / 20% Bonus Vault** at v11+ (pre-v11 replay: 69/11/20, treasury leg now 0). From v11 the 80% share, like the XFG side of a Hearth fee, buys pool HEAT up to the 3.33% price band at the epoch close and mints the rest (see Hearth).
 
 **Hard rule — what may NEVER fund CD yield or any interest payment:**
 - **Burn-derived value.** A mint burn is already fully claimed by the HEAT issued
@@ -136,7 +136,7 @@ NOT protocol earnings:
 | `/heat_metrics` | open | HEAT supply, redemption price, treasury |
 | `/amm_quote` | open | Quote a swap amount |
 | `/amm_pool_info` | open | Pool reserves, spot price |
-| `/addswapfee` | restricted | Fee configuration |
+| `/addswapfee` | restricted | Retired at v11: swap fees come from escrow spends in blocks; the call changes nothing |
 
 ## Known Issues
 

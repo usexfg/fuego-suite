@@ -247,6 +247,7 @@ namespace CryptoNote {
       uint64_t swfBurnedXfgPendingHeat = 0; // already-burned XFG awaiting SWF HEAT conversion (removed from circulating, not total supply)
       uint64_t remintBurnedXfg = 0;      // XFG destroyed by re-mint burns (TX_EXTRA_REMINT_BURN) from v11
       uint64_t cdFeeXfgPending = 0;
+      uint64_t swapFeeXfgPending = 0;
       uint64_t cdFeeXfgBoughtHeatTotal = 0;
       uint64_t cdFeeHeatBoughtTotal = 0;
       uint64_t cdFeeXfgBurnedMintedTotal = 0;

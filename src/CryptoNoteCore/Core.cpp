@@ -1662,6 +1662,7 @@ core::HeatMetrics core::getHeatMetrics() const {
   m.remintBurnedXfg = m_blockchain.getRemintBurnedXfg();
   m.remintedXfg = m_blockchain.getRemintedXfg();
   m.cdFeeXfgPending = m_blockchain.getCdFeeXfgPendingEpoch();
+  m.swapFeeXfgPending = m_blockchain.getCurrentEpochSwapFees();
   m.cdFeeXfgBoughtHeatTotal = m_blockchain.getCdFeeXfgBoughtHeatTotal();
   m.cdFeeHeatBoughtTotal = m_blockchain.getCdFeeHeatBoughtTotal();
   m.cdFeeXfgBurnedMintedTotal = m_blockchain.getCdFeeXfgBurnedMintedTotal();

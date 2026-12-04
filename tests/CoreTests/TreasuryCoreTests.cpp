@@ -6008,6 +6008,34 @@ void testClaimInBlockAccruesTheProtocolFee() {
   TEST(VaultCoreTestAccess::currentEpochSwapFees(e.chain.chain) == SWAP_TEST_CLAIM_FEE);
 }
 
+uint64_t escrowSpendSurplus(Blockchain& chain, uint32_t height, uint64_t escrowAmount) {
+  Block block;
+  TEST(chain.getBlockByHash(chain.getBlockIdByHeight(height), block));
+  TEST(block.transactionHashes.size() == 1);
+  std::list<Transaction> spends;
+  std::list<Crypto::Hash> missed;
+  chain.getTransactions(block.transactionHashes, spends, missed);
+  TEST(spends.size() == 1 && missed.empty());
+  uint64_t paidOut = 0;
+  for (const TransactionOutput& output : spends.front().outputs) paidOut += output.amount;
+  return escrowAmount - paidOut;
+}
+
+void testWithheldSwapFeeIsAuditedAsPendingXfg() {
+  FundedEscrow e("swapfee_audit", SWAP_TEST_AMOUNT, 1000);
+  TEST(e.ok);
+  TEST(e.mineUntilNextBlockIs(37));
+  TEST(e.chain.chain.getPublicAuditSnapshot().swapFeeXfgPending == 0);
+  TEST(e.mineSpend(SWAP_ESCROW_MODE_CLAIM));
+  const Blockchain::PublicAuditSnapshot audit = e.chain.chain.getPublicAuditSnapshot();
+  const uint64_t minerFee = e.chain.currency.minimumFee();
+  TEST(audit.swapFeeXfgPending == SWAP_TEST_CLAIM_FEE);
+  TEST(escrowSpendSurplus(e.chain.chain, 37, SWAP_TEST_AMOUNT) == audit.swapFeeXfgPending + minerFee);
+  TEST(audit.xfgRemovedFromCirculation == e.chain.chain.getTotalBurnedXfg());
+  TEST(e.mineUntilNextBlockIs(41));
+  TEST(e.chain.chain.getPublicAuditSnapshot().swapFeeXfgPending == 0);
+}
+
 void testRefundInBlockAccruesOnePercent() {
   FundedEscrow e("swapfee_refund", SWAP_TEST_AMOUNT, 36);
   TEST(e.ok);
@@ -6097,6 +6125,7 @@ void runSwapEscrowTests() {
   testPopRestoresTheSwapFeeAccumulators();
   testSwapFeeUndoSurvivesARestartBeforeThePop();
   testDaemonClaimTxSettlesWithOnlyTheMinerFeeLeftOver();
+  testWithheldSwapFeeIsAuditedAsPendingXfg();
 }
 
 int main() {

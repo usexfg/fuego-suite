@@ -8386,6 +8386,7 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
   }
 
   snap.cdFeeXfgPending = m_cdFeeXfgPendingEpoch;
+  snap.swapFeeXfgPending = m_currentEpochSwapFees;
   snap.cdFeeXfgBoughtHeatTotal = m_cdFeeXfgBoughtHeatTotal;
   snap.cdFeeHeatBoughtTotal = m_cdFeeHeatBoughtTotal;
   snap.cdFeeXfgBurnedMintedTotal = m_cdFeeXfgBurnedMintedTotal;

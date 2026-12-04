@@ -82,11 +82,20 @@ void testUnauthorizedCallStillRefused() {
   TEST(f.epochSwapFees() == 0);
 }
 
+void testAuditEndpointsExposeTheWithheldSwapFee() {
+  RpcFixture f;
+  const HttpResponse audit = f.post("/get_public_audit", "{}", false);
+  TEST(audit.getBody().find("\"swap_fee_xfg_pending\":\"0\"") != std::string::npos);
+  const HttpResponse metrics = f.post("/heat_metrics", "{}", false);
+  TEST(metrics.getBody().find("\"swap_fee_xfg_pending\":0") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
   testAuthorizedCallChangesNoState();
   testUnauthorizedCallStillRefused();
+  testAuditEndpointsExposeTheWithheldSwapFee();
   fprintf(stderr, "=== Add-swap-fee retired ===\nPassed: %d / %d\n", testsPassed, testsRun);
   return testsPassed == testsRun ? 0 : 1;
 }

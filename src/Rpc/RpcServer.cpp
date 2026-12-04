@@ -2970,6 +2970,7 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
 
   res.xfg_removed_from_circulation_total = atomic(snap.xfgRemovedFromCirculation);
   res.cd_fee_xfg_pending = atomic(snap.cdFeeXfgPending);
+  res.swap_fee_xfg_pending = atomic(snap.swapFeeXfgPending);
   res.cd_fee_xfg_bought_heat_total = atomic(snap.cdFeeXfgBoughtHeatTotal);
   res.cd_fee_heat_bought_total = atomic(snap.cdFeeHeatBoughtTotal);
   res.cd_fee_xfg_burned_minted_total = atomic(snap.cdFeeXfgBurnedMintedTotal);
@@ -2983,7 +2984,9 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
       "pending SWF collateral, and the part of the XFG fee share that was burned to "
       "mint HEAT (cd_fee_xfg_burned_minted_total, minting cd_fee_heat_minted_total). "
       "XFG still waiting for the epoch close (cd_fee_xfg_pending) and XFG spent on "
-      "pool HEAT (cd_fee_xfg_bought_heat_total) stay in circulation. It is not a "
+      "pool HEAT (cd_fee_xfg_bought_heat_total) stay in circulation. XFG withheld "
+      "from atomic swap escrow spends waits for the epoch close as swap_fee_xfg_pending; "
+      "only the part the close burns enters this total. It is not a "
       "total-supply reduction and not a total destruction figure. The permanently "
       "retired amount is reported separately as swf_xfg_permanently_retired_total.";
   res.note_reconciliation =
@@ -3113,6 +3116,7 @@ bool RpcServer::on_get_heat_metrics(const COMMAND_RPC_GET_HEAT_METRICS::request&
   res.remint_burned_xfg = metrics.remintBurnedXfg;
   res.reminted_xfg = metrics.remintedXfg;
   res.cd_fee_xfg_pending = metrics.cdFeeXfgPending;
+  res.swap_fee_xfg_pending = metrics.swapFeeXfgPending;
   res.cd_fee_xfg_bought_heat_total = metrics.cdFeeXfgBoughtHeatTotal;
   res.cd_fee_heat_bought_total = metrics.cdFeeHeatBoughtTotal;
   res.cd_fee_xfg_burned_minted_total = metrics.cdFeeXfgBurnedMintedTotal;

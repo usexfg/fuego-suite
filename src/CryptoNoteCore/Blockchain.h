@@ -292,6 +292,7 @@ namespace CryptoNote {
 
       uint64_t xfgRemovedFromCirculation = 0;
       uint64_t cdFeeXfgPending = 0;
+      uint64_t swapFeeXfgPending = 0;
       uint64_t cdFeeXfgBoughtHeatTotal = 0;
       uint64_t cdFeeHeatBoughtTotal = 0;
       uint64_t cdFeeXfgBurnedMintedTotal = 0;

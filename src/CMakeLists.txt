@@ -795,7 +795,7 @@ target_link_libraries(add_swap_fee_retired_tests PRIVATE
     upnpc-static BlockchainExplorer FuegoI2P ${Boost_LIBRARIES} Serialization ${JSONCPP_LIBRARIES})
 target_include_directories(add_swap_fee_retired_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
-if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
+if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux" OR APPLE)
   target_link_libraries(add_swap_fee_retired_tests PRIVATE -lresolv)
 endif ()
 

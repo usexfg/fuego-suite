@@ -1,3 +1,23 @@
+## CI failures at 05eaefad: macOS resolver link, Clang SolHtlcInfo garbage fields (t39b)
+
+**Feature name**: add_swap_fee_retired_tests links libresolv on macOS; SolHtlcInfo numeric and bool fields default to zero/false
+**Agent**: Claude Code (orchestrator)
+**Start date**: 2026-12-05
+**Consensus impact**: none (build file and a SwapDaemon struct's default values; every production parser path already assigns all fields, SolRpcClient.cpp:802-861)
+**Assumptions**: CI logs of run 47467211672: macOS undefined _res_9_init/_res_9_query from DnsTools.cpp; Clang job test_lock_verifiers_fail_closed "SOL: an honest lock at exactly the runway is accepted" read uninitialised claimed/refunded
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | src/CMakeLists.txt: add_swap_fee_retired_tests links -lresolv on Linux OR APPLE (matches the other targets at :1301) | orchestrator | 2026-12-05 | DONE; macOS build not run here |
+| 2 | SolRpcClient.h SolHtlcInfo: amount, timeoutSlot, claimed, refunded, lockType get default initialisers | orchestrator | 2026-12-05 | DONE |
+| 3 | EVM anvil gate (t39 task 4) | orchestrator | 2026-12-05 | CLOSED: passed at 05eaefad with no EVM change, flake |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS: full ninja rc=0 | Claude Code orchestrator 2026-12-05 |
+| Tests pass | PASS: core_tests 1/1 (84 s, alone); ctest -LE manual other 90 pass; test_spv_config_wiring fails only under local ccache path rewriting, as at t38/t39, passes in CI | Claude Code orchestrator 2026-12-05 |
+| All tasks done | DONE | Claude Code orchestrator 2026-12-05 |
+
 ## CI failures: MSVC __int128, macOS SOCK_NONBLOCK, ctest live driver, EVM anvil gate (t39)
 
 **Feature name**: portable 128-bit swap side-fee, non-Linux-only sockets in swap tests, live drivers excluded from ctest, EVM anvil happy-path regression

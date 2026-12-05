@@ -40,16 +40,16 @@ struct SolAccountInfo {
 struct SolHtlcInfo {
   std::string sender;       // base58 pubkey
   std::string recipient;    // base58 pubkey
-  uint64_t amount;          // lamports
+  uint64_t amount = 0;      // lamports
   std::string hashLock;     // 32-byte hex (Keccak-256) — HTLC locks only
-  uint64_t timeoutSlot;
-  bool claimed;
-  bool refunded;
+  uint64_t timeoutSlot = 0;
+  bool claimed = false;
+  bool refunded = false;
   std::string preimage;     // 32-byte hex: HTLC = revealed preimage;
                             // PTLC = recovered adaptor secret t (after claim)
   std::string ptlcPoint;    // 32-byte hex adaptor point T = t*G ("" on legacy
                             // accounts / all zeros for HTLC locks)
-  uint8_t lockType;         // on-chain lock_type: 0 = HTLC, 1 = PTLC
+  uint8_t lockType = 0;     // on-chain lock_type: 0 = HTLC, 1 = PTLC
 };
 
 // Result of a transaction send.

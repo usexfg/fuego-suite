@@ -16,6 +16,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "SimpleWallet.h"
+#include "ConsolePrompts.h"
 #include "crypto/subaddress.h"
 #include "Common/ConsoleTools.h"
 
@@ -377,13 +378,8 @@ bool askAliasesTransfersConfirmation(const std::map<std::string, std::vector<Wal
     }
   }
 
-  std::string answer;
-  do {
-    std::cout << "y/n: ";
-    std::getline(std::cin, answer);
-  } while (answer != "y" && answer != "Y" && answer != "n" && answer != "N");
-
-  return answer == "y" || answer == "Y";
+  bool yes = false;
+  return SimpleWalletPrompts::askYesNo(std::cin, std::cout, yes) && yes;
 }
 
 bool processServerFeeAddressResponse(const std::string& response, std::string& fee_address) {
@@ -748,17 +744,10 @@ bool simple_wallet::init(const boost::program_options::variables_map& vm) {
     std::cout << "I - Import wallet from private keys\n";
     std::cout << "M - Mnemonic seed (25-words) import\n";
     std::cout << "E - Exit\n";
-    char c;
-    do {
-      std::string answer;
-      std::getline(std::cin, answer);
-      c = answer[0];
-      if (!(c == 'O' || c == 'G' || c == 'E' || c == 'I' || c == 'o' || c == 'g' || c == 'e' || c == 'i' || c == 'm' || c == 'M')) {
-        std::cout << "Unknown command: " << c << std::endl;
-      } else {
-        break;
-      }
-    } while (true);
+    char c = '\0';
+    if (!SimpleWalletPrompts::askMenuChoice(std::cin, std::cout, "OGEImMgoei", c)) {
+      return false;  // end of input: leave instead of asking again
+    }
 
     if (c == 'E' || c == 'e') {
       return false;
@@ -766,11 +755,9 @@ bool simple_wallet::init(const boost::program_options::variables_map& vm) {
 
     std::cout << "Specify wallet file name (e.g., name.wallet).\n";
     std::string userInput;
-    do {
-      std::cout << "Wallet file name: ";
-      std::getline(std::cin, userInput);
-      boost::algorithm::trim(userInput);
-    } while (userInput.empty());
+    if (!SimpleWalletPrompts::askNonEmptyLine(std::cin, std::cout, "Wallet file name: ", userInput)) {
+      return false;
+    }
     if (c == 'i' || c == 'I') {
       key_import = true;
       m_import_new = userInput;

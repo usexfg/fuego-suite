@@ -1955,8 +1955,13 @@ namespace CryptoNote {
 
 uint64_t swapSideFee(uint64_t amount, bool testnet) {
   const uint64_t rateBps = testnet ? parameters::TESTNET_SWAP_FEE_RATE_BPS : parameters::SWAP_FEE_RATE_BPS;
-  const unsigned __int128 wide = static_cast<unsigned __int128>(amount) * rateBps;
-  return static_cast<uint64_t>(wide / parameters::SWAP_FEE_RATE_DIVISOR);
+  static_assert(parameters::SWAP_FEE_RATE_DIVISOR <= UINT32_MAX, "div128_32 takes a 32-bit divisor");
+  uint64_t productHigh = 0;
+  const uint64_t productLow = mul128(amount, rateBps, &productHigh);
+  uint64_t quotientHigh = 0;
+  uint64_t quotientLow = 0;
+  div128_32(productHigh, productLow, static_cast<uint32_t>(parameters::SWAP_FEE_RATE_DIVISOR), &quotientHigh, &quotientLow);
+  return quotientLow;
 }
 
 uint64_t swapSideFeeFloor(uint64_t minimumFee) {

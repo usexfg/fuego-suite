@@ -1099,6 +1099,12 @@ add_executable(test_swap_amount_dust
 target_link_libraries(test_swap_amount_dust PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# swapSideFee is bit-identical to the 128-bit reference on edge and random amounts
+add_executable(test_swap_side_fee
+    SwapDaemon/tests/test_swap_side_fee.cpp)
+target_link_libraries(test_swap_side_fee PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # get_epoch_history window selection (1-based epoch numbers, newest closed epoch first)
 add_executable(test_epoch_history_window
     SwapDaemon/tests/test_epoch_history_window.cpp)
@@ -1379,6 +1385,7 @@ set(_TEST_DAEMON_TARGETS
     test_swap_funding
     test_swap_min_amount
     test_swap_amount_dust
+    test_swap_side_fee
     test_epoch_history_window
     test_console_prompts
     test_swap_escrow_terms

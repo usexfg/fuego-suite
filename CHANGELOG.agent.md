@@ -15,14 +15,15 @@
 | 5 | M3 timelock margin max(3600s, confirmations x block time + XFG runway) | t37 | 2026-12-04 | DONE |
 | 6 | M4 bounded-batch collectSpendableOutputs | t37 | 2026-12-04 | DONE |
 | 7 | D1 dust-free swap amounts (refuse non-multiples of 100000) | t37 | 2026-12-04 | DONE |
-| 8 | L1 httpPost connect deadline, status check, chunked | t37 | 2026-12-04 | TODO |
-| 9 | L2 get_epoch_history test and field docs | t37 | 2026-12-04 | TODO |
+| 8 | L1 httpPost connect deadline, status check, chunked | t37 | 2026-12-04 | DONE (test_http_post 44/0) |
+| 9 | L2 get_epoch_history test and field docs | t37 | 2026-12-04 | DONE (test_epoch_history_window 11/0) |
+| 10 | W1 SimpleWallet prompts (menu, y/n, file name) end at end of input; was an endless Unknown command loop | t37 | 2026-12-05 | DONE (test_console_prompts 10/0; test_wallet on </dev/null exits rc=1) |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | TODO | |
-| Tests pass | TODO | |
-| All tasks done | TODO | |
+| Build compiles | PASS: full ninja rc=0, 0 errors | Claude Code t37 2026-12-05 |
+| Tests pass | PASS: core_tests 8187/8187; 71 swap daemon tests rc=0 (test_price_status and test_spv_config_wiring fail identically at t36); testnet-escrow-funding.sh PASS claim and refund; heat_e2e_tests 29/29 | Claude Code t37 2026-12-05 |
+| All tasks done | DONE | Claude Code t37 2026-12-05 |
 
 ## SwapDaemon guardian findings: escrow terms, funding persistence and inputs, fee constant, v3 restore, httpPost, claim/refund sweep (t36)
 

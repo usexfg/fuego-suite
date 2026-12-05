@@ -1458,6 +1458,7 @@ set(_MANUAL_TEST_DAEMON_TARGETS
     test_price_status
     test_sol_e2e
     test_xmr_live_e2e
+    fund_escrow_live
 )
 foreach(_tgt IN LISTS _TEST_DAEMON_TARGETS)
   if(TARGET ${_tgt})

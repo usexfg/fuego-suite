@@ -72,6 +72,32 @@ int main() {
     check(askNonEmptyLine(in, out, "name: ", value) && value == "my.wallet", "name: a blank line is re-asked and the name is trimmed");
   }
 
+  {
+    std::istringstream in("");
+    std::ostringstream out;
+    std::string value;
+    check(!askLineUntil(in, out, "mnemonic: ", value, [](std::string&) { return false; }), "until: empty input returns false");
+  }
+  {
+    std::istringstream in("bad\n\nbad too\n");
+    std::ostringstream out;
+    std::string value;
+    int asked = 0;
+    check(!askLineUntil(in, out, "mnemonic: ", value, [&](std::string&) { ++asked; return false; }),
+          "until: rejected lines then end of input returns false");
+    check(asked == 3, "until: every line is offered to the validator, blank ones too");
+  }
+  {
+    std::istringstream in("nope\n  ABC DEF  \n");
+    std::ostringstream out;
+    std::string value;
+    const bool ok = askLineUntil(in, out, "mnemonic: ", value, [](std::string& v) {
+      for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return v == "abc def";
+    });
+    check(ok && value == "abc def", "until: line is trimmed, normalised by the validator and accepted");
+  }
+
   std::printf("test_console_prompts: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

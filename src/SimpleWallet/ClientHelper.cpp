@@ -215,8 +215,8 @@ namespace CryptoNote
 
     logger(Logging::INFO) << "Is this correct? (Y/N): \n";
 
-    char c;
-    std::cin >> c;
+    char c = 'n';
+    if (!(std::cin >> c)) c = 'n';
     c = std::tolower(c);
 
     if (c == 'y')

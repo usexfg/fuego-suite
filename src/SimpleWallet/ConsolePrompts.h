@@ -5,6 +5,7 @@
 #include <istream>
 #include <ostream>
 #include <string>
+#include <utility>
 
 namespace SimpleWalletPrompts {
 
@@ -49,6 +50,19 @@ inline bool askNonEmptyLine(std::istream& in, std::ostream& out, const std::stri
     value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
     value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(), value.end());
     if (!value.empty()) return true;
+  }
+}
+
+// Asks until `accept` returns true for the trimmed line; `accept` may normalise the line in place.
+template <typename Accept>
+inline bool askLineUntil(std::istream& in, std::ostream& out, const std::string& prompt, std::string& value, Accept accept) {
+  while (true) {
+    out << prompt;
+    if (!readLine(in, value)) return false;
+    const auto notSpace = [](unsigned char c) { return !std::isspace(c); };
+    value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
+    value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(), value.end());
+    if (accept(value)) return true;
   }
 }
 

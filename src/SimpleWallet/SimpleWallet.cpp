@@ -844,25 +844,21 @@ bool simple_wallet::init(const boost::program_options::variables_map& vm) {
     Crypto::SecretKey private_view_key;
 
     if (key_import) {
-      do {
-        std::cout << "Private Spend Key: ";
-        std::getline(std::cin, private_spend_key_string);
-        boost::algorithm::trim(private_spend_key_string);
-      } while (private_spend_key_string.empty());
-      do {
-        std::cout << "Private View Key: ";
-        std::getline(std::cin, private_view_key_string);
-        boost::algorithm::trim(private_view_key_string);
-      } while (private_view_key_string.empty());
+      if (!SimpleWalletPrompts::askNonEmptyLine(std::cin, std::cout, "Private Spend Key: ", private_spend_key_string) ||
+          !SimpleWalletPrompts::askNonEmptyLine(std::cin, std::cout, "Private View Key: ", private_view_key_string)) {
+        return false;
+      }
     } else {
       std::string mnemonic_phrase;
 
-      do {
-        std::cout << "Mnemonics Phrase (25 words): ";
-        std::getline(std::cin, mnemonic_phrase);
-        boost::algorithm::trim(mnemonic_phrase);
-        boost::algorithm::to_lower(mnemonic_phrase);
-      } while (!is_valid_mnemonic(mnemonic_phrase, private_spend_key));
+      const bool entered = SimpleWalletPrompts::askLineUntil(
+          std::cin, std::cout, "Mnemonics Phrase (25 words): ", mnemonic_phrase, [&](std::string& phrase) {
+            boost::algorithm::to_lower(phrase);
+            return is_valid_mnemonic(phrase, private_spend_key);
+          });
+      if (!entered) {
+        return false;
+      }
 
       /* This is not used, but is needed to be passed to the function, not sure how we can avoid this */
       Crypto::PublicKey unused_dummy_variable;

@@ -123,7 +123,9 @@ void InteractiveWalletDaemon::interactiveLoop() {
   
   while (m_running) {
     std::cout << "\nwalletd> ";
-    std::getline(std::cin, input);
+    if (!std::getline(std::cin, input)) {
+      break;
+    }
     
     if (input.empty()) {
       continue;

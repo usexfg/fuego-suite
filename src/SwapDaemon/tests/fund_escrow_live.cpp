@@ -23,7 +23,9 @@
 #include "SwapDaemon/FuegoRpcClient.h"
 #include "SwapDaemon/SwapDaemon.h"
 #include "SwapDaemon/SwapFunding.h"
+#include "SwapDaemon/SwapTimelock.h"
 #include "SwapDaemon/SwapTxBuilder.h"
+#include "SwapDaemon/SwapTypes.h"
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
@@ -67,6 +69,16 @@ bool waitUntilNodeHeightIs(FuegoRpcClient& node, uint32_t height) {
     uint32_t current = 0;
     if (node.getHeight(current) && current >= height) return true;
     std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+  return false;
+}
+
+// The daemon locks the counterparty coin only once the escrow is this deep; the claim follows the same depth.
+bool waitForConfirmationDepth(FuegoRpcClient& node, const Crypto::Hash& txHash, uint32_t depth) {
+  for (int attempt = 0; attempt < 300; ++attempt) {
+    uint32_t confirmations = 0;
+    if (node.getTransactionConfirmations(Common::podToHex(txHash), confirmations) && confirmations >= depth) return true;
+    std::this_thread::sleep_for(std::chrono::seconds(2));
   }
   return false;
 }
@@ -142,14 +154,15 @@ int main(int argc, char** argv) {
               outputs.empty() ? 0ULL : static_cast<unsigned long long>(outputs[0].amount),
               outputs.size() < 2 ? 0ULL : static_cast<unsigned long long>(outputs[1].amount));
   const uint64_t fee = SwapTxBuilder::MIN_FEE;
-  const uint64_t changeWanted = 1234567;
-  if (outputs.size() < 3 || outputs[1].amount <= fee + changeWanted) return fail("wallet has too few outputs for a multi-input escrow");
-  const uint64_t budget = outputs[0].amount + outputs[1].amount - fee - changeWanted;
-  uint64_t escrowAmount = 0;
-  for (uint64_t candidate = budget / 101 * 100 - 102; candidate <= budget / 101 * 100 + 102; ++candidate) {
-    if (candidate + CryptoNote::swapSideFee(candidate, true) == budget) escrowAmount = candidate;
-  }
-  if (escrowAmount == 0) return fail("no escrow amount leaves exactly the wanted change after the side fee");
+  const uint64_t minimumChange = 1234567;
+  if (outputs.size() < 3 || outputs[1].amount <= fee + minimumChange) return fail("wallet has too few outputs for a multi-input escrow");
+  const uint64_t budget = outputs[0].amount + outputs[1].amount - fee - minimumChange;
+  // The escrow amount is the largest dust-free amount (a multiple of SWAP_AMOUNT_GRANULARITY) whose
+  // amount plus side fee fits the two largest outputs; the change takes the rest.
+  uint64_t escrowAmount = budget / 101 * 100 / SWAP_AMOUNT_GRANULARITY * SWAP_AMOUNT_GRANULARITY;
+  while (escrowAmount > 0 && escrowAmount + CryptoNote::swapSideFee(escrowAmount, true) > budget) escrowAmount -= SWAP_AMOUNT_GRANULARITY;
+  if (escrowAmount <= outputs[0].amount) return fail("the dust-free escrow amount fits in the largest output alone");
+  if (!isDustFreeSwapAmount(escrowAmount)) return fail("escrow amount is not dust-free");
   const uint64_t fundingSideFee = CryptoNote::swapSideFee(escrowAmount, true);
   std::printf("escrow amount %llu, funder side fee %llu, needs both of the two largest outputs\n",
               static_cast<unsigned long long>(escrowAmount), static_cast<unsigned long long>(fundingSideFee));
@@ -209,7 +222,12 @@ int main(int argc, char** argv) {
       funding.outputs[0].amount != escrowAmount) {
     return fail("output 0 is not the exact escrow");
   }
-  if (inputTotal - outputTotal != fundingSideFee + fee + 567) return fail("surplus is not side fee plus MIN_FEE plus the folded dust");
+  // Change is split into digit outputs; what is below the dust threshold folds into the fee.
+  const uint64_t change = inputTotal - escrowAmount - fundingSideFee - fee;
+  const uint64_t foldedChangeDust = change % CryptoNote::parameters::DEFAULT_DUST_THRESHOLD;
+  if (inputTotal - outputTotal != fundingSideFee + fee + foldedChangeDust) {
+    return fail("surplus is not side fee plus MIN_FEE plus the folded dust");
+  }
 
   CryptoNote::Transaction claim;
   Crypto::Hash prefixHash;
@@ -224,6 +242,10 @@ int main(int argc, char** argv) {
   Crypto::Signature signature;
   Crypto::generate_signature(prefixHash, claimPublic, claimSecret, signature);
   claim.signatures.push_back({signature});
+  if (!waitForConfirmationDepth(probe, params.escrowTxHash, XFG_ESCROW_LOCK_CONFIRMATIONS)) {
+    return fail("escrow funding never reached the confirmation depth the daemon requires before locking");
+  }
+  std::printf("escrow funding is %u confirmations deep\n", static_cast<unsigned>(XFG_ESCROW_LOCK_CONFIRMATIONS));
   if (!probe.sendRawTransaction(SwapTxBuilder::serializeToHex(claim))) return fail("node refused the claim of the funded escrow");
   Crypto::Hash claimHash;
   CryptoNote::getObjectHash(claim, claimHash);

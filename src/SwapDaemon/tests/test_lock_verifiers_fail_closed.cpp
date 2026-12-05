@@ -82,17 +82,24 @@ static void solVerification() {
 
 static void tonVerification() {
   const SwapPair pair = SwapPair::TON;
-  const uint64_t window = windowFor(pair, 6);
-  const SwapParams params = negotiatedParams(pair, TIP + window);
+  const uint64_t NOW_UNIX = 1800000000;
+  uint64_t runwaySec = 0;
+  check(TonChainClient::runwaySeconds(6, runwaySec) && runwaySec == 3630, "TON: the runway is 726 blocks of 5 s = 3630 s");
+  const SwapParams params = negotiatedParams(pair, TIP + windowFor(pair, 6));
   TonHtlcState honest;
   honest.amountNano = 5000;
   honest.hashLockHex = hashHex(params);
-  honest.timeoutUnix = TIP + window;
+  honest.timeoutUnix = NOW_UNIX + runwaySec;
   honest.recipient = RECIPIENT;
   const auto verdict = [&](const TonHtlcState& state, const SwapParams& p) {
-    return TonChainClient::judgeLock(state, p, TIP).success;
+    return TonChainClient::judgeLock(state, p, NOW_UNIX).success;
   };
-  check(verdict(honest, params), "TON: an honest lock at exactly the runway is accepted");
+  check(verdict(honest, params), "TON: an honest lock at exactly the runway in unix seconds is accepted");
+  { TonHtlcState s = honest; s.timeoutUnix = NOW_UNIX + runwaySec + 86400; check(verdict(s, params), "TON: a lock with a day more than the runway is accepted"); }
+  { TonHtlcState s = honest; s.timeoutUnix = NOW_UNIX + runwaySec - 1; check(!verdict(s, params), "TON: one second short of the runway is refused"); }
+  { TonHtlcState s = honest; s.timeoutUnix = NOW_UNIX; check(!verdict(s, params), "TON: a timeout that is now is refused"); }
+  { TonHtlcState s = honest; s.timeoutUnix = NOW_UNIX - 1; check(!verdict(s, params), "TON: an expired timeout is refused"); }
+  { TonHtlcState s = honest; s.timeoutUnix = TIP + windowFor(pair, 6); check(!verdict(s, params), "TON: a masterchain seqno in the timeout field reads as 1970 and is refused"); }
   { TonHtlcState s = honest; s.timeoutUnix = 0; check(!verdict(s, params), "TON: a zero timeout is refused"); }
   { TonHtlcState s = honest; s.recipient.clear(); check(!verdict(s, params), "TON: an empty recipient is refused"); }
   { TonHtlcState s = honest; s.hashLockHex.clear(); check(!verdict(s, params), "TON: an empty hashlock (balance-only state) is refused"); }
@@ -102,9 +109,23 @@ static void tonVerification() {
   { SwapParams p = params; std::memset(&p.hashLock, 0, sizeof(p.hashLock));
     check(!verdict(honest, p), "TON: no negotiated hashlock is refused"); }
   { SwapParams p = params; p.ctrTimeoutBlock = 0; check(!verdict(honest, p), "TON: no negotiated timeout is refused"); }
-  { TonHtlcState s = honest; s.timeoutUnix = TIP + window - 1;
-    SwapParams p = params; p.ctrTimeoutBlock = TIP + window - 1;
-    check(!verdict(s, p), "TON: one block short of the runway is refused"); }
+  { SwapParams p = params; p.requiredConfirmations = 600;
+    check(!verdict(honest, p), "TON: more required confirmations widen the runway and refuse the same lock"); }
+
+  const uint64_t blocksAhead = 1000;
+  uint64_t unixTimeout = 0;
+  check(TonChainClient::timeoutUnixFor(TIP + blocksAhead, TIP, NOW_UNIX, unixTimeout) && unixTimeout == NOW_UNIX + 5000,
+        "TON: a deadline 1000 blocks ahead becomes now + 5000 s, not the seqno");
+  check(unixTimeout > NOW_UNIX, "TON: the converted timeout is unix seconds, far above any seqno");
+  check(!TonChainClient::timeoutUnixFor(TIP, TIP, NOW_UNIX, unixTimeout), "TON: a deadline at the tip is refused");
+  check(!TonChainClient::timeoutUnixFor(TIP - 1, TIP, NOW_UNIX, unixTimeout), "TON: a deadline behind the tip is refused");
+  uint64_t windowBlocks = windowFor(pair, 6);
+  check(TonChainClient::timeoutUnixFor(TIP + windowBlocks, TIP, NOW_UNIX, unixTimeout) && [&] {
+    TonHtlcState s = honest; s.timeoutUnix = unixTimeout; return verdict(s, params); }(),
+        "TON: a lock built from a deadline of exactly the runway blocks is judged valid");
+  check(TonChainClient::timeoutUnixFor(TIP + windowBlocks - 1, TIP, NOW_UNIX, unixTimeout) && [&] {
+    TonHtlcState s = honest; s.timeoutUnix = unixTimeout; return !verdict(s, params); }(),
+        "TON: a lock built from one block less than the runway is refused");
 }
 
 static void siaVerification() {

@@ -4,6 +4,8 @@
 #include "Common/StringTools.h"
 #include "../SwapHashLock.h"
 #include "../SwapTimelock.h"
+#include <ctime>
+#include <limits>
 
 namespace XfgSwap {
 
@@ -37,9 +39,17 @@ ChainClientResult TonChainClient::lock(const SwapParams& params) {
     hashHex = Common::podToHex(params.hashLock);
   }
 
+  uint64_t tipSeqno = 0;
+  if (!m_rpc->getMasterchainSeqno(tipSeqno))
+    return ChainClientResult::fail("TON lock: masterchain height unavailable");
+  uint64_t timeoutUnix = 0;
+  if (!timeoutUnixFor(params.ctrTimeoutBlock, tipSeqno, static_cast<uint64_t>(std::time(nullptr)), timeoutUnix))
+    return ChainClientResult::fail("TON lock: timeout block " + std::to_string(params.ctrTimeoutBlock) +
+                                   " is not ahead of block " + std::to_string(tipSeqno));
+
   std::string lockRef, err;
   bool ok = m_rpc->lockHtlc(m_walletKeyHex, params.ctrAddress, hashHex,
-                            params.ctrTimeoutBlock, params.ctrAmount64(), lockRef, err);
+                            timeoutUnix, params.ctrAmount64(), lockRef, err);
   if (!ok) return ChainClientResult::fail(err.empty() ? "TON lock failed" : err);
   return ChainClientResult::ok(lockRef);
 }
@@ -51,7 +61,27 @@ std::string lowerAscii(std::string text) {
 }
 } // namespace
 
-ChainClientResult TonChainClient::judgeLock(const TonHtlcState& st, const SwapParams& params, uint64_t tipSeqno) {
+bool TonChainClient::timeoutUnixFor(uint64_t timeoutSeqno, uint64_t tipSeqno, uint64_t nowUnix, uint64_t& timeoutUnix) {
+  if (timeoutSeqno <= tipSeqno) return false;
+  const uint64_t blockMs = maxMsPerBlock(SwapPair::TON);
+  const uint64_t blocksAhead = timeoutSeqno - tipSeqno;
+  if (blockMs == 0 || blocksAhead > std::numeric_limits<uint64_t>::max() / blockMs) return false;
+  const uint64_t secondsAhead = (blocksAhead * blockMs + 999) / 1000;
+  if (nowUnix > std::numeric_limits<uint64_t>::max() - secondsAhead) return false;
+  timeoutUnix = nowUnix + secondsAhead;
+  return true;
+}
+
+bool TonChainClient::runwaySeconds(uint64_t requiredConfirmations, uint64_t& seconds) {
+  uint64_t windowBlocks = 0;
+  if (!minimumCounterpartyWindowBlocks(SwapPair::TON, requiredConfirmations, windowBlocks)) return false;
+  const uint64_t blockMs = minMsPerBlock(SwapPair::TON);
+  if (blockMs == 0 || windowBlocks > std::numeric_limits<uint64_t>::max() / blockMs) return false;
+  seconds = (windowBlocks * blockMs + 999) / 1000;
+  return true;
+}
+
+ChainClientResult TonChainClient::judgeLock(const TonHtlcState& st, const SwapParams& params, uint64_t nowUnix) {
   if (st.claimed || st.refunded)
     return ChainClientResult::fail("TON verifyLock: already claimed/refunded");
   if (st.amountNano < params.ctrAmount64())
@@ -77,8 +107,6 @@ ChainClientResult TonChainClient::judgeLock(const TonHtlcState& st, const SwapPa
     return ChainClientResult::fail("TON verifyLock: no negotiated timeout to compare with");
   if (st.timeoutUnix == 0)
     return ChainClientResult::fail("TON verifyLock: the contract reported no timeout");
-  if (st.timeoutUnix != params.ctrTimeoutBlock)
-    return ChainClientResult::fail("TON verifyLock: timeout mismatch");
 
   if (params.ctrAddress.empty())
     return ChainClientResult::fail("TON verifyLock: no negotiated recipient to compare with");
@@ -87,12 +115,12 @@ ChainClientResult TonChainClient::judgeLock(const TonHtlcState& st, const SwapPa
   if (lowerAscii(st.recipient) != lowerAscii(params.ctrAddress))
     return ChainClientResult::fail("TON verifyLock: recipient mismatch");
 
-  uint64_t window = 0;
-  if (!minimumCounterpartyWindowBlocks(SwapPair::TON, params.requiredConfirmations, window) ||
-      tipSeqno > UINT64_MAX - window || st.timeoutUnix < tipSeqno + window) {
+  uint64_t runwaySec = 0;
+  if (!runwaySeconds(params.requiredConfirmations, runwaySec) ||
+      nowUnix > std::numeric_limits<uint64_t>::max() - runwaySec || st.timeoutUnix < nowUnix + runwaySec) {
     return ChainClientResult::fail("TON verifyLock: timeout " + std::to_string(st.timeoutUnix) +
-                                   " leaves fewer than " + std::to_string(window) +
-                                   " blocks to claim from block " + std::to_string(tipSeqno));
+                                   " (unix seconds) leaves fewer than " + std::to_string(runwaySec) +
+                                   " seconds to claim from " + std::to_string(nowUnix));
   }
   return ChainClientResult::ok(params.ctrLockTxId);
 }
@@ -105,10 +133,7 @@ ChainClientResult TonChainClient::verifyLock(const SwapParams& params) {
   TonHtlcState st;
   if (!m_rpc->getHtlcState(addr, st))
     return ChainClientResult::fail("TON verifyLock: get_state failed");
-  uint64_t tipSeqno = 0;
-  if (!m_rpc->getMasterchainSeqno(tipSeqno))
-    return ChainClientResult::fail("TON verifyLock: masterchain height unavailable");
-  const ChainClientResult verdict = judgeLock(st, params, tipSeqno);
+  const ChainClientResult verdict = judgeLock(st, params, static_cast<uint64_t>(std::time(nullptr)));
   return verdict.success ? ChainClientResult::ok(addr) : verdict;
 }
 

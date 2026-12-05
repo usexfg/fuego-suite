@@ -13,9 +13,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "TestSockets.h"
 
 using namespace XfgSwap;
 
@@ -30,7 +28,7 @@ static void check(bool cond, const std::string& what) {
 namespace {
 
 struct ScriptedServer {
-  int listener = -1;
+  TestSockets::Sock listener = TestSockets::kInvalidSock;
   uint16_t port = 0;
   std::string request;
   std::thread worker;
@@ -43,31 +41,31 @@ struct ScriptedServer {
     address.sin_port = 0;
     ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address));
     ::listen(listener, 1);
-    socklen_t length = sizeof(address);
+    TestSockets::AddressLength length = sizeof(address);
     ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
     port = ntohs(address.sin_port);
     worker = std::thread([this, reply]() {
-      const int connection = ::accept(listener, nullptr, nullptr);
-      if (connection < 0) return;
+      const TestSockets::Sock connection = ::accept(listener, nullptr, nullptr);
+      if (connection == TestSockets::kInvalidSock) return;
       char buffer[2048];
       while (request.find("\r\n\r\n") == std::string::npos) {
-        const ssize_t n = ::recv(connection, buffer, sizeof(buffer), 0);
+        const long long n = TestSockets::receiveSome(connection, buffer, sizeof(buffer));
         if (n <= 0) break;
         request.append(buffer, static_cast<size_t>(n));
       }
       reply(connection);
-      ::close(connection);
+      TestSockets::closeSock(connection);
     });
   }
 
   ~ScriptedServer() {
     if (worker.joinable()) worker.join();
-    ::close(listener);
+    TestSockets::closeSock(listener);
   }
 };
 
-void sendAll(int connection, const std::string& data) {
-  ::send(connection, data.data(), data.size(), MSG_NOSIGNAL);
+void sendAll(TestSockets::Sock connection, const std::string& data) {
+  TestSockets::sendNoSignal(connection, data.data(), data.size());
 }
 
 std::string okHeight() { return "{\"height\":5,\"status\":\"OK\"}"; }
@@ -91,6 +89,7 @@ bool heightFrom(const std::function<void(int)>& reply, double* seconds = nullptr
 }
 
 int main() {
+  const TestSockets::Startup sockets;
   using FuegoRpcWire::ContentLength;
   using FuegoRpcWire::parseContentLength;
   uint64_t value = 0;
@@ -211,17 +210,18 @@ int main() {
 
   // ---- connect and name resolution sit inside the total deadline
   {
-    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    const TestSockets::Sock listener = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address));
     ::listen(listener, 0);
-    socklen_t length = sizeof(address);
+    TestSockets::AddressLength length = sizeof(address);
     ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
-    std::vector<int> fillers;
+    std::vector<TestSockets::Sock> fillers;
     for (int i = 0; i < 8; ++i) {
-      const int filler = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+      const TestSockets::Sock filler = ::socket(AF_INET, SOCK_STREAM, 0);
+      TestSockets::setNonBlocking(filler);
       ::connect(filler, reinterpret_cast<sockaddr*>(&address), sizeof(address));
       fillers.push_back(filler);
     }
@@ -232,8 +232,8 @@ int main() {
     const bool ok = client.getHeight(height);
     const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     check(!ok && elapsed < 2.0, "a connect that cannot complete is cut off by the total deadline");
-    for (const int filler : fillers) ::close(filler);
-    ::close(listener);
+    for (const TestSockets::Sock filler : fillers) TestSockets::closeSock(filler);
+    TestSockets::closeSock(listener);
   }
   {
     using FuegoRpcWire::resolveIpv4Within;

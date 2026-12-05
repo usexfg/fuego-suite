@@ -30,9 +30,7 @@
 #include <string>
 #include <thread>
 #include <chrono>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <unistd.h>
+#include "TestSockets.h"
 #include "Common/Base64.h"
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteSerialization.h"
@@ -68,15 +66,15 @@ static std::string identity(const std::vector<WalletOutput>& outs) {
 // A wallet RPC stand-in that answers in small TCP segments, as a real one does for a long
 // transfer list. The authenticated wallet call must read the whole body, not the first segment.
 static bool walletTransferListSurvivesSegmentedReplyWithAuth() {
-  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  const TestSockets::Sock listener = ::socket(AF_INET, SOCK_STREAM, 0);
   sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   address.sin_port = 0;
-  if (listener < 0 || ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 || ::listen(listener, 1) != 0) {
+  if (listener == TestSockets::kInvalidSock || ::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 || ::listen(listener, 1) != 0) {
     return false;
   }
-  socklen_t length = sizeof(address);
+  TestSockets::AddressLength length = sizeof(address);
   ::getsockname(listener, reinterpret_cast<sockaddr*>(&address), &length);
   const uint16_t port = ntohs(address.sin_port);
 
@@ -91,23 +89,23 @@ static bool walletTransferListSurvivesSegmentedReplyWithAuth() {
 
   bool sawCredentials = false;
   std::thread server([&] {
-    const int connection = ::accept(listener, nullptr, nullptr);
+    const TestSockets::Sock connection = ::accept(listener, nullptr, nullptr);
     std::string request;
     char buffer[2048];
     while (request.find("\r\n\r\n") == std::string::npos) {
-      const ssize_t n = ::recv(connection, buffer, sizeof(buffer), 0);
+      const long long n = TestSockets::receiveSome(connection, buffer, sizeof(buffer));
       if (n <= 0) break;
       request.append(buffer, static_cast<size_t>(n));
     }
     sawCredentials = request.find("Authorization: Basic " + Tools::Base64::encode("maker:secret")) != std::string::npos;
     const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
                              std::to_string(body.size()) + "\r\n\r\n";
-    ::send(connection, head.data(), head.size(), MSG_NOSIGNAL);
+    TestSockets::sendNoSignal(connection, head.data(), head.size());
     for (size_t sent = 0; sent < body.size(); sent += 1000) {
-      ::send(connection, body.data() + sent, std::min<size_t>(1000, body.size() - sent), MSG_NOSIGNAL);
+      TestSockets::sendNoSignal(connection, body.data() + sent, std::min<size_t>(1000, body.size() - sent));
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    ::close(connection);
+    TestSockets::closeSock(connection);
   });
 
   FuegoRpcClient client("127.0.0.1", 1);
@@ -116,11 +114,12 @@ static bool walletTransferListSurvivesSegmentedReplyWithAuth() {
   std::vector<FuegoRpcWire::WalletTransferRef> refs;
   const bool parsed = client.getWalletTransfers(refs);
   server.join();
-  ::close(listener);
+  TestSockets::closeSock(listener);
   return parsed && refs.size() == entries && sawCredentials;
 }
 
 int main() {
+  const TestSockets::Startup sockets;
   const uint64_t age = CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE;
   const uint64_t heightLockLimit = CryptoNote::parameters::CRYPTONOTE_MAX_BLOCK_NUMBER;
 

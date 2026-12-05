@@ -1,3 +1,24 @@
+## CI failures: MSVC __int128, macOS SOCK_NONBLOCK, ctest live driver, EVM anvil gate (t39)
+
+**Feature name**: portable 128-bit swap side-fee, non-Linux-only sockets in swap tests, live drivers excluded from ctest, EVM anvil happy-path regression
+**Agent**: Claude Code (thread t39, Sonnet)
+**Start date**: 2026-12-05
+**Consensus impact**: Currency.cpp swap side-fee arithmetic rewritten without __int128; must be bit-identical (test compares against reference).
+**Assumptions**: portable helpers already in repo (mul128/div128); evidence /home/claude/out/t39.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Windows C4235 __int128: swapSideFee via mul128 + div128_32 (Currency.cpp:1956-1965), test_swap_side_fee | t39 | 2026-12-05 | DONE (440042 checks vs __int128 reference; mutation drops mul128 high word: 399341 failures, restored 0) |
+| 2 | macOS SOCK_NONBLOCK and MSG_NOSIGNAL in test_http_post, test_swap_funding; new TestSockets.h also covers Winsock | t39 | 2026-12-05 | DONE on Linux (44/0, 63/0); macOS and Windows builds not run here |
+| 3 | fund_escrow_live labelled manual (CMakeLists _MANUAL_TEST_DAEMON_TARGETS) | t39 | 2026-12-05 | DONE (ctest -LE manual has 91 tests, manual set is 4) |
+| 4 | EVM anvil gate | t39 | 2026-12-05 | NOT REPRODUCED: no anvil here; no file on the claim path changed since f10c7bf9; cause inferred, see out/t39.md |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS: full ninja rc=0, 0 errors | Claude Code t39 2026-12-05 |
+| Tests pass | PASS: core_tests 8187/8187; ctest -LE manual 91 tests, all pass (heat_e2e needs -j1 for memory; test_spv_config_wiring passes from build/, fails from build/src under ccache path rewriting, as at t38) | Claude Code t39 2026-12-05 |
+| All tasks done | PARTIAL: task 4 open | Claude Code t39 2026-12-05 |
+
 ## Wallet prompts exit on end of input; TON HTLC timeout in unix seconds (t38)
 
 **Feature name**: W2 key import, mnemonic and deposit confirm prompts and the walletd loop stop at end of input; T1 the TON HTLC timeout is unix seconds on chain, converted from the negotiated masterchain seqno
@@ -244,9 +265,9 @@ I1 side finding: RpcServer get_epoch_history skipped the newest closed epoch (1-
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | TODO | |
-| Tests pass | TODO | |
-| All tasks done | TODO | |
+| Build compiles | PASS: full ninja rc=0, 0 errors | Claude Code t39 2026-12-05 |
+| Tests pass | PASS: core_tests 8187/8187; ctest -LE manual 91 tests, all pass (heat_e2e needs -j1 for memory; test_spv_config_wiring passes from build/, fails from build/src under ccache path rewriting, as at t38) | Claude Code t39 2026-12-05 |
+| All tasks done | PARTIAL: task 4 open | Claude Code t39 2026-12-05 |
 
 
 ---

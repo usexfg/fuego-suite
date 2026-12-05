@@ -20,6 +20,7 @@ void IndexManager::clear() {
     m_spentKeys.clear();
     m_outputs.clear();
     m_multisigOutputs.clear();
+    m_swapEscrowOutputs.clear();
     m_commitmentOutputs.clear();
     m_transactionMap.clear();
 }

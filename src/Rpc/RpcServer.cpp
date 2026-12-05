@@ -16,6 +16,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "RpcServer.h"
+#include "EpochHistoryWindow.h"
 
 #include <future>
 #include <unordered_map>
@@ -2870,37 +2871,22 @@ bool RpcServer::on_get_fee_pool_info(const COMMAND_RPC_GET_FEE_POOL_INFO::reques
 
 bool RpcServer::on_get_epoch_history(const COMMAND_RPC_GET_EPOCH_HISTORY::request& req,
                                       COMMAND_RPC_GET_EPOCH_HISTORY::response& res) {
-  static constexpr uint32_t MAX_EPOCH_HISTORY = 100;
-
   const uint64_t totalEpochs = m_core.getCommitmentIndex().getEpochCount();
   res.total_epochs = totalEpochs;
 
-  if (totalEpochs == 0) {
-    res.status = CORE_RPC_STATUS_OK;
-    return true;
-  }
-
-  const uint32_t count = (req.count == 0) ? 10 : std::min(req.count, MAX_EPOCH_HISTORY);
-  const uint64_t startEpoch = (totalEpochs > static_cast<uint64_t>(count))
-    ? (totalEpochs - static_cast<uint64_t>(count))
-    : 0;
-
-  uint32_t collected = 0;
-  uint64_t n = totalEpochs - 1;
-  while (collected < count) {
-    auto report = m_core.getCommitmentIndex().getEpochReport(n);
-    if (report) {
-      COMMAND_RPC_GET_EPOCH_HISTORY::epoch_summary summary;
-      summary.epoch_number = report->epochNumber;
-      summary.swap_fees_collected = report->swapFeesCollected;
-      summary.total_cd_locked_at_start = report->totalCdLockedAtStart;
-      summary.fee_rate_fixed_point = report->feeRateFixedPoint;
-      summary.total_fees_distributed = report->totalFeesDistributed;
-      res.epochs.push_back(summary);
-      ++collected;
-    }
-    if (n == startEpoch) break;
-    --n;
+  const std::vector<uint64_t> epochNumbers = epochHistoryWindow(totalEpochs, req.count, [&](uint64_t n) {
+    return m_core.getCommitmentIndex().getEpochReport(n).has_value();
+  });
+  for (const uint64_t n : epochNumbers) {
+    const auto report = m_core.getCommitmentIndex().getEpochReport(n);
+    if (!report) continue;
+    COMMAND_RPC_GET_EPOCH_HISTORY::epoch_summary summary;
+    summary.epoch_number = report->epochNumber;
+    summary.swap_fees_collected = report->swapFeesCollected;
+    summary.total_cd_locked_at_start = report->totalCdLockedAtStart;
+    summary.fee_rate_fixed_point = report->feeRateFixedPoint;
+    summary.total_fees_distributed = report->totalFeesDistributed;
+    res.epochs.push_back(summary);
   }
 
   res.status = CORE_RPC_STATUS_OK;
@@ -2970,6 +2956,7 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
 
   res.xfg_removed_from_circulation_total = atomic(snap.xfgRemovedFromCirculation);
   res.cd_fee_xfg_pending = atomic(snap.cdFeeXfgPending);
+  res.swap_fee_xfg_pending = atomic(snap.swapFeeXfgPending);
   res.cd_fee_xfg_bought_heat_total = atomic(snap.cdFeeXfgBoughtHeatTotal);
   res.cd_fee_heat_bought_total = atomic(snap.cdFeeHeatBoughtTotal);
   res.cd_fee_xfg_burned_minted_total = atomic(snap.cdFeeXfgBurnedMintedTotal);
@@ -2983,7 +2970,9 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
       "pending SWF collateral, and the part of the XFG fee share that was burned to "
       "mint HEAT (cd_fee_xfg_burned_minted_total, minting cd_fee_heat_minted_total). "
       "XFG still waiting for the epoch close (cd_fee_xfg_pending) and XFG spent on "
-      "pool HEAT (cd_fee_xfg_bought_heat_total) stay in circulation. It is not a "
+      "pool HEAT (cd_fee_xfg_bought_heat_total) stay in circulation. XFG withheld "
+      "from atomic swap escrow spends waits for the epoch close as swap_fee_xfg_pending; "
+      "only the part the close burns enters this total. It is not a "
       "total-supply reduction and not a total destruction figure. The permanently "
       "retired amount is reported separately as swf_xfg_permanently_retired_total.";
   res.note_reconciliation =
@@ -3113,6 +3102,7 @@ bool RpcServer::on_get_heat_metrics(const COMMAND_RPC_GET_HEAT_METRICS::request&
   res.remint_burned_xfg = metrics.remintBurnedXfg;
   res.reminted_xfg = metrics.remintedXfg;
   res.cd_fee_xfg_pending = metrics.cdFeeXfgPending;
+  res.swap_fee_xfg_pending = metrics.swapFeeXfgPending;
   res.cd_fee_xfg_bought_heat_total = metrics.cdFeeXfgBoughtHeatTotal;
   res.cd_fee_heat_bought_total = metrics.cdFeeHeatBoughtTotal;
   res.cd_fee_xfg_burned_minted_total = metrics.cdFeeXfgBurnedMintedTotal;
@@ -3231,12 +3221,8 @@ bool RpcServer::on_get_limit_orders(const COMMAND_RPC_GET_LIMIT_ORDERS::request&
 
 bool RpcServer::on_add_swap_fee(const COMMAND_RPC_ADD_SWAP_FEE::request& req,
                                  COMMAND_RPC_ADD_SWAP_FEE::response& res) {
-  if (req.amount == 0 || req.amount > 100000000000000ULL) {
-    res.status = "Invalid fee amount";
-    return false;
-  }
-  m_core.addSwapFee(req.amount);
-  res.status = CORE_RPC_STATUS_OK;
+  (void)req;
+  res.status = "retired: swap fees are derived from blocks";
   return true;
 }
 

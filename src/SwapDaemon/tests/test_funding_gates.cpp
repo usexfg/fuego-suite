@@ -20,6 +20,7 @@
 // other way is what would let a node advertise swaps it cannot honour.
 
 #include "Common/JsonValue.h"
+#include "../FuegoRpcWire.h"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -34,19 +35,8 @@ static void check(bool cond, const std::string& what) {
   if (!cond) { ++g_failures; std::printf("FAIL  %s\n", what.c_str()); }
 }
 
-// Mirrors FuegoRpcClient::getSpendableBalance's parsing, which is what is under test:
-// the RPC transport itself is not reachable from a unit test.
 static bool parseBalance(const std::string& body, uint64_t& atomic) {
-  try {
-    const JsonValue json = JsonValue::fromString(body);
-    if (!json.isObject() || !json.contains("available")) return false;
-    const int64_t value = json("available").getInteger();
-    if (value <= 0) { atomic = 0; return true; }
-    atomic = static_cast<uint64_t>(value);
-    return true;
-  } catch (const std::exception&) {
-    return false;
-  }
+  return XfgSwap::FuegoRpcWire::parseWalletSpendableBalance(body, atomic);
 }
 
 // The decision, separated from the transport so it can be exercised exhaustively.
@@ -61,9 +51,8 @@ static bool fundedGiven(bool ok, uint64_t available, uint64_t required,
 
 int main() {
   const uint64_t kEscrow = 1000000000ULL;   // 100 XFG in atomic units
-  const uint64_t kFee    = kEscrow / 100;    // 1% protocol fee
-  const uint64_t kMinFee = 10000ULL;
-  const uint64_t kRequired = kEscrow + kFee + kMinFee;
+  const uint64_t kMinFee = 10000ULL;       // the funding tx's network fee
+  const uint64_t kRequired = kEscrow + kMinFee;
 
   // ---- fail-closed on every malformed transport outcome
   {
@@ -71,8 +60,8 @@ int main() {
     check(!parseBalance("", a), "empty body is a failure");
     check(!parseBalance("{not json", a), "malformed JSON is a failure");
     check(!parseBalance("[]", a), "top-level array is a failure");
-    check(!parseBalance("{\"locked\":5}", a), "a body without `available` is a failure");
-    check(!parseBalance("{\"available\":\"lots\"}", a), "a non-integer available is a failure");
+    check(!parseBalance("{\"result\":{\"locked_amount\":5}}", a), "a body without `available_balance` is a failure");
+    check(!parseBalance("{\"result\":{\"available_balance\":\"lots\"}}", a), "a non-integer available is a failure");
 
     std::string err;
     check(!fundedGiven(false, 0, kRequired, err),
@@ -84,7 +73,7 @@ int main() {
   // ---- a negative available must not wrap into a huge uint64
   {
     uint64_t a = 12345;
-    check(parseBalance("{\"available\":-5000}", a), "a negative balance parses");
+    check(parseBalance("{\"result\":{\"available_balance\":-5000}}", a), "a negative balance parses");
     check(a == 0, "but clamps to zero, so it can never look like a huge spendable balance");
     std::string err;
     check(!fundedGiven(true, a, kRequired, err), "and a clamped zero is not funded");
@@ -99,51 +88,34 @@ int main() {
     check(err.empty(), "and the error is cleared when funded");
   }
 
-  // ---- the overflow traps: BOTH the multiply and the add must be guarded
+  // ---- the overflow trap: escrow + funding fee must not wrap
   {
-    const uint64_t bps = 100;   // SWAP_FEE_RATE_BPS
-
-    // The multiply: xfgAmount * 100 wraps above ~1.8e17 atomic. An earlier draft guarded
-    // only the addition, which validates a requirement built from a silently wrapped fee.
-    const uint64_t tooBigToScale = UINT64_MAX / bps + 1;
-    check(tooBigToScale > UINT64_MAX / bps, "multiply guard threshold is exclusive");
-    check(tooBigToScale * bps < tooBigToScale,
-          "and confirms the multiply really would wrap past it");
-    bool refusedMultiply = (tooBigToScale > UINT64_MAX / bps);
-    check(refusedMultiply, "an unpayable escrow is refused at the multiply");
-
-    // Just under the threshold must still be accepted and computed correctly.
-    const uint64_t largestSafe = UINT64_MAX / bps;
-    const uint64_t fee = (largestSafe * bps) / 10000;
-    check(largestSafe * bps <= UINT64_MAX, "largest safe amount does not wrap");
-    check(fee > 0, "and still yields a real fee");
-
-    // The add: escrow + fee + MIN_FEE must not wrap.
     const uint64_t nearMax = UINT64_MAX - 5;
-    bool refusedAdd = false;
-    if (fee > UINT64_MAX - nearMax) refusedAdd = true;
-    else {
-      const uint64_t sum = nearMax + fee + kMinFee;
-      refusedAdd = sum < nearMax;   // wrapped
-    }
+    const bool refusedAdd = nearMax > UINT64_MAX - kMinFee;
     check(refusedAdd, "an escrow whose total overflows is refused at the addition");
+    check(!(kEscrow > UINT64_MAX - kMinFee), "and a normal escrow is not");
   }
 
-  // ---- real fuegod /getbalance shapes
+  // ---- real wallet RPC "getbalance" shapes (WalletRpcServer::on_getbalance)
   {
     uint64_t a = 0;
     const std::string realBody =
-      "{\"available\":52348175521,\"locked\":0,\"pending\":0,\"total\":52348175521,"
-      "\"unlocked_balance\":52348175521,\"balance\":52348175521}";
-    check(parseBalance(realBody, a), "a real /getbalance body parses");
-    check(a == 52348175521ULL, "and `available` is read, not `locked` or `total`");
+      "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"available_balance\":52348175521,"
+      "\"locked_amount\":0,\"balance\":52348175521,\"unlocked_balance\":52348175521}}";
+    check(parseBalance(realBody, a), "a real getbalance body parses");
+    check(a == 52348175521ULL, "and `available_balance` is read, not `locked_amount` or `balance`");
 
     // Locked-heavy wallet: available is small, total is large. Must judge on available,
     // because locked and pending coins cannot fund a new escrow.
     const std::string lockedHeavy =
-      "{\"available\":0,\"locked\":900000000000,\"total\":900000000000}";
+      "{\"result\":{\"available_balance\":0,\"locked_amount\":900000000000,"
+      "\"balance\":900000000000}}";
     check(parseBalance(lockedHeavy, a) && a == 0,
           "a wallet whose coins are all locked reports zero spendable");
+    check(!parseBalance("{\"available_balance\":5}", a),
+          "a body without the JSON-RPC result envelope is refused");
+    check(!parseBalance("{\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}", a),
+          "a JSON-RPC error reply is refused");
   }
 
   // ---- the cache must short-circuit BOTH outcomes (regression: failure was write-only)

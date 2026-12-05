@@ -9,6 +9,7 @@
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
+#include "Treasury/VaultKeys.h"
 
 namespace CryptoNote {
 
@@ -17,7 +18,10 @@ namespace {
 class BlockInspector {
 public:
   BlockInspector(const Currency& currency, const FindingReporter& reportFinding, ScanTotals& totals)
-      : m_currency(currency), m_reportFinding(reportFinding), m_totals(totals) {}
+      : m_currency(currency),
+        m_vaultSpendKey(deriveVaultKeys(currency.genesisBlockHash()).spendPub),
+        m_reportFinding(reportFinding),
+        m_totals(totals) {}
 
   // Returns the block's hash, the next request's starting point.
   Crypto::Hash inspect(const block_complete_entry& entry, uint32_t height) {
@@ -42,13 +46,15 @@ private:
   void inspectTransaction(const Transaction& tx, uint32_t height, uint8_t majorVersion, bool janusBaseRequired,
                           bool isCoinbase) {
     ++m_totals.transactions;
-    for (const ChainScanFinding& finding : CryptoNote::inspectTransaction(tx, majorVersion, janusBaseRequired, isCoinbase)) {
+    for (const ChainScanFinding& finding : CryptoNote::inspectTransaction(tx, majorVersion, janusBaseRequired, isCoinbase,
+                                                                              m_vaultSpendKey)) {
       ++m_totals.findings[finding.kind];
       m_reportFinding(height, getObjectHash(tx), finding);
     }
   }
 
   const Currency& m_currency;
+  const Crypto::PublicKey m_vaultSpendKey;
   const FindingReporter& m_reportFinding;
   ScanTotals& m_totals;
 };

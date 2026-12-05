@@ -36,13 +36,26 @@ void addCommitmentOutputs(const Transaction& tx, std::vector<ChainScanFinding>& 
   }
 }
 
+void addVaultKeyOutputs(const Transaction& tx, const Crypto::PublicKey& vaultSpendKey,
+                        std::vector<ChainScanFinding>& findings) {
+  for (size_t i = 0; i < tx.outputs.size(); ++i) {
+    const KeyOutput* keyOutput = boost::get<KeyOutput>(&tx.outputs[i].target);
+    if (keyOutput != nullptr && keyOutput->key == vaultSpendKey) {
+      findings.push_back({ChainScanFindingKind::VaultKeyOutput,
+                          "output " + std::to_string(i) + " amount " + std::to_string(tx.outputs[i].amount)});
+    }
+  }
+}
+
 } // namespace
 
 std::vector<ChainScanFinding> inspectTransaction(const Transaction& tx, uint8_t blockMajorVersion,
-                                                 bool janusBaseRequired, bool isCoinbase) {
+                                                 bool janusBaseRequired, bool isCoinbase,
+                                                 const Crypto::PublicKey& vaultSpendKey) {
   std::vector<ChainScanFinding> findings;
   addParsedSubaddressFields(tx, findings);
   addCommitmentOutputs(tx, findings);
+  addVaultKeyOutputs(tx, vaultSpendKey, findings);
   std::string reason;
   if (!isCoinbase && !validateSubaddressTxExtra(tx, blockMajorVersion, janusBaseRequired, &reason)) {
     findings.push_back({ChainScanFindingKind::RejectedByRules, reason});
@@ -55,6 +68,7 @@ const char* findingName(ChainScanFindingKind kind) {
     case ChainScanFindingKind::AdditionalPubKeys: return "0x06";
     case ChainScanFindingKind::JanusBase: return "0x09";
     case ChainScanFindingKind::CommitmentOutput: return "commitment-output";
+    case ChainScanFindingKind::VaultKeyOutput: return "vault-key-output";
     case ChainScanFindingKind::RejectedByRules: return "rejected";
   }
   return "unknown";

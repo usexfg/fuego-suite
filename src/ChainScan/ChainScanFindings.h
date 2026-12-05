@@ -16,6 +16,7 @@ enum class ChainScanFindingKind {
   AdditionalPubKeys,   // a parsed 0x06 field
   JanusBase,           // a parsed 0x09 field
   CommitmentOutput,    // a TransactionOutputCommitment output
+  VaultKeyOutput,      // a KeyOutput paying the treasury vault spend key
   RejectedByRules,     // validateSubaddressTxExtra refuses the tx at its block
 };
 
@@ -27,7 +28,8 @@ struct ChainScanFinding {
 // Everything a node built from this tree would object to, or that F5 would
 // strand, in one transaction of a block at the given version and height.
 std::vector<ChainScanFinding> inspectTransaction(const Transaction& tx, uint8_t blockMajorVersion,
-                                                 bool janusBaseRequired, bool isCoinbase);
+                                                 bool janusBaseRequired, bool isCoinbase,
+                                                 const Crypto::PublicKey& vaultSpendKey);
 
 const char* findingName(ChainScanFindingKind kind);
 

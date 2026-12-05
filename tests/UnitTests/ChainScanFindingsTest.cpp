@@ -12,6 +12,7 @@
 
 #include "ChainScan/ChainScanFindings.h"
 #include "ChainScan/ChainScanner.h"
+#include "Treasury/VaultKeys.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "Logging/ConsoleLogger.h"
@@ -47,9 +48,18 @@ Transaction keyInputTransaction(size_t outputs) {
   return tx;
 }
 
+const Crypto::PublicKey& vaultSpendKeyUnderTest() {
+  static const Crypto::PublicKey key = randomPoint();
+  return key;
+}
+
+std::vector<ChainScanFinding> findingsOf(const Transaction& tx, uint8_t version, bool janusRequired, bool coinbase) {
+  return inspectTransaction(tx, version, janusRequired, coinbase, vaultSpendKeyUnderTest());
+}
+
 std::vector<ChainScanFindingKind> kindsOf(const Transaction& tx, uint8_t version, bool janusRequired, bool coinbase) {
   std::vector<ChainScanFindingKind> kinds;
-  for (const auto& finding : inspectTransaction(tx, version, janusRequired, coinbase)) {
+  for (const auto& finding : findingsOf(tx, version, janusRequired, coinbase)) {
     kinds.push_back(finding.kind);
   }
   return kinds;
@@ -74,6 +84,22 @@ TEST(ChainScanFindings, WellFormedPerOutputKeysAtV11AreReportedNotRejected) {
   addJanusBasesToExtra(tx.extra, {randomPoint(), randomPoint()});
   EXPECT_EQ(kindsOf(tx, BLOCK_MAJOR_VERSION_11, false, false),
             (Kinds{ChainScanFindingKind::AdditionalPubKeys, ChainScanFindingKind::JanusBase}));
+}
+
+TEST(ChainScanFindings, OutputToTheVaultSpendKeyIsReportedWithItsIndexAndAmount) {
+  Transaction tx = keyInputTransaction(3);
+  tx.outputs[1].target = KeyOutput{vaultSpendKeyUnderTest()};
+  tx.outputs[1].amount = 4200;
+  const auto findings = findingsOf(tx, BLOCK_MAJOR_VERSION_10, false, false);
+  ASSERT_EQ(findings.size(), 1u);
+  EXPECT_EQ(findings[0].kind, ChainScanFindingKind::VaultKeyOutput);
+  EXPECT_EQ(findings[0].detail, "output 1 amount 4200");
+}
+
+TEST(ChainScanFindings, CoinbaseOutputToTheVaultSpendKeyIsReportedToo) {
+  Transaction coinbase = keyInputTransaction(1);
+  coinbase.outputs[0].target = KeyOutput{vaultSpendKeyUnderTest()};
+  EXPECT_EQ(kindsOf(coinbase, BLOCK_MAJOR_VERSION_10, false, true), (Kinds{ChainScanFindingKind::VaultKeyOutput}));
 }
 
 TEST(ChainScanFindings, CommitmentOutputIsReported) {
@@ -123,6 +149,19 @@ public:
       txs.push_back(tx);
     }
     append(block, txs);
+  }
+
+  void extendWithOutputTo(const Crypto::PublicKey& outputKey) {
+    Block block{};
+    block.majorVersion = BLOCK_MAJOR_VERSION_1;
+    block.timestamp = m_blocks.size();
+    block.previousBlockHash = m_hashes.back();
+    block.baseTransaction.version = TRANSACTION_VERSION_1;
+    block.baseTransaction.inputs.push_back(BaseInput{static_cast<uint32_t>(m_blocks.size())});
+    addTransactionPublicKeyToExtra(block.baseTransaction.extra, randomPoint());
+    Transaction tx = keyInputTransaction(1);
+    tx.outputs[0].target = KeyOutput{outputKey};
+    append(block, {tx});
   }
 
   // Drops every block above the given height, so later blocks form a fork.
@@ -187,6 +226,16 @@ TEST_F(ChainScannerLoop, PagesThroughTheWholeChainOnce) {
   EXPECT_EQ(totals.blocks, 11u);
   EXPECT_EQ(recorder.janusHeights, (std::vector<uint32_t>{4, 9}));
   EXPECT_EQ(totals.findings.at(ChainScanFindingKind::RejectedByRules), 2u);
+}
+
+TEST_F(ChainScannerLoop, CountsOutputsToTheGenesisDerivedVaultSpendKey) {
+  InMemoryChain chain(currency, 3);
+  chain.extendWithOutputTo(deriveVaultKeys(currency.genesisBlockHash()).spendPub);
+  chain.extendWithOutputTo(randomPoint());
+  chain.extendWithOutputTo(deriveVaultKeys(currency.genesisBlockHash()).spendPub);
+  ScanRecorder recorder;
+  const ScanTotals totals = scanChain(chain, currency, ScanRange{}, recorder.findings(), recorder.messages());
+  EXPECT_EQ(totals.findings.at(ChainScanFindingKind::VaultKeyOutput), 2u);
 }
 
 TEST_F(ChainScannerLoop, HonoursTheRange) {

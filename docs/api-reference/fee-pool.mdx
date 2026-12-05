@@ -38,7 +38,7 @@ Current CD-oriented fee pool state.
 | `fee_pool_balance` | CD interest pool balance (atomic) |
 | `current_epoch_swap_fees` | Fees accrued this epoch (atomic) |
 | `total_cd_locked` | Aggregate HEAT CD principal accounting field (atomic) |
-| `current_epoch_number` | Epoch index |
+| `current_epoch_number` | `height / epoch_duration`: the 0-based epoch still in progress. Not a `get_epoch_history` index (see below). The field name is kept for client compatibility. |
 
 ---
 
@@ -46,7 +46,11 @@ Current CD-oriented fee pool state.
 
 **Request:** `{ "count": 10 }` (max 100)
 
-Returns recent epochs with swap fee totals and CD-locked snapshots.
+Returns recent closed epochs with swap fee totals and CD-locked snapshots, newest first.
+
+- Epoch reports are numbered from 1. The newest closed epoch is `total_epochs`.
+- `count` of 0 (or omitted) returns 10 reports; values above 100 are clamped to 100.
+- An epoch with no stored report is skipped, so fewer than `count` entries can come back.
 
 ---
 

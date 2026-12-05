@@ -36,6 +36,11 @@ public:
   bool hasConfirmedClaim(const SwapParams& params) override;
   bool getCurrentHeight(uint64_t& height) override;
 
+  // The hash-lock decision on an escrow account already read from the chain. Every field
+  // verifyLock relies on must be present and equal to the negotiated value; a zero or empty
+  // field is a refusal, never a skipped check.
+  static ChainClientResult judgeHashLock(const SolHtlcInfo& info, const SwapParams& params, uint64_t tipSlot);
+
 private:
   std::string openPointEscrowFor(const SwapParams& params, const std::string& pointHex);
   ChainClientResult verifyPointLock(const SwapParams& params);

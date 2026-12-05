@@ -2069,6 +2069,9 @@ struct COMMAND_RPC_GET_FEE_POOL_INFO {
     uint64_t rollover_vault_balance;    // deprecated, kept for compat
     uint64_t current_epoch_swap_fees;
     uint64_t total_cd_locked;
+    // height / epochDuration: the 0-based epoch still in progress. get_epoch_history numbers its
+    // reports from 1 and lists the newest closed epoch first, so this is not a get_epoch_history index.
+    // The wire name is kept for client compatibility.
     uint64_t current_epoch_number;
     std::string status;
 
@@ -2610,6 +2613,7 @@ struct COMMAND_RPC_GET_HEAT_METRICS {
     uint64_t remint_burned_xfg = 0;
     uint64_t reminted_xfg = 0;
     uint64_t cd_fee_xfg_pending = 0;
+    uint64_t swap_fee_xfg_pending = 0;
     uint64_t cd_fee_xfg_bought_heat_total = 0;
     uint64_t cd_fee_heat_bought_total = 0;
     uint64_t cd_fee_xfg_burned_minted_total = 0;
@@ -2639,6 +2643,7 @@ struct COMMAND_RPC_GET_HEAT_METRICS {
       KV_MEMBER(remint_burned_xfg)
       KV_MEMBER(reminted_xfg)
       KV_MEMBER(cd_fee_xfg_pending)
+      KV_MEMBER(swap_fee_xfg_pending)
       KV_MEMBER(cd_fee_xfg_bought_heat_total)
       KV_MEMBER(cd_fee_heat_bought_total)
       KV_MEMBER(cd_fee_xfg_burned_minted_total)
@@ -2743,6 +2748,7 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
 
     std::string xfg_removed_from_circulation_total;
     std::string cd_fee_xfg_pending;
+    std::string swap_fee_xfg_pending;
     std::string cd_fee_xfg_bought_heat_total;
     std::string cd_fee_heat_bought_total;
     std::string cd_fee_xfg_burned_minted_total;
@@ -2764,6 +2770,7 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
       KV_MEMBER(snapshot_block_hash)
       KV_MEMBER(xfg_removed_from_circulation_total)
       KV_MEMBER(cd_fee_xfg_pending)
+      KV_MEMBER(swap_fee_xfg_pending)
       KV_MEMBER(cd_fee_xfg_bought_heat_total)
       KV_MEMBER(cd_fee_heat_bought_total)
       KV_MEMBER(cd_fee_xfg_burned_minted_total)

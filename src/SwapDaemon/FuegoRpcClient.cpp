@@ -13,16 +13,26 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "FuegoRpcClient.h"
+#include "FuegoRpcWire.h"
+#include "Common/Base64.h"
 #include "Common/JsonValue.h"
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/CryptoNoteBasic.h"
+#include "Rpc/CoreRpcServerCommandsDefinitions.h"
+#include "Serialization/SerializationTools.h"
 #include "Common/WinCompat.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cstring>
 #include <sstream>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <poll.h>
+#endif
 #include <stdexcept>
 
 namespace XfgSwap {
@@ -39,54 +49,128 @@ void FuegoRpcClient::setWalletRpc(const std::string& host, uint16_t port) {
 
 // ── Low-level HTTP ───────────────────────────────────────────────────
 
+namespace {
+
+constexpr size_t MAX_RESPONSE_HEADER_BYTES = 64 * 1024;
+
+uint64_t millisecondsSince(const std::chrono::steady_clock::time_point& start) {
+  return static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+}
+
+void limitNextRecv(int sock, uint64_t remainingMs) {
+  const uint64_t waitMs = std::max<uint64_t>(remainingMs, 1);
+#ifdef _WIN32
+  DWORD tvMs = static_cast<DWORD>(waitMs);
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
+#else
+  struct timeval tv;
+  tv.tv_sec = static_cast<time_t>(waitMs / 1000);
+  tv.tv_usec = static_cast<suseconds_t>((waitMs % 1000) * 1000);
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+}
+
+std::string systemResolveIpv4(const std::string& host) {
+  struct addrinfo hints, *result = nullptr;
+  std::memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || !result) return "";
+  char text[INET_ADDRSTRLEN] = {0};
+  const sockaddr_in* resolved = reinterpret_cast<const sockaddr_in*>(result->ai_addr);
+  const bool ok = inet_ntop(AF_INET, &resolved->sin_addr, text, sizeof(text)) != nullptr;
+  freeaddrinfo(result);
+  return ok ? std::string(text) : std::string();
+}
+
+// A connect that must finish inside `budgetMs`; the socket is blocking again afterwards.
+void connectWithin(int sock, const std::string& address, uint16_t port, uint64_t budgetMs) {
+  sockaddr_in target;
+  std::memset(&target, 0, sizeof(target));
+  target.sin_family = AF_INET;
+  target.sin_port = htons(port);
+  if (inet_pton(AF_INET, address.c_str(), &target.sin_addr) != 1) throw std::runtime_error("Bad address " + address);
+  if (budgetMs == 0) throw std::runtime_error("HTTP deadline exhausted before connect");
+#ifdef _WIN32
+  u_long nonBlocking = 1;
+  ioctlsocket(sock, FIONBIO, &nonBlocking);
+  const int ret = connect(sock, reinterpret_cast<sockaddr*>(&target), sizeof(target));
+  const bool pending = ret < 0 && WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+  const int flags = fcntl(sock, F_GETFL, 0);
+  fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+  const int ret = connect(sock, reinterpret_cast<sockaddr*>(&target), sizeof(target));
+  const bool pending = ret < 0 && errno == EINPROGRESS;
+#endif
+  if (ret < 0 && !pending) throw std::runtime_error("Failed to connect to " + address + ":" + std::to_string(port));
+  if (pending) {
+#ifdef _WIN32
+    WSAPOLLFD waitFor{static_cast<SOCKET>(sock), POLLWRNORM, 0};
+    const int ready = WSAPoll(&waitFor, 1, static_cast<int>(budgetMs));
+#else
+    pollfd waitFor{sock, POLLOUT, 0};
+    const int ready = poll(&waitFor, 1, static_cast<int>(budgetMs));
+#endif
+    if (ready <= 0) throw std::runtime_error("Connect to " + address + ":" + std::to_string(port) + " exceeded the deadline");
+    int connectError = 0;
+    socklen_t errorLength = sizeof(connectError);
+    getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&connectError), &errorLength);
+    if (connectError != 0) throw std::runtime_error("Failed to connect to " + address + ":" + std::to_string(port));
+  }
+#ifdef _WIN32
+  u_long blocking = 0;
+  ioctlsocket(sock, FIONBIO, &blocking);
+#else
+  fcntl(sock, F_SETFL, flags);
+#endif
+}
+
+struct SocketCloser {
+  int sock;
+  ~SocketCloser() { close(sock); }
+};
+
+}  // namespace
+
 std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
-                                     const std::string& path, const std::string& body) {
+                                     const std::string& path, const std::string& body,
+                                     const std::string& basicCredentials, bool sendSwapToken) {
+  const auto started = std::chrono::steady_clock::now();
   int sock = socket(AF_INET, SOCK_STREAM, 0);
   if (sock < 0) {
     throw std::runtime_error("Failed to create socket");
   }
+  SocketCloser closer{sock};
 
-  // Set socket timeout (10 seconds)
 #ifdef _WIN32
-  DWORD tvMs = 10000;
-  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
-  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
+  DWORD sendTimeoutMs = 10000;
+  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeoutMs), sizeof(sendTimeoutMs));
 #else
-  struct timeval tv;
-  tv.tv_sec = 10;
-  tv.tv_usec = 0;
-  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+  struct timeval sendTimeout;
+  sendTimeout.tv_sec = 10;
+  sendTimeout.tv_usec = 0;
+  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
 #endif
+  limitNextRecv(sock, m_totalTimeoutMs);
 
-  // Resolve host
-  struct addrinfo hints, *result;
-  std::memset(&hints, 0, sizeof(hints));
-  hints.ai_family = AF_INET;
-  hints.ai_socktype = SOCK_STREAM;
-
-  std::string portStr = std::to_string(port);
-  int gai = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &result);
-  if (gai != 0) {
-    close(sock);
-    throw std::runtime_error("Failed to resolve host: " + host);
+  const uint64_t resolveBudgetMs = m_totalTimeoutMs > millisecondsSince(started) ? m_totalTimeoutMs - millisecondsSince(started) : 0;
+  const std::string address = FuegoRpcWire::resolveIpv4Within(host, resolveBudgetMs, systemResolveIpv4);
+  if (address.empty()) {
+    throw std::runtime_error("Failed to resolve host within the deadline: " + host);
   }
+  connectWithin(sock, address, port, m_totalTimeoutMs > millisecondsSince(started) ? m_totalTimeoutMs - millisecondsSince(started) : 0);
+  limitNextRecv(sock, m_totalTimeoutMs > millisecondsSince(started) ? m_totalTimeoutMs - millisecondsSince(started) : 1);
 
-  // Connect
-  int ret = connect(sock, result->ai_addr, result->ai_addrlen);
-  freeaddrinfo(result);
-  if (ret < 0) {
-    close(sock);
-    throw std::runtime_error("Failed to connect to " + host + ":" + portStr);
-  }
-
-  // Build HTTP request
   std::ostringstream req;
   req << "POST " << path << " HTTP/1.1\r\n";
   req << "Host: " << host << ":" << port << "\r\n";
   req << "Content-Type: application/json\r\n";
-  if (!m_swapToken.empty()) {
+  if (sendSwapToken && !m_swapToken.empty()) {
     req << "X-Swap-Token: " << m_swapToken << "\r\n";
+  }
+  if (!basicCredentials.empty()) {
+    req << "Authorization: Basic " << Tools::Base64::encode(basicCredentials) << "\r\n";
   }
   req << "Content-Length: " << body.size() << "\r\n";
   req << "Connection: close\r\n";
@@ -102,85 +186,67 @@ std::string FuegoRpcClient::httpPost(const std::string& host, uint16_t port,
 #endif
                       );
   if (sent < 0 || static_cast<size_t>(sent) != request.size()) {
-    close(sock);
     throw std::runtime_error("Failed to send HTTP request");
   }
 
-  // Read response.
-  //
-  // The peer (fuegod, fuegod-testnet) does NOT honor `Connection: close` and
-  // keeps the socket open after the response body. Without Content-Length
-  // termination, recv() would block for the full SO_RCVTIMEO (10s) on every
-  // RPC — a 20s+ wedge on daemon startup (start() + checkTimeouts()).
-  //
-  // Read strategy:
-  //   1. Read until we see end-of-headers (`\r\n\r\n`).
-  //   2. Parse `Content-Length` (case-insensitive).
-  //   3. Read exactly Content-Length more bytes of body, then stop.
-  //   4. If no Content-Length is present (legacy / chunked), fall back to
-  //      read-until-close — still bounded by SO_RCVTIMEO.
-  std::string response;
-  char buf[4096];
+  // fuegod keeps the socket open after the reply, so a reply with a Content-Length is read
+  // for exactly that many bytes. Every recv shares one wall-clock deadline.
+  auto receiveMore = [&](std::string& into, size_t most) -> size_t {
+    const uint64_t elapsed = millisecondsSince(started);
+    if (elapsed >= m_totalTimeoutMs) throw std::runtime_error("HTTP reply exceeded the total timeout");
+    limitNextRecv(sock, m_totalTimeoutMs - elapsed);
+    char buf[4096];
+    const ssize_t n = recv(sock, buf, std::min(sizeof(buf), most), 0);
+    if (n < 0) throw std::runtime_error("HTTP reply timed out or failed");
+    into.append(buf, static_cast<size_t>(n));
+    return static_cast<size_t>(n);
+  };
 
-  // Phase 1: read until end of headers
+  std::string response;
   size_t headerEnd = std::string::npos;
   while (headerEnd == std::string::npos) {
-    ssize_t n = recv(sock, buf, sizeof(buf), 0);
-    if (n <= 0) break;  // closed or timeout before headers complete
-    response.append(buf, static_cast<size_t>(n));
+    if (response.size() > MAX_RESPONSE_HEADER_BYTES) throw std::runtime_error("HTTP response headers too large");
+    if (receiveMore(response, 4096) == 0) break;
     headerEnd = response.find("\r\n\r\n");
   }
-
   if (headerEnd == std::string::npos) {
-    close(sock);
     throw std::runtime_error("Malformed HTTP response (no header terminator)");
   }
 
-  // Phase 2: parse Content-Length from headers (case-insensitive)
-  auto parseContentLength = [](const std::string& hdrs) -> long long {
-    static const char* needles[] = {
-      "\r\nContent-Length:", "\r\ncontent-length:", "\r\nContent-length:"
-    };
-    size_t pos = std::string::npos;
-    for (auto* n : needles) {
-      pos = hdrs.find(n);
-      if (pos != std::string::npos) { pos += std::strlen(n); break; }
-    }
-    if (pos == std::string::npos) return -1;
-    while (pos < hdrs.size() && (hdrs[pos] == ' ' || hdrs[pos] == '\t')) ++pos;
-    long long val = 0; bool any = false;
-    while (pos < hdrs.size() && std::isdigit(static_cast<unsigned char>(hdrs[pos]))) {
-      val = val * 10 + (hdrs[pos] - '0'); ++pos; any = true;
-    }
-    return any ? val : -1;
-  };
-
-  long long contentLength = parseContentLength(response.substr(0, headerEnd + 2));
-  size_t bodyStart = headerEnd + 4;
-
-  if (contentLength >= 0) {
-    // Phase 3: read exactly Content-Length more bytes of body
-    while (response.size() - bodyStart < static_cast<size_t>(contentLength)) {
-      size_t want = static_cast<size_t>(contentLength) - (response.size() - bodyStart);
-      ssize_t n = recv(sock, buf, std::min(sizeof(buf), want), 0);
-      if (n <= 0) break;
-      response.append(buf, static_cast<size_t>(n));
-    }
-  } else {
-    // Phase 4: no Content-Length — fall back to read-until-close/timeout
-    while (true) {
-      ssize_t n = recv(sock, buf, sizeof(buf), 0);
-      if (n <= 0) break;
-      response.append(buf, static_cast<size_t>(n));
-    }
+  const std::string headerBlock = response.substr(0, headerEnd);
+  const int status = FuegoRpcWire::parseHttpStatus(headerBlock);
+  if (!FuegoRpcWire::isSuccessStatus(status)) {
+    throw std::runtime_error("HTTP status " + std::to_string(status) + " from " + host + ":" + std::to_string(port) + path);
   }
-  close(sock);
+  if (FuegoRpcWire::usesChunkedTransferEncoding(headerBlock)) {
+    throw std::runtime_error("HTTP chunked transfer encoding is not supported");
+  }
 
+  uint64_t contentLength = 0;
+  const FuegoRpcWire::ContentLength lengthKind =
+      FuegoRpcWire::parseContentLength(response.substr(0, headerEnd), m_maxResponseBodyBytes, contentLength);
+  if (lengthKind == FuegoRpcWire::ContentLength::INVALID) {
+    throw std::runtime_error("HTTP response has an invalid or oversize Content-Length");
+  }
+
+  const size_t bodyStart = headerEnd + 4;
+  if (lengthKind == FuegoRpcWire::ContentLength::VALID) {
+    while (response.size() - bodyStart < contentLength) {
+      const size_t missing = static_cast<size_t>(contentLength) - (response.size() - bodyStart);
+      if (receiveMore(response, missing) == 0) throw std::runtime_error("HTTP response body truncated");
+    }
+    return response.substr(bodyStart, static_cast<size_t>(contentLength));
+  }
+
+  while (true) {
+    if (response.size() - bodyStart > m_maxResponseBodyBytes) throw std::runtime_error("HTTP response body exceeds the cap");
+    if (receiveMore(response, 4096) == 0) break;
+  }
   return response.substr(bodyStart);
 }
 
 std::string FuegoRpcClient::daemonPost(const std::string& path, const std::string& body) {
-  return httpPost(m_host, m_port, path, body);
+  return httpPost(m_host, m_port, path, body, "", true);
 }
 
 std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::string& params) {
@@ -195,83 +261,9 @@ std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::
   }
   body << "}";
 
-  // If auth is configured, add Authorization header
-  if (!m_walletUser.empty()) {
-    std::string auth = m_walletUser + ":" + m_walletPass;
-    // Simple base64
-    static const char kEnc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string enc;
-    size_t i = 0;
-    for (; i + 2 < auth.size(); i += 3) {
-      enc += kEnc[(auth[i] >> 2) & 0x3F];
-      enc += kEnc[((auth[i] & 0x3) << 4) | ((auth[i+1] >> 4) & 0xF)];
-      enc += kEnc[((auth[i+1] & 0xF) << 2) | ((auth[i+2] >> 6) & 0x3)];
-      enc += kEnc[auth[i+2] & 0x3F];
-    }
-    if (i < auth.size()) {
-      enc += kEnc[(auth[i] >> 2) & 0x3F];
-      if (i + 1 < auth.size()) {
-        enc += kEnc[((auth[i] & 0x3) << 4) | ((auth[i+1] >> 4) & 0xF)];
-        enc += kEnc[((auth[i+1] & 0xF) << 2)];
-        enc += '=';
-      } else {
-        enc += kEnc[(auth[i] & 0x3) << 4];
-        enc += "==";
-      }
-    }
-    std::string reqBody = body.str();
-    std::string path = "/json_rpc";
-    std::ostringstream req;
-    req << "POST " << path << " HTTP/1.1\r\n";
-    req << "Host: " << m_walletHost << ":" << m_walletPort << "\r\n";
-    req << "Content-Type: application/json\r\n";
-    req << "Authorization: Basic " << enc << "\r\n";
-    req << "Content-Length: " << reqBody.size() << "\r\n";
-    req << "Connection: close\r\n\r\n";
-    req << reqBody;
+  const std::string credentials = m_walletUser.empty() ? std::string() : m_walletUser + ":" + m_walletPass;
+  return httpPost(m_walletHost, m_walletPort, FuegoRpcWire::DaemonHttp::kJsonRpc, body.str(), credentials);
 
-    int sock = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (sock < 0) return "";
-#ifdef _WIN32
-    DWORD tvMs = 10000;
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&tvMs), sizeof(tvMs));
-#else
-    struct timeval tv = {10, 0};
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-#endif
-    struct addrinfo hints{}, *res = nullptr;
-    hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
-    std::string ps = std::to_string(m_walletPort);
-    if (getaddrinfo(m_walletHost.c_str(), ps.c_str(), &hints, &res) != 0 || !res) {
-      ::close(sock); return "";
-    }
-    if (::connect(sock, res->ai_addr, res->ai_addrlen) < 0) {
-      freeaddrinfo(res); ::close(sock); return "";
-    }
-    freeaddrinfo(res);
-    std::string request = req.str();
-    if (::send(sock, request.c_str(), request.size(),
-#ifndef _WIN32
-               MSG_NOSIGNAL
-#else
-               0
-#endif
-               ) < 0) { ::close(sock); return ""; }
-    std::string response; char buf[4096];
-    size_t hdrEnd = std::string::npos;
-    while (hdrEnd == std::string::npos) {
-      ssize_t n = ::recv(sock, buf, sizeof(buf), 0);
-      if (n <= 0) break; response.append(buf, n); hdrEnd = response.find("\r\n\r\n");
-    }
-    if (hdrEnd == std::string::npos) { ::close(sock); return ""; }
-    size_t bodyStart = hdrEnd + 4;
-    ::close(sock);
-    return response.substr(bodyStart);
-  }
-
-  return httpPost(m_walletHost, m_walletPort, "/json_rpc", body.str());
 }
 
 // ── Daemon RPC methods ───────────────────────────────────────────────
@@ -281,18 +273,8 @@ std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::
 // and treating it as spendable would let the node over-advertise.
 bool FuegoRpcClient::getSpendableBalance(uint64_t& atomic) {
   try {
-    const std::string body = daemonPost("/getbalance", "{}");
-    const Common::JsonValue json = Common::JsonValue::fromString(body);
-    if (!json.isObject() || !json.contains("available")) {
-      return false;
-    }
-    const int64_t value = json("available").getInteger();
-    if (value <= 0) {
-      atomic = 0;
-      return true;
-    }
-    atomic = static_cast<uint64_t>(value);
-    return true;
+    return FuegoRpcWire::parseWalletSpendableBalance(
+        walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kGetBalance, "{}"), atomic);
   } catch (const std::exception&) {
     return false;
   }
@@ -300,7 +282,7 @@ bool FuegoRpcClient::getSpendableBalance(uint64_t& atomic) {
 
 bool FuegoRpcClient::getHeight(uint32_t& height) {
   try {
-    std::string responseBody = daemonPost("/getheight", "{}");
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetHeight, "{}");
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("height")) {
@@ -319,7 +301,7 @@ bool FuegoRpcClient::sendRawTransaction(const std::string& txHex) {
     Common::JsonValue reqJson(Common::JsonValue::OBJECT);
     reqJson.insert("tx_as_hex", txHex);
 
-    std::string responseBody = daemonPost("/sendrawtransaction", reqJson.toString());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kSendRawTransaction, reqJson.toString());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("status")) {
@@ -327,40 +309,6 @@ bool FuegoRpcClient::sendRawTransaction(const std::string& txHex) {
     }
 
     return json("status").getString() == "OK";
-  } catch (const std::exception&) {
-    return false;
-  }
-}
-
-bool FuegoRpcClient::addSwapFee(uint64_t amount) {
-  try {
-    Common::JsonValue reqJson(Common::JsonValue::OBJECT);
-    reqJson.insert("amount", static_cast<int64_t>(amount));
-
-    std::string responseBody = daemonPost("/addswapfee", reqJson.toString());
-    Common::JsonValue json = Common::JsonValue::fromString(responseBody);
-
-    if (!json.isObject() || !json.contains("status")) {
-      return false;
-    }
-
-    return json("status").getString() == "OK";
-  } catch (const std::exception&) {
-    return false;
-  }
-}
-
-bool FuegoRpcClient::getCurrencyId(std::string& genesisHashHex) {
-  try {
-    std::string responseBody = daemonPost("/getcurrencyid", "{}");
-    Common::JsonValue json = Common::JsonValue::fromString(responseBody);
-
-    if (!json.isObject() || !json.contains("currency_id_blob")) {
-      return false;
-    }
-
-    genesisHashHex = json("currency_id_blob").getString();
-    return !genesisHashHex.empty();
   } catch (const std::exception&) {
     return false;
   }
@@ -368,7 +316,7 @@ bool FuegoRpcClient::getCurrencyId(std::string& genesisHashHex) {
 
 bool FuegoRpcClient::getInfo(NodeInfo& info) {
   try {
-    std::string responseBody = daemonPost("/getinfo", "{}");
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetInfo, "{}");
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("height")) {
@@ -393,7 +341,7 @@ bool FuegoRpcClient::getInfo(NodeInfo& info) {
 
 bool FuegoRpcClient::getFuegoPrice(FuegoPrice& price) {
   try {
-    std::string responseBody = daemonPost("/get_fuego_price", "{}");
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetFuegoPrice, "{}");
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("spot_price")) {
@@ -423,20 +371,6 @@ bool FuegoRpcClient::getFuegoPrice(FuegoPrice& price) {
   }
 }
 
-bool FuegoRpcClient::setXfgMarketValue(uint64_t val) {
-  try {
-    std::ostringstream body;
-    body << "{\"val\":" << val << "}";
-    std::string res = daemonPost("/setxfgmarketvalue", body.str());
-    Common::JsonValue json = Common::JsonValue::fromString(res);
-    return json.isObject() && json.contains("status") && json("status").getString() == "OK";
-  } catch (const std::exception&) {
-    return false;
-  }
-}
-
-// ── Wallet RPC methods ───────────────────────────────────────────────
-
 bool FuegoRpcClient::sendTransfer(const std::string& address, uint64_t amount,
                                   uint64_t mixin, TransferResult& result) {
   try {
@@ -452,7 +386,7 @@ bool FuegoRpcClient::sendTransfer(const std::string& address, uint64_t amount,
            << ",\"mixin\":" << mixin
            << ",\"unlock_time\":0}";
 
-    std::string responseBody = walletJsonRpc("transfer", params.str());
+    std::string responseBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kTransfer, params.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject()) {
@@ -494,12 +428,12 @@ bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,
     Common::JsonValue request(Common::JsonValue::OBJECT);
     request.insert("jsonrpc", "2.0");
     request.insert("id", static_cast<int64_t>(0));
-    request.insert("method", "f_transaction_json");
+    request.insert("method", std::string(FuegoRpcWire::DaemonJsonRpc::kTransactionJson));
     Common::JsonValue params(Common::JsonValue::OBJECT);
     params.insert("hash", txHashHex);
     request.insert("params", params);
     const auto response = Common::JsonValue::fromString(
-        daemonPost("/json_rpc", request.toString()));
+        daemonPost(FuegoRpcWire::DaemonHttp::kJsonRpc, request.toString()));
     if (!response.isObject() || response.contains("error") ||
         !response.contains("result")) return false;
     const auto& result = response("result");
@@ -523,21 +457,18 @@ bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,
   }
 }
 
-bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
-                                           std::vector<TxOutputInfo>& outputs) {
+bool FuegoRpcClient::getTransaction(const std::string& txHashHex, CryptoNote::Transaction& tx) {
   try {
-    // POST /gettransactions with {"txs_hashes": ["<hash>"]}
     std::ostringstream body;
     body << "{\"txs_hashes\":[\"" << txHashHex << "\"]}";
 
-    std::string responseBody = daemonPost("/gettransactions", body.str());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetTransactions, body.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject()) {
       return false;
     }
 
-    // Check that the tx was found (not in missed_tx)
     if (json.contains("missed_tx")) {
       const auto& missed = json("missed_tx");
       if (missed.isArray() && missed.size() > 0) {
@@ -554,39 +485,152 @@ bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
       return false;
     }
 
-    // Parse the raw transaction binary to extract outputs.
-    // The tx blob is hex-encoded CryptoNote::Transaction.
-    std::string txHex = txsHex[0].getString();
     std::vector<uint8_t> txBlob;
-    if (!Common::fromHex(txHex, txBlob) || txBlob.empty()) {
+    if (!Common::fromHex(txsHex[0].getString(), txBlob) || txBlob.empty()) {
       return false;
     }
+    return CryptoNote::fromBinaryArray(tx, txBlob);
+  } catch (const std::exception&) {
+    return false;
+  }
+}
 
-    CryptoNote::Transaction tx;
-    if (!CryptoNote::fromBinaryArray(tx, txBlob)) {
-      return false;
+bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
+                                           std::vector<TxOutputInfo>& outputs) {
+  CryptoNote::Transaction tx;
+  if (!getTransaction(txHashHex, tx)) return false;
+
+  outputs.clear();
+  outputs.reserve(tx.outputs.size());
+  for (const auto& out : tx.outputs) {
+    if (out.target.type() == typeid(CryptoNote::KeyOutput)) {
+      TxOutputInfo info;
+      info.amount = out.amount;
+      info.targetKey = boost::get<CryptoNote::KeyOutput>(out.target).key;
+      outputs.push_back(info);
+    } else if (out.target.type() == typeid(CryptoNote::TransactionOutputSwapEscrow)) {
+      const auto& escrow = boost::get<CryptoNote::TransactionOutputSwapEscrow>(out.target);
+      TxOutputInfo info;
+      info.amount = out.amount;
+      info.isSwapEscrow = true;
+      info.escrowClaimKey = escrow.claimKey;
+      info.escrowRefundKey = escrow.refundKey;
+      info.escrowAdaptorPoint = escrow.adaptorPoint;
+      info.escrowRefundTimeout = escrow.refundTimeout;
+      outputs.push_back(info);
     }
+  }
+  return true;
+}
 
-    outputs.clear();
-    outputs.reserve(tx.outputs.size());
-    for (const auto& out : tx.outputs) {
-      if (out.target.type() == typeid(CryptoNote::KeyOutput)) {
-        TxOutputInfo info;
-        info.amount = out.amount;
-        info.targetKey = boost::get<CryptoNote::KeyOutput>(out.target).key;
-        outputs.push_back(info);
-      } else if (out.target.type() == typeid(CryptoNote::TransactionOutputSwapEscrow)) {
-        const auto& escrow = boost::get<CryptoNote::TransactionOutputSwapEscrow>(out.target);
-        TxOutputInfo info;
-        info.amount = out.amount;
-        info.isSwapEscrow = true;
-        info.escrowClaimKey = escrow.claimKey;
-        info.escrowRefundKey = escrow.refundKey;
-        info.escrowAdaptorPoint = escrow.adaptorPoint;
-        info.escrowRefundTimeout = escrow.refundTimeout;
-        outputs.push_back(info);
+bool FuegoRpcClient::getWalletTransfers(std::vector<FuegoRpcWire::WalletTransferRef>& refs) {
+  try {
+    return FuegoRpcWire::parseWalletTransfers(
+        walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kGetTransfers, "{}"), refs);
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::getTransactionGlobalIndexes(const std::string& txHashHex,
+                                                 std::vector<uint64_t>& indexes) {
+  try {
+    CryptoNote::COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES::request request;
+    CryptoNote::COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES::response response;
+    if (!Common::podFromHex(txHashHex, request.txid)) return false;
+    const std::string reply = daemonPost(FuegoRpcWire::DaemonHttp::kGetOutputIndexesBinary,
+                                         CryptoNote::storeToBinaryKeyValue(request));
+    if (!CryptoNote::loadFromBinaryKeyValue(response, reply)) return false;
+    if (response.status != "OK") return false;
+    indexes = response.o_indexes;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::getPoolSpentKeyImages(std::vector<Crypto::KeyImage>& keyImages) {
+  try {
+    CryptoNote::COMMAND_RPC_GET_POOL_CHANGES::request request;
+    CryptoNote::COMMAND_RPC_GET_POOL_CHANGES::response response;
+    request.tailBlockId = Crypto::Hash{};
+    const std::string reply = daemonPost(FuegoRpcWire::DaemonHttp::kGetPoolChangesBinary,
+                                         CryptoNote::storeToBinaryKeyValue(request));
+    if (!CryptoNote::loadFromBinaryKeyValue(response, reply)) return false;
+    if (response.status != "OK") return false;
+    keyImages.clear();
+    for (const CryptoNote::BinaryArray& blob : response.addedTxs) {
+      CryptoNote::Transaction tx;
+      if (!CryptoNote::fromBinaryArray(tx, blob)) return false;
+      for (const CryptoNote::TransactionInput& input : tx.inputs) {
+        if (input.type() == typeid(CryptoNote::KeyInput))
+          keyImages.push_back(boost::get<CryptoNote::KeyInput>(input).keyImage);
       }
     }
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::getTransactionsByHash(const std::vector<std::string>& txHashesHex,
+                                           std::map<std::string, CryptoNote::Transaction>& transactions) {
+  constexpr size_t NODE_TX_HASHES_PER_REQUEST = 100;
+  try {
+    transactions.clear();
+    for (size_t begin = 0; begin < txHashesHex.size(); begin += NODE_TX_HASHES_PER_REQUEST) {
+      const size_t end = std::min(txHashesHex.size(), begin + NODE_TX_HASHES_PER_REQUEST);
+      std::ostringstream body;
+      body << "{\"txs_hashes\":[";
+      for (size_t i = begin; i < end; ++i) body << (i == begin ? "" : ",") << "\"" << txHashesHex[i] << "\"";
+      body << "]}";
+      const Common::JsonValue json =
+          Common::JsonValue::fromString(daemonPost(FuegoRpcWire::DaemonHttp::kGetTransactions, body.str()));
+      if (!json.isObject() || !json.contains("txs_as_hex") || !json("txs_as_hex").isArray()) return false;
+      if (json.contains("missed_tx") && json("missed_tx").isArray() && json("missed_tx").size() > 0) return false;
+      const Common::JsonValue& blobs = json("txs_as_hex");
+      if (blobs.size() != end - begin) return false;
+      for (size_t i = 0; i < blobs.size(); ++i) {
+        std::vector<uint8_t> blob;
+        CryptoNote::Transaction tx;
+        if (!Common::fromHex(blobs[i].getString(), blob) || !CryptoNote::fromBinaryArray(tx, blob)) return false;
+        transactions[Common::podToHex(CryptoNote::getObjectHash(tx))] = tx;
+      }
+    }
+    for (const std::string& hash : txHashesHex)
+      if (transactions.find(hash) == transactions.end()) return false;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+TxPresence FuegoRpcClient::probeTransactionOnChain(const std::string& txHashHex) {
+  try {
+    const Common::JsonValue json = Common::JsonValue::fromString(
+        daemonPost(FuegoRpcWire::DaemonHttp::kGetTransactions, "{\"txs_hashes\":[\"" + txHashHex + "\"]}"));
+    if (!json.isObject()) return TxPresence::UNKNOWN;
+    if (json.contains("missed_tx") && json("missed_tx").isArray() && json("missed_tx").size() > 0)
+      return TxPresence::ABSENT;
+    if (json.contains("txs_as_hex") && json("txs_as_hex").isArray() && json("txs_as_hex").size() > 0)
+      return TxPresence::PRESENT;
+    return TxPresence::UNKNOWN;
+  } catch (const std::exception&) {
+    return TxPresence::UNKNOWN;
+  }
+}
+
+bool FuegoRpcClient::isKeyImageSpent(const Crypto::KeyImage& keyImage, bool& spent) {
+  try {
+    std::ostringstream body;
+    body << "{\"key_image\":\"" << Common::podToHex(keyImage) << "\"}";
+    const Common::JsonValue json = Common::JsonValue::fromString(
+        daemonPost(FuegoRpcWire::DaemonHttp::kIsKeyImageSpent, body.str()));
+    if (!json.isObject() || !json.contains("status") || json("status").getString() != "OK" ||
+        !json.contains("spent")) {
+      return false;
+    }
+    spent = json("spent").getBool();
     return true;
   } catch (const std::exception&) {
     return false;
@@ -599,7 +643,7 @@ bool FuegoRpcClient::getRandomOutputs(uint64_t amount, uint64_t count,
     std::ostringstream body;
     body << "{\"amount\":" << amount << ",\"count\":" << count << "}";
 
-    std::string responseBody = daemonPost("/getrandom_outs_json", body.str());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetRandomOutsJson, body.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("status")) return false;
@@ -635,7 +679,7 @@ bool FuegoRpcClient::getOutputsAt(uint64_t amount, const std::vector<uint64_t>& 
     }
     body << "]}";
 
-    std::string responseBody = daemonPost("/get_outs_json", body.str());
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetOutsJson, body.str());
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject() || !json.contains("status")) return false;
@@ -663,32 +707,12 @@ bool FuegoRpcClient::getOutputsAt(uint64_t amount, const std::vector<uint64_t>& 
 bool FuegoRpcClient::resolveAlias(const std::string& alias, std::string& addressOut) {
   try {
     std::string body = "{\"alias\":\"" + alias + "\"}";
-    std::string responseBody = daemonPost("/get_alias", body);
+    std::string responseBody = daemonPost(FuegoRpcWire::DaemonHttp::kGetAlias, body);
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
     if (!json.isObject() || !json.contains("found")) return false;
     if (!json("found").getBool()) return false;
     addressOut = json("address").getString();
     return true;
-  } catch (const std::exception&) { return false; }
-}
-
-bool FuegoRpcClient::optimizeWallet(uint64_t threshold, TransferResult& result) {
-  try {
-    std::string params = "{\"threshold\":" + std::to_string(threshold) + "}";
-    std::string respBody = walletJsonRpc("optimize", params);
-    if (respBody.empty()) return false;
-    auto extract = [&](const std::string& key) -> std::string {
-      std::string needle = "\"" + key + "\":\"";
-      auto pos = respBody.find(needle);
-      if (pos == std::string::npos) return "";
-      pos += needle.size();
-      auto end = respBody.find("\"", pos);
-      if (end == std::string::npos) return "";
-      return respBody.substr(pos, end - pos);
-    };
-    result.txHash = extract("tx_hash");
-    result.txSecretKey = extract("tx_secret_key");
-    return !result.txHash.empty();
   } catch (const std::exception&) { return false; }
 }
 
@@ -704,7 +728,7 @@ bool FuegoRpcClient::createAfkLock(uint64_t amount, uint32_t timeout_hours, uint
          << "\"pair\": " << static_cast<int>(pair)
          << "}";
 
-  std::string respBody = walletJsonRpc("create_afk_lock", params.str());
+  std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kCreateAfkLock, params.str());
   if (respBody.empty()) {
     return false;
   }
@@ -767,7 +791,7 @@ bool FuegoRpcClient::claimAfkSwap(const std::string& lockId,
          << "\"payout_address\": \"" << payoutAddress << "\""
          << "}";
 
-  std::string respBody = walletJsonRpc("claim_afk_swap", params.str());
+  std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kClaimAfkSwap, params.str());
   if (respBody.empty()) {
     return false;
   }
@@ -790,7 +814,7 @@ bool FuegoRpcClient::getWalletAddress(std::string& address) {
   if (m_walletHost.empty() || m_walletPort == 0) {
     return false;
   }
-  std::string respBody = walletJsonRpc("getAddress", "{}");
+  std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kGetAddress, "{}");
   if (respBody.empty()) {
     return false;
   }
@@ -810,18 +834,25 @@ bool FuegoRpcClient::getWalletAddress(std::string& address) {
 bool FuegoRpcClient::checkReserveProof(const std::string& address, const std::string& message,
                                         const std::string& signature, bool& good, uint64_t& total) {
   try {
-    std::string body = "{\"address\":\"" + address + "\","
-                       "\"message\":\"" + message + "\","
-                       "\"signature\":\"" + signature + "\"}";
-    std::string respBody = daemonPost("/check_reserve_proof", body);
+    Common::JsonValue params(Common::JsonValue::OBJECT);
+    params.insert("address", address);
+    params.insert("message", message);
+    params.insert("signature", signature);
+    Common::JsonValue request(Common::JsonValue::OBJECT);
+    request.insert("jsonrpc", "2.0");
+    request.insert("id", static_cast<int64_t>(0));
+    request.insert("method", std::string(FuegoRpcWire::DaemonJsonRpc::kCheckReserveProof));
+    request.insert("params", params);
+    const std::string respBody = daemonPost(FuegoRpcWire::DaemonHttp::kJsonRpc, request.toString());
     if (respBody.empty()) return false;
 
-    Common::JsonValue json = Common::JsonValue::fromString(respBody);
-    if (!json.isObject()) return false;
-    if (json.contains("status") && json("status").getString() != "OK") return false;
+    const Common::JsonValue json = Common::JsonValue::fromString(respBody);
+    if (!json.isObject() || json.contains("error") || !json.contains("result")) return false;
+    const Common::JsonValue& result = json("result");
+    if (!result.isObject()) return false;
 
-    good = json.contains("good") && json("good").getBool();
-    total = json.contains("total") ? static_cast<uint64_t>(json("total").getInteger()) : 0;
+    good = result.contains("good") && result("good").getBool();
+    total = result.contains("total") ? static_cast<uint64_t>(result("total").getInteger()) : 0;
     return true;
   } catch (const std::exception&) { return false; }
 }

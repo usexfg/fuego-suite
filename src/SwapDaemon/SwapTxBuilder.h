@@ -75,6 +75,8 @@ public:
   static constexpr size_t MIN_RING_SIZE = 9;
   // Minimum fee in atomic units (0.001 XFG)
   static constexpr uint64_t MIN_FEE = 10000;
+  // Claims and refunds pay CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE, the same constant consensus
+  // validates and accrues with. It is not MIN_FEE: MIN_FEE is the funding and ring-spend fee.
 
   // F8: once the daemon's tip block is v11, a key-input tx carries the filler
   // 0x09 janus base of its tx secret. Fails if the daemon cannot be asked.
@@ -107,8 +109,6 @@ public:
       FuegoRpcClient& rpc,
       const SwapParams& params,
       const Crypto::PublicKey& destinationKey,  // one-time output key for recipient
-      uint64_t protocolFee,                      // protocol fee sent to treasury (0 = no treasury output)
-      const Crypto::PublicKey& treasuryKey,      // treasury output key (ignored if protocolFee == 0)
       uint64_t fee,                              // network fee
       bool janusFiller,                          // F8 0x09 filler, agreed in Round 1
       CryptoNote::Transaction& tx,
@@ -116,6 +116,46 @@ public:
       CollaborativeRingState& ringState,
       const std::vector<uint32_t>* ringGlobalIndices = nullptr,
       const std::vector<Crypto::PublicKey>* ringPubKeys = nullptr);
+
+  // ── Escrow funding ───────────────────────────────────────────────────
+
+  // One wallet output spent by the funding tx, with its own decoy ring.
+  struct FundingInput {
+    uint64_t amount = 0;
+    Crypto::KeyImage keyImage;
+    Crypto::SecretKey secret;
+    std::vector<uint32_t> ringGlobalIndices;  // absolute, sorted ascending
+    std::vector<Crypto::PublicKey> ringPubKeys;
+    size_t realIndex = 0;
+  };
+
+  // What the wallet must hold to fund an escrow: the escrow, its side of the protocol fee
+  // (consensus withholds it from the funding tx's surplus) and the network fee. False on overflow.
+  static bool escrowFundingRequirement(uint64_t escrowAmount, uint64_t networkFee, bool testnet,
+                                       uint64_t& required);
+
+  // Everything the funding tx needs. The inputs together cover escrowAmount + the funder's side
+  // fee + fee; the remainder returns to the wallet owner as change KeyOutputs.
+  struct EscrowFundingPlan {
+    uint64_t escrowAmount = 0;
+    uint64_t fee = MIN_FEE;          // network fee, on top of the side fee
+    bool testnet = false;
+    CryptoNote::TransactionOutputSwapEscrow escrowOutput;
+    std::vector<FundingInput> inputs;
+    Crypto::PublicKey changeSpendKey;
+    Crypto::PublicKey changeViewKey;
+    bool janusFiller = false;
+  };
+
+  // Builds the signed v11 funding tx: output 0 is the escrow output of exactly
+  // escrowAmount; the change follows it, split into decimal denominations the way the
+  // wallet splits change. A change remainder at or below DEFAULT_DUST_THRESHOLD is not
+  // emitted: it joins the fee. Surplus = side fee + fee (+ folded dust): consensus withholds the
+  // side fee, the pool takes the rest as the network fee. An escrow whose side fee cannot pay a
+  // claim is refused here, as consensus refuses it.
+  // Needs no RPC. On refusal `error` (when given) says why.
+  static bool buildEscrowFundingTx(const EscrowFundingPlan& plan, CryptoNote::Transaction& tx,
+                                   std::string* error = nullptr);
 
   // ── Step 2: Collaborative key image ──────────────────────────────────
 
@@ -181,8 +221,6 @@ public:
 
   struct CooperativeSpendTerms {
     Crypto::PublicKey destinationKey;
-    uint64_t treasuryFee = 0;
-    Crypto::PublicKey treasuryKey;
   };
 
   // Rebuilds the agreed tx from the persisted ring and 0x09 decision, writes
@@ -217,16 +255,51 @@ public:
                                              uint16_t outputIndex,
                                              uint8_t mode);
 
-  // Build the deterministic claim transaction for a v11+ escrow. Every
-  // field (including the tx-extra public key) is derived from the escrow
-  // tx hash, so both parties construct byte-identical transactions and the
-  // MuSig2 presig session can commit to this exact prefix at presig time.
+  // Tx key of the claim: H_s(domain || 8ab*G || escrow tx hash || payout address). Both sides
+  // derive it from their own per-swap secret and the peer's public key; nobody else can, so
+  // the claim's outputs are not linkable to the buyer's address by an outside observer.
+  static bool claimEscrowTxKey(const SwapParams& params, const PayoutAddress& payout,
+                               CryptoNote::KeyPair& txKey);
+
+  // Pays `amount` to the wallet address as one stealth output per decimal digit, the
+  // denominations a wallet can later spend inside a ring. The sub-threshold remainder either
+  // becomes its own output (the claim must pay exactly amount-fee, so it cannot go to the
+  // miner) or is left for the miner (the refund has no exact-surplus rule).
+  enum class DustPolicy { KEEP_AS_OUTPUT, FOLD_INTO_FEE };
+  static bool appendStealthPayout(CryptoNote::Transaction& tx, const PayoutAddress& payout,
+                                  const Crypto::SecretKey& txSecret, uint64_t amount,
+                                  DustPolicy dustPolicy);
+
+  // Build the deterministic claim transaction for a v11+ escrow. The tx key derives from the
+  // swap keys and the escrow tx hash, and the outputs pay params.claimPayout, so both parties
+  // construct byte-identical transactions and the MuSig2 presig session can commit to this
+  // exact prefix at presig time.
+  // Swaps restored at amount protocol v4 were pre-signed over the original claim shape: one
+  // KeyOutput to the claimer's raw swap key, the tx key derived from the escrow tx hash alone.
+  // buildDeterministicClaimTx selects this shape for them so the stored presigs still verify.
+  static bool buildRawKeyClaimTx(const SwapParams& params,
+                                 uint64_t protocolFee,
+                                 CryptoNote::Transaction& tx,
+                                 Crypto::Hash& prefixHash);
+
   static bool buildDeterministicClaimTx(const SwapParams& params,
-                                        const Crypto::PublicKey& destinationKey,
                                         uint64_t protocolFee,
-                                        const Crypto::PublicKey& treasuryKey,
                                         CryptoNote::Transaction& tx,
                                         Crypto::Hash& prefixHash);
+
+  // The refund prefix: the maker alone signs it, so the tx key is random and the payout is the
+  // maker's own wallet address. The network fee and any sub-threshold dust go to the miner.
+  static bool buildRefundTx(const SwapParams& params, const PayoutAddress& payout,
+                            CryptoNote::Transaction& tx, Crypto::Hash& prefixHash);
+
+  // The claimer's side of the protocol fee. The claim pays the claimer amount - fee, so the
+  // surplus is exactly this fee; consensus gives the miner the minimum fee out of it.
+  // Every claim site (session message, tx hash, broadcast) goes through these.
+  static uint64_t claimProtocolFee(const SwapParams& params, bool testnet);
+  static bool buildClaimTx(const SwapParams& params,
+                           bool testnet,
+                           CryptoNote::Transaction& tx,
+                           Crypto::Hash& prefixHash);
 
   // Generate a deterministic shared seed from the escrow tx hash.
   // Both parties derive identical decoy ring sig values from this.

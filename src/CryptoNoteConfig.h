@@ -314,6 +314,9 @@ const uint64_t SWAP_FEE_BONUS_VAULT_PCT_V11 =
     20; // v11+: 20% of epoch swap fees → Bonus Vault (yield floor reserve)
 const uint64_t SWAP_FEE_TREASURY_SHARE_PCT_V11 =
     0; // v11+: treasury leg retired (kept so legacy counters still replay)
+static_assert(SWAP_FEE_TREASURY_SHARE_PCT_V11 == 0 &&
+                  SWAP_FEE_CD_SHARE_PCT_V11 + SWAP_FEE_BONUS_VAULT_PCT_V11 == 100,
+              "v11 swap fee split gives the CD share the remainder after the Bonus Vault floor; it needs no treasury leg");
 // Yield floor: in an epoch whose fee-derived rate falls below this, the
 // Bonus Vault tops each CD up to it. Flat — independent of term, since
 // base interest already compounds and so already rewards duration.
@@ -631,6 +634,16 @@ const uint8_t BLOCK_MAJOR_VERSION_11 = 11;
 const uint8_t BLOCK_MAJOR_VERSION_12 =
     12; // HEAT CDs + unified output/input types + hidden amounts + MLSAG
 const uint8_t BLOCK_MAJOR_VERSION_13 = 13; // Deprecated: orderbook moved to v11
+
+constexpr uint64_t minimumFeeAtBlockVersion(uint8_t blockMajorVersion) {
+  return blockMajorVersion >= BLOCK_MAJOR_VERSION_10 ? parameters::MINIMUM_FEE_8KH
+         : blockMajorVersion >= BLOCK_MAJOR_VERSION_8 ? parameters::MINIMUM_FEE_V2
+                                                      : parameters::MINIMUM_FEE_V1;
+}
+
+constexpr uint64_t SWAP_ESCROW_SPEND_NETWORK_FEE = parameters::MINIMUM_FEE_8KH;
+static_assert(SWAP_ESCROW_SPEND_NETWORK_FEE == minimumFeeAtBlockVersion(BLOCK_MAJOR_VERSION_11),
+              "the swap escrow spend network fee is the currency minimum fee at v11");
 
 inline bool funsaSubaddressActivated(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_11;

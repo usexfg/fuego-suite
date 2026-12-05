@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <boost/multiprecision/cpp_int.hpp>
 #include "SwapPairCatalog.h"
+#include "CryptoNoteConfig.h"
 #include "crypto/hash.h"
 #include "crypto/crypto.h"
 #include "crypto/adaptor.h"
@@ -30,6 +31,62 @@
 #include "crypto/musig2.h"
 
 namespace XfgSwap {
+
+constexpr uint8_t AMOUNT_PROTOCOL_LEGACY_COOPERATIVE = 1;
+constexpr uint8_t AMOUNT_PROTOCOL_TREASURY_OUTPUT = 2;
+constexpr uint8_t AMOUNT_PROTOCOL_WITHHELD_FEE = 3;   // 2% withheld at the claim, 1% at the refund; refused on the wire
+constexpr uint8_t AMOUNT_PROTOCOL_PER_SIDE_FEE = 4;   // 1% withheld at funding and 1% at the claim; none at the refund; payouts to raw swap keys
+constexpr uint8_t AMOUNT_PROTOCOL_STEALTH_PAYOUT = 5; // as v4, and the claim and refund pay the owner's wallet as stealth outputs
+
+// Owner decision: the smallest accepted swap is 0.1 XFG. Each side's SWAP_FEE_RATE_BPS share of
+// it must cover the claim network fee and still leave more than dust.
+constexpr uint64_t MINIMUM_SWAP_XFG_AMOUNT = CryptoNote::parameters::COIN / 10;
+constexpr uint64_t SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CLAIM_FEE_AND_LEAVES_NON_DUST =
+    (CryptoNote::parameters::MINIMUM_FEE + CryptoNote::parameters::DEFAULT_DUST_THRESHOLD + 1) *
+    CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR / CryptoNote::parameters::SWAP_FEE_RATE_BPS;
+static_assert(MINIMUM_SWAP_XFG_AMOUNT == 1000000, "minimum swap is 0.1 XFG = 1,000,000 atoms");
+static_assert(MINIMUM_SWAP_XFG_AMOUNT >= SMALLEST_SWAP_WHOSE_FEE_SHARE_COVERS_CLAIM_FEE_AND_LEAVES_NON_DUST,
+              "the fee share of the minimum swap covers the claim network fee and leaves more than dust");
+
+constexpr bool isSwapAmountAtLeastMinimum(uint64_t xfgAtoms) { return xfgAtoms >= MINIMUM_SWAP_XFG_AMOUNT; }
+
+// Owner decision: swaps leave no dust outputs. A claim pays amount - sideFee and a refund pays
+// amount - SWAP_ESCROW_SPEND_NETWORK_FEE; an output below DEFAULT_DUST_THRESHOLD cannot be spent
+// on mainnet. The side fee is amount * SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR, so the claim
+// payout is a multiple of the dust threshold exactly when the amount is a multiple of
+// SWAP_AMOUNT_GRANULARITY, and the refund fee is a multiple of the threshold, so the same amounts
+// leave the refund payout a multiple of it too. A non-conforming amount is refused, not rounded:
+// rounding down moves the XFG leg by up to 9% of the minimum swap while the counterparty leg and
+// the peer's signed terms stay as agreed.
+constexpr uint64_t SWAP_AMOUNT_GRANULARITY = CryptoNote::parameters::DEFAULT_DUST_THRESHOLD *
+    CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR / CryptoNote::parameters::SWAP_FEE_RATE_BPS;
+static_assert(SWAP_AMOUNT_GRANULARITY == 100000, "swap amounts are multiples of 0.01 XFG");
+static_assert(SWAP_AMOUNT_GRANULARITY * CryptoNote::parameters::SWAP_FEE_RATE_BPS %
+                  CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR == 0 &&
+              SWAP_AMOUNT_GRANULARITY * CryptoNote::parameters::SWAP_FEE_RATE_BPS /
+                      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR %
+                  CryptoNote::parameters::DEFAULT_DUST_THRESHOLD == 0,
+              "the side fee of every conforming amount is a whole multiple of the dust threshold");
+static_assert(CryptoNote::SWAP_ESCROW_SPEND_NETWORK_FEE % CryptoNote::parameters::DEFAULT_DUST_THRESHOLD == 0,
+              "the refund fee is a whole multiple of the dust threshold, so a conforming refund has no dust");
+static_assert(MINIMUM_SWAP_XFG_AMOUNT % SWAP_AMOUNT_GRANULARITY == 0, "the minimum swap conforms");
+
+constexpr bool isDustFreeSwapAmount(uint64_t xfgAtoms) { return xfgAtoms % SWAP_AMOUNT_GRANULARITY == 0; }
+
+inline std::string dustFreeSwapAmountRefusal(uint64_t xfgAtoms) {
+  const uint64_t below = xfgAtoms - xfgAtoms % SWAP_AMOUNT_GRANULARITY;
+  return "XFG amount " + std::to_string(xfgAtoms) + " would leave dust in the claim or refund payout; swap amounts must be a multiple of " +
+         std::to_string(SWAP_AMOUNT_GRANULARITY) + " atomic units (nearest: " + std::to_string(below) + " or " +
+         std::to_string(below + SWAP_AMOUNT_GRANULARITY) + ")";
+}
+
+constexpr bool isRefundOnlyAmountProtocol(uint8_t version) {
+  return version == AMOUNT_PROTOCOL_WITHHELD_FEE || version == AMOUNT_PROTOCOL_PER_SIDE_FEE;
+}
+
+constexpr bool isDirectEscrowAmountProtocol(uint8_t version) {
+  return version >= AMOUNT_PROTOCOL_TREASURY_OUTPUT;
+}
 
 // Counterparty chains do not share Fuego's 64-bit money representation. EVM
 // contracts use uint256 and 18-decimal native assets exceed uint64 at only
@@ -203,15 +260,22 @@ struct Musig2State {
   bool peerPartialSigVerified = false;  // stored peer partial sig passed verification
 };
 
+struct PayoutAddress {
+  Crypto::PublicKey spendKey{};
+  Crypto::PublicKey viewKey{};
+};
+
 struct SwapParams {
   std::string swapId;           // unique swap identifier (hex hash)
   SwapPair pair;
   SwapRole role;
   uint64_t xfgAmount;           // atomic units
   AtomicAmount ctrAmount;       // counterparty amount in native atomic units
-  // Version 1 records predate full-width counterparty amounts. New swaps use
-  // version 2 and bind the amount in the signed key exchange before funding.
-  uint8_t amountProtocolVersion = 2;
+  // Version 1 records predate full-width counterparty amounts. Version 2 binds
+  // the amount in the signed key exchange and pays the protocol fee as a
+  // treasury output. New swaps use version 3, where consensus withholds the
+  // protocol fee from the escrow spend surplus and the spend has one output.
+  uint8_t amountProtocolVersion = AMOUNT_PROTOCOL_STEALTH_PAYOUT;
 
   uint64_t ctrAmount64() const {
     uint64_t narrowed = 0;
@@ -231,6 +295,7 @@ struct SwapParams {
   Crypto::PublicKey peerSwapPubKey;    // counterparty's public key
   Crypto::PublicKey expectedPeerSwapPubKey; // anti-griefing: expected peer key, bound on first KEY_EXCHANGE
   Crypto::PublicKey escrowPubKey;      // Musig2 aggregated key (joint address)
+  PayoutAddress claimPayout{};         // the XFG buyer's wallet address: both sides build the claim to it
 
   // Adaptor point: T = t*G (Bob generates, Alice verifies)
   Crypto::PublicKey adaptorPoint;
@@ -286,14 +351,14 @@ struct SwapParams {
   bool escrowRefundBroadcast = false;
   // Signed once and persisted before broadcast so a lost RPC response retries
   // the same XFG transaction instead of generating a conflicting refund.
+  // Escrow funding tx hex persisted before it is broadcast; Bob rebroadcasts it until the escrow shows on chain.
+  std::string escrowFundingTxHex;
   std::string escrowRefundTxHex;
   std::string escrowRefundTxId;
   // Direct claim is signed and persisted before send, then retried unchanged
   // until Fuego confirms it. Broadcast alone is not swap completion.
   std::string escrowClaimTxHex;
   std::string escrowClaimTxId;
-  bool escrow_claim_fee_report_attempted = false;
-  bool escrow_refund_fee_report_attempted = false;
   uint32_t requiredConfirmations = 6;  // SPV confirmations required (default 6 for BCH)
 
   // Counterparty-specific
@@ -303,10 +368,7 @@ struct SwapParams {
 
   std::string chainState;
 
-  // Protocol fee: initiation 1% + claim 1% = 2% total for claims, 1% initiation for refunds.
-  // Set by SwapDaemon before calling buildUnsignedEscrowSpend.
-  uint64_t protocolFee = 0;                // protocol fee in atomic units (0 = no fee)
-  Crypto::PublicKey treasuryPubKey;        // treasury output key (from vault derivation)
+  uint64_t protocolFee = 0;                // withheld from the escrow spend surplus by consensus
 
   // ── Collaborative ring signature peer state (persisted for restart resilience)
   // These are populated by handlePeerMessage() when the peer sends Ring Round 1/2

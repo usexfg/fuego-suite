@@ -1,3 +1,158 @@
+## SwapDaemon guardian findings: escrow depth, v3/v4 claim path, funding reservations, fail-closed lock verifiers, timelock margin, bounded history, dust-free amounts, httpPost, epoch history (t37)
+
+**Feature name**: HA Alice locks only on an escrow with at least XFG_ESCROW_LOCK_CONFIRMATIONS confirmations; HB restored v3/v4 swaps keep their claim path once locked; M1 persisted funding input reservations; M2 fail-closed Sol/TON/SIA lock verification; M3 timelock margin from per-chain confirmations; M4 bounded wallet history scan; D1 dust-free swap amounts; L1 httpPost deadline/status/chunked; L2 get_epoch_history test and field docs
+**Agent**: Claude Code (thread t37, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: none intended. Daemon-side only; any needed consensus rule change stops the thread.
+**Assumptions**: XFG lock depth equals the daemon's existing 6-confirmation XFG depth; evidence log /home/claude/out/t37.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | HA escrow depth before ESCROW_FUNDED and lock, margin includes depth | t37 | 2026-12-04 | DONE |
+| 2 | HB v4 locked swap keeps claim path (v3 stays refund-only) | t37 | 2026-12-04 | DONE |
+| 3 | M1 reservations persist across restart; proven-dead funding tx fails swap cleanly | t37 | 2026-12-04 | DONE |
+| 4 | M2 Sol/TON/SIA verifyLock fail closed with runway | t37 | 2026-12-04 | DONE |
+| 5 | M3 timelock margin max(3600s, confirmations x block time + XFG runway) | t37 | 2026-12-04 | DONE |
+| 6 | M4 bounded-batch collectSpendableOutputs | t37 | 2026-12-04 | DONE |
+| 7 | D1 dust-free swap amounts (refuse non-multiples of 100000) | t37 | 2026-12-04 | DONE |
+| 8 | L1 httpPost connect deadline, status check, chunked | t37 | 2026-12-04 | DONE (test_http_post 44/0) |
+| 9 | L2 get_epoch_history test and field docs | t37 | 2026-12-04 | DONE (test_epoch_history_window 11/0) |
+| 10 | W1 SimpleWallet prompts (menu, y/n, file name) end at end of input; was an endless Unknown command loop | t37 | 2026-12-05 | DONE (test_console_prompts 10/0; test_wallet on </dev/null exits rc=1) |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS: full ninja rc=0, 0 errors | Claude Code t37 2026-12-05 |
+| Tests pass | PASS: core_tests 8187/8187; 71 swap daemon tests rc=0 (test_price_status and test_spv_config_wiring fail identically at t36); testnet-escrow-funding.sh PASS claim and refund; heat_e2e_tests 29/29 | Claude Code t37 2026-12-05 |
+| All tasks done | DONE | Claude Code t37 2026-12-05 |
+
+## SwapDaemon guardian findings: escrow terms, funding persistence and inputs, fee constant, v3 restore, httpPost, claim/refund sweep (t36)
+
+**Feature name**: H1 Alice checks the on-chain escrow terms before she locks; M2 funding tx persisted before broadcast; M3 funding input selection excludes pool-pending and in-flight reserved outputs; L4 one claim/refund network fee constant; L5 v3 swaps restore refund-only; L6 httpPost hardening; I1 claim/refund output reaches the owner's wallet
+**Agent**: Claude Code (thread t36, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: L4 only: a named constant replaces minimumFee(V11) at the validation site and minimumFee(block.version) at the accrual site (same value at v11; static_assert ties them). Any other consensus rule change stops the thread.
+**Assumptions**: H1 window rule reuses timelockOrderingOk (fast XFG block interval DIFFICULTY_TARGET/3, DEFAULT_SAFETY_MARGIN_SEC) with the on-chain refund timeout and no new constant; I1 choice recorded in /home/claude/out/t36.md.
+**Evidence**: /home/claude/out/t36.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | H1 escrow terms verifier, gate before CTR lock, per-field tests and mutations | t36 | 2026-12-04 | DONE |
+| 2 | M2 persist signed funding tx before broadcast, rebroadcast on restore | t36 | 2026-12-04 | DONE |
+| 3 | M3 exclude pool-pending and reserved outputs | t36 | 2026-12-04 | DONE |
+| 4 | L4 SWAP_ESCROW_SPEND_NETWORK_FEE single constant | t36 | 2026-12-04 | DONE |
+| 5 | L5 v3 swap restore refund-only | t36 | 2026-12-04 | DONE |
+| 6 | L6 httpPost hardening | t36 | 2026-12-04 | DONE |
+| 7 | I1 claim/refund output sweep or stealth payout, core_tests end to end, live script refund path | t36 | 2026-12-04 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE | t36 2026-12-04: ninja -C build -j2, 0 errors |
+| Tests pass | DONE | t36 2026-12-04: core_tests 8162/8162; swap daemon tests all exit 0 (escrow_claim 130/0, state_machine_spv 33/33, eth_protocol 43/0, audit_regressions 313/0); heat_e2e_tests 29/29; live script PASS |
+| All tasks done | DONE | t36 2026-12-04 |
+
+I1 side finding: RpcServer get_epoch_history skipped the newest closed epoch (1-based epoch numbers, loop started one low); fixed in the same thread, no consensus effect.
+
+## Atomic swap protocol fee: 1% per side (funding and claim), none at refund (t35)
+
+**Feature name**: v11 swap fee split per side: funding withholds sideFee(x) from the funding tx surplus (R1); the claim pays x - sideFee(x) with surplus exactly sideFee(x), miner gets the minimum fee and the rest accrues (R2); refund withholds nothing (R3); SwapDaemon and SwapTxBuilder follow; amount protocol version 3 -> 4
+**Agent**: Claude Code (thread t35, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: block major version >= 11 only (mainnet 1,111,111 / testnet 30). Pre-v11 validation and accrual are untouched. Block cache archive version 30 -> 31 (forces a rebuild).
+**Assumptions**: owner-approved rules R1-R3 in the t35 task message; sideFee(x) = floor(x * SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR) with 128-bit math; currency minimum fee 8000 atoms and dust 1000 atoms; the v11 minimum fee is read as minimumFee(BLOCK_MAJOR_VERSION_11); the network fee of a funding tx is mempool policy (the pool checks the surplus left after the protocol fee), consensus only requires the protocol fee to be covered, as for every other v11 tx; multi-escrow and exact-surplus decisions are recorded in the evidence log.
+**Evidence**: /home/claude/out/t35.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | R1-R3 consensus rules in validateSettlement, accrual credit, cache v31 | t35 | 2026-12-04 | DONE |
+| 2 | SwapDaemon / SwapTxBuilder: funding cover, claim output and fee, refund output, MIN_FEE audit, protocol version 4, session message equality | t35 | 2026-12-04 | DONE |
+| 3 | Tests (a)-(f) failing first, mutations; existing t33/t34 tests updated | t35 | 2026-12-04 | DONE |
+| 4 | Live script scripts/testnet-escrow-funding.sh updated and run (g) | t35 | 2026-12-04 | DONE |
+| 5 | Docs: AGENTS.md, RELEASE_NOTES_V11.md, RELEASE_BODY_V1.11.00.md, V11_LAUNCH_TODO.md | t35 | 2026-12-04 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE: full `ninja -C build -j2` 0 errors (/home/claude/out/t35-final-build.log) | t35 2026-12-04 |
+| Tests pass | DONE: core_tests alone 8009/8009; swap escrow core subset 1613/1613; test_swap_escrow_claim 97/0, test_swap_audit_regressions 313/0, test_eth_protocol 40/0, test_swap_min_amount 27/0, all other swap daemon test_* rc 0 except 6 needing live services; heat_e2e_tests 29 passed; live testnet-escrow-funding.sh PASS with claim and credit check; 11 mutations each fail then restore | t35 2026-12-04 |
+| All tasks done | DONE | t35 2026-12-04 |
+
+## SwapDaemon direct escrow funding from several inputs, RPC method names, minimum swap (t34)
+
+**Feature name**: T1 FuegoRpcClient method names match the server tables; T2 multi-input escrow funding (no optimize); T3 minimum swap amount whose 1% fee is above dust
+**Agent**: Claude Code (thread t34, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: none. Daemon side only.
+**Assumptions**: the daemon already holds the maker spend and view secrets (config xfgViewKeyHex, setMakerKeys), so the custody model is unchanged and no wallet RPC is added; the wallet's output set is derived from wallet get_transfers (hashes) plus the node (tx blob, global indexes, key image spent); minimum swap 0.1 XFG (1,000,000 atoms, MINIMUM_SWAP_XFG_AMOUNT) is the owner's decision, revised from 100,100 by the coordinator.
+**Evidence**: /home/claude/out/t34.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | T1 method-name audit, fixes, unit test against the server tables | t34 | 2026-12-04 | DONE |
+| 2 | T2 multi-input funding, remove optimize path | t34 | 2026-12-04 | DONE |
+| 3 | T3 minimum swap constant, enforcement, static_assert, boundary tests | t34 | 2026-12-04 | DONE |
+| 4 | T4 core_tests funding scenarios | t34 | 2026-12-04 | DONE |
+| 5 | T5 local funding run (live run9 PASS; also found version-1 funding tx and prefix-hash escrow id) | t34 | 2026-12-04 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE: full ninja -j2, 0 errors | t34 2026-12-04 |
+| Tests pass | DONE: core_tests 7508/7508 alone, heat_e2e_tests 29/29, test_swap_min_amount 25/0, daemon test_* all pass except 6 needing live services or arguments (evm_anvil_gate, sol_e2e, sol_validator_gate, utxo_regtest, xmr_live_e2e, price_status) | t34 2026-12-04 |
+| All tasks done | DONE | t34 2026-12-04 |
+
+## Guardian findings on t33: block cache swap escrow index, v11 fee split remainder, funding reserve, optimize check (t33c)
+
+**Feature name**: C1 block cache persists the swap escrow index (cache v30); L1 v11 swap fee split keeps every atom; L3 SwapDaemon funding reserve matches the escrow-spend fee; V1 optimize RPC check; D1 protocol-fee scope docs
+**Agent**: Claude Code (thread t33c, Sonnet)
+**Start date**: 2026-12-04
+**Consensus impact**: C1 block cache archive version 29 -> 30 (forces one rebuild; no rule change). L1 changes the v11+ epoch-close swap fee split only (pre-v11 byte-identical). L3, V1, D1 do not touch consensus.
+**Assumptions**: spec is the task message; the cache serializer's discipline is a plain container serialize placed so a short or corrupt read leaves loaded() false and forces rebuildCache(); treasury share of swap fees is 0 at v11 (verified in L1).
+**Evidence**: /home/claude/out/t33.md (section t33c)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | C1 serialize swap_escrow_outputs, cache v30, tests (claim, refund, restart-pop-repush), audit of other containers | t33c | 2026-12-04 | DONE |
+| 2 | L1 v11 swap fee split keeps every atom, test | t33c | 2026-12-04 | DONE |
+| 3 | L3 SwapDaemon funding reserve and stale text (no failing-first test: initiate needs a wallet RPC) | t33c | 2026-12-04 | DONE |
+| 4 | V1 optimize RPC check: no threshold guarantee; fundEscrow fails fast (not executed end to end) | t33c | 2026-12-04 | DONE |
+| 5 | D1 docs: protocol fee scope | t33c | 2026-12-04 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE: full `ninja -C build -j2` rc 0, 0 errors (t33c-final-build.log) | t33c 2026-12-04 |
+| Tests pass | DONE: core_tests 7262/7262; swap escrow claim 63/0, audit regressions 313/0, eth_protocol 38/0, state_machine_spv 30/30, ring_collab 6/6, funding_gates 24/0, presig_round 9/0, xfg_spend_states 17/0, production_gates 22/0; heat_e2e_tests 29 passed | t33c 2026-12-04 |
+| All tasks done | DONE: tasks 1-5; open: V1 gap (wallet optimize ignores threshold), m_lpCommitTxGidx not cached (not same-class), L3 lowers the minimum swap size | t33c 2026-12-04 |
+
+## Swap protocol fee derived from block data at v11 (t33)
+
+**Feature name**: swap escrow fee withheld from the escrow spend's XFG surplus (v11+), per-block accrual with undo record, `/addswapfee` retired, SwapDaemon builders without treasury output, claim-fee rounding fix
+**Agent**: Claude Code (thread t33, Sonnet)
+**Start date**: 2026-12-03
+**Consensus impact**: block major version >= 11 only (mainnet 1,111,111 / testnet 30). Pre-v11 block validation unchanged. `/addswapfee` no longer changes state at any height (RPC input was never part of replay). Block cache archive version 28 -> 29 (forces rebuild).
+**Assumptions**: spec /home/claude/out/t32-design.md sections 2-5 followed as written; fee = mode multiplier (claim 2, refund 1) * floor(amount * SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR); legacy cooperative escrows pay no protocol fee at v11.
+**Evidence**: /home/claude/out/t33.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | T1 fee helper + claim rounding fix | t33 | 2026-12-03 | DONE |
+| 2 | T2 validateSettlement rule + vault-key output ban | t33 | 2026-12-03 | DONE |
+| 3 | T3 accrual and undo record, cache v29 | t33 | 2026-12-03 | DONE |
+| 4 | T4 retire /addswapfee | t33 | 2026-12-03 | DONE |
+| 5 | T5 SwapDaemon builders | t33 | 2026-12-03 | DONE |
+| 6 | T6 atomicity regression | t33 | 2026-12-03 | DONE |
+| 7 | T7 audit field and docs | t33 | 2026-12-03 | DONE |
+| 8 | T8 replay checks (local 3-node scenarios run; escrow leg not run, see evidence) | t33 | 2026-12-04 | DONE |
+| 9 | T9 R2 investigation | t33 | 2026-12-03 | DONE |
+| 10 | B1 IndexManager::clear clears the swap escrow index, rebuild test | t33 | 2026-12-04 | DONE |
+| 11 | B2 escrow funding tx pays MIN_FEE with change, pure builder, pool and claim test | t33 | 2026-12-04 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE: full `ninja -C build -j2` rc 0, 0 errors (t33-final-build.log) | t33 2026-12-04 |
+| Tests pass | DONE: core_tests 7059/7059; test_swap_escrow_claim 63/0; test_swap_audit_regressions 313/0; test_eth_protocol 38/0; state_machine_spv 30/30; ring_collab 6/6; funding_gates 28/0; presig_round 9/0; heat_e2e_tests 29 passed | t33 2026-12-04 |
+| All tasks done | DONE: T1-T11, with the T8 escrow leg not run (no counterparty-free path; see /home/claude/out/t33.md) | t33 2026-12-04 |
+
+
+---
+
 ## Hearth: CD fee settlement hardening, v11+ only (t30b)
 
 **Feature name**: F1 mint spot floor, F2 AuntPoL before settlement, F3 exact EF/SWF split, F4 missing-record pop log, F5 degenerate pool unpriced, F6 validate before mutate

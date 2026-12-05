@@ -623,4 +623,17 @@ public:
     Currency m_currency;
   };
 
+constexpr uint8_t SWAP_ESCROW_MODE_CLAIM = 0;
+constexpr uint8_t SWAP_ESCROW_MODE_REFUND = 1;
+
+// One side's share of the atomic swap protocol fee: SWAP_FEE_RATE_BPS of the escrow amount,
+// floored, with a 128-bit product. The funder pays it when the escrow output is created and the
+// claimer pays it when the escrow is claimed; a refund pays none.
+uint64_t swapSideFee(uint64_t amount, bool testnet);
+
+// A claim must be able to pay: its side fee covers the network fee, a spendable remainder above
+// dust, and one atom more. Escrow outputs whose side fee is below this are refused at v11.
+uint64_t swapSideFeeFloor(uint64_t minimumFee);
+bool swapEscrowAmountPaysClaim(uint64_t amount, bool testnet, uint64_t minimumFee);
+
 } // namespace CryptoNote

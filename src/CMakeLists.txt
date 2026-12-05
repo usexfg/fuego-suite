@@ -247,7 +247,9 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/AdaptorSwap.cpp
     SwapDaemon/SwapDaemon.cpp
     SwapDaemon/SwapTimelock.cpp
+    SwapDaemon/SwapEscrowTerms.cpp
     SwapDaemon/SwapTxBuilder.cpp
+    SwapDaemon/SwapFunding.cpp
     SwapDaemon/SwapPeerProtocol.cpp
     SwapDaemon/SwapP2P.cpp
     SwapDaemon/FuegoRpcClient.cpp
@@ -334,6 +336,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/Decred/DcrChainClient.cpp
     SwapDaemon/Decred/DcrHtlcScript.cpp
     SwapDaemon/Ton/TonRpcClient.cpp
+    SwapDaemon/Ton/TonChainClient.cpp
     SwapDaemon/Ton/TonCell.cpp
     SwapDaemon/Sia/SiaRpcClient.cpp
     SwapDaemon/Sia/SiaHtlcScript.cpp
@@ -622,6 +625,12 @@ add_executable(test_sol_point_claim
 target_link_libraries(test_sol_point_claim PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# Bob-side lock verification of the Sol, TON and SIA clients fails closed.
+add_executable(test_lock_verifiers_fail_closed
+    SwapDaemon/tests/test_lock_verifiers_fail_closed.cpp)
+target_link_libraries(test_lock_verifiers_fail_closed PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # R12a X7: BCH P2SH point lock script, spends and state.
 add_executable(test_bch_point_lock
     SwapDaemon/tests/test_bch_point_lock.cpp)
@@ -773,9 +782,22 @@ target_include_directories(test_orderbook_auction PRIVATE
 add_executable(core_tests
     ../tests/CoreTests/TreasuryCoreTests.cpp)
 target_link_libraries(core_tests PRIVATE
-    CryptoNoteCore Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+    SwapDaemonLib CryptoNoteCore Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 target_include_directories(core_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(core_tests PRIVATE FUEGO_REPO_DIR="${CMAKE_SOURCE_DIR}")
+
+# /addswapfee retired: an authenticated call leaves consensus state alone
+add_executable(add_swap_fee_retired_tests
+    ../tests/UnitTests/AddSwapFeeRetiredTest.cpp)
+target_link_libraries(add_swap_fee_retired_tests PRIVATE
+    CryptoNoteCore P2P Rpc CryptoNoteCore Crypto Common Logging System Http InProcessNode
+    upnpc-static BlockchainExplorer FuegoI2P ${Boost_LIBRARIES} Serialization ${JSONCPP_LIBRARIES})
+target_include_directories(add_swap_fee_retired_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/src)
+if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
+  target_link_libraries(add_swap_fee_retired_tests PRIVATE -lresolv)
+endif ()
 
 # Orderbook unit tests (Phase 1: matching engine + data structures)
 add_executable(test_orderbook
@@ -963,6 +985,7 @@ add_executable(SwapDaemon
     SwapDaemon/Decred/DcrChainClient.cpp
     SwapDaemon/Decred/DcrHtlcScript.cpp
     SwapDaemon/Ton/TonRpcClient.cpp
+    SwapDaemon/Ton/TonChainClient.cpp
     SwapDaemon/Ton/TonCell.cpp
     SwapDaemon/Sia/SiaRpcClient.cpp
     SwapDaemon/Sia/SiaHtlcScript.cpp
@@ -1043,6 +1066,57 @@ target_link_libraries(test_price_status PRIVATE
 add_executable(test_funding_gates
     SwapDaemon/tests/test_funding_gates.cpp)
 target_link_libraries(test_funding_gates PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
+# SwapDaemon test: every RPC name FuegoRpcClient sends exists in the server tables
+add_executable(test_rpc_method_names
+    SwapDaemon/tests/test_rpc_method_names.cpp)
+target_compile_definitions(test_rpc_method_names PRIVATE FUEGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(test_rpc_method_names PRIVATE Common)
+
+# SwapDaemon test: escrow funding input selection and spendability rules
+add_executable(test_swap_funding
+    SwapDaemon/tests/test_swap_funding.cpp)
+target_compile_definitions(test_swap_funding PRIVATE FUEGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(test_swap_funding PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
+# SwapDaemon test: Alice checks the on-chain escrow terms before she locks
+add_executable(test_swap_escrow_terms
+    SwapDaemon/tests/test_swap_escrow_terms.cpp)
+target_compile_definitions(test_swap_escrow_terms PRIVATE FUEGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(test_swap_escrow_terms PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
+# SwapDaemon test: minimum swap amount enforced at every daemon entry point
+add_executable(test_swap_min_amount
+    SwapDaemon/tests/test_swap_min_amount.cpp)
+target_link_libraries(test_swap_min_amount PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
+add_executable(test_swap_amount_dust
+    SwapDaemon/tests/test_swap_amount_dust.cpp)
+target_link_libraries(test_swap_amount_dust PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
+# get_epoch_history window selection (1-based epoch numbers, newest closed epoch first)
+add_executable(test_epoch_history_window
+    SwapDaemon/tests/test_epoch_history_window.cpp)
+
+# Wallet console prompts end at end of input
+add_executable(test_console_prompts
+    SwapDaemon/tests/test_console_prompts.cpp)
+
+# SwapDaemon test: FuegoRpcClient HTTP reply limits and token scoping against scripted servers
+add_executable(test_http_post
+    SwapDaemon/tests/test_http_post.cpp)
+target_link_libraries(test_http_post PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
+# Live driver for scripts/testnet-escrow-funding.sh (needs a running node and wallet RPC)
+add_executable(fund_escrow_live
+    SwapDaemon/tests/fund_escrow_live.cpp)
+target_link_libraries(fund_escrow_live PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
 # SwapDaemon unit test: DeFiLlama /prices/current parser (canned bodies)
@@ -1301,6 +1375,15 @@ set(_TEST_DAEMON_TARGETS
     test_price_worker
     test_price_status
     test_funding_gates
+    test_rpc_method_names
+    test_swap_funding
+    test_swap_min_amount
+    test_swap_amount_dust
+    test_epoch_history_window
+    test_console_prompts
+    test_swap_escrow_terms
+    test_http_post
+    fund_escrow_live
     test_pyth_feed
     test_swap_hashlock
     test_sol_htlc_address
@@ -1322,6 +1405,7 @@ set(_TEST_DAEMON_TARGETS
     test_bch_schnorr_adaptor
     test_bch_point_lock
     test_sol_point_claim
+    test_lock_verifiers_fail_closed
     test_utxo_point_lock
     test_bch_htlc
     test_bch_chain_client

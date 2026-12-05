@@ -254,15 +254,7 @@ namespace CryptoNote
 	}
 
 	uint64_t Currency::minimumFee(uint8_t blockMajorVersion) const {
-		if (blockMajorVersion >= BLOCK_MAJOR_VERSION_10) {
-			return parameters::MINIMUM_FEE_8KH;  // 0.0008 XFG for BMV10 and above
-		} else if (blockMajorVersion >= BLOCK_MAJOR_VERSION_8) {
-			return parameters::MINIMUM_FEE_V2;   // 0.008 XFG for BMV8 and above
-		} else if (blockMajorVersion <= BLOCK_MAJOR_VERSION_7) {
-			return parameters::MINIMUM_FEE_V1;   // 0.08 XFG for BMV7 and below
-		} else {
-			return m_minimumFee;  // Use the default minimum fee for edge cases
-		}
+		return minimumFeeAtBlockVersion(blockMajorVersion);
 	}
 
 void Currency::syncEternalFlame(uint64_t authoritativeTotal) {
@@ -1956,5 +1948,23 @@ double Currency::getBurnPercentage() const {
     bootstrapBlocks(TESTNET_BOOTSTRAP_BLOCKS);
     difficultyTarget(parameters::TESTNET_DIFFICULTY_TARGET);
   }
+
+}
+
+namespace CryptoNote {
+
+uint64_t swapSideFee(uint64_t amount, bool testnet) {
+  const uint64_t rateBps = testnet ? parameters::TESTNET_SWAP_FEE_RATE_BPS : parameters::SWAP_FEE_RATE_BPS;
+  const unsigned __int128 wide = static_cast<unsigned __int128>(amount) * rateBps;
+  return static_cast<uint64_t>(wide / parameters::SWAP_FEE_RATE_DIVISOR);
+}
+
+uint64_t swapSideFeeFloor(uint64_t minimumFee) {
+  return minimumFee + parameters::DEFAULT_DUST_THRESHOLD + 1;
+}
+
+bool swapEscrowAmountPaysClaim(uint64_t amount, bool testnet, uint64_t minimumFee) {
+  return swapSideFee(amount, testnet) >= swapSideFeeFloor(minimumFee);
+}
 
 }

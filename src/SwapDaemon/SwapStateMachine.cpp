@@ -293,6 +293,8 @@ std::string SwapStateMachine::serialize() const {
   root.insert("peerSwapPubKey", Common::podToHex(m_params.peerSwapPubKey));
   root.insert("expectedPeerSwapPubKey", Common::podToHex(m_params.expectedPeerSwapPubKey));
   root.insert("escrowPubKey", Common::podToHex(m_params.escrowPubKey));
+  root.insert("claimPayoutSpendKey", Common::podToHex(m_params.claimPayout.spendKey));
+  root.insert("claimPayoutViewKey", Common::podToHex(m_params.claimPayout.viewKey));
   root.insert("adaptorPoint", Common::podToHex(m_params.adaptorPoint));
   root.insert("adaptorDleqQ", Common::podToHex(m_params.adaptorDleqQ));
   root.insert("ptlcPoint", Common::podToHex(m_params.ptlcPoint));
@@ -414,14 +416,11 @@ std::string SwapStateMachine::serialize() const {
   root.insert("ctrRefundSubmitted", static_cast<int64_t>(m_params.ctrRefundSubmitted ? 1 : 0));
   root.insert("ctrRefundTxId", m_params.ctrRefundTxId);
   root.insert("escrowRefundBroadcast", static_cast<int64_t>(m_params.escrowRefundBroadcast ? 1 : 0));
+  root.insert("escrowFundingTxHex", m_params.escrowFundingTxHex);
   root.insert("escrowRefundTxHex", m_params.escrowRefundTxHex);
   root.insert("escrowRefundTxId", m_params.escrowRefundTxId);
   root.insert("escrowClaimTxHex", m_params.escrowClaimTxHex);
   root.insert("escrowClaimTxId", m_params.escrowClaimTxId);
-  root.insert("escrow_claim_fee_report_attempted",
-              static_cast<int64_t>(m_params.escrow_claim_fee_report_attempted ? 1 : 0));
-  root.insert("escrow_refund_fee_report_attempted",
-              static_cast<int64_t>(m_params.escrow_refund_fee_report_attempted ? 1 : 0));
   root.insert("useSpvVerification", static_cast<int64_t>(m_params.useSpvVerification ? 1 : 0));
   root.insert("ctrAddress", m_params.ctrAddress);
   root.insert("ctrPubKey", m_params.ctrPubKey);
@@ -513,12 +512,12 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
         !parseAtomicAmount(root("ctrAmount").getString(), params.ctrAmount))
       throw std::runtime_error("invalid v6 counterparty amount");
     const int64_t version = root("amountProtocolVersion").getInteger();
-    if (version != 1 && version != 2)
+    if (version < AMOUNT_PROTOCOL_LEGACY_COOPERATIVE || version > AMOUNT_PROTOCOL_STEALTH_PAYOUT)
       throw std::runtime_error("unsupported swap amount protocol version");
     params.amountProtocolVersion = static_cast<uint8_t>(version);
   } else {
     params.ctrAmount = static_cast<uint64_t>(root("ctrAmount").getInteger());
-    params.amountProtocolVersion = 1;
+    params.amountProtocolVersion = AMOUNT_PROTOCOL_LEGACY_COOPERATIVE;
   }
 
   // Adaptor sig fields
@@ -542,6 +541,12 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   }
   if (root.contains("requirePtlc"))
     params.requirePtlc = root("requirePtlc").getInteger() != 0;
+  if (root.contains("claimPayoutSpendKey") &&
+      !Common::podFromHex(root("claimPayoutSpendKey").getString(), params.claimPayout.spendKey))
+    throw std::runtime_error("malformed claim payout spend key");
+  if (root.contains("claimPayoutViewKey") &&
+      !Common::podFromHex(root("claimPayoutViewKey").getString(), params.claimPayout.viewKey))
+    throw std::runtime_error("malformed claim payout view key");
   if (root.contains("escrowTxHash"))
     Common::podFromHex(root("escrowTxHash").getString(), params.escrowTxHash);
   if (root.contains("escrowOutputIndex"))
@@ -644,6 +649,8 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.ctrRefundTxId = root("ctrRefundTxId").getString();
   if (root.contains("escrowRefundBroadcast"))
     params.escrowRefundBroadcast = root("escrowRefundBroadcast").getInteger() != 0;
+  if (root.contains("escrowFundingTxHex"))
+    params.escrowFundingTxHex = root("escrowFundingTxHex").getString();
   if (root.contains("escrowRefundTxHex"))
     params.escrowRefundTxHex = root("escrowRefundTxHex").getString();
   if (root.contains("escrowRefundTxId"))
@@ -652,12 +659,6 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.escrowClaimTxHex = root("escrowClaimTxHex").getString();
   if (root.contains("escrowClaimTxId"))
     params.escrowClaimTxId = root("escrowClaimTxId").getString();
-  if (root.contains("escrow_claim_fee_report_attempted"))
-    params.escrow_claim_fee_report_attempted =
-        root("escrow_claim_fee_report_attempted").getInteger() != 0;
-  if (root.contains("escrow_refund_fee_report_attempted"))
-    params.escrow_refund_fee_report_attempted =
-        root("escrow_refund_fee_report_attempted").getInteger() != 0;
   if (root.contains("useSpvVerification"))
     params.useSpvVerification = root("useSpvVerification").getInteger() != 0;
   params.ctrAddress = root("ctrAddress").getString();

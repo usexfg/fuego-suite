@@ -292,6 +292,7 @@ namespace CryptoNote {
 
       uint64_t xfgRemovedFromCirculation = 0;
       uint64_t cdFeeXfgPending = 0;
+      uint64_t swapFeeXfgPending = 0;
       uint64_t cdFeeXfgBoughtHeatTotal = 0;
       uint64_t cdFeeHeatBoughtTotal = 0;
       uint64_t cdFeeXfgBurnedMintedTotal = 0;
@@ -327,7 +328,6 @@ namespace CryptoNote {
     };
     PublicAuditSnapshot getPublicAuditSnapshot();
 
-    void addSwapFee(uint64_t amount);
     uint64_t getTreasuryBalance() const { return m_treasuryBalance; }
     const VaultUtxoSet& getVault() const { return m_vault; }
     uint64_t getSwfBalance() const { return m_swfBurnedXfgPendingHeat; }
@@ -859,8 +859,25 @@ namespace CryptoNote {
     uint64_t m_currentEpochSwapFees = 0;  // fees accumulated in current epoch (reset each epoch boundary)
     uint64_t m_totalCdLocked = 0;         // total XFG locked in CDs (for epoch rate calculation)
 
-    // Per-block swap-fee contribution tracking — used by popBlock to undo epoch accumulator.
-    std::deque<uint64_t> m_blockSwapFeeContributions;
+    // Swap protocol fees the escrow spends of the block being pushed withhold; reset by its
+    // coinbase and added to the epoch accumulator when the block's epoch work runs.
+    uint64_t m_blockSwapFeeXfg = 0;
+    // The accumulator and total from before each block, so popBlock restores them exactly
+    // whatever order the block's own reversals run in.
+    struct SwapFeeUndo {
+      uint64_t epochAccumulatorBefore = 0;
+      uint64_t totalCollectedBefore = 0;
+
+      bool operator==(const SwapFeeUndo& other) const {
+        return epochAccumulatorBefore == other.epochAccumulatorBefore &&
+               totalCollectedBefore == other.totalCollectedBefore;
+      }
+      void serialize(ISerializer& s) {
+        s(epochAccumulatorBefore, "epoch_accumulator_before");
+        s(totalCollectedBefore, "total_collected_before");
+      }
+    };
+    std::deque<SwapFeeUndo> m_blockSwapFeeUndo;
     std::deque<uint64_t> m_blockVaultUtxoCounters;
     std::deque<std::pair<uint64_t, uint64_t>> m_blockEpochDistributions;  // <treasuryShare, rolloverShare>
     // Per-block TWAP contribution tracking — used by popBlock to undo non-boundary block TWAP accumulation.

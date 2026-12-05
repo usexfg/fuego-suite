@@ -58,6 +58,40 @@ int main() {
           "counterparty window sized to fast XFG time is accepted");
   }
 
+  std::cout << "timelock margin follows the counterparty confirmations\n";
+  {
+    const uint64_t xfgClaimRunwaySec = XFG_ESCROW_LOCK_CONFIRMATIONS * xfgMinMsPerBlock() / 1000ULL;
+    CHECK(timelockMarginSec(SwapPair::BTC, 6) == 6 * 600 + xfgClaimRunwaySec,
+          "BTC at 6 confirmations: 6 x 600 s plus the XFG claim runway");
+    CHECK(timelockMarginSec(SwapPair::BCH, 6) == 6 * 600 + xfgClaimRunwaySec,
+          "BCH at 6 confirmations: 6 x 600 s plus the XFG claim runway");
+    CHECK(timelockMarginSec(SwapPair::BTC, 6) > DEFAULT_SAFETY_MARGIN_SEC,
+          "BTC at 6 confirmations needs more than the fixed hour");
+    CHECK(timelockMarginSec(SwapPair::SOL, 6) == DEFAULT_SAFETY_MARGIN_SEC,
+          "a 400 ms chain at 6 confirmations keeps the one-hour floor");
+    CHECK(timelockMarginSec(SwapPair::SOL, 1000000) == 1000000ULL * 400 / 1000 + xfgClaimRunwaySec,
+          "a fast chain with a huge confirmation count outgrows the floor");
+    CHECK(timelockMarginSec(SwapPair::BTC, 12) > timelockMarginSec(SwapPair::BTC, 6),
+          "more confirmations widen the margin");
+    CHECK(timelockMarginSec(SwapPair::BTC, UINT64_MAX / 2) == UINT64_MAX,
+          "an overflowing confirmation count saturates");
+
+    const uint64_t xfgCurrent = 1000;
+    const uint64_t xfgBlocks = 400;
+    const uint64_t ctrCurrent = 5000;
+    const SwapPair pair = SwapPair::BTC;
+    const uint64_t marginSec = timelockMarginSec(pair, 6);
+    const uint64_t xfgWindowSec = xfgBlocks * xfgMinMsPerBlock() / 1000ULL;
+    const uint64_t ctrBlocks = (xfgWindowSec - marginSec) / (maxMsPerBlock(pair) / 1000ULL);
+    CHECK(timelockOrderingOk(pair, xfgCurrent, xfgCurrent + xfgBlocks, ctrCurrent, ctrCurrent + ctrBlocks, marginSec),
+          "BTC: a counterparty window that leaves the full margin is accepted");
+    CHECK(!timelockOrderingOk(pair, xfgCurrent, xfgCurrent + xfgBlocks, ctrCurrent, ctrCurrent + ctrBlocks + 1, marginSec),
+          "BTC: one counterparty block over the margin is refused");
+    CHECK(timelockOrderingOk(pair, xfgCurrent, xfgCurrent + xfgBlocks, ctrCurrent, ctrCurrent + ctrBlocks + 1,
+                             DEFAULT_SAFETY_MARGIN_SEC),
+          "fixture: the same window passed under the old fixed hour, so the new margin is what refuses it");
+  }
+
   std::cout << "counterparty claim window\n";
   {
     uint64_t minimumBlocks = 0;

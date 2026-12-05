@@ -3,6 +3,7 @@
 #include "TonChainClient.h"
 #include "Common/StringTools.h"
 #include "../SwapHashLock.h"
+#include "../SwapTimelock.h"
 
 namespace XfgSwap {
 
@@ -43,14 +44,14 @@ ChainClientResult TonChainClient::lock(const SwapParams& params) {
   return ChainClientResult::ok(lockRef);
 }
 
-ChainClientResult TonChainClient::verifyLock(const SwapParams& params) {
-  if (!m_rpc) return ChainClientResult::fail("TON verifyLock: no RPC");
-  std::string addr = params.ctrLockTxId.empty() ? m_rpc->htlcAddress() : params.ctrLockTxId;
-  if (addr.empty()) return ChainClientResult::fail("TON verifyLock: no HTLC address");
+namespace {
+std::string lowerAscii(std::string text) {
+  for (char& c : text) if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
+  return text;
+}
+} // namespace
 
-  TonHtlcState st;
-  if (!m_rpc->getHtlcState(addr, st))
-    return ChainClientResult::fail("TON verifyLock: get_state failed");
+ChainClientResult TonChainClient::judgeLock(const TonHtlcState& st, const SwapParams& params, uint64_t tipSeqno) {
   if (st.claimed || st.refunded)
     return ChainClientResult::fail("TON verifyLock: already claimed/refunded");
   if (st.amountNano < params.ctrAmount64())
@@ -65,15 +66,50 @@ ChainClientResult TonChainClient::verifyLock(const SwapParams& params) {
       if (reinterpret_cast<const uint8_t*>(&params.hashLock)[i]) { nz = true; break; }
     if (nz) expectedHash = Common::podToHex(params.hashLock);
   }
-  if (!expectedHash.empty() && !st.hashLockHex.empty()) {
-    auto lower = [](std::string s) {
-      for (char& c : s) if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
-      return s;
-    };
-    if (lower(st.hashLockHex) != lower(expectedHash))
-      return ChainClientResult::fail("TON verifyLock: hashlock mismatch");
+  if (expectedHash.empty())
+    return ChainClientResult::fail("TON verifyLock: no hashLock or adaptorSecret to compare with");
+  if (st.hashLockHex.empty())
+    return ChainClientResult::fail("TON verifyLock: the contract reported no hashlock");
+  if (lowerAscii(st.hashLockHex) != lowerAscii(expectedHash))
+    return ChainClientResult::fail("TON verifyLock: hashlock mismatch");
+
+  if (params.ctrTimeoutBlock == 0)
+    return ChainClientResult::fail("TON verifyLock: no negotiated timeout to compare with");
+  if (st.timeoutUnix == 0)
+    return ChainClientResult::fail("TON verifyLock: the contract reported no timeout");
+  if (st.timeoutUnix != params.ctrTimeoutBlock)
+    return ChainClientResult::fail("TON verifyLock: timeout mismatch");
+
+  if (params.ctrAddress.empty())
+    return ChainClientResult::fail("TON verifyLock: no negotiated recipient to compare with");
+  if (st.recipient.empty())
+    return ChainClientResult::fail("TON verifyLock: the contract reported no recipient");
+  if (lowerAscii(st.recipient) != lowerAscii(params.ctrAddress))
+    return ChainClientResult::fail("TON verifyLock: recipient mismatch");
+
+  uint64_t window = 0;
+  if (!minimumCounterpartyWindowBlocks(SwapPair::TON, params.requiredConfirmations, window) ||
+      tipSeqno > UINT64_MAX - window || st.timeoutUnix < tipSeqno + window) {
+    return ChainClientResult::fail("TON verifyLock: timeout " + std::to_string(st.timeoutUnix) +
+                                   " leaves fewer than " + std::to_string(window) +
+                                   " blocks to claim from block " + std::to_string(tipSeqno));
   }
-  return ChainClientResult::ok(addr);
+  return ChainClientResult::ok(params.ctrLockTxId);
+}
+
+ChainClientResult TonChainClient::verifyLock(const SwapParams& params) {
+  if (!m_rpc) return ChainClientResult::fail("TON verifyLock: no RPC");
+  std::string addr = params.ctrLockTxId.empty() ? m_rpc->htlcAddress() : params.ctrLockTxId;
+  if (addr.empty()) return ChainClientResult::fail("TON verifyLock: no HTLC address");
+
+  TonHtlcState st;
+  if (!m_rpc->getHtlcState(addr, st))
+    return ChainClientResult::fail("TON verifyLock: get_state failed");
+  uint64_t tipSeqno = 0;
+  if (!m_rpc->getMasterchainSeqno(tipSeqno))
+    return ChainClientResult::fail("TON verifyLock: masterchain height unavailable");
+  const ChainClientResult verdict = judgeLock(st, params, tipSeqno);
+  return verdict.success ? ChainClientResult::ok(addr) : verdict;
 }
 
 ChainClientResult TonChainClient::claim(const SwapParams& params) {

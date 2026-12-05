@@ -15,6 +15,9 @@ struct SiaTxInfo {
   std::string txid;
   uint64_t confirmations = 0;
   bool confirmed = false;
+  uint64_t amountHastings = 0;  // value sent to `recipient`; zero when the RPC did not decode it
+  std::string recipient;        // unlock hash that received the value; empty when not decoded
+  std::string memo;             // arbitrary data of the tx; empty when not decoded
 };
 
 class SiaRpcClient {

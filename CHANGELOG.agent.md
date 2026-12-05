@@ -1,3 +1,23 @@
+## Wallet prompts exit on end of input; TON HTLC timeout in unix seconds (t38)
+
+**Feature name**: W2 key import, mnemonic and deposit confirm prompts and the walletd loop stop at end of input; T1 the TON HTLC timeout is unix seconds on chain, converted from the negotiated masterchain seqno
+**Agent**: Claude Code (thread t38, Sonnet)
+**Start date**: 2026-12-05
+**Consensus impact**: none. Wallet console and SwapDaemon TON client only; TON stays STAGED.
+**Assumptions**: ctrTimeoutBlock stays a seqno for the whole swap (ordering, refund); TonChainClient converts at the chain boundary with the catalog TON interval (5000 ms); the verifier checks the unix timeout only against now + runway (no seqno-to-unix equality, since block-time drift makes one unsound). Evidence: /home/claude/out/t38.md
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | W2 key import and mnemonic prompts return false on EOF (askNonEmptyLine, new askLineUntil) | t38 | 2026-12-05 | DONE (test_console_prompts 14/0; test_wallet I/M paths rc=1, 1.3 KB output, was a 20 MB flood) |
+| 2 | W2 ClientHelper confirm_deposit initialised char, EOF = no; InteractiveWalletDaemon loop breaks on EOF | t38 | 2026-12-05 | DONE (code only, no unit test) |
+| 3 | T1 lock converts seqno to unix seconds; judgeLock compares unix to now + runway seconds | t38 | 2026-12-05 | DONE (test_lock_verifiers_fail_closed 44/0; 2 mutations fail 6 and 3 checks) |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS: full ninja rc=0, 0 errors | Claude Code t38 2026-12-05 |
+| Tests pass | PASS: core_tests 8187/8187; 61 swap test binaries: 57 rc=0 (test_cross_dleq 20/0 in 64 s), test_price_status rc=1, test_spv_config_wiring rc=134 (both same rc at t37 baseline), test_sol_e2e and test_xmr_live_e2e rc=2 (need CLI args, same at baseline) | Claude Code t38 2026-12-05 |
+| All tasks done | DONE | Claude Code t38 2026-12-05 |
+
 ## SwapDaemon guardian findings: escrow depth, v3/v4 claim path, funding reservations, fail-closed lock verifiers, timelock margin, bounded history, dust-free amounts, httpPost, epoch history (t37)
 
 **Feature name**: HA Alice locks only on an escrow with at least XFG_ESCROW_LOCK_CONFIRMATIONS confirmations; HB restored v3/v4 swaps keep their claim path once locked; M1 persisted funding input reservations; M2 fail-closed Sol/TON/SIA lock verification; M3 timelock margin from per-chain confirmations; M4 bounded wallet history scan; D1 dust-free swap amounts; L1 httpPost deadline/status/chunked; L2 get_epoch_history test and field docs

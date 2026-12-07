@@ -171,12 +171,48 @@ Every feature or fix that touches source code requires a `CHANGELOG.agent.md` fi
 
 Agents sign off with their name and date when completing tasks. No source changes land without a corresponding task list entry. The log persists across sessions so any agent can pick up where another left off.
 
+## Required Skills (mandatory for every agent)
+
+**Every agent must have the `okoc` skill installed and loaded before starting any task in this repository.** `okoc` is the floor: no other skill may be substituted for it. It is self-contained — the context-pruning skill, the **`007` security skill**, the Karpathy guardrails and `ai-md` all ship inside it under `references/`, so installing `okoc` satisfies the whole baseline. Other [`usexfg/fyrcraft`](https://github.com/usexfg/fyrcraft) skills become mandatory when their trigger applies — `fuego-build` (build ground truth), `fuego-guardian` (C++/crypto verification), `fuego-crypto`, `fuego-heat-and-hearth`, `fuego-tx`, `fuego-swaps`, `fuego-wallet`.
+
+**Source of record:** [`usexfg/fyrcraft`](https://github.com/usexfg/fyrcraft), path `skills/okoc` — published 2026-12-06 (commit `2095959`).
+
+Check what is installed before you start. This only reports; it never fails:
+
+```sh
+SKILLS="${AGENT_SKILLS_DIR:-$HOME/.agents/skills}"
+for s in okoc fuego-guardian graphify prompt-library code-reviewer; do
+  [ -f "$SKILLS/$s/SKILL.md" ] && echo "OK       $s" || echo "MISSING  $s"
+done
+```
+
+Install the mandatory baseline. `okoc` is the only skill that gates work; `fuego-guardian` is required once the change touches C++ or crypto:
+
+```sh
+git clone --depth 1 https://github.com/usexfg/fyrcraft.git
+cp -R fyrcraft/skills/okoc "$SKILLS/"             # required; includes 007, context pruning, ai-md
+cp -R fyrcraft/skills/fuego-guardian "$SKILLS/"   # required on C++/crypto changes
+```
+
+**Chain availability** — verified against `usexfg/fyrcraft` @ `52ebd87` on 2026-12-06:
+
+| Chain skill | Status | Source |
+|---|---|---|
+| `okoc` | **published — required** | `skills/okoc` (bundles `007`, context pruning, Karpathy, `ai-md`) |
+| `fuego-guardian` | **published — required on C++/crypto** | `skills/fuego-guardian` |
+| `007` | **satisfied by `okoc`** | bundled at `skills/okoc/references/007/`; not a separate install |
+| `graphify` | **not published** | not in fyrcraft (never in its history). External CLI; `graphify-out/` is gitignored (`.gitignore:39`) and absent in a fresh clone |
+| `prompt-library` | **not published** | no known source |
+| `code-reviewer` | **not published** | no known source |
+
+The three not-published skills are **advisory only**. A preflight `MISSING` for one of them is expected: do not stall, do not invent a path, do not substitute another skill for `okoc`, and do not claim to have used a skill you do not have. Record any gate you had to skip in `CHANGELOG.agent.md`.
+
 ## OKOC Skill Chain
 
-When working in this repo, the default skill chain auto-loads:
-1. `okoc` — behavioral baseline
-2. `graphify` — codebase navigation
-3. `fuego-guardian` — recursive multi-agent code verification (auto on C++/crypto changes)
-4. `007` — security audit (auto on sensitive operations)
-5. `prompt-library` — persona generation
-6. `code-reviewer` — code quality
+When working in this repo, load skills in this order:
+1. `okoc` — behavioral baseline (**required**; bundles `007`) — `skills/okoc`
+2. `graphify` — codebase navigation (not published; use `graphify-out/GRAPH_REPORT.md` only if you generated it locally)
+3. `fuego-guardian` — recursive multi-agent code verification (auto on C++/crypto changes) — `skills/fuego-guardian`
+4. `007` — security audit (auto on sensitive operations) — ships inside `okoc`, nothing to install
+5. `prompt-library` — persona generation (not published)
+6. `code-reviewer` — code quality (not published)

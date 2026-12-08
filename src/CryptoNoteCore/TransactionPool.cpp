@@ -661,6 +661,7 @@ namespace CryptoNote
     uint64_t mintCapHeatLeft = m_validator.blockMintCapHeat();
     std::set<Crypto::Hash, HashLess> depositIds, withdrawIds, aliasAddressHashes;
     std::set<std::string> aliasNames;
+    SpendTally spendsInTemplate;
     auto claimsAliasTakenInTemplate = [&](const PoolTouch &touch) {
       return std::any_of(touch.aliasNames.begin(), touch.aliasNames.end(),
                          [&](const std::string &name) { return aliasNames.count(name) > 0; }) ||
@@ -725,6 +726,14 @@ namespace CryptoNote
         continue;
       }
 
+      // Admitted against the tip alone, two transactions spending the last
+      // ring-spendable outputs of one index cannot both enter the block.
+      if (!m_validator.legacySpendFitsBesides(txd.tx, spendsInTemplate))
+      {
+        logger(DEBUGGING) << "Transaction " << txd.id << " would exceed the legacy spend cap beside the template's other spends and will not be included";
+        continue;
+      }
+
       TransactionCheckInfo checkInfo(txd);
       bool ready = is_transaction_ready_to_go(txd.tx, checkInfo);
 
@@ -732,6 +741,7 @@ namespace CryptoNote
       {
         total_size += txd.blobSize;
         fee += txFee;
+        m_validator.tallyLegacySpends(txd.tx, spendsInTemplate);
         reservesMoved = reservesMoved || touch.movesReserves;
         mintCapHeatLeft -= touch.mintHeat;
         if (touch.hasDeposit) depositIds.insert(touch.depositId);

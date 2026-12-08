@@ -79,7 +79,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 24  // v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 25  // v25: the legacy spend cap keeps spent and ring-spendable counts per index (an older cache has none). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -496,6 +496,9 @@ public:
 
       logger(INFO) << operation << "commitment outputs";
       s(m_bs.m_indexManager.commitmentOutputs().data(), "commitment_outputs");
+
+      logger(INFO) << operation << "legacy spend cap";
+      s(m_bs.m_legacySpendCap, "legacy_spend_cap");
 
       logger(INFO) << operation << "fee pool state";
       s(m_bs.m_feePoolBalance, "fee_pool_balance");
@@ -1399,6 +1402,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
 
     m_indexManager.setReady(false);
     m_indexManager.clear();
+    m_legacySpendCap.clear();
     m_blockIndex.clear();
     m_commitmentIndex.clear();
     m_bankingIndex = BankingIndex(static_cast<BankingIndex::DepositHeight>(m_blocks.size()));
@@ -1626,6 +1630,7 @@ bool CryptoNote::Blockchain::resetAndSetGenesisBlock(const Block& b) {
   m_blockIndex.clear();
   m_indexManager.setReady(false);
   m_indexManager.clear();
+  m_legacySpendCap.clear();
 
   m_indexManager.spentKeys().clear();
   m_alternative_chains.clear();
@@ -3083,6 +3088,73 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const Transaction& tx, const
       }
     }
 
+  return checkLegacySpendCap(tx, SpendTally(), blockMajorVersion);
+}
+
+bool CryptoNote::Blockchain::outputsCountAsRingSpendable(uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase) {
+  if (term == parameters::DEPOSIT_TERM_POOL_XFG || term == parameters::DEPOSIT_TERM_POOL_HEAT) {
+    return false;
+  }
+  const bool refusedFromV11 = term == parameters::DIGM_TERM || minedByCoinbase;
+  return !(creatingBlockVersion >= BLOCK_MAJOR_VERSION_11 && refusedFromV11);
+}
+
+bool CryptoNote::Blockchain::commitmentSpendIndex(const TransactionInputCommitmentSpend& input, SpendIndex& index) const {
+  auto amountOutputs = m_indexManager.commitmentOutputs().find(input.amount);
+  if (amountOutputs == m_indexManager.commitmentOutputs().end() || input.outputIndexes.empty() ||
+      input.outputIndexes.front() >= amountOutputs->second.size()) {
+    return false;
+  }
+  index = SpendIndex{SpendIndexKind::Commitment,
+                     classifyCommitmentTermAsset(amountOutputs->second[input.outputIndexes.front()].term), input.amount};
+  return true;
+}
+
+uint64_t CryptoNote::Blockchain::ringSpendableOutputs(const SpendIndex& index) const {
+  if (index.kind == SpendIndexKind::Commitment) {
+    return m_legacySpendCap.eligibleCommitments(index.asset, index.amount);
+  }
+  auto amountOutputs = m_indexManager.outputs().find(index.amount);
+  return amountOutputs == m_indexManager.outputs().end() ? 0 : amountOutputs->second.size();
+}
+
+void CryptoNote::Blockchain::tallyLegacySpends(const Transaction& tx, SpendTally& pending) {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  for (const auto& input : tx.inputs) {
+    SpendIndex index;
+    if (input.type() == typeid(KeyInput)) {
+      index = SpendIndex{SpendIndexKind::Key, AssetType::XFG, boost::get<KeyInput>(input).amount};
+    } else if (input.type() != typeid(TransactionInputCommitmentSpend) ||
+               !commitmentSpendIndex(boost::get<TransactionInputCommitmentSpend>(input), index)) {
+      continue;
+    }
+    uint64_t& spends = pending[index];
+    spends = spends == UINT64_MAX ? spends : spends + 1;
+  }
+}
+
+bool CryptoNote::Blockchain::legacySpendFitsBesides(const Transaction& tx, const SpendTally& pending) {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  return checkLegacySpendCap(tx, pending, nextBlockMajorVersion());
+}
+
+bool CryptoNote::Blockchain::checkLegacySpendCap(const Transaction& tx, const SpendTally& pending, uint8_t blockMajorVersion) {
+  const uint8_t version = blockMajorVersion != 0 ? blockMajorVersion : nextBlockMajorVersion();
+  if (version < BLOCK_MAJOR_VERSION_12) {
+    return true;
+  }
+  SpendTally spends;
+  tallyLegacySpends(tx, spends);
+  for (const auto& spend : spends) {
+    auto pendingSpends = pending.find(spend.first);
+    const uint64_t alreadyPending = pendingSpends == pending.end() ? 0 : pendingSpends->second;
+    const uint64_t newSpends = spend.second > UINT64_MAX - alreadyPending ? UINT64_MAX : spend.second + alreadyPending;
+    if (!m_legacySpendCap.admits(spend.first, newSpends, ringSpendableOutputs(spend.first))) {
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << getObjectHash(tx) << " spends more key images of amount "
+                                 << spend.first.amount << " than its ring index holds outputs";
+      return false;
+    }
+  }
   return true;
 }
 
@@ -7007,6 +7079,10 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
       ref.commitKey           = commitOut.commitKey;
       ref.term                = commitOut.term;
       amountOutputs.push_back(ref);
+      if (outputsCountAsRingSpendable(commitOut.term, block.bl.majorVersion, transactionIndex.transaction == 0)) {
+        m_legacySpendCap.addEligibleCommitment(classifyCommitmentTermAsset(commitOut.term),
+                                               transaction.tx.outputs[output].amount);
+      }
       // Track total XFG locked in CDs
       m_totalCdLocked += transaction.tx.outputs[output].amount;
       // Track DIGM supply for DIGM colored coin outputs
@@ -7302,6 +7378,10 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
     }
   }
 
+  SpendTally spends;
+  tallyLegacySpends(transaction.tx, spends);
+  m_legacySpendCap.addSpends(spends);
+
   guard.commit();
   return true;
 }
@@ -7437,6 +7517,10 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
         continue;
       }
 
+      const uint32_t poppedTerm = ::boost::get<TransactionOutputCommitment>(output.target).term;
+      if (outputsCountAsRingSpendable(poppedTerm, majorVersion, transactionIndex.transaction == 0)) {
+        m_legacySpendCap.removeEligibleCommitment(classifyCommitmentTermAsset(poppedTerm), output.amount);
+      }
       amountOutputs->second.pop_back();
       if (amountOutputs->second.empty()) {
         m_indexManager.commitmentOutputs().erase(amountOutputs);
@@ -7486,6 +7570,10 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       }
     }
   }
+
+  SpendTally spends;
+  tallyLegacySpends(transaction, spends);
+  m_legacySpendCap.removeSpends(spends);
 
   for (size_t inputIndex = 0; inputIndex < transaction.inputs.size(); ++inputIndex) {
     const auto& input = transaction.inputs[inputIndex];

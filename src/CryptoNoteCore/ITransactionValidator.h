@@ -18,6 +18,7 @@
 #pragma once
 
 #include "CryptoNoteBasic.h"
+#include "LegacySpendCap.h"
 
 namespace CryptoNote {
 
@@ -64,6 +65,12 @@ namespace CryptoNote {
     // True when the chain is loaded at v11 or later and an alias tag of tx can
     // no longer apply to it (its alias or owner went to a confirmed claim).
     virtual bool aliasTagsCannotApply(const CryptoNote::Transaction& tx) { return false; }
+    // From v12 a ring index holds at most as many spent key images as it has
+    // outputs a ring can spend. True when tx still fits the next block beside
+    // the chain and `pending`, the spends of transactions the block template
+    // already took.
+    virtual bool legacySpendFitsBesides(const CryptoNote::Transaction& tx, const SpendTally& pending) { return true; }
+    virtual void tallyLegacySpends(const CryptoNote::Transaction& tx, SpendTally& pending) {}
   };
 
 }

@@ -55,6 +55,7 @@
 #include "AliasIndex.h"
 #include "BlockchainIndices.h"
 #include "IndexManager.h"
+#include "LegacySpendCap.h"
 
 #include "MessageQueue.h"
 #include "BlockchainMessages.h"
@@ -98,6 +99,8 @@ namespace CryptoNote {
     virtual uint64_t blockMintCapHeat() override;
     virtual uint64_t nextBlockMinimumFee(size_t outputCount) override;
     virtual uint8_t nextBlockMajorVersion() override;
+    virtual bool legacySpendFitsBesides(const CryptoNote::Transaction& tx, const SpendTally& pending) override;
+    virtual void tallyLegacySpends(const CryptoNote::Transaction& tx, SpendTally& pending) override;
     bool paysMinimumFee(const Transaction& tx, size_t blobSize, uint64_t fee, uint8_t blockMajorVersion) const;
     // The Hearth state the next block must commit to (see HearthState).
     HearthState currentHearthState() const;
@@ -983,6 +986,14 @@ namespace CryptoNote {
     bool checkCommitmentSpendInput(const TransactionInputCommitmentSpend& txin, const Crypto::Hash& tx_prefix_hash, const std::vector<Crypto::Signature>& sig, uint32_t* pmax_related_block_height = nullptr, uint8_t blockMajorVersion = 0);
     bool checkCommitmentTransferInput(const TransactionInputCommitmentTransfer& txin, const Crypto::Hash& tx_prefix_hash, const std::vector<Crypto::Signature>& sig, uint32_t* pmax_related_block_height = nullptr, uint8_t blockMajorVersion = 0);
     bool isUnspendableAfterHeatwave(const CommitmentOutputRef& ref) const;
+    // From v12 no ring index may carry more spent key images than it has
+    // outputs a ring can spend. `pending` counts spends of the same candidate
+    // block that are not pushed yet (the block template).
+    bool checkLegacySpendCap(const Transaction& tx, const SpendTally& pending, uint8_t blockMajorVersion);
+    uint64_t ringSpendableOutputs(const SpendIndex& index) const;
+    bool commitmentSpendIndex(const TransactionInputCommitmentSpend& input, SpendIndex& index) const;
+    static bool outputsCountAsRingSpendable(uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase);
+    LegacySpendCap m_legacySpendCap;
     static bool isTimeLockedRingMember(const CommitmentOutputRef& ref, uint8_t blockMajorVersion);
     bool removeLastBlock();
     bool checkCheckpoints(uint32_t &lastValidCheckpointHeight);

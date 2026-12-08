@@ -22,7 +22,9 @@
 #include "Account.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteConfig.h"
+#include "Currency.h"
 #include "SubaddressTx.h"
+#include "TransactionExtra.h"
 #include "crypto/subaddress.h"
 
 #include <boost/optional.hpp>
@@ -127,6 +129,10 @@ namespace CryptoNote {
     // secret key
     virtual bool getTransactionSecretKey(SecretKey& key) const override;
     virtual void setTransactionSecretKey(const SecretKey& key) override;
+    virtual void requireJanusBase() override;
+    ~TransactionImpl() override;
+    virtual void sendToOneSubaddress(const AccountPublicAddress& subaddress, const AccountKeys& sender) override;
+    virtual KeyDerivation outputDerivation(const AccountPublicAddress& to, bool toSubaddress) const override;
 
   private:
 
@@ -152,10 +158,18 @@ namespace CryptoNote {
       bool toSubaddress;
     };
 
+    struct SingleSubaddressKeys {
+      AccountPublicAddress subaddress;
+      PublicKey senderViewPublicKey;
+      KeyDerivation recipientDerivation;
+      KeyDerivation changeDerivation;
+    };
+
     void recordUnaddressedOutput();
     void switchToPerOutputTxKeys();
     PublicKey keyOutputWithOwnTxKey(size_t outputIndex, const AccountPublicAddress& to, bool toSubaddress);
     void writeOutputTxKeys();
+    void sealJanusBaseBeforeSigning();
 
     CryptoNote::Transaction transaction;
     boost::optional<SecretKey> secretKey;
@@ -163,7 +177,9 @@ namespace CryptoNote {
     TransactionExtra extra;
     std::vector<boost::optional<AddressedOutput>> outputDestinations;
     bool perOutputTxKeys = false;
+    bool janusBaseRequired = false;
     SubaddressTxKeys outputTxKeys;
+    boost::optional<SingleSubaddressKeys> singleSubaddress;
   };
 
 
@@ -173,6 +189,18 @@ namespace CryptoNote {
 
   std::unique_ptr<ITransaction> createTransaction() {
     return std::unique_ptr<ITransaction>(new TransactionImpl());
+  }
+
+  bool janusBaseExpectedAtTip(const Currency& currency, uint32_t tipHeight) {
+    return funsaSubaddressActivated(currency.blockMajorVersionAtHeight(tipHeight));
+  }
+
+  std::unique_ptr<ITransaction> createOutgoingTransaction(const Currency& currency, uint32_t tipHeight) {
+    std::unique_ptr<ITransaction> transaction = createTransaction();
+    if (janusBaseExpectedAtTip(currency, tipHeight)) {
+      transaction->requireJanusBase();
+    }
+    return transaction;
   }
 
   std::unique_ptr<ITransaction> createTransaction(const BinaryArray& transactionBlob) {
@@ -209,6 +237,16 @@ namespace CryptoNote {
   TransactionImpl::TransactionImpl(const CryptoNote::Transaction& tx) : transaction(tx) {
     extra.parse(transaction.extra);
     outputDestinations.resize(transaction.outputs.size());
+  }
+
+  TransactionImpl::~TransactionImpl() {
+    if (secretKey) {
+      wipeSecretKey(*secretKey);
+    }
+    if (singleSubaddress) {
+      wipeKeyDerivation(singleSubaddress->recipientDerivation);
+      wipeKeyDerivation(singleSubaddress->changeDerivation);
+    }
   }
 
   void TransactionImpl::invalidateHash() {
@@ -273,6 +311,24 @@ namespace CryptoNote {
     secretKey = key;
   }
 
+  void TransactionImpl::requireJanusBase() {
+    checkIfSigning();
+    janusBaseRequired = true;
+  }
+
+  void TransactionImpl::sealJanusBaseBeforeSigning() {
+    if (!janusBaseRequired || !transaction.signatures.empty()) {
+      return;
+    }
+    std::vector<uint8_t> sealed = transaction.extra;
+    if (!secretKey || !addJanusFillerWhenMissing(sealed, *secretKey)) {
+      throw std::runtime_error("Janus base filler needs the tx secret key and an extra that parses");
+    }
+    transaction.extra = sealed;
+    extra.parse(transaction.extra);
+    invalidateHash();
+  }
+
   size_t TransactionImpl::addInput(const KeyInput& input) {
     checkIfSigning();
     transaction.inputs.emplace_back(input);
@@ -325,8 +381,81 @@ namespace CryptoNote {
     return transaction.inputs.size() - 1;
   }
 
+  void TransactionImpl::sendToOneSubaddress(const AccountPublicAddress& subaddress, const AccountKeys& sender) {
+    checkIfSigning();
+    if (!transaction.outputs.empty() || perOutputTxKeys || singleSubaddress) {
+      throw std::logic_error("The single-subaddress tx key form is chosen before the first output");
+    }
+    SubaddressOutputPlan plan;
+    plan.singleSubaddressTx = true;
+    plan.txKeys.janusBases.resize(1);
+    SingleSubaddressKeys keys{subaddress, sender.address.viewPublicKey, {}, {}};
+    auto wipeKeys = [&keys]() {
+      wipeKeyDerivation(keys.recipientDerivation);
+      wipeKeyDerivation(keys.changeDerivation);
+    };
+    try {
+      std::vector<uint8_t> rewritten = transaction.extra;
+      if (!extra.getPublicKey(plan.txKeys.janusBases[0]) ||
+          !subaddressTxPubKey(txSecretKey(), subaddress.spendPublicKey, plan.mainTxPubKey) ||
+          !generate_key_derivation(subaddress.viewPublicKey, txSecretKey(), keys.recipientDerivation) ||
+          !generate_key_derivation(plan.mainTxPubKey, sender.viewSecretKey, keys.changeDerivation) ||
+          !applySubaddressTxExtra(rewritten, plan)) {
+        throw std::runtime_error("Single-subaddress tx key form could not be written");
+      }
+      TransactionExtra rewrittenExtra;
+      if (!rewrittenExtra.parse(rewritten)) {
+        throw std::runtime_error("Single-subaddress tx extra does not parse");
+      }
+      transaction.extra.swap(rewritten);
+      extra = std::move(rewrittenExtra);
+      singleSubaddress = keys;
+    } catch (...) {
+      wipeKeys();
+      throw;
+    }
+    wipeKeys();
+    invalidateHash();
+  }
+
+  KeyDerivation TransactionImpl::outputDerivation(const AccountPublicAddress& to, bool toSubaddress) const {
+    if (singleSubaddress) {
+      if (toSubaddress && to.spendPublicKey == singleSubaddress->subaddress.spendPublicKey &&
+          to.viewPublicKey == singleSubaddress->subaddress.viewPublicKey) {
+        return singleSubaddress->recipientDerivation;
+      }
+      if (!toSubaddress && to.viewPublicKey == singleSubaddress->senderViewPublicKey) {
+        return singleSubaddress->changeDerivation;
+      }
+      throw std::logic_error("A single-subaddress transaction pays only that subaddress and the sender's change");
+    }
+    if (toSubaddress) {
+      throw std::logic_error("An output to a subaddress takes a per-output key or the single-subaddress form");
+    }
+    KeyDerivation derivation;
+    if (!generate_key_derivation(to.viewPublicKey, txSecretKey(), derivation)) {
+      throw std::runtime_error("Output key derivation failed");
+    }
+    return derivation;
+  }
+
   size_t TransactionImpl::addOutput(uint64_t amount, const AccountPublicAddress& to, bool isSubaddress) {
     checkIfSigning();
+
+    if (singleSubaddress) {
+      const size_t outputIndex = transaction.outputs.size();
+      KeyOutput outKey;
+      KeyDerivation derivation = outputDerivation(to, isSubaddress);
+      const bool derived = derive_public_key(derivation, outputIndex, to.spendPublicKey, outKey.key);
+      wipeKeyDerivation(derivation);
+      if (!derived) {
+        throw std::runtime_error("Output key derivation failed");
+      }
+      outputDestinations.push_back(AddressedOutput{to, isSubaddress});
+      transaction.outputs.emplace_back(TransactionOutput{amount, outKey});
+      invalidateHash();
+      return outputIndex;
+    }
 
     if (isSubaddress && !perOutputTxKeys) {
       switchToPerOutputTxKeys();
@@ -463,6 +592,7 @@ namespace CryptoNote {
   }
 
   void TransactionImpl::signInputKey(size_t index, const TransactionTypes::InputKeyInfo& info, const KeyPair& ephKeys) {
+    sealJanusBaseBeforeSigning();
     const auto& input = boost::get<KeyInput>(getInputChecked(transaction, index, TransactionTypes::InputType::Key));
     Hash prefixHash = getTransactionPrefixHash();
 
@@ -489,6 +619,7 @@ namespace CryptoNote {
 
   void TransactionImpl::signInputCommitmentSpend(size_t index, const std::vector<const Crypto::PublicKey*>& ringKeys,
                                                   const KeyPair& commitmentKeys, size_t realIndex) {
+    sealJanusBaseBeforeSigning();
     // Verify the input at this index is a TransactionInputCommitmentSpend.
     const auto& input = boost::get<TransactionInputCommitmentSpend>(
       getInputChecked(transaction, index, TransactionTypes::InputType::CommitmentSpend));
@@ -509,6 +640,7 @@ namespace CryptoNote {
 
   void TransactionImpl::signInputCommitmentTransfer(size_t index, const std::vector<const Crypto::PublicKey*>& ringKeys,
                                                      const KeyPair& commitmentKeys, size_t realIndex) {
+    sealJanusBaseBeforeSigning();
     const auto& input = boost::get<TransactionInputCommitmentTransfer>(
       getInputChecked(transaction, index, TransactionTypes::InputType::CommitmentTransfer));
     Hash prefixHash = getTransactionPrefixHash();
@@ -527,6 +659,7 @@ namespace CryptoNote {
   }
 
   void TransactionImpl::signInputMultisignature(size_t index, const PublicKey& sourceTransactionKey, size_t outputIndex, const AccountKeys& accountKeys) {
+    sealJanusBaseBeforeSigning();
     KeyDerivation derivation;
     PublicKey ephemeralPublicKey;
     SecretKey ephemeralSecretKey;
@@ -552,6 +685,7 @@ namespace CryptoNote {
   }
 
   void TransactionImpl::signInputMultisignature(size_t index, const KeyPair& ephemeralKeys) {
+    sealJanusBaseBeforeSigning();
     Signature signature;
     auto txPrefixHash = getTransactionPrefixHash();
 

@@ -16,6 +16,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "WalletGreen.h"
+#include "WalletLegacy/WalletOperations.h"
 
 #include <algorithm>
 #include <array>
@@ -45,6 +46,7 @@
 #include "Common/Int128.h"
 #include "CryptoNoteCore/Account.h"
 #include "CryptoNoteCore/AmmPool.h"
+#include "CryptoNoteCore/AliasOwnerRule.h"
 #include "CryptoNoteCore/SubaddressTx.h"
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
@@ -52,6 +54,7 @@
 #include "CryptoNoteCore/TransactionApi.h"
 #include <CryptoNoteCore/TransactionExtra.h>
 #include "CryptoNoteCore/CommitmentIndex.h"
+#include "CryptoNoteCore/OrderbookAuction.h"
 #include "INode.h"
 #include "crypto/crypto.h"
 #include "crypto/keccak.h"
@@ -69,30 +72,6 @@ using namespace Logging;
 
 namespace
 {
-  // Dynamax for commitment/HEAT rings: probe at maxMixin, settle on largest of
-  // {32,16,8} achievable from available same-amount outs (including the real).
-  // When the HEAT decoy pool is empty at launch, allow ring size 1 (real only)
-  // so txs can still clear — pool grows as mints/deposits land.
-  size_t pickDynamaxCommitmentRingSize(size_t availableSameAmount, size_t maxRing, size_t minRingMainnet) {
-    if (availableSameAmount == 0) {
-      return 1; // should not happen (at least the real exists when building)
-    }
-    std::vector<CryptoNote::OutputInfo> infos;
-    infos.emplace_back(0, availableSameAmount);
-    // minRing=0 allows bootstrap below 8 when pool is thin (HEAT launch)
-    size_t opt = CryptoNote::DynamicRingSizeCalculator::calculateOptimalRingSize(
-      0, infos, CryptoNote::BLOCK_MAJOR_VERSION_10, /*minRing*/0, maxRing);
-    if (opt == 0) {
-      // No approved 8/16/32 fit — use whatever we have (bootstrap), at least 1
-      return std::min(availableSameAmount, maxRing);
-    }
-    // Prefer not to go below mainnet min when pool can support it
-    if (opt < minRingMainnet && availableSameAmount >= minRingMainnet) {
-      return minRingMainnet;
-    }
-    return opt;
-  }
-
   uint64_t normalizeMixinProbe(uint64_t mixin, size_t maxMixin) {
     // Clients may pass 0 meaning "default"; treat as max probe for dynamax.
     if (mixin == 0) {
@@ -113,6 +92,19 @@ namespace
     LegacyEncryptedWalletRecord encryptedViewKeys;
   };
   #pragma pack(pop)
+
+  EncryptedWalletRecord untaggedRecord(const LegacyEncryptedWalletRecord &legacy)
+  {
+    EncryptedWalletRecord record{};
+    record.iv = legacy.iv;
+    std::memcpy(record.data, legacy.data, sizeof(record.data));
+    return record;
+  }
+
+  bool storesKeyPairRecords(int fileVersion)
+  {
+    return fileVersion >= FIRST_AUTHENTICATED_RECORD_VERSION && fileVersion < FIRST_ADDRESS_KIND_RECORD_VERSION;
+  }
 
   std::vector<uint64_t> split(uint64_t amount, uint64_t dustThreshold)
   {
@@ -162,22 +154,6 @@ namespace
   {
     bool isSubaddress = false;
     parseAddressString(string, currency, address, isSubaddress);
-  }
-
-  void publishPerOutputTxKeys(CryptoNote::ITransaction &transaction, CryptoNote::SubaddressTxKeys keys)
-  {
-    const Crypto::PublicKey mainTxPublicKey = transaction.getTransactionPublicKey();
-    while (keys.additionalPubKeys.size() < transaction.getOutputCount())
-    {
-      keys.additionalPubKeys.push_back(mainTxPublicKey);
-      keys.janusBases.push_back(CryptoNote::unlinkableJanusFiller());
-    }
-    std::vector<uint8_t> encoded;
-    if (!CryptoNote::encodeSubaddressTxKeys(keys, encoded))
-    {
-      throw std::system_error(make_error_code(CryptoNote::error::INTERNAL_WALLET_ERROR), "subaddress tx keys extra failed");
-    }
-    transaction.appendExtra(CryptoNote::BinaryArray(encoded.begin(), encoded.end()));
   }
 
   uint64_t countNeededMoney(
@@ -433,7 +409,7 @@ namespace CryptoNote
       }
       if (claimInfo.bonusVaultBalance < claimInfo.claimableBonus) {
         m_logger(WARNING, BRIGHT_YELLOW)
-            << "Bonus vault cannot back the full tier bonus for deposit "
+            << "Bonus vault cannot back the full yield-floor bonus for deposit "
             << depositId << " (" << claimInfo.claimableBonus << " bonus, "
             << claimInfo.bonusVaultBalance << " HEAT BV backing) — rare event.";
       }
@@ -520,7 +496,7 @@ namespace CryptoNote
       }
     }
 
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
 
     // A CD is HEAT, principal and interest alike: it pays out in full as a
     // HEAT_TERM commitment. HEAT must balance exactly, so the XFG fee comes
@@ -561,7 +537,7 @@ namespace CryptoNote
       std::error_code nodeError;
 
       throwIfStopped();
-      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), deposit.height, decoys,
+      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), deposit.height, deposit.term, decoys,
         [&requestFinished, &nodeError, this](std::error_code ec) {
           nodeError = ec;
           this->m_dispatcher.remoteSpawn(std::bind(asyncRequestCompletion, std::ref(requestFinished)));
@@ -815,7 +791,7 @@ namespace CryptoNote
       << " newTerm=" << newTerm
       << " globalOutputIndex=" << transfer.globalOutputIndex;
 
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
 
     // Output: reinvested amount (original + interest)
     uint64_t reinvestedAmount = deposit.amount + interest;
@@ -855,7 +831,7 @@ namespace CryptoNote
       std::error_code nodeError;
 
       throwIfStopped();
-      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), deposit.height, decoys,
+      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), deposit.height, deposit.term, decoys,
         [&requestFinished, &nodeError, this](std::error_code ec) {
           nodeError = ec;
           this->m_dispatcher.remoteSpawn(std::bind(asyncRequestCompletion, std::ref(requestFinished)));
@@ -1038,7 +1014,7 @@ namespace CryptoNote
       << " newTerm=" << newTerm
       << " globalOutputIndex=" << transfer.globalOutputIndex;
 
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
 
     uint64_t reinvestedAmount = deposit.amount + interest;
     const uint64_t fee = m_currency.minimumFee();
@@ -1072,7 +1048,7 @@ namespace CryptoNote
       std::error_code nodeError;
 
       throwIfStopped();
-      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), deposit.height, decoys,
+      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), deposit.height, deposit.term, decoys,
         [&requestFinished, &nodeError, this](std::error_code ec) {
           nodeError = ec;
           this->m_dispatcher.remoteSpawn(std::bind(asyncRequestCompletion, std::ref(requestFinished)));
@@ -1228,7 +1204,7 @@ namespace CryptoNote
     CryptoNote::AccountPublicAddress destAddr = parseAddress(destinationAddress);
 
     /* Create the transaction */
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
 
     /* Select the wallet - If no source address was specified then it will pick funds from anywhere
      and the change will go to the primary address of the wallet container */
@@ -1431,16 +1407,17 @@ namespace CryptoNote
       auto decoys = decoysByAmount.find(dep.amount);
       if (decoys == decoysByAmount.end()) {
         std::vector<CryptoNote::COMMAND_RPC_GET_RANDOM_COMMITMENT_OUTPUTS::out_entry> fetched;
+        const uint32_t anyCreationHeight = 0;
         System::Event requestFinished(m_dispatcher);
         std::error_code nodeError;
-        m_node.getRandomCommitmentOutsForAmount(dep.amount, mixin, dep.height, fetched,
+        m_node.getRandomCommitmentOutsForAmount(dep.amount, mixin, anyCreationHeight, dep.term, fetched,
           [&requestFinished, &nodeError, this](std::error_code ec) {
             nodeError = ec;
             this->m_dispatcher.remoteSpawn(std::bind(asyncRequestCompletion, std::ref(requestFinished)));
           });
         requestFinished.wait();
         if (nodeError) {
-          fetched.clear();  // no HEAT decoys yet at launch: bootstrap ring
+          throw std::system_error(nodeError, "Unable to fetch HEAT ring members");
         }
         decoys = decoysByAmount.emplace(dep.amount, std::move(fetched)).first;
       }
@@ -1467,7 +1444,7 @@ namespace CryptoNote
           candidates.push_back(d);
         }
       }
-      const size_t targetRing = pickDynamaxCommitmentRingSize(
+      const size_t targetRing = CryptoNote::DynamicRingSizeCalculator::commitmentRingSize(
         candidates.size() + 1, m_currency.maxMixin(), m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10));
       const size_t numDecoys = std::min(candidates.size(), targetRing > 0 ? targetRing - 1 : 0);
       const size_t ringSize = numDecoys + 1;
@@ -1519,7 +1496,7 @@ namespace CryptoNote
       }
     }
     std::vector<CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> mixinResult;
-    requestMixinOuts(selectedTransfers, mixin, mixinResult);
+    mixin = requestMixinOuts(selectedTransfers, mixin, mixinResult);
     prepareInputs(selectedTransfers, mixinResult, mixin, keysInfo);
   }
 
@@ -1619,7 +1596,7 @@ namespace CryptoNote
     }
 
     // Create the transaction
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
 
     // Build HEAT commitment outputs — split into bill denominations
     std::vector<uint64_t> heatBills = decomposeHeatIntoBills(heatMinted);
@@ -1652,7 +1629,7 @@ namespace CryptoNote
     // XFG inputs with KeyInput ring signatures (dynamax probe mixin)
     typedef CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount outs_for_amount;
     std::vector<outs_for_amount> mixinResult;
-    requestMixinOuts(selectedTransfers, mixin, mixinResult);
+    mixin = requestMixinOuts(selectedTransfers, mixin, mixinResult);
 
     std::vector<InputInfo> keysInfo;
     prepareInputs(selectedTransfers, mixinResult, mixin, keysInfo);
@@ -1705,7 +1682,7 @@ namespace CryptoNote
       if (heat < amount) {
         throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Insufficient HEAT for limit order");
       }
-      std::unique_ptr<ITransaction> transaction = createTransaction();
+      std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
       CryptoNote::TransactionOutputCommitment poolOut;
       poolOut.commitKey = CryptoNote::computePoolCommitKey();
       poolOut.term = parameters::DEPOSIT_TERM_POOL_HEAT;
@@ -1718,8 +1695,7 @@ namespace CryptoNote
       // The order belongs to the wallet holding the HEAT that funds it.
       const Deposit firstDeposit = m_deposits.get<RandomAccessIndex>()[heatDepositIds[0]];
       const auto &owner = getWalletRecord(getTransactionTransfer(firstDeposit.creatingTransactionId, 0).address);
-      Crypto::Hash orderId{};
-      Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+      const Crypto::Hash orderId = randomUserOrderId();
       const Crypto::Hash addressHash = limitOrderAddressHash(owner.spendSecretKey, orderId);
       std::vector<uint8_t> extra;
       addLimitDepositToExtra(extra, side, amount, targetPrice, expiration, orderId, addressHash);
@@ -1742,7 +1718,7 @@ namespace CryptoNote
       throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Insufficient funds for limit order");
     }
 
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
     Crypto::PublicKey poolKey = CryptoNote::computePoolCommitKey();
     uint32_t poolTerm = (side == 1)
       ? parameters::DEPOSIT_TERM_POOL_XFG
@@ -1760,8 +1736,7 @@ namespace CryptoNote
     }
     transaction->setUnlockTime(0);
 
-    Crypto::Hash orderId{};
-    Crypto::generate_random_bytes(sizeof(orderId.data), orderId.data);
+    const Crypto::Hash orderId = randomUserOrderId();
     const Crypto::Hash addressHash =
         limitOrderAddressHash(selectedTransfers[0].wallet->spendSecretKey, orderId);
     std::vector<uint8_t> extra;
@@ -1770,7 +1745,7 @@ namespace CryptoNote
 
     typedef CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount outs_for_amount;
     std::vector<outs_for_amount> mixinResult;
-    requestMixinOuts(selectedTransfers, mixin, mixinResult);
+    mixin = requestMixinOuts(selectedTransfers, mixin, mixinResult);
     std::vector<InputInfo> keysInfo;
     prepareInputs(selectedTransfers, mixinResult, mixin, keysInfo);
     for (auto &input : keysInfo) {
@@ -1851,7 +1826,7 @@ namespace CryptoNote
     if (foundMoney < fee) {
       throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Insufficient funds for cancel fee");
     }
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
     transaction->setUnlockTime(0);
     uint64_t changeAmount = foundMoney - fee;
     if (changeAmount > 0) {
@@ -1907,7 +1882,7 @@ namespace CryptoNote
     transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
     typedef CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount outs_for_amount;
     std::vector<outs_for_amount> mixinResult;
-    requestMixinOuts(selectedTransfers, mixin, mixinResult);
+    mixin = requestMixinOuts(selectedTransfers, mixin, mixinResult);
     std::vector<InputInfo> keysInfo;
     prepareInputs(selectedTransfers, mixinResult, mixin, keysInfo);
     for (auto &input : keysInfo) {
@@ -1984,7 +1959,7 @@ namespace CryptoNote
       throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Insufficient unlocked HEAT for CD deposit");
     }
 
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
     const uint64_t changeAmount = totalHeat - neededHeat;
 
     // Finite-term HEAT CD commitment (epoch-mapped blocks)
@@ -2056,7 +2031,7 @@ namespace CryptoNote
         throw std::system_error(make_error_code(error::WRONG_AMOUNT),
                                 "Swap quote is below the requested minimum output");
       }
-      std::unique_ptr<ITransaction> transaction = createTransaction();
+      std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
       CryptoNote::TransactionOutputCommitment poolOut;
       poolOut.commitKey = CryptoNote::computePoolCommitKey();
       poolOut.term = parameters::DEPOSIT_TERM_POOL_XFG;
@@ -2114,7 +2089,7 @@ namespace CryptoNote
       throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Insufficient unlocked HEAT for AMM swap");
     }
 
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
 
     // Pool receives HEAT
     Crypto::PublicKey poolKey = CryptoNote::computePoolCommitKey();
@@ -2123,14 +2098,13 @@ namespace CryptoNote
     poolOut.term = parameters::DEPOSIT_TERM_POOL_HEAT;
     transaction->addOutput(inputAmount, poolOut);
 
-    // User receives XFG commitment (SWRX)
-    uint64_t netXfg = (outputAmount > fee) ? (outputAmount - fee) : 0;
-    if (netXfg > 0) {
-      const size_t commitIdx = static_cast<size_t>(transaction->getOutputCount());
-      CryptoNote::TransactionOutputCommitment receiveOut;
-      receiveOut.commitKey = deriveSelfCommitmentKey(*transaction, commitIdx);
-      receiveOut.term = parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG;
-      transaction->addOutput(netXfg, receiveOut);
+    // The proceeds, net of the network fee, are ordinary XFG.
+    if (outputAmount <= fee) {
+      throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Swap proceeds do not cover the network fee");
+    }
+    const auto &primaryWallet = m_walletsContainer.get<RandomAccessIndex>()[0];
+    for (uint64_t chunk : split(outputAmount - fee, m_currency.defaultDustThreshold())) {
+      transaction->addOutput(chunk, standardDerivationAddressFor(primaryWallet));
     }
 
     // HEAT change (FOREVER)
@@ -2207,37 +2181,23 @@ namespace CryptoNote
     }
 
     // Create the transaction
-    std::unique_ptr<ITransaction> transaction = createTransaction();
+    std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
     uint64_t changeAmount = (totalHeat > amount) ? (totalHeat - amount) : 0;
 
-    Crypto::SecretKey txSecret;
-    if (!transaction->getTransactionSecretKey(txSecret)) {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "HEAT send: missing tx secret key");
-    }
-
-    const size_t rcptIdx = static_cast<size_t>(transaction->getOutputCount());
-    SubaddressTxKeys outputTxKeys;
-    Crypto::KeyDerivation rcptEcdh;
     if (recipientIsSubaddress) {
-      OutputTxKey rcptKey;
-      if (!deriveOutputTxKey(txSecret, rcptIdx, recipientAddr, true, rcptKey)) {
-        throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                                "HEAT send: subaddress tx key derivation failed");
+      AccountKeys sender;
+      sender.address = AccountPublicAddress{m_walletsContainer.get<RandomAccessIndex>().front().spendPublicKey, m_viewPublicKey};
+      sender.viewSecretKey = m_viewSecretKey;
+      try {
+        transaction->sendToOneSubaddress(recipientAddr, sender);
+      } catch (...) {
+        CryptoNote::wipeSecretKey(sender.viewSecretKey);
+        throw;
       }
-      rcptEcdh = rcptKey.derivation;
-      outputTxKeys.additionalPubKeys.push_back(rcptKey.txPublicKey);
-      outputTxKeys.janusBases.push_back(rcptKey.janusBase);
-    } else if (!Crypto::generate_key_derivation(recipientAddr.viewPublicKey, txSecret, rcptEcdh)) {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "HEAT send: ECDH derivation failed");
+      CryptoNote::wipeSecretKey(sender.viewSecretKey);
     }
     CryptoNote::TransactionOutputCommitment rcptOut;
-    if (!CryptoNote::deriveCommitmentOutputKey(
-          rcptEcdh, rcptIdx, recipientAddr.spendPublicKey, rcptOut.commitKey)) {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "HEAT send: commitment key derivation failed");
-    }
+    rcptOut.commitKey = deriveCommitmentKeyFor(*transaction, transaction->getOutputCount(), recipientAddr, recipientIsSubaddress);
     rcptOut.term = parameters::HEAT_TERM;
     transaction->addOutput(amount, rcptOut);
 
@@ -2262,9 +2222,6 @@ namespace CryptoNote
     // before any is signed.
     std::vector<InputInfo> keysInfo;
     prepareXfgInputs(*transaction, fee, mixin, keysInfo);
-    if (recipientIsSubaddress) {
-      publishPerOutputTxKeys(*transaction, outputTxKeys);
-    }
     addAndSignInputs(*transaction, keysInfo, prepareHeatSpends(selectedDepositIds, mixin));
 
     transactionHash = Common::podToHex(transaction->getTransactionHash());
@@ -2288,98 +2245,109 @@ namespace CryptoNote
     }
   }
 
-  void WalletGreen::decryptKeyPair(const EncryptedWalletRecord &cipher, PublicKey &publicKey, SecretKey &secretKey,
-                                   uint64_t &creationTimestamp, const Crypto::chacha8_key &key, uint8_t version)
-  {
-    if (version >= 8) {
-      uint8_t macKey[32];
-      deriveMacKey(key, macKey);
-
-      uint8_t computedTag[32];
-      unsigned int computedLen = 32;
-
-      // Compute HMAC-SHA256(macKey, iv || encryptedData)
-      HMAC_CTX* hmacCtx = HMAC_CTX_new();
-      HMAC_Init_ex(hmacCtx, macKey, 32, EVP_sha256(), nullptr);
-      HMAC_Update(hmacCtx, reinterpret_cast<const unsigned char*>(&cipher.iv), sizeof(cipher.iv));
-      HMAC_Update(hmacCtx, cipher.data, sizeof(cipher.data));
-      HMAC_Final(hmacCtx, computedTag, &computedLen);
-      HMAC_CTX_free(hmacCtx);
-
-      if (computedLen != 32 || CRYPTO_memcmp(computedTag, cipher.tag, 32) != 0) {
-        throw std::runtime_error("Key record integrity check failed — data may be tampered");
-      }
-    }
-
-    std::array<char, sizeof(cipher.data)> buffer;
-    chacha8(cipher.data, sizeof(cipher.data), key, cipher.iv, buffer.data());
-
-    MemoryInputStream stream(buffer.data(), buffer.size());
-    BinaryInputStreamSerializer serializer(stream);
-
-    serializer(publicKey, "publicKey");
-    serializer(secretKey, "secretKey");
-    serializer.binary(&creationTimestamp, sizeof(uint64_t), "creationTimestamp");
-  }
-
-  void WalletGreen::decryptKeyPair(const EncryptedWalletRecord &cipher, PublicKey &publicKey, SecretKey &secretKey, uint64_t &creationTimestamp) const
-  {
-    uint8_t version = reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix())->version;
-    decryptKeyPair(cipher, publicKey, secretKey, creationTimestamp, m_key, version);
-  }
-
-  EncryptedWalletRecord WalletGreen::encryptKeyPair(const PublicKey &publicKey, const SecretKey &secretKey, uint64_t creationTimestamp, const Crypto::chacha8_key &key, const Crypto::chacha8_iv &iv)
-  {
-
-    EncryptedWalletRecord result;
-
-    std::string serializedKeys;
-    StringOutputStream outputStream(serializedKeys);
-    BinaryOutputStreamSerializer serializer(outputStream);
-
-    serializer(const_cast<PublicKey &>(publicKey), "publicKey");
-    serializer(const_cast<SecretKey &>(secretKey), "secretKey");
-    serializer.binary(&creationTimestamp, sizeof(uint64_t), "creationTimestamp");
-
-    assert(serializedKeys.size() == sizeof(result.data));
-
-    result.iv = iv;
-    chacha8(serializedKeys.data(), serializedKeys.size(), key, result.iv, reinterpret_cast<char *>(result.data));
-
-    // Compute HMAC-SHA256(macKey, iv || encryptedData) for AEAD
-    uint8_t macKey[32];
-    deriveMacKey(key, macKey);
-    unsigned int tagLen = 32;
-
-    HMAC_CTX* hmacCtx = HMAC_CTX_new();
-    HMAC_Init_ex(hmacCtx, macKey, 32, EVP_sha256(), nullptr);
-    HMAC_Update(hmacCtx, reinterpret_cast<const unsigned char*>(&result.iv), sizeof(result.iv));
-    HMAC_Update(hmacCtx, result.data, sizeof(result.data));
-    HMAC_Final(hmacCtx, result.tag, &tagLen);
-    HMAC_CTX_free(hmacCtx);
-
-    return result;
-  }
-
-  Crypto::chacha8_iv WalletGreen::getNextIv() const
+  KeyPairRecord WalletGreen::openViewKeys() const
   {
     const auto *prefix = reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix());
-    return prefix->nextIv;
+    return openKeyPair(prefix->encryptedViewKeys, m_key, prefix->version);
   }
 
-  EncryptedWalletRecord WalletGreen::encryptKeyPair(const PublicKey &publicKey, const SecretKey &secretKey, uint64_t creationTimestamp) const
+  void WalletGreen::sealViewKeys(uint64_t creationTimestamp)
   {
-    return encryptKeyPair(publicKey, secretKey, creationTimestamp, m_key, getNextIv());
+    auto *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
+    prefix->encryptedViewKeys = sealKeyPair(KeyPairRecord{m_viewPublicKey, m_viewSecretKey, creationTimestamp}, m_key, prefix->nextIv);
+    advanceIv(prefix->nextIv);
   }
 
-  void WalletGreen::deriveMacKey(const Crypto::chacha8_key &key, uint8_t macKey[32]) {
-    unsigned int macKeyLen = 32;
-    if (!HMAC(EVP_sha256(),
-              key.data, sizeof(key.data),
-              reinterpret_cast<const unsigned char*>("fuego-wallet-hmac"), 18,
-              macKey, &macKeyLen) || macKeyLen != 32) {
-      throw std::runtime_error("MAC key derivation failed");
+  StoredAddress WalletGreen::openAddressRecord(const EncryptedAddressRecord &record) const
+  {
+    return openAddress(record, m_key);
+  }
+
+  EncryptedAddressRecord WalletGreen::sealAddressRecord(const StoredAddress &address)
+  {
+    auto *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
+    const EncryptedAddressRecord record = sealAddress(address, m_key, prefix->nextIv);
+    advanceIv(prefix->nextIv);
+    return record;
+  }
+
+  StoredAddress WalletGreen::storedAddressOf(const WalletRecord &wallet)
+  {
+    StoredAddress address;
+    address.keys = KeyPairRecord{wallet.spendPublicKey, wallet.spendSecretKey, static_cast<uint64_t>(wallet.creationTimestamp)};
+    if (!wallet.addressKindRecorded)
+    {
+      address.kind = StoredAddressKind::Unrecorded;
     }
+    else if (wallet.isSubAddress && wallet.subaddrVersion == Crypto::SUBADDRESS_VERSION_V2)
+    {
+      address.kind = StoredAddressKind::SubaddressV2;
+      address.subaddrMajor = wallet.subaddrMajor;
+      address.subaddrMinor = wallet.subaddrMinor;
+    }
+    return address;
+  }
+
+  WalletRecord WalletGreen::walletRecordOf(const StoredAddress &address)
+  {
+    WalletRecord wallet;
+    wallet.spendPublicKey = address.keys.publicKey;
+    wallet.spendSecretKey = address.keys.secretKey;
+    wallet.creationTimestamp = static_cast<time_t>(address.keys.creationTimestamp);
+    wallet.addressKindRecorded = address.kind != StoredAddressKind::Unrecorded;
+    if (address.kind == StoredAddressKind::SubaddressV2)
+    {
+      wallet.isSubAddress = true;
+      wallet.subaddrVersion = Crypto::SUBADDRESS_VERSION_V2;
+      wallet.subaddrMajor = address.subaddrMajor;
+      wallet.subaddrMinor = address.subaddrMinor;
+    }
+    return wallet;
+  }
+
+  bool WalletGreen::subaddressDerivationMatches(const WalletRecord &wallet, const Crypto::PublicKey &primarySpendPublicKey) const
+  {
+    const Crypto::SubAddressKeys derived = Crypto::deriveSubAddressKeysV2(
+        m_viewSecretKey, primarySpendPublicKey, nullptr, wallet.subaddrMajor, wallet.subaddrMinor);
+    return derived.spendPublicKey == wallet.spendPublicKey;
+  }
+
+  // Records upgraded from a file before version 10 learn their kind from the
+  // first cache that loads; from then on the record itself carries it.
+  void WalletGreen::recordAddressKindsFromCache()
+  {
+    auto &index = m_walletsContainer.get<RandomAccessIndex>();
+    if (index.empty())
+    {
+      return;
+    }
+    const Crypto::PublicKey primarySpendPublicKey = index[0].spendPublicKey;
+    for (size_t i = 0; i < index.size(); ++i)
+    {
+      if (index[i].addressKindRecorded)
+      {
+        continue;
+      }
+      const bool claimsV2 = index[i].isSubAddress && index[i].subaddrVersion == Crypto::SUBADDRESS_VERSION_V2;
+      const bool provenV2 = claimsV2 && subaddressDerivationMatches(index[i], primarySpendPublicKey);
+      if (index[i].isSubAddress && !provenV2)
+      {
+        m_logger(ERROR, BRIGHT_RED) << "Cached subaddress metadata does not derive address " << i << "; recording it as a standard address";
+      }
+      index.modify(index.begin() + i, [provenV2](WalletRecord &wallet) {
+        wallet.addressKindRecorded = true;
+        if (!provenV2)
+        {
+          wallet.isSubAddress = false;
+          wallet.subaddrVersion = 0;
+          wallet.subaddrMajor = 0;
+          wallet.subaddrMinor = 0;
+        }
+      });
+      m_containerStorage[i] = sealAddressRecord(storedAddressOf(index[i]));
+      m_logger(INFO) << "Recorded the kind of address " << i << " in the wallet file";
+    }
+    m_containerStorage.flush();
   }
 
   void WalletGreen::loadSpendKeys()
@@ -2387,10 +2355,16 @@ namespace CryptoNote
     bool isTrackingMode;
     for (size_t i = 0; i < m_containerStorage.size(); ++i)
     {
-      WalletRecord wallet;
-      uint64_t creationTimestamp;
-      decryptKeyPair(m_containerStorage[i], wallet.spendPublicKey, wallet.spendSecretKey, creationTimestamp);
-      wallet.creationTimestamp = creationTimestamp;
+      WalletRecord wallet = walletRecordOf(openAddressRecord(m_containerStorage[i]));
+
+      if (i == 0 && wallet.isSubAddress)
+      {
+        throw std::system_error(make_error_code(error::BAD_ADDRESS), "The primary address record is marked as a subaddress");
+      }
+      if (i > 0 && wallet.isSubAddress && !subaddressDerivationMatches(wallet, m_walletsContainer.get<RandomAccessIndex>()[0].spendPublicKey))
+      {
+        throw std::system_error(make_error_code(error::BAD_ADDRESS), "A subaddress record does not derive from this wallet's keys");
+      }
 
       if (i == 0)
       {
@@ -2586,7 +2560,8 @@ namespace CryptoNote
     Crypto::generate_chacha8_key(cnContext, password, m_key);
 
     uint64_t creationTimestamp = time(nullptr);
-    prefix->encryptedViewKeys = encryptKeyPair(viewPublicKey, viewSecretKey, creationTimestamp, m_key, prefix->nextIv);
+    prefix->encryptedViewKeys = sealKeyPair(KeyPairRecord{viewPublicKey, viewSecretKey, creationTimestamp}, m_key, prefix->nextIv);
+    advanceIv(prefix->nextIv);
 
     newStorage.flush();
     m_containerStorage.swap(newStorage);
@@ -2595,7 +2570,6 @@ namespace CryptoNote
       m_logger(WARNING) << "Failed to set restrictive permissions on wallet file";
     }
 #endif
-    incNextIv();
 
     m_viewPublicKey = viewPublicKey;
     m_viewSecretKey = viewSecretKey;
@@ -2648,19 +2622,16 @@ namespace CryptoNote
     size_t counter = 0;
     ContainerStoragePrefix *srcPrefix = reinterpret_cast<ContainerStoragePrefix *>(src.prefix());
 
-    for (auto &encryptedSpendKeys : src)
+    for (auto &encryptedAddress : src)
     {
-      Crypto::PublicKey publicKey;
-      Crypto::SecretKey secretKey;
-      uint64_t creationTimestamp;
-      decryptKeyPair(encryptedSpendKeys, publicKey, secretKey, creationTimestamp, srcKey, srcPrefix->version);
+      const StoredAddress address = openAddress(encryptedAddress, srcKey);
 
-      // push_back() can resize container, and dstPrefix address can be changed, so it is requested for each key pair
+      // push_back() can resize container, and dstPrefix address can be changed, so it is requested for each record
       ContainerStoragePrefix *dstPrefix = reinterpret_cast<ContainerStoragePrefix *>(dst.prefix());
-      Crypto::chacha8_iv keyPairIv = dstPrefix->nextIv;
-      incIv(dstPrefix->nextIv);
+      Crypto::chacha8_iv recordIv = dstPrefix->nextIv;
+      advanceIv(dstPrefix->nextIv);
 
-      dst.push_back(encryptKeyPair(publicKey, secretKey, creationTimestamp, dstKey, keyPairIv));
+      dst.push_back(sealAddress(address, dstKey, recordIv));
     }
   }
 
@@ -2671,12 +2642,9 @@ namespace CryptoNote
     dstPrefix->version = srcPrefix->version;
     dstPrefix->nextIv = Crypto::randomChachaIV();
 
-    Crypto::PublicKey publicKey;
-    Crypto::SecretKey secretKey;
-    uint64_t creationTimestamp;
-    decryptKeyPair(srcPrefix->encryptedViewKeys, publicKey, secretKey, creationTimestamp, srcKey, srcPrefix->version);
-    dstPrefix->encryptedViewKeys = encryptKeyPair(publicKey, secretKey, creationTimestamp, dstKey, dstPrefix->nextIv);
-    incIv(dstPrefix->nextIv);
+    const KeyPairRecord viewKeys = openKeyPair(srcPrefix->encryptedViewKeys, srcKey, srcPrefix->version);
+    dstPrefix->encryptedViewKeys = sealKeyPair(viewKeys, dstKey, dstPrefix->nextIv);
+    advanceIv(dstPrefix->nextIv);
   }
 
   void WalletGreen::exportWalletKeys(const std::string &path, bool encrypt, WalletSaveLevel saveLevel, const std::string &extra)
@@ -2832,12 +2800,10 @@ namespace CryptoNote
     ContainerStoragePrefix *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
     prefix->version = WalletSerializerV2::SERIALIZATION_VERSION;
     prefix->nextIv = Crypto::randomChachaIV();
-    uint64_t creationTimestamp = time(nullptr);
-    prefix->encryptedViewKeys = encryptKeyPair(m_viewPublicKey, m_viewSecretKey, creationTimestamp);
-    for (auto spendKeys : m_walletsContainer.get<RandomAccessIndex>())
+    sealViewKeys(time(nullptr));
+    for (const auto &wallet : m_walletsContainer.get<RandomAccessIndex>())
     {
-      m_containerStorage.push_back(encryptKeyPair(spendKeys.spendPublicKey, spendKeys.spendSecretKey, spendKeys.creationTimestamp));
-      incNextIv();
+      m_containerStorage.push_back(sealAddressRecord(storedAddressOf(wallet)));
     }
     saveWalletCache(m_containerStorage, m_key, WalletSaveLevel::SAVE_ALL, "");
     boost::filesystem::rename(path, bakPath);
@@ -2859,13 +2825,6 @@ namespace CryptoNote
     }
 #endif
     m_logger(INFO, BRIGHT_WHITE) << "Wallet file converted! Previous version: " << bakPath;
-  }
-
-  void WalletGreen::incNextIv()
-  {
-    static_assert(sizeof(uint64_t) == sizeof(Crypto::chacha8_iv), "Bad Crypto::chacha8_iv size");
-    auto *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
-    incIv(prefix->nextIv);
   }
 
   void WalletGreen::loadAndDecryptContainerData(ContainerStorage &storage, const Crypto::chacha8_key &key, BinaryArray &containerData)
@@ -2924,7 +2883,8 @@ namespace CryptoNote
     containerData.assign(decrypted.begin() + 32, decrypted.end());
   }
 
-  void WalletGreen::loadWalletCache(std::unordered_set<Crypto::PublicKey> &addedKeys, std::unordered_set<Crypto::PublicKey> &deletedKeys, std::string &extra)
+  void WalletGreen::loadWalletCache(std::unordered_set<Crypto::PublicKey> &addedKeys, std::unordered_set<Crypto::PublicKey> &deletedKeys, std::string &extra,
+                                    bool &transfersNeedRescan)
   {
     assert(m_containerStorage.isOpened());
 
@@ -2953,8 +2913,73 @@ namespace CryptoNote
     s.load(containerStream, reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix())->version);
     addedKeys = std::move(s.addedKeys());
     deletedKeys = std::move(s.deletedKeys());
+    transfersNeedRescan = s.transfersNeedRescan();
 
     m_logger(INFO) << "Container cache loaded";
+  }
+
+  // Version 8 and 9 files keep only the key pair in each address record. The
+  // rewrite carries the cache and IV counter over unchanged; non-primary
+  // records start unrecorded until the cache confirms their kind.
+  void WalletGreen::upgradeToAddressKindRecords(const std::string &path)
+  {
+    m_logger(INFO, BRIGHT_WHITE) << "Upgrading wallet file to address records with their kind (v"
+                                 << static_cast<int>(WalletSerializerV2::SERIALIZATION_VERSION) << ")...";
+    boost::filesystem::path tmpPath = boost::filesystem::unique_path(path + ".tmp.%%%%-%%%%");
+    Tools::ScopeExit tmpFileDeleter([&tmpPath] {
+      boost::system::error_code ignore;
+      boost::filesystem::remove(tmpPath, ignore);
+    });
+    uint8_t legacyVersion = 0;
+    {
+      Common::FileMappedVector<EncryptedWalletRecord> legacy(path, FileMappedVectorOpenMode::OPEN, sizeof(ContainerStoragePrefix));
+      const ContainerStoragePrefix legacyPrefix = *reinterpret_cast<const ContainerStoragePrefix *>(legacy.prefix());
+      legacyVersion = legacyPrefix.version;
+      ContainerStorage upgraded(tmpPath.string(), FileMappedVectorOpenMode::CREATE, sizeof(ContainerStoragePrefix));
+      upgraded.setAutoFlush(false);
+      auto *prefix = reinterpret_cast<ContainerStoragePrefix *>(upgraded.prefix());
+      prefix->version = WalletSerializerV2::SERIALIZATION_VERSION;
+      prefix->nextIv = legacyPrefix.nextIv;
+      prefix->encryptedViewKeys = legacyPrefix.encryptedViewKeys;
+      for (size_t i = 0; i < legacy.size(); ++i)
+      {
+        StoredAddress address;
+        address.keys = openKeyPair(legacy[i], m_key, legacyPrefix.version);
+        address.kind = i == 0 ? StoredAddressKind::Standard : StoredAddressKind::Unrecorded;
+        // push_back() can remap the file, so the prefix is looked up for each record
+        auto *currentPrefix = reinterpret_cast<ContainerStoragePrefix *>(upgraded.prefix());
+        const Crypto::chacha8_iv recordIv = currentPrefix->nextIv;
+        advanceIv(currentPrefix->nextIv);
+        upgraded.push_back(sealAddress(address, m_key, recordIv));
+        OPENSSL_cleanse(&address.keys.secretKey, sizeof(address.keys.secretKey));
+      }
+      upgraded.resizeSuffix(legacy.suffixSize());
+      std::copy(legacy.suffix(), legacy.suffix() + legacy.suffixSize(), upgraded.suffix());
+      upgraded.flush();
+    }
+
+    boost::filesystem::path backupPath = path + ".v" + std::to_string(legacyVersion) + ".backup";
+    if (boost::filesystem::exists(backupPath))
+    {
+      backupPath = boost::filesystem::unique_path(path + ".%%%%-%%%%.backup");
+    }
+    boost::filesystem::rename(path, backupPath);
+    boost::system::error_code renameError;
+    boost::filesystem::rename(tmpPath, path, renameError);
+    if (renameError)
+    {
+      boost::system::error_code ignore;
+      boost::filesystem::rename(backupPath, path, ignore);
+      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR), "Failed to replace the wallet file during upgrade");
+    }
+    tmpFileDeleter.cancel();
+#ifndef _WIN32
+    if (chmod(path.c_str(), S_IRUSR | S_IWUSR) != 0)
+    {
+      m_logger(WARNING) << "Failed to set restrictive permissions on upgraded wallet";
+    }
+#endif
+    m_logger(INFO, BRIGHT_GREEN) << "Wallet file upgraded; previous file kept at " << backupPath.string();
   }
 
   void WalletGreen::loadContainerStorage(const std::string &path)
@@ -2994,13 +3019,17 @@ namespace CryptoNote
         oldFile.close();
 
         // Perform migration in memory
-        decryptKeyPair(*reinterpret_cast<const EncryptedWalletRecord*>(&oldPrefix.encryptedViewKeys), m_viewPublicKey, m_viewSecretKey, m_creationTimestamp, m_key, version);
-        
+        const KeyPairRecord viewKeys = openKeyPair(untaggedRecord(oldPrefix.encryptedViewKeys), m_key, version);
+        m_viewPublicKey = viewKeys.publicKey;
+        m_viewSecretKey = viewKeys.secretKey;
+        m_creationTimestamp = viewKeys.creationTimestamp;
+
         for (const auto& oldRec : oldRecords) {
+          const KeyPairRecord spendKeys = openKeyPair(untaggedRecord(oldRec), m_key, version);
           WalletRecord wallet;
-          uint64_t creationTimestamp;
-          decryptKeyPair(*reinterpret_cast<const EncryptedWalletRecord*>(&oldRec), wallet.spendPublicKey, wallet.spendSecretKey, creationTimestamp, m_key, version);
-          wallet.creationTimestamp = creationTimestamp;
+          wallet.spendPublicKey = spendKeys.publicKey;
+          wallet.spendSecretKey = spendKeys.secretKey;
+          wallet.creationTimestamp = static_cast<time_t>(spendKeys.creationTimestamp);
           wallet.actualBalance = 0;
           wallet.pendingBalance = 0;
           wallet.lockedDepositBalance = 0;
@@ -3015,10 +3044,10 @@ namespace CryptoNote
         ContainerStoragePrefix *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
         prefix->version = WalletSerializerV2::SERIALIZATION_VERSION;
         prefix->nextIv = oldPrefix.nextIv;
-        prefix->encryptedViewKeys = encryptKeyPair(m_viewPublicKey, m_viewSecretKey, m_creationTimestamp);
-        
+        sealViewKeys(m_creationTimestamp);
+
         for (const auto& wallet : m_walletsContainer) {
-          m_containerStorage.push_back(encryptKeyPair(wallet.spendPublicKey, wallet.spendSecretKey, wallet.creationTimestamp));
+          m_containerStorage.push_back(sealAddressRecord(storedAddressOf(wallet)));
         }
 
         // Save suffix (cache)
@@ -3044,9 +3073,10 @@ namespace CryptoNote
       ContainerStoragePrefix *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
       assert(prefix->version >= WalletSerializerV2::MIN_VERSION);
 
-      uint64_t creationTimestamp;
-      decryptKeyPair(prefix->encryptedViewKeys, m_viewPublicKey, m_viewSecretKey, creationTimestamp);
-      m_creationTimestamp = creationTimestamp;
+      const KeyPairRecord viewKeys = openViewKeys();
+      m_viewPublicKey = viewKeys.publicKey;
+      m_viewSecretKey = viewKeys.secretKey;
+      m_creationTimestamp = viewKeys.creationTimestamp;
       throwIfKeysMissmatch(m_viewSecretKey, m_viewPublicKey, "Restored view public key doesn't correspond to secret key");
       m_logger = Logging::LoggerRef(m_logger.getLogger(), "WalletGreen/" + podToHex(m_viewPublicKey).substr(0, 5));
 
@@ -3070,7 +3100,7 @@ namespace CryptoNote
     ContainerStoragePrefix *prefix = reinterpret_cast<ContainerStoragePrefix *>(storage.prefix());
 
     Crypto::chacha8_iv suffixIv = prefix->nextIv;
-    incIv(prefix->nextIv);
+    advanceIv(prefix->nextIv);
 
     // Derive independent MAC key from encryption key
     uint8_t macKey[32];
@@ -3108,20 +3138,6 @@ namespace CryptoNote
 
     storage.resizeSuffix(suffix.size());
     std::copy(suffix.begin(), suffix.end(), storage.suffix());
-  }
-
-  void WalletGreen::incIv(Crypto::chacha8_iv &iv)
-  {
-    static_assert(sizeof(uint64_t) == sizeof(Crypto::chacha8_iv), "Bad Crypto::chacha8_iv size");
-    uint64_t *i = reinterpret_cast<uint64_t *>(&iv);
-    if (*i < std::numeric_limits<uint64_t>::max())
-    {
-      ++(*i);
-    }
-    else
-    {
-      throw std::runtime_error("ChaCha8 IV overflow — keystream reuse risk. Reset wallet container.");
-    }
   }
 
   void WalletGreen::load(const std::string &path, const std::string &password, std::string &extra)
@@ -3163,6 +3179,10 @@ namespace CryptoNote
         throw std::system_error(make_error_code(error::WRONG_VERSION), "Unsupported wallet version");
       }
 
+      if (storesKeyPairRecords(version))
+      {
+        upgradeToAddressKindRecords(path);
+      }
       loadContainerStorage(path);
       subscribeWallets();
 
@@ -3172,12 +3192,16 @@ namespace CryptoNote
         {
           std::unordered_set<Crypto::PublicKey> addedSpendKeys;
           std::unordered_set<Crypto::PublicKey> deletedSpendKeys;
-          loadWalletCache(addedSpendKeys, deletedSpendKeys, extra);
+          bool transfersNeedRescan = false;
+          loadWalletCache(addedSpendKeys, deletedSpendKeys, extra, transfersNeedRescan);
+          recordAddressKindsFromCache();
           applySubaddressJanusPolicy();
 
-          if (!addedSpendKeys.empty())
+          if (!addedSpendKeys.empty() || transfersNeedRescan)
           {
-            m_logger(WARNING, BRIGHT_YELLOW) << "Found addresses not saved in container cache. Resynchronize container";
+            m_logger(WARNING, BRIGHT_YELLOW) << (transfersNeedRescan
+                ? "Transfers cache predates commitment spend tracking. Resynchronize container"
+                : "Found addresses not saved in container cache. Resynchronize container");
             clearCaches(false, true);
             subscribeWallets();
           }
@@ -3188,7 +3212,7 @@ namespace CryptoNote
             deleteOrphanTransactions(deletedSpendKeys);
           }
 
-          if (!addedSpendKeys.empty() || !deletedSpendKeys.empty())
+          if (!addedSpendKeys.empty() || !deletedSpendKeys.empty() || transfersNeedRescan)
           {
             saveWalletCache(m_containerStorage, m_key, WalletSaveLevel::SAVE_ALL, extra);
           }
@@ -3591,8 +3615,7 @@ namespace CryptoNote
       {
         m_logger(DEBUGGING) << "Reset is required";
         save(WalletSaveLevel::SAVE_KEYS_AND_TRANSACTIONS, m_extra);
-        shutdown();
-        load(m_path, m_password);
+        shutdownAndReload();
       }
     }
     catch (const std::exception &e)
@@ -3645,9 +3668,6 @@ namespace CryptoNote
       throw std::system_error(make_error_code(error::ADDRESS_ALREADY_EXISTS));
     }
 
-    m_containerStorage.push_back(encryptKeyPair(spendPublicKey, spendSecretKey, creationTimestamp));
-    incNextIv();
-
     WalletRecord wallet;
     wallet.spendPublicKey = spendPublicKey;
     wallet.spendSecretKey = spendSecretKey;
@@ -3656,6 +3676,8 @@ namespace CryptoNote
     wallet.subaddrMajor = addressData.subaddrMajor;
     wallet.subaddrMinor = addressData.subaddrMinor;
     wallet.subaddrVersion = addressData.subaddrVersion;
+
+    m_containerStorage.push_back(sealAddressRecord(storedAddressOf(wallet)));
 
     try
     {
@@ -3703,7 +3725,7 @@ namespace CryptoNote
     }
   }
 
-  std::string WalletGreen::createSubAddress(uint32_t major, uint32_t minor, uint64_t creationTimestamp)
+  std::string WalletGreen::createSubAddress(uint32_t major, uint32_t minor)
   {
     throwIfNotInitialized();
     throwIfStopped();
@@ -3728,9 +3750,7 @@ namespace CryptoNote
         spendSec,
         major, minor);
 
-    if (creationTimestamp == 0) {
-      creationTimestamp = static_cast<uint64_t>(time(nullptr));
-    }
+    const uint64_t creationTimestamp = static_cast<uint64_t>(time(nullptr));
 
     // The sub spend secret key (b_ij = b + m) is stored so spending works automatically.
     NewAddressData subaddress{subKeys.spendPublicKey,
@@ -3743,14 +3763,14 @@ namespace CryptoNote
     return doCreateAddress(subaddress);
   }
 
-  std::vector<std::tuple<uint32_t, uint32_t, std::string>> WalletGreen::listSubAddresses() const
+  std::vector<SubAddressInfo> WalletGreen::getSubAddresses() const
   {
     throwIfNotInitialized();
 
-    std::vector<std::tuple<uint32_t, uint32_t, std::string>> result;
+    std::vector<SubAddressInfo> result;
     for (const auto& w : m_walletsContainer.get<RandomAccessIndex>()) {
       if (!w.isSubAddress) continue;
-      result.emplace_back(w.subaddrMajor, w.subaddrMinor, addressStringFor(w));
+      result.push_back(SubAddressInfo{w.subaddrMajor, w.subaddrMinor, addressStringFor(w)});
     }
     return result;
   }
@@ -3783,10 +3803,10 @@ namespace CryptoNote
     std::vector<size_t> updatedTransactions = deleteTransfersForAddress(recordAddress, deletedTransactions);
     deleteFromUncommitedTransactions(deletedTransactions);
 
-    m_walletsContainer.get<KeysIndex>().erase(it);
-
-    auto addressIndex = std::distance(
+    // The position is read before the erase: the iterator is invalid after it.
+    const auto addressIndex = std::distance(
         m_walletsContainer.get<RandomAccessIndex>().begin(), m_walletsContainer.project<RandomAccessIndex>(it));
+    m_walletsContainer.get<KeysIndex>().erase(it);
 
     m_containerStorage.erase(std::next(m_containerStorage.begin(), addressIndex));
 
@@ -3870,9 +3890,10 @@ namespace CryptoNote
     throwIfNotInitialized();
     throwIfStopped();
 
+    const uint32_t currentHeight = getBlockCount();
     uint64_t total = 0;
     for (const auto& dep : m_deposits.get<RandomAccessIndex>()) {
-      if (dep.depositType == Deposit::Type::HEAT && dep.locked)
+      if (isWalletHeatTerm(dep.term) && dep.spendingTransactionId == WALLET_INVALID_TRANSACTION_ID && dep.unlockHeight > currentHeight)
         total += dep.amount + dep.interest;
     }
     return total;
@@ -3883,9 +3904,10 @@ namespace CryptoNote
     throwIfNotInitialized();
     throwIfStopped();
 
+    const uint32_t currentHeight = getBlockCount();
     uint64_t total = 0;
     for (const auto& dep : m_deposits.get<RandomAccessIndex>()) {
-      if (dep.depositType == Deposit::Type::HEAT && !dep.locked)
+      if (isWalletHeatTerm(dep.term) && dep.spendingTransactionId == WALLET_INVALID_TRANSACTION_ID && dep.unlockHeight <= currentHeight)
         total += dep.amount + dep.interest;
     }
     return total;
@@ -4014,7 +4036,7 @@ namespace CryptoNote
 
     if (mixIn != 0)
     {
-      requestMixinOuts(selectedTransfers, mixIn, mixinResult);
+      mixIn = requestMixinOuts(selectedTransfers, mixIn, mixinResult);
     }
 
     std::vector<InputInfo> keysInfo;
@@ -4439,28 +4461,19 @@ namespace CryptoNote
     /* Stop so things can't be added to the container as we're looping */
     stop();
 
-    /* Grab the wallet encrypted prefix */
-    auto *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
     m_logger(INFO, BRIGHT_WHITE) << "reset with height " << scanHeight;
     uint64_t newTimestamp = scanHeightToTimestamp((uint32_t)scanHeight);
 
     m_logger(INFO, BRIGHT_WHITE) << "new timestamp " << newTimestamp;
 
     /* Reencrypt with the new creation timestamp so we rescan from here when we relaunch */
-    prefix->encryptedViewKeys = encryptKeyPair(m_viewPublicKey, m_viewSecretKey, newTimestamp);
+    sealViewKeys(newTimestamp);
 
-    /* As a reference so we can update it */
-    for (auto &encryptedSpendKeys : m_containerStorage)
+    for (auto &encryptedAddress : m_containerStorage)
     {
-      Crypto::PublicKey publicKey;
-      Crypto::SecretKey secretKey;
-      uint64_t oldTimestamp;
-
-      /* Decrypt the key pair we're pointing to */
-      decryptKeyPair(encryptedSpendKeys, publicKey, secretKey, oldTimestamp);
-
-      /* Re-encrypt with the new timestamp */
-      encryptedSpendKeys = encryptKeyPair(publicKey, secretKey, newTimestamp);
+      StoredAddress address = openAddressRecord(encryptedAddress);
+      address.keys.creationTimestamp = newTimestamp;
+      encryptedAddress = sealAddressRecord(address);
     }
 
     /* Start again so we can save */
@@ -4469,16 +4482,22 @@ namespace CryptoNote
     /* Save just the keys + timestamp to file */
     save(CryptoNote::WalletSaveLevel::SAVE_KEYS_ONLY);
 
-    /* Stop and shutdown */
     stop();
+    shutdownAndReload();
+  }
 
-    /* Shutdown the wallet */
+  // shutdown() wipes the stored password, so the reload keeps its own copy.
+  void WalletGreen::shutdownAndReload()
+  {
+    const std::string path = m_path;
+    std::string password = m_password;
+    Tools::ScopeExit wipePassword([&password] {
+      password.assign(password.size(), '\0');
+      password.clear();
+    });
     shutdown();
-
     start();
-
-    /* Reopen from truncated storage */
-    load(m_path, m_password);
+    load(path, password);
   }
 
   bool WalletGreen::updateTransactionTransfers(size_t transactionId, const std::vector<ContainerAmounts> &containerAmountsList,
@@ -4725,7 +4744,7 @@ namespace CryptoNote
                                                                          std::vector<InputInfo> &keysInfo, const std::vector<WalletMessage> &messages, const std::string &extra, uint64_t unlockTimestamp, Crypto::SecretKey &transactionSK)
   {
 
-    std::unique_ptr<ITransaction> tx = createTransaction();
+    std::unique_ptr<ITransaction> tx = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
 
     tx->getTransactionSecretKey(transactionSK);
     Crypto::PublicKey publicKey = tx->getTransactionPublicKey();
@@ -4885,7 +4904,9 @@ namespace CryptoNote
     return keys;
   }
 
-  void WalletGreen::requestMixinOuts(
+  // Returns the ring size the inputs take: the requested one, or on testnet,
+  // whose output pool is small, the fewest decoys the node had for any input.
+  uint64_t WalletGreen::requestMixinOuts(
       const std::vector<OutputToTransfer> &selectedTransfers,
       uint64_t mixIn,
       std::vector<CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> &mixinResult)
@@ -4909,11 +4930,41 @@ namespace CryptoNote
 
     requestFinished.wait();
 
-    checkIfEnoughMixins(mixinResult, mixIn);
-
     if (mixinError)
     {
       throw std::system_error(mixinError);
+    }
+
+    throwIfDecoysDoNotMatch(selectedTransfers, mixinResult, mixIn);
+    if (m_currency.isTestnet()) {
+      for (const auto &decoys : mixinResult) {
+        mixIn = std::min<uint64_t>(mixIn, decoys.outs.size());
+      }
+    }
+    checkIfEnoughMixins(mixinResult, mixIn);
+    return mixIn;
+  }
+
+  // The node answers one decoy set per selected input, in request order, for that
+  // input's amount. prepareInputs indexes the answer by input, so a node that
+  // answers fewer sets, or for other amounts, would be read past its end.
+  void WalletGreen::throwIfDecoysDoNotMatch(
+      const std::vector<OutputToTransfer> &selectedTransfers,
+      const std::vector<CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> &mixinResult,
+      uint64_t mixIn)
+  {
+    if (mixIn == 0 && mixinResult.empty())
+    {
+      return;
+    }
+    bool matches = mixinResult.size() == selectedTransfers.size();
+    for (size_t i = 0; matches && i < mixinResult.size(); ++i)
+    {
+      matches = mixinResult[i].amount == selectedTransfers[i].out.amount;
+    }
+    if (!matches)
+    {
+      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR), "Node answered decoys that do not match the selected inputs");
     }
   }
 
@@ -5463,47 +5514,18 @@ namespace CryptoNote
            depositOutput.type == TransactionTypes::OutputType::Multisignature);
     assert(depositOutput.term != 0);
 
+    const bool timeLocked = isCdCommitmentTerm(depositOutput.term);
     Deposit deposit;
     deposit.amount = depositOutput.amount;
     deposit.creatingTransactionId = creatingTransactionId;
     deposit.term = depositOutput.term;
     deposit.spendingTransactionId = WALLET_INVALID_TRANSACTION_ID;
-    // Interest calculation removed - no on-chain interest
+    deposit.interest = 0;
     deposit.height = height;
-    deposit.unlockHeight = height + depositOutput.term;
-    deposit.locked = true;
-
-    // Populate depositType and extra from transaction extra field
+    deposit.unlockHeight = timeLocked ? height + depositOutput.term : height;
+    deposit.locked = timeLocked;
     deposit.extra = std::string(transactionExtra.begin(), transactionExtra.end());
-
-    // Parse transaction extra to determine deposit type and lock state
-    bool isMintAuth = false;
-    std::vector<TransactionExtraField> extraFields;
-    if (parseTransactionExtra(transactionExtra, extraFields)) {
-      for (const auto& field : extraFields) {
-        if (field.type() == typeid(TransactionExtraHeatMintAuth)) {
-          deposit.depositType = Deposit::Type::HEAT;
-          isMintAuth = true;
-          break;
-        } else if (field.type() == typeid(TransactionExtraHeatSendAuth)) {
-          deposit.depositType = Deposit::Type::HEAT;
-          break;
-        }
-        // REMOVED: 0xCB legacy bond detection (deposits default to HEAT below)
-        // REMOVED: COLD deposit type detection
-        // } else if (field.type() == typeid(TransactionExtraSimpleCD)) {
-        //   deposit.depositType = Deposit::Type::COLD;
-        //   break;
-        // }
-      }
-    } else {
-      deposit.depositType = Deposit::Type::HEAT;  // Default to HEAT (COLD removed)
-    }
-
-    // Mint outputs are spendable HEAT, not time-locked CDs.
-    if (isMintAuth) {
-      deposit.locked = false;
-    }
+    deposit.depositType = Deposit::Type::HEAT;
 
     return insertDeposit(deposit, depositOutput.outputInTransaction, depositOutput.transactionHash);
   }
@@ -5580,8 +5602,10 @@ namespace CryptoNote
 
     for (auto containerAmounts : containerAmountsList)
     {
-      auto newDepositOuts = containerAmounts.container->getTransactionOutputs(transactionInfo.transactionHash, ITransfersContainer::IncludeTypeDeposit | ITransfersContainer::IncludeStateAll);
-      auto spentDepositOutputs = containerAmounts.container->getTransactionInputs(transactionInfo.transactionHash, ITransfersContainer::IncludeTypeDeposit);
+      auto newDepositOuts = containerAmounts.container->getTransactionOutputs(transactionInfo.transactionHash,
+          ITransfersContainer::IncludeTypeDeposit | ITransfersContainer::IncludeTypeHeat | ITransfersContainer::IncludeStateAll);
+      auto spentDepositOutputs = containerAmounts.container->getTransactionInputs(transactionInfo.transactionHash,
+          ITransfersContainer::IncludeTypeDeposit | ITransfersContainer::IncludeTypeHeat);
 
       std::vector<DepositId> updatedDepositIds;
 
@@ -5594,6 +5618,10 @@ namespace CryptoNote
         {
           continue;
         }
+        if (getDepositId(newDepositOuts[i].transactionHash, newDepositOuts[i].outputInTransaction) != WALLET_INVALID_DEPOSIT_ID)
+        {
+          continue;
+        }
         auto id = insertNewDeposit(newDepositOuts[i], transactionId, m_currency, transactionInfo.blockHeight, transactionInfo.extra);
         updatedDepositIds.push_back(id);
       }
@@ -5601,11 +5629,10 @@ namespace CryptoNote
       /* Now check for any deposit withdrawals in the transactions */
       for (size_t i = 0; i < spentDepositOutputs.size(); i++)
       {
-        auto depositId = getDepositId(spentDepositOutputs[i].transactionHash);
-        assert(depositId != WALLET_INVALID_DEPOSIT_ID);
+        auto depositId = getDepositId(spentDepositOutputs[i].transactionHash, spentDepositOutputs[i].outputInTransaction);
         if (depositId == WALLET_INVALID_DEPOSIT_ID)
         {
-          throw std::invalid_argument("processSpentDeposits error: requested deposit doesn't exist");
+          continue;
         }
 
         auto info = m_deposits[depositId];
@@ -5677,11 +5704,12 @@ namespace CryptoNote
     return txId;
   }
 
-  size_t WalletGreen::getDepositId(const Hash &transactionHash) const
+  size_t WalletGreen::getDepositId(const Hash &transactionHash, uint32_t outputInTransaction) const
   {
-    auto it = m_deposits.get<TransactionIndex>().find(transactionHash);
+    const auto &outputIndex = m_deposits.get<DepositOutputIndex>();
+    auto it = outputIndex.find(boost::make_tuple(transactionHash, outputInTransaction));
 
-    if (it == m_deposits.get<TransactionIndex>().end())
+    if (it == outputIndex.end())
     {
       return WALLET_INVALID_DEPOSIT_ID;
     }
@@ -5802,7 +5830,8 @@ namespace CryptoNote
     bool updated = false;
 
     /* First get the available and pending balances from the container */
-    uint64_t actual = container->balance(ITransfersContainer::IncludeAllUnlocked);
+    uint64_t actual = container->balance(ITransfersContainer::IncludeTypeKey | ITransfersContainer::IncludeTypeMultisignature |
+                                         ITransfersContainer::IncludeStateUnlocked);
     uint64_t pending = container->balance(ITransfersContainer::IncludeKeyNotUnlocked);
 
     /* Now update the overall balance (getBalance without parameters) */
@@ -5976,54 +6005,23 @@ namespace CryptoNote
       throw std::system_error(make_error_code(error::WRONG_PARAMETERS),
                               "cannot derive a commitment output without an address");
     }
-
-    Crypto::SecretKey txSecretKey;
-    if (!transaction.getTransactionSecretKey(txSecretKey))
-    {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "commitment output: could not retrieve tx secret key");
-    }
-
-    Crypto::KeyDerivation ecdh;
-    if (!Crypto::generate_key_derivation(m_viewPublicKey, txSecretKey, ecdh))
-    {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "commitment output: ECDH derivation failed");
-    }
-
-    Crypto::PublicKey commitKey;
-    if (!CryptoNote::deriveCommitmentOutputKey(
-          ecdh, outputIndex, wallets.front().spendPublicKey, commitKey))
-    {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "commitment output: owner-bound key derivation failed");
-    }
-    return commitKey;
+    return deriveCommitmentKeyFor(transaction, outputIndex,
+                                  AccountPublicAddress{wallets.front().spendPublicKey, m_viewPublicKey}, false);
   }
 
-  Crypto::PublicKey WalletGreen::deriveRecipientCommitmentKey(
+  // The derivation comes from the transaction, so a commitment output follows
+  // its tx key form: the main key, or the single-subaddress form.
+  Crypto::PublicKey WalletGreen::deriveCommitmentKeyFor(
       const ITransaction& transaction,
       size_t outputIndex,
-      const Crypto::PublicKey& recipientViewPublicKey,
-      const Crypto::PublicKey& recipientSpendPublicKey)
+      const AccountPublicAddress& to,
+      bool toSubaddress)
   {
-    Crypto::SecretKey txSecretKey;
-    if (!transaction.getTransactionSecretKey(txSecretKey))
-    {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "commitment output: could not retrieve tx secret key");
-    }
-
-    Crypto::KeyDerivation ecdh;
-    if (!Crypto::generate_key_derivation(recipientViewPublicKey, txSecretKey, ecdh))
-    {
-      throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
-                              "commitment output: ECDH derivation failed");
-    }
-
+    Crypto::KeyDerivation ecdh = transaction.outputDerivation(to, toSubaddress);
     Crypto::PublicKey commitKey;
-    if (!CryptoNote::deriveCommitmentOutputKey(
-          ecdh, outputIndex, recipientSpendPublicKey, commitKey))
+    const bool derived = CryptoNote::deriveCommitmentOutputKey(ecdh, outputIndex, to.spendPublicKey, commitKey);
+    CryptoNote::wipeKeyDerivation(ecdh);
+    if (!derived)
     {
       throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR),
                               "commitment output: owner-bound key derivation failed");
@@ -6125,7 +6123,7 @@ namespace CryptoNote
     std::vector<outs_for_amount> mixinResult;
     if (mixin != 0)
     {
-      requestMixinOuts(fusionInputs, mixin, mixinResult);
+      mixin = requestMixinOuts(fusionInputs, mixin, mixinResult);
     }
 
     std::vector<InputInfo> keysInfo;
@@ -6317,12 +6315,13 @@ namespace CryptoNote
     auto walletOuts = sourceAddresses.empty() ? pickWalletsWithMoney() : pickWallets(sourceAddresses);
     std::array<size_t, std::numeric_limits<uint64_t>::digits10 + 1> bucketSizes;
     bucketSizes.fill(0);
+    const uint32_t knownHeight = m_node.getLastKnownBlockHeight();
     for (size_t walletIndex = 0; walletIndex < walletOuts.size(); ++walletIndex)
     {
       for (auto &out : walletOuts[walletIndex].outs)
       {
         uint8_t powerOfTen = 0;
-        if (m_currency.isAmountApplicableInFusionTransactionInput(out.amount, threshold, powerOfTen, m_node.getLastKnownBlockHeight()))
+        if (m_currency.isAmountApplicableInFusionTransactionInput(out.amount, threshold, powerOfTen, knownHeight))
         {
           assert(powerOfTen < std::numeric_limits<uint64_t>::digits10 + 1);
           bucketSizes[powerOfTen]++;
@@ -6351,12 +6350,13 @@ namespace CryptoNote
     auto walletOuts = addresses.empty() ? pickWalletsWithMoney() : pickWallets(addresses);
     std::array<size_t, std::numeric_limits<uint64_t>::digits10 + 1> bucketSizes;
     bucketSizes.fill(0);
+    const uint32_t knownHeight = m_node.getLastKnownBlockHeight();
     for (size_t walletIndex = 0; walletIndex < walletOuts.size(); ++walletIndex)
     {
       for (auto &out : walletOuts[walletIndex].outs)
       {
         uint8_t powerOfTen = 0;
-        if (m_currency.isAmountApplicableInFusionTransactionInput(out.amount, threshold, powerOfTen, m_node.getLastKnownBlockHeight()))
+        if (m_currency.isAmountApplicableInFusionTransactionInput(out.amount, threshold, powerOfTen, knownHeight))
         {
           allFusionReadyOuts.push_back({std::move(out), walletOuts[walletIndex].wallet});
           assert(powerOfTen < std::numeric_limits<uint64_t>::digits10 + 1);
@@ -6851,7 +6851,7 @@ namespace CryptoNote
     return m_currency.blockMajorVersionAtHeight(m_node.getLastKnownBlockHeight() + 1);
   }
 
-  std::error_code WalletGreen::devFundBurn(uint64_t amount, Crypto::Hash& txHashOut) {
+  std::error_code WalletGreen::devDonate(uint64_t amount, Crypto::Hash& txHashOut) {
     throwIfNotInitialized();
     throwIfTrackingMode();
     throwIfStopped();
@@ -6886,121 +6886,134 @@ namespace CryptoNote
     return {};
   }
 
+  void WalletGreen::forgetUnusedAliasSubaddress(const std::string& address)
+  {
+    try {
+      deleteAddress(address);
+    } catch (const std::exception& e) {
+      m_logger(WARNING, BRIGHT_YELLOW) << "Could not remove unused alias subaddress: " << e.what();
+    }
+  }
+
+  // The first alias-owner subaddress (ALIAS_SUBADDRESS_MAJOR, ALIAS_MINOR_BASE + k)
+  // that is neither in this container nor already an alias owner.
+  std::error_code WalletGreen::nextAliasSubaddress(const std::vector<INode::RegisteredAlias>& registered,
+                                                   std::string& address, uint32_t& minor)
+  {
+    std::set<std::string> ownerKeys;
+    for (const auto& entry : registered) {
+      AccountPublicAddress parsed;
+      bool isSubaddress = false;
+      if (m_currency.parseAccountAddressString(entry.ownerAddress, parsed, isSubaddress)) {
+        ownerKeys.insert(Common::podToHex(parsed.spendPublicKey) + Common::podToHex(parsed.viewPublicKey));
+      }
+    }
+    const WalletRecord& primary = m_walletsContainer.get<RandomAccessIndex>()[0];
+    for (minor = CryptoNote::ALIAS_MINOR_BASE;
+         minor <= CryptoNote::ALIAS_MINOR_BASE + CryptoNote::MAX_ALIAS_OWNER_OFFSET; ++minor) {
+      const Crypto::SubAddressKeys keys = Crypto::deriveSubAddressKeysV2(
+          m_viewSecretKey, primary.spendPublicKey, nullptr, CryptoNote::ALIAS_SUBADDRESS_MAJOR, minor);
+      const AccountPublicAddress candidate{keys.spendPublicKey, keys.viewPublicKey};
+      address = m_currency.subAddressAsString(candidate);
+      if (!isMyAddress(address) &&
+          !ownerKeys.count(Common::podToHex(candidate.spendPublicKey) + Common::podToHex(candidate.viewPublicKey))) {
+        return {};
+      }
+    }
+    return make_error_code(error::ADDRESS_ALREADY_EXISTS);
+  }
+
   std::error_code WalletGreen::registerAlias(const std::string& alias,
                                               const std::string& ownerAddress,
                                               Crypto::Hash& txHashOut) {
     throwIfNotInitialized();
     throwIfStopped();
 
-    // Parse owner address for canonical identity.
-    CryptoNote::AccountPublicAddress masterAddr;
-    if (!m_currency.parseAccountAddressString(ownerAddress, masterAddr)) {
+    if (m_walletsContainer.get<RandomAccessIndex>().empty()) {
+      return make_error_code(std::errc::not_connected);
+    }
+    try {
+      if (!isMyAddress(ownerAddress)) {
+        return make_error_code(error::CHANGE_ADDRESS_NOT_FOUND);
+      }
+    } catch (const std::system_error& e) {
+      return e.code();
+    }
+    if (!CryptoNote::aliasOwnerRulesApply(nextBlockMajorVersion())) {
+      return make_error_code(error::ALIASES_NOT_ACTIVE);
+    }
+    if (!CryptoNote::isValidAliasName(alias)) {
       return make_error_code(std::errc::invalid_argument);
     }
 
-    // Build the 0xEA alias registration extra field.
-    CryptoNote::TransactionExtraAliasRegistration aliasReg;
-    aliasReg.version   = 1;
-    aliasReg.alias     = alias;
-    aliasReg.aliasHash = Crypto::cn_fast_hash(alias.data(), alias.size());
-
-    // Canonical addressHash from master keys (not base58 string).
-    // This is the identity that enforces one-alias-per-address at consensus.
-    {
-      uint8_t preimage[64];
-      memcpy(preimage,      &masterAddr.spendPublicKey, 32);
-      memcpy(preimage + 32, &masterAddr.viewPublicKey,  32);
-      Crypto::cn_fast_hash(preimage, 64, aliasReg.addressHash);
+    // One request lists every alias, so the node never learns which candidate
+    // subaddresses belong to this wallet.
+    std::vector<INode::RegisteredAlias> registered;
+    if (std::error_code ec = m_node.getRegisteredAliases(registered)) {
+      return ec;
     }
-
-    // Per-tx rotation: derive a fresh sub-address so an observer scanning
-    // blocks cannot link multiple alias registrations by ownerAddress.
-    {
-      const auto& wallets = m_walletsContainer.get<RandomAccessIndex>();
-      if (wallets.empty()) {
-        return make_error_code(std::errc::not_connected);
-      }
-
-      // Pick a random non-zero major index (minor=0).
-      // Each registration gets a unique sub-address; never (0,0).
-      uint32_t major = 0;
-      uint32_t minor = 0;
-      {
-        uint8_t rb[4];
-        Crypto::generate_random_bytes(4, rb);
-        major = 1 + (static_cast<uint32_t>(rb[0])
-                  | (static_cast<uint32_t>(rb[1]) << 8)
-                  | (static_cast<uint32_t>(rb[2]) << 16)
-                  | (static_cast<uint32_t>(rb[3]) << 24));
-        // Failsafe: avoid overflow wrap. Extremely unlikely but safe.
-        if (major == 0) major = 1;
-      }
-
-      try {
-        aliasReg.ownerAddress = createSubAddress(major, minor, 0);
-      } catch (const std::system_error& e) {
-        return e.code();
+    for (const auto& entry : registered) {
+      if (entry.alias == alias) {
+        return make_error_code(std::errc::address_in_use);
       }
     }
+    std::string aliasOwner;
+    uint32_t aliasMinor = 0;
+    if (std::error_code ec = nextAliasSubaddress(registered, aliasOwner, aliasMinor)) {
+      return ec;
+    }
 
-    aliasReg.aliasType = 1;      // Regular user alias [a-z0-9&]
-    aliasReg.networkId = m_currency.getFuegoNetworkId();
-
-    if (!aliasReg.isValid()) {
+    CryptoNote::WalletSendPlan plan;
+    try {
+      plan = CryptoNote::planAliasRegistration(m_currency, alias, aliasOwner, nextBlockMajorVersion());
+    } catch (const std::invalid_argument&) {
       return make_error_code(std::errc::invalid_argument);
     }
-
-    std::vector<uint8_t> extraVec;
-    if (!CryptoNote::addAliasToExtra(extraVec, aliasReg)) {
-      return make_error_code(std::errc::invalid_argument);
-    }
-
-    // From v11 the registration fee is a re-mint burn: it rides in the
-    // transaction fee and consensus withholds it, so no output pays the dev
-    // wallet.
-    const bool burnsFee = !m_currency.isTestnet() && nextBlockMajorVersion() >= CryptoNote::BLOCK_MAJOR_VERSION_11;
-    if (burnsFee) {
-      CryptoNote::addRemintBurnToExtra(extraVec, CryptoNote::parameters::ALIAS_REGISTRATION_FEE);
-    }
-    std::string extra(extraVec.begin(), extraVec.end());
 
     TransactionParameters params;
-    if (burnsFee) {
-      WalletOrder selfOutput;
-      selfOutput.address = aliasReg.ownerAddress;
-      selfOutput.amount  = m_currency.minimumFee();
-      params.destinations.push_back(selfOutput);
-    } else if (!m_currency.isTestnet()) {
-      WalletOrder devFundOutput;
-      devFundOutput.address = CryptoNote::FUEGO_DEV_FUND_ADDRESS;
-      uint64_t randomDust = 0;
-      {
-        uint8_t randBytes[8] = {};
-        Crypto::generate_random_bytes(sizeof(randBytes), randBytes);
-        for (int i = 0; i < 8; ++i) {
-          randomDust = (randomDust << 8) | randBytes[i];
-        }
-        randomDust = randomDust % (CryptoNote::parameters::ALIAS_REGISTRATION_FEE_MAX_RANDOM + 1);
-      }
-      devFundOutput.amount  = CryptoNote::parameters::ALIAS_REGISTRATION_FEE + randomDust;
-      params.destinations.push_back(devFundOutput);
-    } else {
-      WalletOrder selfOutput;
-      selfOutput.address = ownerAddress;
-      selfOutput.amount  = m_currency.minimumFee();
-      params.destinations.push_back(selfOutput);
+    uint64_t needed = plan.fee;
+    for (const auto& transfer : plan.transfers) {
+      WalletOrder order;
+      order.address = transfer.address;
+      order.amount = static_cast<uint64_t>(transfer.amount);
+      needed += order.amount;
+      params.destinations.push_back(order);
     }
-    params.fee   = m_currency.minimumFee() + (burnsFee ? CryptoNote::parameters::ALIAS_REGISTRATION_FEE : 0);
+    if (getActualBalance() < needed) {
+      return make_error_code(error::WRONG_AMOUNT);
+    }
+    params.fee   = plan.fee;
     params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10);
-    params.extra = extra;
+    params.extra = plan.extra;
+    params.changeDestination = ownerAddress;
 
+    // The owner subaddress joins the container only for a registration that is
+    // sent; a send that fails leaves the container as it was.
+    try {
+      if (createSubAddress(CryptoNote::ALIAS_SUBADDRESS_MAJOR, aliasMinor) != aliasOwner) {
+        forgetUnusedAliasSubaddress(aliasOwner);
+        return make_error_code(error::INTERNAL_WALLET_ERROR);
+      }
+    } catch (const std::system_error& e) {
+      return e.code();
+    }
+    // A send that recorded a transaction may have reached the node even though
+    // relaying reported an error, so its owner subaddress stays; one that failed
+    // before recording anything leaves the container as it was.
+    const size_t transactionsBefore = getTransactionCount();
     Crypto::SecretKey txSK;
     size_t txIdx;
     try {
       txIdx = transfer(params, txSK);
     } catch (const std::system_error& e) {
+      if (getTransactionCount() == transactionsBefore) {
+        forgetUnusedAliasSubaddress(aliasOwner);
+      }
       return e.code();
     } catch (...) {
+      if (getTransactionCount() == transactionsBefore) {
+        forgetUnusedAliasSubaddress(aliasOwner);
+      }
       return make_error_code(std::errc::io_error);
     }
 

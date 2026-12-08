@@ -98,7 +98,8 @@ bool constructTransaction(
   Transaction& tx,
   uint64_t unlock_time,
   Logging::ILogger& log,
-  Crypto::SecretKey& transactionSK) {
+  Crypto::SecretKey& transactionSK,
+  bool janusBaseRequired) {
   LoggerRef logger(log, "construct_tx");
 
   tx.inputs.clear();
@@ -183,6 +184,10 @@ bool constructTransaction(
   }
   if (!applySubaddressTxExtra(tx.extra, subPlan)) {
     logger(ERROR, BRIGHT_RED) << "Failed to write subaddress extra";
+    return false;
+  }
+  if (janusBaseRequired && !addJanusFillerWhenMissing(tx.extra, txkey.secretKey)) {
+    logger(ERROR, BRIGHT_RED) << "Failed to write the janus base filler";
     return false;
   }
 
@@ -341,7 +346,7 @@ bool check_inputs_types_supported(const TransactionPrefix& tx) {
   return true;
 }
 
-bool check_outs_valid(const TransactionPrefix& tx, std::string* error) {
+bool check_outs_valid(const TransactionPrefix& tx, std::string* error, uint32_t depositMinTerm, uint32_t depositMaxTerm) {
   for (const TransactionOutput& out : tx.outputs) {
     if (out.target.type() == typeid(KeyOutput)) {
       if (out.amount == 0) {
@@ -403,8 +408,7 @@ bool check_outs_valid(const TransactionPrefix& tx, std::string* error) {
           commitment.term != parameters::DEPOSIT_TERM_POOL_XFG &&
           commitment.term != parameters::DEPOSIT_TERM_POOL_HEAT &&
           commitment.term != parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG &&
-          (commitment.term < parameters::DEPOSIT_MIN_TERM ||
-           commitment.term > parameters::DEPOSIT_MAX_TERM)) {
+          (commitment.term < depositMinTerm || commitment.term > depositMaxTerm)) {
         if (error) {
           *error = "Commitment output has invalid term";
         }

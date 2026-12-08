@@ -47,6 +47,7 @@ public:
     uint32_t transactionSoftLockTime
   );
 
+  bool transfersNeedRescan() const { return m_transfersNeedRescan; }
   void load(Common::IInputStream& source, uint8_t version);
   void save(Common::IOutputStream& destination, WalletSaveLevel saveLevel);
 
@@ -54,7 +55,7 @@ public:
   std::unordered_set<Crypto::PublicKey>& deletedKeys();
 
   static const uint8_t MIN_VERSION = 6;
-  static const uint8_t SERIALIZATION_VERSION = 9;
+  static const uint8_t SERIALIZATION_VERSION = 10;
 
 private:
   void loadKeyListAndBanalces(CryptoNote::ISerializer& serializer, bool saveCache, uint8_t version);
@@ -92,6 +93,7 @@ private:
 
   std::unordered_set<Crypto::PublicKey> m_addedKeys;
   std::unordered_set<Crypto::PublicKey> m_deletedKeys;
+  bool m_transfersNeedRescan = false;
 };
 
 } //namespace CryptoNote

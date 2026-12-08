@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "CryptoNoteConfig.h"
 #include <boost/utility/value_init.hpp>
 #include "../../include/CryptoNote.h"
 #include "CryptoNoteBasic.h"
@@ -73,7 +74,8 @@ bool constructTransaction(
   const std::vector<TransactionSourceEntry>& sources,
   const std::vector<TransactionDestinationEntry>& destinations,
   const std::vector<tx_message_entry>& messages,
-  uint64_t ttl, std::vector<uint8_t> extra, Transaction& transaction, uint64_t unlock_time, Logging::ILogger& log, Crypto::SecretKey& transactionSK);
+  uint64_t ttl, std::vector<uint8_t> extra, Transaction& transaction, uint64_t unlock_time, Logging::ILogger& log, Crypto::SecretKey& transactionSK,
+  bool janusBaseRequired);
 
 inline bool constructTransaction(
   const AccountKeys& sender_account_keys,
@@ -81,7 +83,7 @@ inline bool constructTransaction(
   const std::vector<TransactionDestinationEntry>& destinations,
   std::vector<uint8_t> extra, Transaction& tx, uint64_t unlock_time, Logging::ILogger& log, Crypto::SecretKey& transactionSK) {
 
-  return constructTransaction(sender_account_keys, sources, destinations, std::vector<tx_message_entry>(), 0, extra, tx, unlock_time, log, transactionSK);
+  return constructTransaction(sender_account_keys, sources, destinations, std::vector<tx_message_entry>(), 0, extra, tx, unlock_time, log, transactionSK, false);
 }
 
 bool is_out_to_acc(const AccountKeys& acc, const KeyOutput& out_key, const Crypto::PublicKey& tx_pub_key, size_t keyIndex);
@@ -102,7 +104,9 @@ bool get_block_longhash(Crypto::cn_context &context, const Block& b, Crypto::Has
 bool get_inputs_money_amount(const Transaction& tx, uint64_t& money);
 uint64_t get_outs_money_amount(const Transaction& tx);
 bool check_inputs_types_supported(const TransactionPrefix& tx);
-bool check_outs_valid(const TransactionPrefix& tx, std::string* error = 0);
+bool check_outs_valid(const TransactionPrefix& tx, std::string* error = 0,
+                      uint32_t depositMinTerm = parameters::DEPOSIT_MIN_TERM,
+                      uint32_t depositMaxTerm = parameters::DEPOSIT_MAX_TERM);
 bool checkMultisignatureInputsDiff(const TransactionPrefix& tx);
 bool checkSwapEscrowInputsDiff(const TransactionPrefix& tx);
 // H-1: rejects a transaction spending one key image in more than one input, across

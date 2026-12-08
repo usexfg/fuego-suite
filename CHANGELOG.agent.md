@@ -56,6 +56,350 @@ status propagation mirrors sub-handler statuses.
 | Build compiles | `make -C build/release Daemon` | Grok 4.7 2026-11-18 |
 | Tests pass | launched `build/release/src/fuegod`; dropped block 133552 (`Unknown variant tag 0x78`), then synced 133551 → 176399 before the timed stop | Grok 4.7 2026-11-18 |
 | All tasks done | DONE | Grok 4.7 2026-11-18 |
+---
+
+## Wallet order ids avoid the pool prefix; cache v24 for v11 aliases
+
+**Started**: 2026-11-27
+**Agent**: Claude Code (claude-opus-5-5)
+**Status**: DONE (CI to confirm)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Cause of the intermittent `HeatWalletScenario.FunsaHeldXfgPaysForMintSwapAndOrders` / `WalletdScenario.LimitOrdersFillStopAndWithdraw` failures (independent guardian review; CI job 140403493468 logs `orderId uses the reserved pool prefix`): wallets drew a fully random order id, and settlement refuses one starting with `POOL_ORDER_ID_PREFIX` (0xF0), so 1 order in 256 was rejected for real users. `randomUserOrderId()` (OrderbookAuction.h) redraws; used by WalletTransactionSender (`placeOrderV13`) and both WalletGreen order paths. Test `testUserOrderIdsNeverCarryThePoolPrefix` (20,000 draws; without the redraw about 78 hit the prefix) | Claude Code | 2026-11-27 | DONE |
+| 2 | Guardian A-1: `CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` 23 -> 24, so a testnet node whose cache applied v11 alias tags rebuilds and agrees with fresh nodes. `claude/pr83-chain-harness` also bumps to 24; whichever merges second must go to 25 | Claude Code | 2026-11-27 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | CI | |
+| Tests pass | CI | |
+| All tasks done | YES | Claude Code 2026-11-27 |
+
+---
+
+## PR #83 T2: aliases from v12, linked-owner fix (claude/pr83-aliases-v12)
+
+**Started**: 2026-11-27
+**Agent**: Claude Code
+**Status**: DONE. Resume: nothing open. CI green on b7ac1889 (Ubuntu, Ubuntu Clang, Sanitizers, macOS 15 and 26, Windows, transport gates); no Boost in the container, so CI was the build gate.
+**Scope**: `src/CryptoNoteConfig.h`, `src/CryptoNoteCore/{AliasOwnerRule,Blockchain}.*`, `src/Wallet/{WalletErrors.h,WalletGreen.cpp}`, `src/PaymentGate/WalletService.cpp`, `src/SimpleWallet/SimpleWallet.cpp`, `src/WalletLegacy/WalletOperations.*`, tests, docs.
+
+Assumptions: pre-v12 wallet refusal covers v10 too, as the plan says (v10 mainnet registrations stop in these wallets; nodes still replay and accept pre-v11 alias blocks). The coinbase alias-tag ban stays at v11+ (it covers the v11 refusal and the v12 rule). The `gen_new_sub` alias-owner guard stays: a payment-range subaddress can still be named as owner by a third-party registration, so it is reachable. The legacy dev-fund fee branch in `planAliasRegistration` is now dead code (not removed).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Consensus: `aliasTagsRefused` (v11) and `aliasOwnerRulesApply` (v12+) in `CryptoNoteConfig.h`; `validateAliasOwners` refuses all three tags at v11 and applies F9 from v12 (block, pool admission, template share it); `aliasTagsApply` refuses at v11; `aliasTagsCannotApply` drops any alias tx at v11. Tests: `AliasOwnerRuleTest`, `testAliasTagsRefusedInV11Settlement`, `testPoolDropsRegistrationFailingTheOwnerRule` (v11 then v12), settlement alias tests at the first v12 height | Claude Code | 2026-11-27 | DONE |
+| 2 | Wallets refuse before v12: `WalletGreen::registerAlias` returns `ALIASES_NOT_ACTIVE`; console `register_alias` messages; `planAliasRegistration` throws. e2e alias scenarios start at `TESTNET_UPGRADE_HEIGHT_V12 + 2` (existing 1000, no new height) | Claude Code | 2026-11-27 | DONE |
+| 3 | Linked-owner fix: `ALIAS_MINOR_BASE = 0x80000000`; owners `(0, base + k)`; `choosePaymentSubaddressIndex` and walletd `create_subaddress` refuse major 0 minors from the base; auto minor ignores the range | Claude Code | 2026-11-27 | DONE |
+| 4 | Docs: AGENTS.md, V11 10.8, V12 item 4, rollout plan 4.4 (exact Valise rule) | Claude Code | 2026-11-27 | DONE |
+| 5 | Apply-path gate: `pushToBankingIndex` (the alias apply, called by `pushBlock`; `pushTransaction` never indexes aliases) skips the 0xEA, 0xEC and 0xED branches when `aliasTagsRefused(block.bl.majorVersion)` (v11), so a checkpointed v11 block (validation skipped) cannot register, release or transfer an alias. Test: `core_tests` `testAliasTagsNotAppliedByV11Block` applies each tag through `VaultCoreTestAccess::bankBlock` at v11 (alias index unchanged) and at v12 (applies, so the v11 result cannot be a rejection for another reason) | Claude Code | 2026-11-27 | DONE (CI to confirm) |
+| 6 | Mutation pass on the v11 refusal (reasoned through each test path; no local build, so nothing was executed). Added tests where none would fail. mutation: validateAliasOwners v11 refusal (`AliasOwnerRule.cpp`) -> `AliasOwnerRule.V11RefusesEveryAliasTag` fails (funsa registration and transfer then return true; `EXPECT_FALSE` fires). mutation: `aliasTagsApply` v11 refusal -> `testAliasTagsRefusedInV11Settlement` fails (its fake-owner registration then errors with "owner hash", not "not accepted before v12"), but a funsa-owned registration would settle, so added `testPoolSettlementRefusesAliasTagAtV11` (pool admission calls `checkTransactionSettlement` at the chain tip; a funsa-owned registration at a mined v11 tip must be refused; fails without the gate). mutation: template `validateAliasOwners` call (`TransactionPool.cpp`) -> no test failed, added `BlockTemplateDropsAliasTagsAtV11` (`SubaddressScannerTest.cpp`: registration in the pool, v11 template keeps only the plain transaction). mutation: new apply gate -> `testAliasTagsNotAppliedByV11Block` fails (v11 push registers or releases or transfers, so the first `!has_value` or unchanged-owner check fires). Equivalent mutant: the v11 branch of `aliasTagsCannotApply` (any alias tag at v11 already fails `validateAliasOwners` in the next statement), no test can distinguish it. Not covered: the `validateAliasOwners` call sites in `Core::check_tx_semantic` and block validation (`Blockchain.cpp` ~4299); no test builds a `core` or a full block through them, both are shadowed by the settlement gate | Claude Code | 2026-11-27 | DONE (CI to confirm) |
+| 7 | `planAliasRegistration` (`src/WalletLegacy/WalletOperations.cpp`): removed the dev-fund fee branch, dead since the planner throws before v12 and v12 pays by re-mint burn (mainnet) or free (testnet); the burn condition drops its always-true `>= v11` term. Nothing else used the branch; consensus validation of pre-v11 dev-fund-paid registrations (`Blockchain.cpp` fee check) is untouched | Claude Code | 2026-11-27 | DONE (CI to confirm) |
+| 8 | `docs/V12_LAUNCH_TODO.md` item 4: testnet chains with v11-block aliases need a wipe; the `(0, 0x80000000+k)` restore-scan window applies to Valise and any future Fuego restore scan (Fuego wallets have no restore-scan code) | Claude Code | 2026-11-27 | DONE |
+
+| Sign-off | Status |
+|---|---|
+| Build compiles | DONE (CI b7ac1889) |
+| Tests pass | CI to confirm (mutation results reasoned, not run: task 6) |
+| All tasks done | DONE |
+
+## Merge master into PR #83 (claude/modest-ride-oevh0b)
+
+**Started**: 2026-11-26
+**Agent**: Claude Code (claude-opus-5-5)
+**Status**: IN PROGRESS. Conflicts resolved; build and tests not run in this session (no Boost in the container); CI on PR #83 is the build gate.
+**Scope**: `src/CryptoNoteCore/Blockchain.cpp`, `src/Wallet/WalletGreen.{h,cpp}`, `src/PaymentGate/WalletService.cpp`, `src/SimpleWallet/SimpleWallet.cpp`, `tests/CMakeLists.txt`, `tests/UnitTests/{CommitmentOwnerBoundTest.cpp,NullNode.h,SubaddressWalletTest.cpp}`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Alias registration in walletd and the console: keep PR #83's planner path (`planAliasRegistration`, `nextAliasSubaddress`, owners at `ALIAS_SUBADDRESS_MAJOR`); drop master's inline builder and `aliasOwnerSubAddress`. Consensus keeps both rules: master's F9 `validateAliasOwners` and PR #83's 10.6 claim checks | Claude Code | 2026-11-26 | DONE |
+| 2 | `Blockchain.cpp`: drop the file-local `aliasOwnerHash`, which duplicated `CryptoNote::aliasOwnerHash` from `AliasOwnerRule.h` (same preimage; two declarations in `CryptoNote` would make every call ambiguous) | Claude Code | 2026-11-26 | DONE |
+| 3 | `WalletGreen::load`: keep PR #83's `transfersNeedRescan` and master's `recordAddressKindsFromCache()` | Claude Code | 2026-11-26 | DONE |
+| 4 | Tests: `tests/CMakeLists.txt` holds both sides' targets (23 executables, 22 tests); `NullNode.h` takes PR #83's 4-argument `getRandomCommitmentOutsForAmount`; `CommitmentOwnerBoundTest.cpp` keeps PR #83's equivalent fixes of the stale legacy-form tests; `SubaddressWalletTest.cpp` drops the two tests of the removed `aliasOwnerSubAddress`, and the pre-v11 refusal test passes an owned address and expects `invalid_argument` | Claude Code | 2026-11-26 | DONE |
+| 5 | fuego-guardian review of the merge result (consensus + wallet verifier, adversarial validator). Consensus rule sets compose; F9 and claim checks both gated at v11; template, pool and block agree; `aliasOwnerHash` copies byte-identical over 100,000 random keys (mutation-checked) and keeping both was an ambiguous-call compile error (reproduced with g++) | Claude Code | 2026-11-26 | DONE |
+| 5b | Guardian CW-1: `WalletGreen::registerAlias` called PR #83's 3-argument `createSubAddress(major, minor, 0)`; the merged class has master's 2-argument `IWallet` override, so `Wallet` did not compile (reproduced with g++ on the exact declaration and call). Drop the `0` (PR #83's 0 meant "now", which master's version stamps). Remove the two comments the merge carried from master's alias design | Claude Code | 2026-11-26 | DONE |
+| 5a | Windows CI: every target linking `SwapDaemonLib` failed with unresolved `__imp_WaitOnAddress`, `__imp_WakeByAddressAll`, `__imp_WakeByAddressSingle` from the Rust `fuego_cross_curve_dleq.lib` (Rust std's futex mutex; Windows import library `Synchronization.lib`). Same failure on master `aa9f2eb0` and PR #83 `ce05c008`. `src/CMakeLists.txt` adds `synchronization` to the WIN32 link list | Claude Code | 2026-11-26 | DONE (CI to confirm) |
+| 5c | Guardian A4/CW-4: `Blockchain::aliasTagsCannotApply` (pool cleanup) also drops a v11 alias transaction that fails F9 `validateAliasOwners`, which the template already skips; F9 never relaxes at v11+, so such a transaction cannot confirm on this chain. Transactions returned by a popped block stay (caller's `keptByBlock` check). Test: `core_tests` `testPoolDropsRegistrationFailingTheOwnerRule` mines a testnet chain past v11; a standard-owner registration is dropped, the same registration owned by a funsa subaddress stays. Without the fix the first assertion fails (`aliasTagsApply` accepts a standard owner). Follow-up guardian pass on both fixes: no findings beyond the missing test, now added | Claude Code | 2026-11-26 | DONE |
+| 5d | `AGENTS.md`, `docs/V11_LAUNCH_TODO.md` 10.6: name the real functions (`aliasTagsApply`, `AliasIndex::registrationRejection`) | Claude Code | 2026-11-26 | DONE |
+| 6 | CI green on PR #83 | Claude Code | 2026-11-26 | TODO |
+| 7 | Alias owners at major 0 (owner decision 2026-11-26): `ALIAS_SUBADDRESS_MAJOR = 0`, so both wallets take the next unused (0, k) as the F9 plan and Valise do, and a restore scans it. `choosePaymentSubaddressIndex` no longer refuses the alias major. HEAT and XFG sends to a funsa subaddress do not read the major (the single-subaddress form takes the destination's keys), so they are unchanged | Claude Code | 2026-11-26 | DONE |
+| 8 | Port from `claude/brave-meitner-r8wmlt` (owner decision 2026-11-26), coinbase: from v11 `prevalidate_miner_transaction` refuses a coinbase with any non-key output (`paysOnlyKeyOutputs`); a commitment a coinbase created (transaction index 0) is unusable as a v11 ring member or decoy (`isUnspendableAfterHeatwave`). Without this a miner could pay a HEAT, CD or LP commitment from the block reward with nothing burned. Tests: `testCoinbaseMintsOnlyKeyOutputsFromV11`, `testCoinbaseCommitmentIsNoRingMemberFromV11` | Claude Code | 2026-11-26 | DONE (CI to confirm) |
+| 9 | Port, alt chain: `handle_alternative_block` re-finds `alt_chain` by block id after inserting into the flat hash map (an insert may rehash and move every element); `switch_to_alternative_blockchain` removes the switched-in blocks from the map before inserting the disconnected chain. No new test: brave-meitner covered it with its real-chain harness (`V11ChainHarness`), which is not ported | Claude Code | 2026-11-26 | DONE (no test) |
+| 11a | CI: `core_tests` ring fixtures (`addCommitmentRingMember`, `addHeatRingMember`) left `transactionIndex.transaction` at 0, the coinbase slot, so task 8's rule refused them. Fixtures now model regular transactions (index 1) | Claude Code | 2026-11-27 | DONE |
+| 11 | Guardian pass on tasks 7-10 (phmap harness confirms erase keeps and insert moves elements). Fixed F2: console `gen_new_sub` refuses a known subaddress that owns an alias (and refuses when the daemon cannot list aliases). Fixed F8: test comment back above its function. Open, owner-accepted with major 0: F1, after a restore or a lost `.subaddresses` file a (0, m) once given to a payer is untracked and may be picked as an alias owner, linking that payment to the alias (Valise has the same exposure); F3, testnet aliases owned at (1, m) under the old constant are no longer derived by the wallets; F4, a testnet v11 block whose coinbase paid a commitment, or a spend ringing a coinbase commitment, no longer replays (testnet reset if any exist); F7, the coinbase ring-member test covers the predicate, not its three call sites. Pre-existing: epoch deques not persisted (F5); `pushBlock` result ignored at bc.cpp:4503 (F6) | Claude Code | 2026-11-27 | DONE |
+| 10 | Port, epoch reorg: `popBlock` pops one `m_blockEpochDistributions` entry per block, matching the one push per block in `processBlockEpochWork`, and reverses the treasury share only at an epoch boundary. Before, it popped only at boundaries, so a boundary pop after non-boundary pops reversed a non-boundary entry (zero) and skipped the treasury reversal. The deque is not persisted, so after a restart pops of earlier blocks find no entry (unchanged; brave-meitner B2 persists it, not ported). No new test | Claude Code | 2026-11-26 | DONE (no test) |
+
+Open (guardian, pre-existing unless noted): release/transfer ownership challenge has no nonce, height or network id, so an old 0xEC/0xED replays when the same alias and owner recur (A1, Medium); 0xEA carries no owner signature, so names and pending owners can be squatted from the mempool (A2, design); pool admission takes several pending claims on one name (A3); pre-v11 registrations never bind `addressHash` to the owner (A5); `planAliasRegistration` accepts a standard owner at v11 (CW-2).
+
+Decided: alias owners at major 0 (task 7).
+
+Resume point (2026-11-27): tasks 7-11 pushed to `claude/modest-ride-oevh0b`. Next: CI green, merge PR #83 to master. Then the Valise atomic-swaps branch (`fuego-valise` `claude/fuego-docs-atomic-swaps-0ta1n9`, 146 ahead of master, 0 behind) and a separate swap e2e testnet harness.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | NOT RUN locally; CI | |
+| Tests pass | NOT RUN locally; CI | |
+| All tasks done | NO (tasks 5, 6) | |
+
+---
+
+## Valise interop: HEAT send to funsa and alias registration
+
+**Started**: 2026-11-25
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests).
+**Plan**: `docs/developer/funsa-subaddress-rollout-plan.md` section 1 (V10, V11) and 4.4 (F9): "passes F9 consensus in a suite test", "credited by fuego-suite".
+**Scope**: `tests/UnitTests/SubaddressScannerTest.cpp`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `ValiseBuiltHeatSendToASubaddressIsCredited`: a Valise HEAT send to a funsa subaddress passes `validateSubaddressTxExtra` at v11 and `TransfersConsumer` credits the commitment output to sub (0,3) with the Janus check verified, and not to the master. `getOutputs` never lists HEAT-term commitment outputs under any flag, so the test reads the output with `getTransfer` | Claude Code | 2026-11-25 | DONE |
+| 2 | `ValiseBuiltAliasRegistrationMeetsTheAliasOwnerRule`: a Valise alias registration passes `validateAliasOwners`; its 0xEA field parses with this network's id, owner sub (0,4) and the 1 XFG re-mint burn; the owner is credited its output | Claude Code | 2026-11-25 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Linux GCC Release with `BUILD_TESTS=ON` | Claude Code 2026-11-25 |
+| Tests pass | ctest -LE manual 75/75; `subaddress_scanner_tests` 31/31 | Claude Code 2026-11-25 |
+| All tasks done | DONE | Claude Code 2026-11-25 |
+
+---
+
+## funsa F9: alias owners are funsa subaddresses; explorer review; Valise V10–V13 plan
+
+**Started**: 2026-11-25
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests). F1 still not run: no mainnet node is reachable from this session.
+**Plan**: `docs/developer/funsa-subaddress-rollout-plan.md` section 4.4 (F9), section 3 (explorer review), section 1 (V10–V13), section 4.3 (F1 status). Owner request 2026-11-25: "FIX all alias registrations to use funsa subs as a network requirement", "add view only wallets to valise in v12", "start the mainnet scan and explorer review".
+**Scope**: `src/CryptoNoteCore/AliasOwnerRule.{h,cpp}` (new), `src/CryptoNoteCore/{Blockchain,Core,TransactionPool}.cpp`, `src/Wallet/WalletGreen.{h,cpp}`, `src/PaymentGate/WalletService.cpp`, `src/SimpleWallet/SimpleWallet.cpp`, `tests/UnitTests/{AliasOwnerRuleTest,SubaddressWalletTest}.cpp`, `tests/CMakeLists.txt`, `docs/developer/funsa-subaddress-rollout-plan.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | F9 consensus from v11: a 0xEA registration must name a funsa subaddress of this network as owner, with `addressHash = cn_fast_hash(D ‖ C)` of that owner; a 0xED transfer must move the alias to a funsa subaddress. Applied at mempool admission, block template and block validation. Earlier blocks unchanged | Claude Code | 2026-11-25 | DONE |
+| 2 | WalletGreen: owner is the next unused minor of major 0 (was a random 32-bit major a restore never scans), or a funsa subaddress of this wallet the caller names; `addressHash` from the owner's keys (was the master keys, which let anyone holding the master address find the alias and its funsa owner); refused before v11; the unreachable pre-v11 dev-fund branch removed. walletd no longer substitutes the primary address for an empty owner | Claude Code | 2026-11-25 | DONE |
+| 3 | SimpleWallet: registration could never succeed (standard-only parse of the funsa owner, then `ownerAddress = ""`). Now names the funsa owner with its own key hash, refused before v11, confirmation text states V2 keys and the burned fee. The pending-registration check read `extra[0] == 0xEA`, which is never true (extra starts with the tx key); it now parses the extra | Claude Code | 2026-11-25 | DONE |
+| 4 | Explorer review of usexfg/fuego-explorer and usexfg/xfg-explorer recorded as plan section 3 (X1–X7, E1–E5) | Claude Code | 2026-11-25 | DONE; no explorer code changed |
+| 5 | Plan: Valise V10 (HEAT send to funsa, a V5 gap), V11 (alias registration), V12 (view-only wallets with network v12), V13 (ProofV2) | Claude Code | 2026-11-25 | DONE |
+
+**Mutation checks**: dropping the addressHash binding fails `HashOfThePrimaryKeysIsRefused`; accepting a standard owner fails `StandardOwnerIsRefusedFromV11` and `TransferMustMoveTheAliasToAFunsaOwner`.
+
+**Open items:**
+- No test drives a non-funsa registration through `Core` admission or block validation; the three call sites are checked by reading only.
+- A registrant can still name someone else's funsa address as owner and take its one alias (plan 4.4, consequences).
+- No wallet builds 0xEC release or 0xED transfer.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Linux GCC Release with `BUILD_TESTS=ON`: all targets | Claude Code 2026-11-25 |
+| Tests pass | ctest -LE manual 75/75; `alias_index_tests` 17/17, `subaddress_wallet_tests` 14/14 | Claude Code 2026-11-25 |
+| All tasks done | DONE; F1 pending a reachable node | Claude Code 2026-11-25 |
+
+---
+
+## funsa golden vectors and the Valise interop test
+
+**Started**: 2026-11-24
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests).
+**Plan**: `docs/developer/funsa-subaddress-rollout-plan.md` section 0 ("Golden vectors") and section 5 item 3 (cross-implementation test in both directions); owner request 2026-11-23, "proceed with valise and api".
+**Scope**: `tests/Tools/FunsaVectors.cpp` (new), `tests/CMakeLists.txt`, `tests/UnitTests/SubaddressScannerTest.cpp`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `funsa_vectors` (built with the tests, not run by ctest) prints the golden JSON from fixed keys: V2 subaddress keys and addresses for (0,1) (0,2) (0,7) (1,0) (3,42), per-output tx secrets, the subaddress tx key, the F8 filler, and full single-key, per-output and standard transactions built by `constructTransaction` with the 0x09 rule on. fuego-valise pins this file as `rust-fuego-wallet/test-vectors/funsa_v2_vectors.json` | Claude Code | 2026-11-24 | DONE |
+| 2 | `ValiseBuiltTransactionsPassConsensusAndAreCredited`: three transactions built by fuego-valise's Rust builder (single-key to a subaddress, per-output to a subaddress and the primary address, standard with the F8 filler) pass `validateSubaddressTxExtra` at v11 with 0x09 required, and `TransfersConsumer` credits exactly the expected amount to each of master, sub (0,1) and sub (0,2) | Claude Code | 2026-11-24 | DONE; the other direction (suite transactions credited by Valise) is tested in fuego-valise |
+
+**Note**: `funsa_vectors` output is stable except the ring-signature bytes (random nonces); the transaction prefixes and every key are fixed.
+
+**Mutation checks**: in fuego-valise, a builder that skips the Janus key, a single-key tx carrying r·G as R, and a tx key seeded with the public view key each fail the pinned vectors.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Linux GCC Release with `BUILD_TESTS=ON` | Claude Code 2026-11-24 |
+| Tests pass | ctest -LE manual 75/75 after merging master 09beb164 | Claude Code 2026-11-24 |
+| All tasks done | DONE | Claude Code 2026-11-24 |
+
+---
+
+## PaymentGate: harden WalletService::withdrawDeposit
+
+**Started**: 2026-11-23
+**Agent**: Cursor (grok-4.7)
+**Status**: DONE (PaymentGate lib builds on this VM)
+**Scope**: `src/PaymentGate/WalletService.cpp`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Match `createDeposit` sync check, `readyEvent` lock, and exception mapping in `withdrawDeposit` (replaces stale Jules PR #39) | Cursor | 2026-11-23 | DONE |
+| 2 | Build `PaymentGate` target | Cursor | 2026-11-23 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `PaymentGate` with g++-13 | Cursor 2026-11-23 |
+| Tests pass | Not run | |
+| All tasks done | DONE | Cursor 2026-11-23 |
+
+---
+
+## WalletLegacy: drop unused transaction-height lookups in deposit balance
+
+**Started**: 2026-11-23
+**Agent**: Cursor (grok-4.7)
+**Status**: IN PROGRESS
+**Scope**: `src/WalletLegacy/WalletLegacy.{h,cpp}`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove `getTransactionHeights` and unused `heights` parameter from deposit/investment balance helpers (replaces stale Jules PR #61) | Cursor | 2026-11-23 | DONE |
+| 2 | Build `Wallet` target after submodule init | Cursor | 2026-11-23 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `Wallet` with g++-13 | Cursor 2026-11-23 |
+| Tests pass | Not run (gtest vendored build Werror on GCC 13) | |
+| All tasks done | DONE | Cursor 2026-11-23 |
+
+---
+
+## funsa F1, F3, F5: chain scan tool, walletd subaddress methods, stale commitment tests
+
+**Started**: 2026-11-22
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests). F1's mainnet run is not done: no mainnet node is reachable from this session.
+**Plan**: `docs/developer/funsa-subaddress-rollout-plan.md` section 4 (F1, F3, F5) and 4.3 (owner approval 2026-11-22, "f three f five f one").
+**Scope**: `src/ChainScan/{ChainScanFindings,ChainScanner}.{h,cpp}, main.cpp` (new), `src/CMakeLists.txt`, `include/IWallet.h`, `src/Wallet/WalletGreen.{h,cpp}`, `src/PaymentGate/{WalletService,PaymentServiceJsonRpcServer,PaymentServiceJsonRpcMessages}.{h,cpp}`, `tests/UnitTests/{CommitmentOwnerBoundTest,SubaddressWalletTest,WalletdSubaddressRpcTest,ChainScanFindingsTest}.cpp, NullNode.h`, `tests/CMakeLists.txt`, `docs/developer/funsa-subaddress-rollout-plan.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | F5: 33e787a5 removed the legacy commitment form (spendable by the sender and any view-key holder) but left five tests asserting it, and signed neither gate. The tests now assert the refusal: legacy and unrecorded keys do not resolve, a view-only wallet records no legacy key image, scanner and signer agree on owner-bound images and both refuse legacy | Claude Code | 2026-11-22 | DONE; 26/26, a fail-open resolver fails five of them |
+| 2 | F3: `IWallet::createSubAddress(major, minor)` and `getSubAddresses()`; walletd JSON-RPC `createSubaddress {major, minor}` → `{address}` and `getSubaddresses` → `{subaddresses: [{major, minor, address}]}`. (0, 0), a duplicate and a missing index are errors | Claude Code | 2026-11-22 | DONE; `walletd_subaddress_rpc_tests` 2/2 through the production JSON-RPC server, WalletService and WalletGreen |
+| 3 | F1: `fuego-chainscan` pages a node's `/getblocks.bin` from genesis and reports each parsed 0x06 / 0x09 field, each commitment output, and each tx the current subaddress rules reject at its block's version and height; re-inspects a branch after a reorganisation; exit 0 / 1 / 2 for clean / findings / incomplete | Claude Code | 2026-11-22 | DONE; `chain_scan_findings_tests` 9/9 (checks, paging, range, reorg); run against a local testnet `fuegod` (1 block, exit 0) and refused a mainnet-genesis scan of that node with exit 2 |
+| 4 | Shared `tests/UnitTests/NullNode.h` replaces a copy in each wallet test | Claude Code | 2026-11-22 | DONE |
+
+**Mutation checks**: a fail-open commitment resolver, swapped subaddress indices in WalletService, and no reorg handling each fail their tests.
+
+**Open items:**
+- F1 is a tool, not a result. Run it against a synced mainnet node (section 4.3) and record the summary line; until then the v11 gate item "F1 scan result recorded" stays open, and F5's claim that no commitment output exists on mainnet is unverified.
+- The 1000-block paging of a real node was exercised only through the in-memory source; the live run had one block.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Linux GCC Release with `BUILD_TESTS=ON`: all targets | Claude Code 2026-11-22 |
+| Tests pass | ctest 75/75 | Claude Code 2026-11-22 |
+| All tasks done | DONE; mainnet scan pending | Claude Code 2026-11-22 |
+
+---
+
+## funsa F2: subaddress kind and index in the wallet key record
+
+**Started**: 2026-11-21
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests).
+**Plan**: `docs/developer/funsa-subaddress-rollout-plan.md` section 4.2 (owner approval 2026-11-21, "yes f two").
+**Scope**: `src/Wallet/{WalletRecordCrypto.{h,cpp} (new),WalletGreen.{h,cpp},WalletIndices.h,WalletSerializationV2.{h,cpp}}`, `tests/UnitTests/SubaddressWalletTest.cpp`, `docs/developer/funsa-subaddress-rollout-plan.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `WalletRecordCrypto`: one module seals and opens the view-key record and the address records (ChaCha8 + HMAC-SHA256, unchanged algorithm and MAC key); plaintext buffers wiped | Claude Code | 2026-11-21 | DONE |
+| 2 | Wallet file version 10: each address record also holds its kind (standard, V2 subaddress, not yet recorded) and (major, minor). The record wins over the cache; a V2 record must derive from the wallet's view key and primary spend key, or loading fails | Claude Code | 2026-11-21 | DONE |
+| 3 | v8/v9 files are rewritten as v10 on load (original kept as `<file>.v<N>.backup`, cache and IV counter carried over). Non-primary records start unrecorded; the first cache that loads fills them after the derivation check and they are written back. Without a cache they load as standard, as before | Claude Code | 2026-11-21 | DONE |
+| 4 | Pre-existing ChaCha8 keystream reuse fixed: `reset()` re-encrypted every record under one IV; the legacy-file conversion gave the first spend record the view keys' IV; the v7→v8 migration gave every record one IV. Sealing now always takes the next IV and advances it | Claude Code | 2026-11-21 | DONE |
+| 5 | Pre-existing since 4ab50eb9 (2026-05-14): `shutdown()` wipes the password, after which `reset()` and the address import that rescans reloaded with an empty password, so both always failed with an integrity error. `shutdownAndReload` keeps its own copy, wiped after use | Claude Code | 2026-11-21 | DONE |
+| 6 | Tests (`subaddress_wallet_tests`, 8 new, 11/11): keys-only save, lost cache, corrupted cache, v9 upgrade then cache loss, v9 without cache, record with another index refused, `reset()` of a password-protected wallet, distinct IVs for every record and the cache | Claude Code | 2026-11-21 | DONE |
+
+**Mutation checks**: storing every record as standard, never recording from the cache, skipping the derivation check, not advancing the IV, and reloading with the wiped password each fail their tests; restoring the code passes.
+
+**Consequences:**
+- Binaries before this change refuse a v10 file ("Unsupported wallet version") instead of loading V2 records as standard ones. Upgrading a wallet is one-way except through the backup file.
+- A v8/v9 wallet whose cache never loads keeps its subaddresses as standard records until a cache load succeeds; nothing can recover the index without it.
+- Records sealed under a reused IV before this change stay as they are until rewritten; `reset()` or the v10 upgrade rewrites every record.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Linux GCC Release with `BUILD_TESTS=ON`: all targets | Claude Code 2026-11-21 |
+| Tests pass | ctest 72/73; the failure is `commitment_owner_bound_tests`, present on `master` since 33e787a5 | Claude Code 2026-11-21 |
+| All tasks done | DONE | Claude Code 2026-11-21 |
+
+---
+
+## DeXFG: legacy cooperative escrow spend
+
+**Started**: 2026-11-21
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests).
+**Plan**: `docs/dexfg/SWAP_REMEDIATION_PLAN.md` section 7 (owner approval 2026-11-21, "fix swap").
+**Scope**: `src/SwapDaemon/{SwapTxBuilder.{h,cpp},SwapDaemon.{h,cpp},SwapPeerProtocol.{h,cpp},SwapStateMachine.cpp,SwapTypes.h}`, `src/SwapDaemon/tests/{test_ring_collab,test_swap_state_machine_spv}.cpp`, `docs/dexfg/SWAP_REMEDIATION_PLAN.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Claim and refund pick their route from the escrow output on chain: a v11 swap-escrow output goes direct, a `KeyOutput` to the escrow key goes cooperative (amount protocol 1 only), anything else waits. Before, a set `escrowTxHash` always chose the direct route, which a legacy escrow can never pass | Claude Code | 2026-11-21 | DONE |
+| 2 | The cooperative spend's tx key is `H_s(domain ‖ 8ab·G ‖ escrow key ‖ destination)`: equal for both parties, unknown to anyone else, so every build signs one prefix and the spend cannot be linked to its escrow by recomputing the key (secrets wiped with `OPENSSL_cleanse`) | Claude Code | 2026-11-21 | DONE |
+| 3 | Leader/follower rounds: the destination owner (Alice for the claim, Bob for the refund) picks the ring and the 0x09 decision and sends Round 1; the follower adopts both, then sends Round 1 and Round 2. A Round 1 that changes a held ring, 0x09 flag or peer nonce, and a changed Round 2, are refused | Claude Code | 2026-11-21 | DONE |
+| 4 | `janusFiller` in the signed Round 1 digest and JSON (a message without it is refused) and persisted; round state saved by the old code is discarded on load unless its tx was already broadcast | Claude Code | 2026-11-21 | DONE |
+| 5 | The assembled tx is broadcast only if its ring signature verifies; a send refused because the peer already sent it counts as sent; only the leader records the protocol fee. The per-tick path also lets a follower answer, and fixes the refund destination it used for Alice (her own key instead of Bob's) | Claude Code | 2026-11-21 | DONE |
+| 6 | Tests: `test_ring_collab` 6/6 (both parties build independently and assemble one verifying tx, with and without 0x09; a different 0x09 decision cannot complete; the tx key is shared, per destination, and differs for an outsider); `test_swap_state_machine_spv` 30/30 (flag survives reload, pre-fix rounds discarded, flag signed and required) | Claude Code | 2026-11-21 | DONE |
+
+**Mutation checks**: a random tx key, assembly without signature verification, no reset of old rounds, and an unsigned flag each fail their test; restoring the code passes.
+
+**Open items:**
+- Not covered by tests: the route lookup, the leader/follower sequencing in `SwapDaemon` and the Round 1 refusals. They need a node RPC; check them on testnet with two daemons before relying on them.
+- Both parties must run this daemon. An old daemon's Round 1 is refused, and it could not complete the spend anyway.
+- A leader whose node is still before v11 sends no 0x09; if the spend is not mined before v11 + 720 it is rejected and the rounds must be redone.
+- Legacy escrows exist only if DeXFG ran on mainnet before 96293c48 (2026-08-20); that is not known from the repository.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Linux GCC Release with `BUILD_TESTS=ON`: all targets | Claude Code 2026-11-21 |
+| Tests pass | ctest 72/73; the failure is `commitment_owner_bound_tests`, present on `master` since 33e787a5 | Claude Code 2026-11-21 |
+| All tasks done | DONE; daemon-level testnet check pending | Claude Code 2026-11-21 |
+
+---
+
+## master build fix: two extra-field types missing from the variant
+
+**Started**: 2026-11-21
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests).
+**Scope**: `src/CryptoNoteCore/TransactionExtra.h`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `master` a3f0bd73 (#79) parses tags 0x0D (`TransactionExtraRemintBurn`) and 0x0E (`TransactionExtraCdCreationFee`) into `TransactionExtraField` and reads them back with `boost::get`, but never added either type to the variant, so `master` does not compile (its "Build check" run 44049378089 failed). Both types are now variant members; the tag values collide with no live tag | Claude Code | 2026-11-21 | DONE; full build, ctest 72/73 (pre-existing `commitment_owner_bound_tests`) |
+
+Not covered: #79's push/pop tests for these tags are in `tests/CoreTests`, which ctest does not run.
+
+---
+
+## funsa F8: a 0x09 Janus base on every key-input transaction
+
+**Started**: 2026-11-17
+**Agent**: Claude Code
+**Status**: DONE (Linux GCC build and tests; not pushed).
+**Plan**: `docs/developer/funsa-subaddress-rollout-plan.md` section 4.1 (F8, owner approval 2026-11-17). F6 closed there: no aliases are registered, so none needs moving.
+**Owner decision (2026-11-17)**: F8 yes. This is a consensus change and a hard fork for every tx builder.
+**Scope**: `src/CryptoNoteConfig.h`, `src/crypto/subaddress.{h,cpp}`, `src/CryptoNoteCore/{SubaddressTx,Currency,Transaction,TransactionApi,TransactionPool,CryptoNoteFormatUtils,Blockchain,Core}`, `include/ITransaction.h`, `src/Wallet/WalletGreen.cpp`, `src/WalletLegacy/WalletTransactionSender.cpp`, `src/Transfers/TransfersConsumer.cpp`, `src/PaymentGate/WalletService.cpp`, `src/SwapDaemon/{SwapTxBuilder.{h,cpp},SwapDaemon.cpp}`, `tests/UnitTests/{SubaddressScannerTest,SubaddressV2Test}.cpp`, `docs/developer/funsa-subaddress-rollout-plan.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Filler `J = H_s("FuegoJanusFiller" ‖ r)·G` (`Crypto::janusFillerForTxSecret`, preimage, scalar and filler secret wiped); `addJanusFillerWhenMissing` writes it through the same field writer as a real Janus base and leaves an existing 0x09 alone | Claude Code | 2026-11-17 | DONE |
+| 2 | Consensus: after `upgradeHeight(11) + JANUS_BASE_GRACE_BLOCKS` (720), a tx with a `KeyInput` needs an extra that parses and contains 0x09; coinbase and txs without key inputs are exempt. `Currency::janusBaseRequiredAtHeight` adds in 64 bits, so an unscheduled v11 height never wraps into enforcement. Block validation, mempool admission and `fill_block_template` each apply it at the height they target | Claude Code | 2026-11-17 | DONE |
+| 3 | Builders add the filler once the tip block is v11: `createOutgoingTransaction` for all 25 WalletGreen and WalletLegacy tx sites, where `TransactionImpl` seals the filler before the first signature (per-output txs keep their own list); `constructTransaction` (new `janusBaseRequired` argument); SwapDaemon `fundEscrow` and `buildUnsignedEscrowSpend`, which fail if the daemon cannot report its tip version. Swap claim and refund txs have no key inputs and are unchanged | Claude Code | 2026-11-17 | DONE |
+| 4 | `messageTransactionKey` takes the recipient kind: only a funsa recipient of a single-key tx uses the 0x09 key. Without this, every standard recipient would lose its messages once a filler is present | Claude Code | 2026-11-17 | DONE |
+| 5 | Tests (`subaddress_scanner_tests`, 11 new): rule on and off, exemptions, unparseable extra, grace boundary and overflow, filler determinism and idempotence, `TransactionImpl` sealing, per-output txs under the rule, tip gating of `createOutgoingTransaction`, `constructTransaction` filler, standard-recipient message beside a filler, block template dropping a grace-era tx after the window | Claude Code | 2026-11-17 | DONE |
+
+**Review findings and open items:**
+- HIGH (consequence, accepted by the owner): after v11 + 720, any wallet, exchange, pool payout script or third-party builder that does not add 0x09 has its txs rejected. Valise V5 must ship the filler before then.
+- MEDIUM: SwapDaemon `buildUnsignedEscrowSpend` draws a random tx key, yet its header says both parties build identical prefixes. Either one side's tx is used for both signatures or the collaborative ring signature cannot complete; not resolved here. If the tx key becomes shared, both parties must also agree on the filler, which they decide from their own node's tip.
+- LOW: a key-input tx whose extra uses a tag the parser refuses is rejected after the grace window. No builder in this repository writes one (checked: every tag written in `src/` parses).
+- LOW: a grace-era tx without 0x09 stays in the mempool until it expires (12 h) but is never placed in a template that enforces the rule.
+- Not covered by tests: the SwapDaemon builders (need a running daemon) and the call wiring in `Blockchain`/`Core` (one line each, compiled).
+
+**Mutation checks**: disabling the consensus check, the seal, the recipient-kind selector, the template filter, the grace comparison (`>=`), the tip gate, and the `constructTransaction` filler each fail the matching test; restoring the code passes again.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Linux GCC Release with `BUILD_TESTS=ON`: all targets | Claude Code 2026-11-17 |
+| Tests pass | ctest 72/73 (`subaddress_scanner_tests` 28/28); the failure is `commitment_owner_bound_tests`, present on `master` since 33e787a5 | Claude Code 2026-11-17 |
+| All tasks done | F8 DONE; Valise V5 filler, xfg-api, explorer pending | Claude Code 2026-11-17 |
 
 ---
 
@@ -63,7 +407,7 @@ status propagation mirrors sub-handler statuses.
 
 **Started**: 2026-11-12
 **Agent**: Claude Code
-**Status**: fuego-suite core DONE (Linux GCC build and tests; not pushed). fuego-valise, xfg-api and explorer work is planned in `docs/developer/funsa-subaddress-rollout-plan.md`, not started.
+**Status**: fuego-suite core DONE (Linux GCC build and tests); on `master` since 8b7d084c (owner approval 2026-11-17). fuego-valise, xfg-api and explorer work is planned in `docs/developer/funsa-subaddress-rollout-plan.md`, not started.
 **Plan**: the funsa subaddress plan (owner upload, 2026-11-12) plus the gaps found in review: per-output Janus keys, strict crediting, fail-closed address parsing, coinbase refusal, deterministic per-output tx secrets, reload re-subscription, Valise send support.
 **Owner decisions (2026-11-12)**: v11 is still upcoming, so the v11 gate stays. Full wallets credit a V2 subaddress output only when its Janus check passes; view-only wallets credit it flagged `unverified`. Change from a funsa source returns to that subaddress. Scope: fuego-suite core plus fuego-valise.
 **Scope**: `src/crypto/subaddress.*`, `src/CryptoNoteCore/{SubaddressTx,SubaddressTxProof,TransactionExtra,Transaction,Currency,CryptoNoteFormatUtils,Blockchain}`, `src/Transfers/{TransfersConsumer,TransfersContainer,TransfersSubscription}`, `src/Wallet/{WalletGreen,WalletIndices,WalletUtils,WalletRpcServer}`, `src/WalletLegacy/{WalletLegacy,WalletTransactionSender}`, `src/PaymentGate/{WalletService,PaymentServiceJsonRpcMessages}`, `src/Rpc/RpcServer.*`, `src/SimpleWallet/{SimpleWallet,TransferCmd}`, `include/{IWallet,IWalletLegacy,ITransfersContainer,ITransfersSynchronizer}.h`, `tests/UnitTests/{SubaddressV2Test,SubaddressScannerTest,SubaddressWalletTest,CommitmentPersistenceTest,TestWalletService}.cpp`, `tests/CMakeLists.txt`, `.github/workflows/check.yml`
@@ -7527,6 +7871,7 @@ Task list:
 |---|------|-------|------|--------|
 | 1 | Appended `CryptoNote::TransactionExtraCdCreationFee` and `CryptoNote::TransactionExtraRemintBurn` to the `boost::variant` typedef | DeepSeek V4.1 Flash Free | 2026-11-17 | DONE |
 | 2 | Audited every `struct TransactionExtra*` against the variant; only `TransactionExtraDepositSecret` (`0xD5`, handled as raw bytes) is outside it by design | DeepSeek V4.1 Flash Free | 2026-11-17 | DONE |
+| 1 | Variant holds both sides' types (35; `BOOST_MPL_LIMIT_LIST_SIZE` is 40). New tags 0x06 / 0x09 do not collide with 0x0D / 0x0E | Claude | 2026-11-17 | DONE |
 
 Sign-off table:
 | Gate | Status |
@@ -7534,3 +7879,166 @@ Sign-off table:
 | Build compiles | DONE — full `build/release` build rc=0 (`fuegod`, `testnetd`, `xfg-swapd`, `fire_wallet`, `unified`) |
 | Tests pass | DONE — core_tests 657/657 |
 | All tasks done | DONE |
+
+| Build compiles | DONE — `make -j4` full build rc=0 |
+| Tests pass | DONE — core_tests 657/657; `ctest -LE manual` 59/59 |
+| All tasks done | DONE |
+
+## Resting-order list, wallet auto-withdraw, `dev_donate`
+
+**Feature name**: abandoned limit orders leave the per-block scan; wallets withdraw their own ended orders; `dev_fund_burn` renamed `dev_donate`
+**Agent**: Claude
+**Start date**: 2026-11-17
+**Decision**: owner, 2026-11-17 (options 2 + 3; name `dev_donate`).
+**Consensus impact**: none to outcomes. The expiry, auction and backstop passes walk `m_restingLimitOrders` instead of every deposit and skip exactly the entries they skipped before (withdrawn or expired), in the same `HashLess` order; pruning walks `m_withdrawnLimitOrders` with the same rule. Both lists are derived from `m_limitDeposits`, never saved, and rebuilt on cache load.
+
+Task list:
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `indexLimitOrder(id)` recomputes one order's membership from its deposit; called at every write: deposit, stop and withdraw (push and pop), expiry and its reversal, prune, restore; `rebuildLimitOrderIndex` after cache load | Claude | 2026-11-17 | DONE |
+| 2 | Expiry, auction and backstop passes walk the resting list; prune walks the withdrawn list | Claude | 2026-11-17 | DONE |
+| 3 | popBlock's fill reversal extracted, unchanged, as `reverseOrderFillsFor(height)` | Claude | 2026-11-17 | DONE |
+| 4 | `limitOrdersDueForWithdraw`: from a wallet's own history, its confirmed deposits that expired or were stopped and that no own withdraw (pending or confirmed; failed ones excluded) claimed | Claude | 2026-11-17 | DONE |
+| 5 | walletd: on each `SYNC_COMPLETED`, withdraw due orders (skips view-only wallets); SimpleWallet: a background thread woken after each sync does the same, joined in `close_wallet`. Any attempt waits `LIMIT_ORDER_WITHDRAW_RETRY_BLOCKS` (10) before the next for that order | Claude | 2026-11-17 | DONE |
+| 6 | `dev_fund_burn` → `dev_donate`: SimpleWallet command, walletd JSON-RPC method, `WalletGreen::devDonate`, `WalletService::devDonate`, `DevDonate` messages, docs; consensus tag and counter names unchanged | Claude | 2026-11-17 | DONE |
+| 7 | Tests: `testRestingOrderListFollowsEveryChange` (real deposit, stop and withdraw transactions pushed and popped; expiry and its reversal), `testLimitOrdersDueForWithdraw`; index check added to `testWithdrawnDepositsPrunedAndRestored` | Claude | 2026-11-17 | DONE |
+
+Not covered by tests: the walletd and SimpleWallet hooks themselves (no wallet harness; they call the tested function and the existing cancel path).
+
+Sign-off table:
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE — `make -j4` full build rc=0 |
+| Tests pass | DONE — core_tests 676/676; `ctest -LE manual` 59/59 |
+| Mutation checks | DONE — dropping `indexLimitOrder` at any of its 10 sites fails a test; ignoring claims, counting unconfirmed deposits, counting failed withdraws, or ignoring stops in `limitOrdersDueForWithdraw` each fail a test |
+| All tasks done | DONE |
+
+### fuego-guardian review (2026-11-17, depth 2: consensus, wallet, security, adversarial, quality)
+
+Scope: `origin/master..HEAD` (variant-type build fix, resting-order list, auto-withdraw, `dev_donate`).
+
+| # | Severity | Finding | Fix | Status |
+|---|----------|---------|-----|--------|
+| G1 | HIGH (present on `master` before this branch) | `rebuildCache` reset every consensus field except `m_limitDeposits`. The cache loader reads `limit_deposits` before later sections; when a later section fails, `rebuildCache` replays from genesis holding deposits from heights it has not reached, and those orders rest in and fill at earlier auctions, so the node computes state its peers do not | `rebuildCache` clears `m_limitDeposits` and rebuilds both lists; `testRebuildCacheForgetsUnreplayedDeposits` | DONE; removing the clear fails 2 checks |
+| G2 | HIGH (walletd availability) | `refresh()` ran the auto-withdraw under `EventLock(readyEvent)`. `resetWallet`/`replaceWithNewWallet` hold that lock and wait for `refresh()` to finish, so a sync landing during a reset deadlocked walletd | the pass returns at once when `readyEvent` is held, and retries after the next sync; any exception is logged instead of ending the refresh loop | DONE; not covered by a test |
+| G3 | MEDIUM | SimpleWallet's auto-withdraw thread was joined only in `close_wallet`; TestnetWallet returns from `run()` without `deinit()`, so a joinable `std::thread` was destroyed and the process aborted at exit. An exception from the pass also escaped the thread | `~simple_wallet()` stops and joins the thread; the loop catches and reports exceptions | DONE; not covered by a test |
+| G4 | LOW | An order the node does not list (in-process node, which has no `getLimitDeposits`) was retried every 10 blocks with a warning each time | one `getLimitDeposits` call per pass with due orders; an unlisted order is reported once and skipped until restart | DONE; not covered by a test |
+| G5 | LOW | `pruneSettledLimitDeposits` dereferenced `find` without an end check | `at()` | DONE |
+
+Informational, not changed:
+- `/get_limit_orders` reports `withdrawn = withdrawn || expired`, and `NodeRpcProxy` sets `expired = false`, so a wallet cannot tell an expired order from a withdrawn one over RPC. Auto-withdraw does not depend on that field (it reads its own history); `get_limit_orders` in walletd shows expired orders as withdrawn.
+- SimpleWallet's thread calls WalletLegacy and `NodeRpcProxy` while the console thread may also call them; `cancel_order` already runs the same calls from the console thread.
+- A withdraw sent at the first sync after expiry ties the wallet's online time to the order's expiry height.
+
+Score: 84/100 after fixes. Verdict: merge after CI. Open: the wallet hooks have no automated test (no walletd or SimpleWallet harness); Clang, macOS and Windows were not built locally.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE — `make -j8` full build rc=0 |
+| Tests pass | DONE — core_tests 681/681; `ctest -LE manual` 59/59; ASan+UBSan core_tests 681/681, no ASan/LSan reports (UBSan misaligned-load report in `crypto/crypto.h`, unchanged code) |
+| Mutation check | DONE — G1 |
+| Signed | Claude, 2026-11-17 |
+
+## V12 TODO follow-ups: CD activation height, stop-tag tests, CLI CD sender, node RPC threading
+
+**Agent**: Claude
+**Start date**: 2026-11-18
+**Plan**: `docs/V12_LAUNCH_TODO.md` (must-do 1; should-do stop-tag tests and testnet `cdActivationHeight`). Owner: "proceed with remaining tasks". The CD-terms / ring-size reset stays on hold by owner decision; the Bonus Vault review is an owner decision and has no code here.
+**Consensus impact**: testnet only. `cdActivationHeight()` moves from the testnet v11 height (30) to its v12 height (180). No past valid claim changes: a CD exists only after height 181, so its ring's youngest member is above 180. Mainnet unchanged (`CD_ACTIVATION_HEIGHT` = v12 height).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `cdActivationHeight()` returns the v12 height on every network. Testnet's v11 value let a ring whose youngest member sat in the v10 block at height 30 (legacy commitments allowed there) pass the legacy-deposit floor. `testCdActivationHeight` asserts on both networks that the last legacy-capable height is below the floor and the floor block is not v12 | Claude | 2026-11-18 | DONE |
+| 2 | Stop tag: `testRestingOrderListFollowsEveryChange` also checks the escrow is unchanged by stop push and pop | Claude | 2026-11-18 | DONE |
+| 3 | WalletLegacy CD sender: XFG inputs for network fee + declared CD fee with XFG change; HEAT decoys fetched per distinct HEAT amount (`WalletGetCommitmentDecoysForAmountRequest`, no height cap, so the real input is not always the youngest member); every input added before any is signed; key-input and commitment secrets wiped (`HeatDepositSigningKeys`); unconfirmed accounting records only the XFG spent. SimpleWallet rounds the CD fee padding up, as WalletGreen does | Claude | 2026-11-18 | DONE; end-to-end blocked (row 6) |
+| 4 | `DynamicRingSizeCalculator::commitmentRingSize` (moved from WalletGreen's anonymous namespace) shared by both wallets | Claude | 2026-11-18 | DONE |
+| 5 | `NodeRpcProxy::jsonCommand` runs on the proxy's worker thread (`runOnWorkerThread`). Synchronous calls from the console, auto-withdraw or walletd threads used the worker's `System::Event` and HTTP client from another thread; on testnet `heat_cd` hung in `getHearthTwap` while the worker sat in `updateBlockchainStatus` on the same lock. Calls already on the worker run directly | Claude | 2026-11-18 | DONE; `heat_cd` no longer hangs on testnet |
+| 6 | Found, not fixed (V12 TODO must-do 0, 0b): wallets never record `HEAT_TERM` outputs (`TransfersContainer::isIncluded`), so SimpleWallet showed 0 HEAT after a confirmed mint; the node's HEAT decoy RPC can return pool-reserve and XFG-class members that consensus rejects | Claude | 2026-11-18 | OPEN, needs owner plan approval |
+| 7 | Found, not fixed (V12 TODO should-do): WalletLegacy LP add mixes HEAT into XFG selection and signs before all inputs are added; other WalletLegacy commitment spends fetch decoys for one amount only; `heat_cd` usage text; `--start-mining` flag | Claude | 2026-11-18 | OPEN |
+
+Testnet run (2026-11-18, isolated node, scratch data): mined to height 220; `mint_heat 400` confirmed (`heat_supply` 497525000); `heat_cd 30 6` hung before row 5, and after row 5 returned "Insufficient HEAT ... Available: 0" (row 6). The CD sender has not built a transaction against a node yet.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE — `make -j8` full build rc=0 |
+| Tests pass | DONE — core_tests 692/692; `ctest -LE manual` 59/59 |
+| Mutation check | DONE — testnet floor back at the v11 height fails `testCdActivationHeight` (2 checks) |
+| End-to-end CD on testnet | NOT DONE — blocked by row 6 |
+| Signed | Claude, 2026-11-18 |
+
+## HEAT spends end to end: consensus, node, transfers, both wallets
+
+**Agent**: Claude
+**Start date**: 2026-11-18
+**Plan**: `docs/V12_LAUNCH_TODO.md` item 0 (owner approved 2026-11-18: "fix heat wallets before v eleven and decoy issue and any other issues").
+**Consensus impact (v11+ blocks only; mainnet has no v11 blocks):** rings of post-v11 `HEAT_TERM` members are valid; any `HEAT_TERM` member created before v11, and any DIGM member, is refused; only CD terms are time-locked or count as CDs; LP remove pays the declared amounts, capped by the formula. Node-local (all versions): popping a block no longer clears the output indexes; a commitment spend connects; the stateless output check uses the network's CD term range.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `checkCommitmentSpendInput` / `checkCommitmentTransferInput`: post-v11 all-`HEAT_TERM` rings valid; pre-v11 burns and DIGM refused (`isUnspendableAfterHeatwave`); maturity and CD status from `isCdCommitmentTerm` (`testHeatRingsAfterHeatwave`, `testMarkerTermRingsAfterHeatwave`) | Claude | 2026-11-18 | DONE |
+| 2 | Decoys: `ring_term` on the RPC and `INode`; the node returns only ring-valid members (`ringMayHoldDecoy`); wallets pass the input's term; HEAT spends no longer cap decoy height (`testNodeDecoysAreRingValid`) | Claude | 2026-11-18 | DONE |
+| 3 | LP remove pays the declared payout, capped by the formula; reversal uses the recorded amounts (`testLpRemovePaysTheDeclaredAmounts`) | Claude | 2026-11-18 | DONE |
+| 4 | `isCdCommitmentTerm` / `isWalletHeatTerm` in `AssetType` shared by consensus, the transfers container and both wallets | Claude | 2026-11-18 | DONE |
+| 5 | Transfers: `IncludeTypeHeat`; marker terms not time-locked in the container (`HeatIsListedOnlyUnderTheHeatType`, `MarkerTermOutputsBecomeSpendable`) | Claude | 2026-11-18 | DONE |
+| 6 | WalletGreen: deposit index unique per (transaction, output); HEAT records spendable on arrival; HEAT balances by unlock height; available balance = key + multisig outputs; sell proceeds as XFG outputs; decoy terms; decoy RPC errors fail the spend | Claude | 2026-11-18 | DONE; not run end to end |
+| 7 | WalletLegacy: HEAT records (recorded on confirmation for own and external transactions); HEAT balance from spendable records; one commitment pipeline for CD, send HEAT, sell, LP add/remove, HEAT-escrow orders and CD withdraw (XFG fee inputs, decoys per ring, all inputs before any signature, keys wiped, CD payouts in HEAT); inputs verified against their records; order lookup outside the cache lock | Claude | 2026-11-18 | DONE |
+| 8 | WalletLegacy storage: `reset` clears deposits and indexes; own transactions store their hash; deposit height, unlock height and hash rebuilt on load; failed sends release their deposits, also on load | Claude | 2026-11-19 | DONE |
+| 9 | LP quotes from the node's reserves and share supply (`HearthQuote`) for SimpleWallet and the wallet RPC; `lp_claim` / `amm_claim_lp_fees` removed (no v11 settlement) | Claude | 2026-11-18 | DONE |
+| 10 | Node: `popTransactions` no longer clears output indexes (`testBlockPopKeepsEarlierOutputs`); commitment spends connect (`testCommitmentSpendConnectsOnce`); `check_outs_valid` takes the network's term range (`testOutputCheckUsesTheNetworkTermRange`); v11 transactions skip the pre-v11 aggregate amount check; `get_limit_orders` request fields initialised; cache keeps the commitment index (`testCommitmentOutputsSurviveRestart`) | Claude | 2026-11-19 | DONE |
+| 11 | Console prints command exceptions; `heat_cd` usage text; Bonus Vault wording (AGENTS.md, RPC comments, wallet output) | Claude | 2026-11-19 | DONE |
+
+Testnet (SimpleWallet, 2026-11-19): mint, sell, CD (AuntPoL XFG leg +0.5970393 XFG = declared fee), send HEAT, LP add, LP remove, CD claim, HEAT-escrow order and its withdraw, reopen without rescan — each mined and checked against node state.
+
+Open: walletd end to end; concurrent WalletLegacy sends can pick the same fee input (seen once, retried and settled); CD interest with a funded vault; testnet day estimates in `list_cds`.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE — `make -j8` full build rc=0 |
+| Tests pass | DONE — core_tests 740/740; `ctest -LE manual` 59/59; unit tests 36/36 (BUILD_TESTS=ON) |
+| Mutation checks | DONE — every consensus, node and container rule above fails its test when reverted |
+| End to end | SimpleWallet DONE; walletd NOT DONE |
+| Signed | Claude, 2026-11-19 |
+
+## V11 production readiness plan
+
+**Agent**: Claude
+**Start date**: 2026-11-19
+**Plan**: owner instruction 2026-11-19 ("version eleven production ready first then twelve"); written as `docs/V11_LAUNCH_TODO.md`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `docs/V11_LAUNCH_TODO.md`: testnet v11 window (owner decision), live passes on both wallets, two-node reorg and resync, mainnet replay, concurrent WalletLegacy sends, release documents, CI, earlier blockers | Claude | 2026-11-19 | DONE |
+| 2 | CI: the Mintlify check failed on an unescaped `<` in `docs/PQ-MIGRATION-PLAN.md` (already on `master` since #69); escaped | Claude | 2026-11-19 | DONE |
+| 3 | `RELEASE_NOTES_V11.md`: testnet v11 activates at block 30, not 25 | Claude | 2026-11-19 | DONE |
+| 4 | Plan item 5: WalletLegacy sends reserve their selected inputs when the transaction record is created (`WalletTransactionSender::claimSelectedInputs`, `WalletUnconfirmedTransactions::reserveOutputs` / `releaseReservedOutputs`); building moves them to the unconfirmed set, failure releases them; `makeSendRequest` validates message addresses before creating the record. `NullNode` test stub moved to `tests/UnitTests/NullNode.h` | Claude | 2026-11-19 | DONE |
+| 5 | CI (PR #83, both Ubuntu jobs): `commitment_owner_bound_tests` failed 5 cases that still expected the legacy commitment form, which commit 33e787a5 removed from `resolveCommitmentSpendKeys` and `deriveRecordedCommitmentKeyImage` (entry "Remove legacy commitment derivation", tests left PENDING; `master` CI does not compile, so it never ran). Tests now assert the documented behaviour: legacy and unrecorded keys are refused, the scanner records no legacy image, owner-bound images differ from legacy ones. The earlier local "ctest 59/59" did not include this target | Claude | 2026-11-19 | DONE |
+| 6 | Plan item 9 (owner request 2026-11-19): regression audit, in-process end-to-end scenarios on the unbuilt `tests/IntegrationTestLib`, inventory gate read from the code's own feature lists, release-notes gate. Item 1 notes `testnetd` uses the same testnet heights | Claude | 2026-11-19 | PLANNED |
+| 7 | Plan item 1 (owner decision 2026-11-19, testnet consensus change; every testnet node must reset): testnet v12 after 1000. Testnet schedule moved to named constants (`TESTNET_UPGRADE_HEIGHT_V2..V12`, `TESTNET_DIFFICULTY_TARGET`) applied by `CurrencyBuilder::testnet()` instead of being overwritten in `Currency::init()`; mainnet values unchanged (`applyMainnetSchedule`). Guardian review fixes: on start a stored chain is checked against the whole upgrade schedule and rolled back to the last valid block (`firstBlockWithWrongMajorVersion`); testnet uses its own P2P network id; values pinned by test | Claude | 2026-11-19 | DONE |
+| 8 | Guardian review of row 4 (WalletLegacy): a held output cannot be claimed by a second send; fusion selection skips held outputs; a completed send releases its reservation (multisig withdraw never reached `add()`); `withdrawDeposits` refuses deposits an in-flight spend holds; `erase` removes both the unconfirmed and spent-deposit records; on load a never-built send is failed and releases its deposits; a node's decoy answer must hold one set per selected input for that amount (short answers read past the vector) | Claude | 2026-11-19 | DONE |
+| 9 | Guardian pass 2 fixes: the node refuses to start when the first wrong-version block is deeper than `MAX_ROLLBACK_HISTORY` (state could not be undone) and skips the version check for a non-increasing schedule (`Currency::hasIncreasingUpgradeSchedule`); testnet genesis generator keeps the mainnet v10 nonce; one testnet difficulty-target constant; `P2pNodeConfig` uses the testnet network id; a send is refused before its record exists if an input is held (`recordSendHoldingInputs`); a deposit spend the node dropped expires and releases its deposits; dropped unconfirmed spends and amounts with no decoys no longer abort debug builds; `INodeTrivialRefreshStub` answers decoys in request order | Claude | 2026-11-19 | DONE |
+| 10 | Plan item 9.2: `IntegrationTestLib` built again (core constructor, thread includes, `getCore`); `heat_e2e_tests` with 5 scenarios (mint, send HEAT, sell, LP add/remove, reopen) on a real in-process node and real wallets, checked against node state. Shared quotes `quoteHeatMint` / `quoteSwapOutput` in `HearthQuote`, used by SimpleWallet `mint_heat` and the Hearth swap command | Claude | 2026-11-19 | DONE |
+| 11 | Found by the e2e rescan scenario: `TransfersContainer` indexed commitment outputs under a `Commitment` spend descriptor while commitment inputs looked them up as `Key`, so spent HEAT/CD/LP outputs were never marked spent (both wallets; a rescan or restore counted spent HEAT). Commitment outputs now use the key-image descriptor; `spendCommitmentOutput` serves CommitmentSpend and CommitmentTransfer inputs (the latter hit an assert). Scenario 6 (reset and rescan) added; in-process test node now sets its P2P testnet flag | Claude | 2026-11-21 | DONE |
+| 12 | Guardian pass 3 fixes: WalletLegacy `reset` clears pending deposit spends (an expiry after reset wrote past the cleared transaction list); deposit spends expire from their transaction's send time, also after a reload, and together with their unconfirmed record; a confirmed own withdraw marks its deposit spent again; wallet live time is twice the pool's; mint quotes report a pool or connection error instead of "no TWAP"; the swap command quotes from one pool snapshot and its mint hint includes the premium; view-only wallets keep every owner-bound commitment output (zero key images collided); transfers cache version 4 refuses pre-4 caches holding commitment outputs so the wallet rescans; WalletGreen rejects decoy answers that do not match its inputs; the e2e target needs CMake 3.24 and is skipped below it | Claude | 2026-11-21 | DONE |
+| 13 | Guardian pass 4 fixes: the wallet file never saves a transaction's send time, so row 12's stamping released every pending deposit withdraw on load (its test passed regardless); spends now take the saved send time of their unconfirmed record, else the load time, with tests that a fresh withdraw survives a reload and an old one expires. A pre-version-4 transfers cache raises `TransfersCacheNeedsRescan`; walletd keeps its transaction history and resynchronizes instead of clearing it. Mint quotes take the TWAP from the same pool query (`INode::AmmPoolInfo::hearthTwap`) | Claude | 2026-11-21 | DONE |
+| 14 | Guardian pass 5 (PASS) low findings: legacy deposit withdraws get an unconfirmed record (amount 0, no key inputs) so they expire from their saved send time; the V1 walletd loader resets cached balances on a cache rescan; `/amm_pool_info` response fields default to 0; synchronizer-level test that an old cache with commitments loads fresh for a rescan | Claude | 2026-11-21 | DONE |
+| 15 | Guardian pass 6 fixes: the V1 walletd loader zeroes the wallet totals along with each wallet's balance on a cache rescan (they were left stale and the rescan added to them; untested: no V1 writer exists to build a file); the synchronizer test uses two subscriptions so it fails if the rollback is removed; a sender-level test drives a legacy deposit withdraw and checks it expires from its send time after a reload | Claude | 2026-11-21 | DONE |
+| 16 | Merged `master` (funsa F8 janus base, tx-extra variant fields, legacy escrow fix): kept the branch's deletion of the old WalletLegacy senders and applied F8 to every remaining builder, the unified commitment pipeline included; guardian review of the merge PASS. Its findings fixed: e2e scenarios assert every wallet-built transaction carries a janus base under the enforced rule; `InProcessNode::getLastKnownBlockHeight` no longer wraps to the largest height with no peers (it reads as the newest block version, and it was the cause of WalletLegacy's endless sync-progress loop against an in-process node). Found while testing that: `~WalletLegacy` dereferenced a null sender when destroyed mid-load, and leaked the sender (`release` instead of `reset`); fixed, untested (the load race is not deterministic) | Claude | 2026-11-21 | DONE |
+| 17 | Guardian review of row 16 (PASS) follow-ups: `WalletLegacy::shutdown` frees its sender (it leaked one per shutdown); `InProcessNode::getKnownBlockCount` is the known height plus one, as NodeRpcProxy reports; WalletGreen fusion selection reads the node height once per call; e2e scenarios require sync completion (fails with the old wrapped height) and fail fast on a wallet load error. Open, non-blocking: `doLoad` can still finish after a destructor started (creates a sender nobody stops; benign today); a stale in-process node with no peers builds transactions without a janus base that the network rejects after the grace window; no unit test of the in-process known-height formula | Claude | 2026-11-21 | DONE |
+| 18 | Owner requests 2026-11-25: `addMarketSellAuthToExtra` writes varints as consensus parses them (it wrote fixed-width values; the extra re-serializer used it), shared `appendVarint` with the limit-deposit writer, round-trip test. FCI docs (release notes, FCI page, what-is-heat, AGENTS.md): under v11 the FCI records votes and runs every step except the hearthstone re-base and DIGM rewards to FCI-voting blocks, both v12. Plans: 0xD5 deposit secret is dead COLD code (removal proposed), HEAT-to-funsa single-key form (V11 TODO 10.3), DIGM vote rewards (V12 TODO) | Claude | 2026-11-25 | DONE |
+| 19 | Plan item 9.2, e2e for every v11 wallet operation except CDs (v12): 10 more scenarios (bought HEAT, funsa receive and spend, funsa-held XFG paying mint/swap/order place/withdraw, dev donation burn and quarter re-mint, alias, SELL_XFG and BUY_XFG order fill and withdraw, stopped and expired order auto-withdraw). `WalletOperations` holds the console's alias, dev-donation and order-history logic so tests drive the same code. `ICore::getLimitOrders`, `InProcessNode::getLimitDeposits` (the in-process node returned no orders); `/get_limit_orders` reads a locked snapshot (`Blockchain::limitDepositsSnapshot`; it read the live map unlocked). Defects the scenarios found, fixed: `register_alias` always failed (empty owner address; it now publishes a derived subaddress as owner); `WalletLegacy::sendTransaction` replaced every fee with the minimum, so a dev donation or a mainnet alias fee never carried its re-mint burn (now at least the minimum); order withdraw and treasury donation used a fixed maximum ring with no testnet bootstrap size (`MixIn count is too big`); HEAT on a funsa subaddress was not in the balance and could not be spent (sender looked only in the main container, signed with the master spend key); every HEAT operation signed XFG inputs from a subaddress with the master keys and was rejected (`keysSpending`). Each fix fails its scenario when reverted | Claude | 2026-11-25 | DONE |
+| 20 | Guardian review of row 19 (PASS WITH FINDINGS) fixes: an alias owned by a subaddress is refused before v11 (it could be registered and paid for but not paid to or released until the fork), in the planner and up front in `register_alias`; `dev_donate` refuses amounts above the money supply (the fee sum wrapped); the alias prompt shows the burn and network fee and warns that the burn is kept if another registration takes the alias first; subaddress registration holds the wallet cache lock while it extends the subaddress lists; `/get_limit_orders` and `core::getLimitOrders` walk the orders under the chain lock and stop at the page limit (`Blockchain::visitLimitDeposits`) instead of copying the map. New `wallet_operations_tests` (6) cover the mainnet alias burn, pre-v11 dev-fund path, refused subaddress owner, alias names and donation bounds; each guard fails its test when removed. Open, owner decision (consensus): a registration that loses the race for an alias still burns its fee (front-running costs the victim 1 XFG). Not changed, from `master`: `/get_alias_by_address` hashes the address string while registration stores the key hash, so it never matches and the wallet's "address already has an alias" check sends the master address to the daemon for nothing | Claude | 2026-11-26 | DONE |
+| 21 | Owner requests 2026-11-26. (a) Consensus, v11: an alias registration's re-mint burn is kept only when the alias registers. `Blockchain::aliasRegistrationsSucceed` (in `validateSettlement`) makes a transaction invalid when its registration would fail against the index (`AliasIndex::canRegister`, extracted from `registerAlias` with `admits`/`canonicalEntry`) or against an earlier claim on the alias name or owner hash in the block (`SettlementScratch::aliasNames`/`aliasAddressHashes`, alias transfers included); the block template takes one claim per name and owner (`PoolTouch`). A type-0 registration no longer settles. (b) `Blockchain::getAliasByAddress` hashes the parsed keys of standard and funsa addresses (it fell back to a string hash for every funsa owner and never matched); the unused AliasIndex string-hash lookups are removed; `register_alias` no longer sends the master address to the daemon and checks each derived subaddress (`aliasHeldBy`). (c) V11 TODO 10.3: HEAT to one funsa subaddress takes the single-key form (`ITransaction::sendToOneSubaddress`, `outputDerivation`; every commitment output key goes through the transaction's derivation, `deriveCommitmentKeyFor`) in WalletLegacy and WalletGreen. (d) Found by the new walletd scenario: every walletd HEAT operation defaulted to the maximum ring and failed on testnet ("MixIn count is too big"); `requestMixinOuts` returns the ring size and clamps it to the decoys the node has on testnet only. Tests: core `testAliasBurnOnlyWhenRegistrationSucceeds`, `single_subaddress_transaction_tests` (6), e2e racing alias registrations, alias by address, single-key form for both wallets (`WalletdHeatToFunsaReadsLikeAnyPayment`, first walletd e2e). Each change fails its test when reverted | Claude | 2026-11-26 | DONE |
+| 22 | Guardian review of row 21 (PASS WITH FINDINGS) fixes: from v11 the coinbase may carry no alias release or transfer (applied first in its block, a miner's transfer could take a victim's owner hash after the victim's registration settled, keeping its burn); a v11 alias release or transfer that would not apply makes its transaction invalid and is checked with the same code that applies it (`aliasReleaseRejection`, `aliasTransferRejection`, shared `aliasOwnerHash`/`aliasOwnershipChallenge`; a proof-less transfer could otherwise claim an owner hash and censor a registration), and each claims its alias name in the block; `AliasIndex::registrationRejection` names the reason (reserved, not a regular alias, taken, owner already has an alias); one `AliasIndex::canonicalName` (unsigned-char `tolower`) for index, validation and pool; the pool drops transactions whose alias tag can no longer apply at its periodic cleanup (`aliasTagNoLongerApplies`, not for transactions returned by a popped block); `register_alias` fetches the alias list once instead of sending each candidate subaddress to the daemon; the prompt states a losing registration burns nothing; `TransactionImpl` wipes its tx secret and single-subaddress derivations on destruction, walletd wipes its copied view secret. Not changed (by design of HEAT v11): the HEAT send tag publishes the amount and commitment amounts are public, so the payment output is identifiable by amount until hidden amounts (v12). Tests: core alias tests (signed and forged release and transfer, claims, coinbase alias tags), `pool_alias_eviction_tests`; each fix fails its test when reverted | Claude | 2026-11-26 | DONE |
+| 23 | Guardian pass on row 22 (PASS WITH FINDINGS) fixes: the pool's alias eviction ran at pool init, before the chain loads, where the settlement check takes the pre-v11 branch and rejects every re-mint burn, so every pending v11 registration was dropped on restart and kept out for the forget period; it now asks the validator an alias-only question (`ITransactionValidator::aliasTagsCannotApply`, false on an empty or pre-v11 chain) and does not mark evicted transactions as recently deleted (a reorg can undo the winning claim). Consensus, v11: a registration's owner hash must be the hash of its parsed owner address (it was never checked, so anyone could take another's owner hash). `TransactionImpl` wipes every single-subaddress derivation copy; `register_alias` compares owners by parsed keys. Tests: owner-hash binding, pre-v11 eviction guard, re-relay after eviction; alias core tests use real owner accounts | Claude | 2026-11-26 | DONE |
+| 24 | Guardian pass on row 23 (FAIL, fixed): walletd `registerAlias` hashed the master keys but published a derived subaddress as owner, so under the row 23 owner-hash rule every walletd registration was refused; it now builds through the console's `planAliasRegistration` (owner hash of the published subaddress, refused before v11) and sets its change address (missing since the subaddress was added, so walletd alias registration had never succeeded: "Change address required"). Also: `sendToOneSubaddress` keeps its keys only after the form is written; `/get_all_aliases` reports a failure instead of an empty list, and `register_alias` refuses on it; the console's pending-alias check parsed the first extra byte and never matched — `hasPendingAliasRegistration` parses the extra. Tests: e2e `WalletdAliasIsOwnedByAFreshSubaddress` (fails with the old builder), pending-alias assertions, planner owner-hash assertion | Claude | 2026-11-26 | DONE |
+| 25 | Guardian passes 12 (commit 3e6fb8b3) and 13 (PASS WITH FINDINGS) fixes, walletd and console alias registration: the change address must be the wallet's own; the alias list comes from the node in one request (`INode::getRegisteredAliases`, `ICore::getRegisteredAliases`; NodeRpcProxy via `/get_all_aliases`, InProcessNode via core; other nodes fail closed) and a taken alias is refused before anything is added; the owner is the first free subaddress (ALIAS_SUBADDRESS_MAJOR = 1, minor 1..) in both wallets, apart from payment subaddresses (major 0; the console refuses major 1 for them); a restored wallet does not yet recreate its alias owners by itself (open); the balance is checked before the owner subaddress joins the container, and it is removed when a send fails before recording a transaction (kept when one was recorded, since the node may hold it). `hasPendingAliasRegistration` ignores incoming transactions; `list_aliases` reports a daemon failure; `sendToOneSubaddress` is exception-safe (parse, swap, then keep the keys). Tests: walletd scenario — foreign change address, unfunded wallet, taken alias add no subaddress; owner at (1, 1); each guard fails its assertion when removed. Not tested: a relay error after the node accepted the transaction | Claude | 2026-11-26 | DONE |
+| 26 | Guardian pass 14 (PASS WITH FINDINGS) fixes: `WalletGreen::deleteAddress` read the erased iterator to find which stored keys to drop (undefined behaviour; it could drop another address's keys, now reachable through the alias rollback); the position is read before the erase. The console refuses `gen_new_sub` under the alias major; walletd saves after `register_alias`; the console alias loop cannot wrap its minor; docs no longer claim restored wallets find alias owners by themselves (open). Tests: `DeletingAMiddleAddressKeepsTheOthersKeys` (passes on the old code too, the undefined read happened to land on the right slot; the sanitizer build stops on a gtest -Werror warning, so it was not run under ASan), exact error codes in the walletd alias scenario | Claude | 2026-11-26 | DONE |
+| 27 | Guardian pass 15 (FAIL, fixed): the row 26 alias-major check in `gen_new_sub` broke its if/else chain, so every explicit `gen_new_sub major minor` took the next major-0 minor instead (and `0 0` skipped the primary guard); the index choice is now `choosePaymentSubaddressIndex` in WalletOperations with unit tests (explicit index kept, auto index, alias major / primary / bad or out-of-range arguments refused; fails with the broken flow). walletd `register_alias` logs a failed save instead of letting it replace the registration's result (and does not re-take the service lock); the console alias loop stops at `MAX_ALIAS_SUBADDRESS_MINOR` | Claude | 2026-11-26 | DONE |
+| 28 | Plan item 9.2: walletd scenarios (`WalletdScenario`: buy and sell HEAT at the quote, limit orders fill / stop / withdraw / auto-withdraw, `dev_donate`, funsa receive and spend); walletd's order history is the shared `walletOrderHistory(IWallet&)` (WalletService used its own copy). Found by running each scenario alone: the order book's bootstrap was a process-wide counter started at the mainnet `BOOTSTRAP_BLOCKS` (144) on every network, so testnet's call auction started at v11 + 144 instead of + 72, and a later chain in the same process inherited the earlier chain's order-book globals (the order scenarios passed only after other tests). Consensus (testnet only; mainnet unchanged): bootstrap is derived from height and `Currency::bootstrapBlocks()` — the first `bootstrapBlocks()` v11 blocks, from upgradeHeight + 1 (the guardian pass found the first version one block short on every network, mainnet included; fixed before commit); `resetOrderbookState` runs for every new chain and for cache rebuilds. Test: `testOrderbookBootstrapEndsAtTheNetworksHeight` walks from the first v11 block and counts exactly `bootstrapBlocks()` bootstrap blocks on both networks (fails with the counter and with the off-by-one). Plan 9.1 table: walletd balance, deposit index and sell gaps covered; `get_limit_orders` stays a gap (scenarios read orders through core, not the RPC); the walletd auto-withdraw scenario drives the shared history helper, not `WalletService::limitOrdersToTryWithdrawing` | Claude | 2026-11-26 | DONE |
+
+| Gate | Status |
+|------|--------|
+| Tests | 2026-11-26 (row 28): `ctest -LE manual` 78/78, core_tests 1063/1063 (per-block bootstrap assertions), `heat_e2e_tests` 22/22 together and each alone (one isolated failure of `FunsaHeldXfgPaysForMintSwapAndOrders` seen once, not reproduced in 55 isolated reruns; cause unknown (guardian suspects: subaddress registration restarting a wallet still in its first sync, the sticky sync-completed flag, wall-clock block timestamps)). Row 27: `ctest -LE manual` 78/78 and core_tests 829/829 after the row 27 fixes; `wallet_operations_tests` 9/9. Row 24: `ctest -LE manual` 78/78 — `heat_e2e_tests` 18/18, `single_subaddress_transaction_tests` 6/6, `pool_alias_eviction_tests` 1/1, core_tests 829/829. Row 20: `heat_e2e_tests` 15/15, `wallet_operations_tests` 6/6, `wallet_input_reservation_tests` 15/15, `subaddress_wallet_tests` 3/3, core_tests 796/796. Earlier: `ctest -LE manual` 75/75 (includes `heat_e2e_tests` 6/6, `wallet_input_reservation_tests` 15/15, `commitment_persistence_tests` 12/12); core_tests 790/790 |
+| Mutation checks | DONE — removing the reservation fails the 3 send tests; each row 8 fix and the row 7 rollback fail their own test when reverted; the old testnet v12 height fails `testTestnetRunsV11PastTheBootstrap` |
+| Guardian review | Pass 1 (rows 4, 7) and pass 2 (fixes) adversarial; all findings fixed in rows 7, 8, 9; pass 3 findings fixed in row 12, pass 4 findings fixed in row 13, pass 5 PASS with low findings fixed in row 14, pass 6 findings fixed in row 15, pass 7 PASS, pass 8 (row 19) PASS WITH FINDINGS fixed in row 20, pass 9 (row 21) PASS WITH FINDINGS fixed in row 22, pass 10 (row 22) PASS WITH FINDINGS fixed in row 23, pass 11 (row 23) FAIL fixed in row 24, pass 12 (pushed row 24) and pass 13 PASS WITH FINDINGS fixed in row 25, pass 14 PASS WITH FINDINGS fixed in row 26, pass 15 FAIL fixed in row 27, pass 16 PASS WITH FINDINGS (nits; usage message fixed), pass 17 (row 28) FAIL (bootstrap one block short) fixed before commit, pass 18 PASS WITH FINDINGS (nits: one `callAuctionStartHeight` for both bootstrap paths, test checks the version boundary and the remaining count) fixed. Open, non-blocking: the V1 walletd loader (unreachable: no V1 writer, V1 predates commitments) keeps unlock jobs and uncommitted transactions on a cache rescan where V2 clears them; the consumer-state rollback has no dedicated test; one wallet test sleeps 2 s. From `master`, not changed here: 0xD5 deposit secrets are dropped when an extra is re-serialized (the F8 seal now does so too); `addMarketSellAuthToExtra` writes fixed-width values the parser reads as varints (no caller); a HEAT send to a subaddress is recognisable by its 0x06 tag |
+| Signed | Claude, 2026-11-19 |

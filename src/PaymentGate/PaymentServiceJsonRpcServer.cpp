@@ -74,6 +74,8 @@ PaymentServiceJsonRpcServer::PaymentServiceJsonRpcServer(System::Dispatcher& sys
   handlers.emplace("getViewKey", jsonHandler<GetViewKey::Request, GetViewKey::Response>(std::bind(&PaymentServiceJsonRpcServer::handleGetViewKey, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("getStatus", jsonHandler<GetStatus::Request, GetStatus::Response>(std::bind(&PaymentServiceJsonRpcServer::handleGetStatus, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("getAddresses", jsonHandler<GetAddresses::Request, GetAddresses::Response>(std::bind(&PaymentServiceJsonRpcServer::handleGetAddresses, this, std::placeholders::_1, std::placeholders::_2)));
+  handlers.emplace("createSubaddress", jsonHandler<CreateSubaddress::Request, CreateSubaddress::Response>(std::bind(&PaymentServiceJsonRpcServer::handleCreateSubaddress, this, std::placeholders::_1, std::placeholders::_2)));
+  handlers.emplace("getSubaddresses", jsonHandler<GetSubaddresses::Request, GetSubaddresses::Response>(std::bind(&PaymentServiceJsonRpcServer::handleGetSubaddresses, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("createDeposit", jsonHandler<CreateDeposit::Request, CreateDeposit::Response>(std::bind(&PaymentServiceJsonRpcServer::handleCreateDeposit, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("giftDeposit", jsonHandler<GiftDeposit::Request, GiftDeposit::Response>(std::bind(&PaymentServiceJsonRpcServer::handleGiftDeposit, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("withdrawDeposit", jsonHandler<WithdrawDeposit::Request, WithdrawDeposit::Response>(std::bind(&PaymentServiceJsonRpcServer::handleWithdrawDeposit, this, std::placeholders::_1, std::placeholders::_2)));
@@ -95,7 +97,7 @@ PaymentServiceJsonRpcServer::PaymentServiceJsonRpcServer(System::Dispatcher& sys
   handlers.emplace("cancel_limit_order", jsonHandler<CancelLimitOrder::Request, CancelLimitOrder::Response>(std::bind(&PaymentServiceJsonRpcServer::handleCancelLimitOrder, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("get_limit_orders", jsonHandler<GetLimitOrders::Request, GetLimitOrders::Response>(std::bind(&PaymentServiceJsonRpcServer::handleGetLimitOrders, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("register_alias", jsonHandler<RegisterAlias::Request, RegisterAlias::Response>(std::bind(&PaymentServiceJsonRpcServer::handleRegisterAlias, this, std::placeholders::_1, std::placeholders::_2)));
-  handlers.emplace("dev_fund_burn", jsonHandler<DevFundBurn::Request, DevFundBurn::Response>(std::bind(&PaymentServiceJsonRpcServer::handleDevFundBurn, this, std::placeholders::_1, std::placeholders::_2)));
+  handlers.emplace("dev_donate", jsonHandler<DevDonate::Request, DevDonate::Response>(std::bind(&PaymentServiceJsonRpcServer::handleDevDonate, this, std::placeholders::_1, std::placeholders::_2)));
 }
 
 void PaymentServiceJsonRpcServer::processJsonRpcRequest(const Common::JsonValue& req, Common::JsonValue& resp) {
@@ -310,6 +312,14 @@ std::error_code PaymentServiceJsonRpcServer::handleGetDeposit(const GetDeposit::
   return result;
 }
 
+std::error_code PaymentServiceJsonRpcServer::handleCreateSubaddress(const CreateSubaddress::Request& request, CreateSubaddress::Response& response) {
+  return service.createSubaddress(request.major, request.minor, response.address);
+}
+
+std::error_code PaymentServiceJsonRpcServer::handleGetSubaddresses(const GetSubaddresses::Request& request, GetSubaddresses::Response& response) {
+  return service.getSubaddresses(response.subaddresses);
+}
+
 std::error_code PaymentServiceJsonRpcServer::handleGetAddresses(const GetAddresses::Request& request, GetAddresses::Response& response) {
   return service.getAddresses(response.addresses);
 }
@@ -432,9 +442,9 @@ std::error_code PaymentServiceJsonRpcServer::handleGetLimitOrders(const GetLimit
   return ec;
 }
 
-std::error_code PaymentServiceJsonRpcServer::handleDevFundBurn(const DevFundBurn::Request& request, DevFundBurn::Response& response)
+std::error_code PaymentServiceJsonRpcServer::handleDevDonate(const DevDonate::Request& request, DevDonate::Response& response)
 {
-  auto ec = service.devFundBurn(request.amount, response.tx_hash);
+  auto ec = service.devDonate(request.amount, response.tx_hash);
   if (!ec) {
     response.status = "OK";
   }

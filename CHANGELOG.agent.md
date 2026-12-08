@@ -1,3 +1,28 @@
+## PQ stance: public amounts, binned denominations (docs only)
+
+**Started**: 2026-12-08
+**Agent**: Claude Code
+**Status**: DONE. Docs only; no source, consensus or test change.
+**Scope**: `docs/plans/2026-12-08-pq-public-amount-binned-notes.md`
+
+Assumptions: the paper the owner recalled is Cachin and Wicht, "Toxic Decoys" (PoPETs 2025, ePrint 2025/1124); the owner supplied the PDF. The earlier `DENOMINATION_SYSTEM.md` spec is in no usexfg repository, so only its references survive. Mainnet output rates per denomination were not measured (no mainnet access, block-serving RPC hang), so beta, the seal window and the top denomination stay provisional until a chain scan.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Locate the paper the owner recalled and read the full ePrint PDF (32 pages) | Claude Code | 2026-12-08 | DONE |
+| 2 | Audit current denomination handling against code: D1 (no canonical-amount rule), D2 (exact HEAT sends, remainder folded into bills), D3 (unrounded v11 coinbase, 33-output merge), D4 (1-9 digits plus dust output), D5 (ring size checked in mempool only), D6 (per-amount random rings) | Claude Code | 2026-12-08 | DONE |
+| 3 | Position doc: supply firewall (per-bin `refs` counter as consensus state), legacy per-index cap, denomination rules, bin parameters, PQ note construction, phased plan, owner decisions | Claude Code | 2026-12-08 | DONE |
+| 4 | fuego-guardian fact-check (5 wrong, 14 imprecise statements) and red team (F1-F12: 4 HIGH, 6 MEDIUM, 2 LOW); every finding fixed in the doc | Claude Code | 2026-12-08 | DONE |
+| 5 | Series simulation (1-9, 1-2-5, 1-3, 1-5, powers of 10; change rounding into the fee); recommendation moved from 1-2-5 to 1-3 | Claude Code | 2026-12-08 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | N/A (docs only) | |
+| Tests pass | N/A (docs only) | |
+| All tasks done | YES | Claude Code 2026-12-08 |
+
+---
+
 ## Wallet order ids avoid the pool prefix; cache v24 for v11 aliases
 
 **Started**: 2026-11-27

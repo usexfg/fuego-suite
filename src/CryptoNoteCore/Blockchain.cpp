@@ -280,15 +280,20 @@ uint64_t declaredRemintBurn(const CryptoNote::Transaction& tx) {
 }
 
 // From v12 an output later spent in a ring of its amount is a note of its
-// asset. Positions (CDs, LP shares, pool markers, escrows) keep exact amounts.
-bool isOffTableNote(const CryptoNote::TransactionOutput& out) {
+// asset. Positions (CD terms, LP shares, pool markers, DIGM markers, escrows,
+// multisig) keep exact amounts; any target not listed here is refused.
+bool followsNoteRule(const CryptoNote::Currency& currency, const CryptoNote::TransactionOutput& out) {
   using namespace CryptoNote;
-  if (out.target.type() == typeid(KeyOutput)) return !isCanonicalNote(AssetType::XFG, out.amount);
-  if (out.target.type() != typeid(TransactionOutputCommitment)) return false;
+  const auto& type = out.target.type();
+  if (type == typeid(KeyOutput)) return isCanonicalNote(AssetType::XFG, out.amount);
+  if (type == typeid(MultisignatureOutput) || type == typeid(TransactionOutputSwapEscrow)) return true;
+  if (type != typeid(TransactionOutputCommitment)) return false;
   const uint32_t term = boost::get<TransactionOutputCommitment>(out.target).term;
-  if (term == parameters::HEAT_TERM) return !isCanonicalNote(AssetType::HEAT, out.amount);
-  if (term == parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG) return !isCanonicalNote(AssetType::XFG, out.amount);
-  return false;
+  if (term == parameters::HEAT_TERM || term == parameters::TERM_REGULAR) return isCanonicalNote(AssetType::HEAT, out.amount);
+  if (term == parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG) return isCanonicalNote(AssetType::XFG, out.amount);
+  return term == parameters::DEPOSIT_TERM_LP || term == parameters::DEPOSIT_TERM_POOL_XFG ||
+         term == parameters::DEPOSIT_TERM_POOL_HEAT || term == parameters::DIGM_TERM ||
+         (term >= currency.depositMinTerm() && term <= currency.depositMaxTerm());
 }
 
 uint64_t declaredHeatDust(const CryptoNote::Transaction& tx) {
@@ -2192,8 +2197,8 @@ bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t
   uint64_t remint) {
 
   const uint8_t blockMajorVersion = getBlockMajorVersionForHeight(height);
-  if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12 && !coinbasePaysOnlyNotes(b.baseTransaction)) {
-    logger(ERROR, BRIGHT_RED) << "Coinbase at height " << height << " pays an amount that is not an XFG note";
+  if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12 && !coinbasePaysMinerNoteSplit(b.baseTransaction, remint)) {
+    logger(ERROR, BRIGHT_RED) << "Coinbase at height " << height << " does not pay the miner the note split of its reward";
     return false;
   }
 
@@ -8371,8 +8376,8 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
   uint64_t markerXfg = 0, markerHeat = 0;
   const bool notesOnly = m_currency.blockMajorVersionAtHeight(height) >= BLOCK_MAJOR_VERSION_12;
   for (const auto& out : tx.outputs) {
-    if (notesOnly && isOffTableNote(out)) {
-      error = "output amount " + std::to_string(out.amount) + " is not a note of its asset";
+    if (notesOnly && !followsNoteRule(m_currency, out)) {
+      error = "output amount " + std::to_string(out.amount) + " is not a note of its asset, or its type has none";
       return false;
     }
     const bool commitment = out.target.type() == typeid(TransactionOutputCommitment);
@@ -9110,13 +9115,19 @@ bool CryptoNote::Blockchain::coinbasePaysRemint(const Transaction& coinbase, uin
   return true;
 }
 
-bool CryptoNote::Blockchain::coinbasePaysOnlyNotes(const Transaction& coinbase) const {
-  for (const auto& out : coinbase.outputs) {
-    if (out.target.type() != typeid(KeyOutput) || !isCanonicalNote(AssetType::XFG, out.amount)) {
-      return false;
-    }
+bool CryptoNote::Blockchain::coinbasePaysMinerNoteSplit(const Transaction& coinbase, uint64_t remint) const {
+  std::vector<uint64_t> remintNotes;
+  splitIntoNotes(AssetType::XFG, remint, remintNotes);
+  if (coinbase.outputs.size() < remintNotes.size()) return false;
+  std::vector<uint64_t> minerAscending;
+  uint64_t minerTotal = 0;
+  for (size_t i = coinbase.outputs.size() - remintNotes.size(); i-- > 0;) {
+    const TransactionOutput& out = coinbase.outputs[i];
+    if (out.target.type() != typeid(KeyOutput) || out.amount > UINT64_MAX - minerTotal) return false;
+    minerTotal += out.amount;
+    minerAscending.push_back(out.amount);
   }
-  return true;
+  return isNoteSplitOf(AssetType::XFG, minerTotal, minerAscending);
 }
 
 void CryptoNote::Blockchain::recordRemint(uint32_t height, uint64_t amount) {
@@ -9138,13 +9149,17 @@ bool CryptoNote::Blockchain::paysMinimumFee(const Transaction& tx, size_t blobSi
                                             uint8_t blockMajorVersion) const {
   if (blockMajorVersion < BLOCK_MAJOR_VERSION_12) return true;
   if (fee >= m_currency.minimumFee(blockMajorVersion, tx.outputs.size())) return true;
-  return fee == 0 && m_currency.isFusionTransaction(tx, blobSize);
+  return fee == 0 && m_currency.isFusionTransaction(tx, blobSize, blockMajorVersion);
 }
 
 uint64_t CryptoNote::Blockchain::nextBlockMinimumFee(size_t outputCount) {
-  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
-  const uint8_t version = getBlockMajorVersionForHeight(static_cast<uint32_t>(m_blocks.size()));
+  const uint8_t version = nextBlockMajorVersion();
   return version >= BLOCK_MAJOR_VERSION_12 ? m_currency.minimumFee(version, outputCount) : 0;
+}
+
+uint8_t CryptoNote::Blockchain::nextBlockMajorVersion() {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  return getBlockMajorVersionForHeight(static_cast<uint32_t>(m_blocks.size()));
 }
 
 uint64_t CryptoNote::Blockchain::blockMintCapHeat() {

@@ -56,6 +56,25 @@ target_link_libraries(note_denomination_tests PRIVATE
 )
 add_test(NAME note_denomination_tests COMMAND note_denomination_tests)
 
+# Wallet output and fee shaping around v12: notes, unpaid remainders, change
+# and fee settled together. See src/CryptoNoteCore/WalletOutputs.h.
+add_executable(wallet_outputs_tests
+    UnitTests/WalletOutputsTest.cpp
+)
+target_include_directories(wallet_outputs_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(wallet_outputs_tests PRIVATE
+    CryptoNoteCore
+    Logging
+    Common
+    Crypto
+    gtest
+    gtest_main
+)
+add_test(NAME wallet_outputs_tests COMMAND wallet_outputs_tests)
+
 # HEAT mint conservation. The sums in scanMintTx run over amounts the
 # transaction author chose, so they must be checked: an unchecked
 # `xfgOutputs + fee` wraps and lets an unbacked mint pass conservation.
@@ -265,6 +284,29 @@ target_link_libraries(pool_alias_eviction_tests PRIVATE
     gtest_main
 )
 add_test(NAME pool_alias_eviction_tests COMMAND pool_alias_eviction_tests)
+
+# The pool and block template judge a transaction by the next block's rules,
+# and a received block's transactions by that block's own (pushBlock).
+add_executable(pool_next_block_rules_tests
+    UnitTests/PoolNextBlockRulesTest.cpp
+)
+target_include_directories(pool_next_block_rules_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(pool_next_block_rules_tests PRIVATE
+    CryptoNoteCore
+    Serialization
+    Logging
+    Common
+    Crypto
+    System
+    ${Boost_LIBRARIES}
+    gtest
+    gtest_main
+)
+add_test(NAME pool_next_block_rules_tests COMMAND pool_next_block_rules_tests)
 
 # walletd JSON-RPC subaddress methods through PaymentServiceJsonRpcServer.
 add_executable(walletd_subaddress_rpc_tests

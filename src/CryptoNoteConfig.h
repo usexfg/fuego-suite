@@ -425,8 +425,8 @@ const std::vector<uint64_t> XFG_NOTE_DENOMINATIONS = {
     100000,      30000,      10000,      3000,      1000,      // 0.01 .. 0.0001 XFG
 };
 // v12+: a quarter's re-mint payout is at most this many notes; the rest stays
-// due. With a miner reward under 1000 XFG (at most 21 notes) the coinbase stays
-// within the 33 outputs block templates budget for.
+// due. A miner reward under 1000 XFG splits into at most 28 notes, so a
+// coinbase carries at most 40 outputs.
 const size_t REMINT_PAYOUT_MAX_NOTES = 12;
 const std::vector<uint64_t> HEAT_NOTE_DENOMINATIONS = {
     3000000000, 1000000000, 300000000, 100000000, 30000000, // 300 .. 3 HEAT

@@ -295,13 +295,22 @@ namespace CryptoNote
     // against the tip and takes the XFG surplus; before v11 it is inputs minus
     // outputs. Admitting outputs above inputs for mint and swap tags let the
     // fee underflow into the block template's coinbase.
+    // A transaction of a received block is judged by pushBlock under that
+    // block's own version; the next block's rules here could refuse a valid
+    // block from a branch that forks below an upgrade height.
     uint64_t fee = 0;
-    if (!m_validator.checkTransactionSettlement(tx, fee))
+    const bool settlesInNextBlock = m_validator.checkTransactionSettlement(tx, fee);
+    if (!settlesInNextBlock)
     {
-      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
-                                     << " rejected: outputs exceed inputs or its settlement is invalid";
-      tvc.m_verification_failed = true;
-      return false;
+      if (!keptByBlock)
+      {
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
+                                       << " rejected: outputs exceed inputs or its settlement is invalid";
+        tvc.m_verification_failed = true;
+        return false;
+      }
+      fee = 0;
+      tvc.m_verification_impossible = true;
     }
 
     std::vector<TransactionExtraField> txExtraFields;
@@ -312,7 +321,8 @@ namespace CryptoNote
       ttl.ttl = 0;
     }
 
-    bool isFusionTransaction = fee == 0 && m_currency.isFusionTransaction(tx, blobSize);
+    bool isFusionTransaction = settlesInNextBlock && fee == 0 &&
+                               m_currency.isFusionTransaction(tx, blobSize, m_validator.nextBlockMajorVersion());
 
     if (ttl.ttl != 0 && !keptByBlock)
     {
@@ -341,7 +351,7 @@ namespace CryptoNote
     // Check minimum fee based on current block version
     // For mempool transactions, use the latest version rules
     const uint64_t minimumFee = std::max(m_currency.minimumFee(), m_validator.nextBlockMinimumFee(tx.outputs.size()));
-    if (!isFusionTransaction && fee < minimumFee) {
+    if (!keptByBlock && !isFusionTransaction && fee < minimumFee) {
       logger(DEBUGGING) << "transaction fee is not enough: " << m_currency.formatAmount(fee) <<
         ", minimum fee: " << m_currency.formatAmount(minimumFee);
       tvc.m_verification_failed = true;
@@ -434,11 +444,12 @@ namespace CryptoNote
 
     if (height >= parameters::UPGRADE_HEIGHT_V8) {
       tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = inputsValid && (fee >= minimumFee || isFusionTransaction || isWithdrawalTransaction || ttl.ttl != 0);
+      tvc.m_should_be_relayed = inputsValid && settlesInNextBlock &&
+                                (fee >= minimumFee || isFusionTransaction || isWithdrawalTransaction || ttl.ttl != 0);
       tvc.m_verification_failed = true;
     } else {
       tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = inputsValid && (fee > 0 || isFusionTransaction || ttl.ttl != 0);
+      tvc.m_should_be_relayed = inputsValid && settlesInNextBlock && (fee > 0 || isFusionTransaction || ttl.ttl != 0);
       tvc.m_verification_failed = true;
     }
 
@@ -669,6 +680,14 @@ namespace CryptoNote
       if (!m_validator.checkTransactionSettlement(txd.tx, txFee))
       {
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer settles and will not be included in the block template";
+        continue;
+      }
+      // Admitted before the v12 fork, a transaction may pay less than the
+      // per-output floor the template's block enforces.
+      if (txFee < m_validator.nextBlockMinimumFee(txd.tx.outputs.size()) &&
+          !(txFee == 0 && m_currency.isFusionTransaction(txd.tx, txd.blobSize, bl.majorVersion)))
+      {
+        logger(DEBUGGING) << "Transaction " << txd.id << " pays less than the next block's minimum fee and will not be included in the block template";
         continue;
       }
       // A tx admitted inside the F8 grace window may lack the janus base the

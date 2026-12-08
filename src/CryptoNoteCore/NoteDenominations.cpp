@@ -48,6 +48,19 @@ uint64_t splitIntoNotes(AssetType asset, uint64_t amount, std::vector<uint64_t>&
   return amount;
 }
 
+bool isNoteSplitOf(AssetType asset, uint64_t amount, const std::vector<uint64_t>& ascendingAmounts) {
+  size_t unmatched = ascendingAmounts.size();
+  for (uint64_t note : noteDenominations(asset)) {
+    const uint64_t count = amount / note;
+    if (count > unmatched) return false;
+    for (uint64_t i = 0; i < count; ++i) {
+      if (ascendingAmounts[--unmatched] != note) return false;
+    }
+    amount -= count * note;
+  }
+  return amount == 0 && unmatched == 0;
+}
+
 uint64_t payableInNotes(AssetType asset, uint64_t amount, size_t maxNotes) {
   std::vector<uint64_t> notes;
   splitIntoNotes(asset, amount, notes);

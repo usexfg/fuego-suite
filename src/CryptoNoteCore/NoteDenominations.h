@@ -27,6 +27,11 @@ uint64_t roundDownToSmallestNote(AssetType asset, uint64_t amount);
 // `amount` (largest first) and returns the remainder below the smallest note.
 uint64_t splitIntoNotes(AssetType asset, uint64_t amount, std::vector<uint64_t>& notes);
 
+// True when `ascendingAmounts` is exactly the split of `amount`, smallest note
+// first. Walks the outputs instead of building the split, so its cost is bounded
+// by their count whatever `amount` claims.
+bool isNoteSplitOf(AssetType asset, uint64_t amount, const std::vector<uint64_t>& ascendingAmounts);
+
 // The part of `amount` that the first `maxNotes` notes of its split pay.
 uint64_t payableInNotes(AssetType asset, uint64_t amount, size_t maxNotes);
 

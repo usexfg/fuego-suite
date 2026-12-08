@@ -18,6 +18,7 @@
 #include "Currency.h"
 #include "Common/Int128.h"
 #include <cctype>
+#include <limits>
 #include <numeric>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/math/special_functions/round.hpp>
@@ -875,7 +876,8 @@ double Currency::getBurnPercentage() const {
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size) const
+  bool Currency::isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size,
+                                     uint8_t blockMajorVersion) const
   {
     if (size > fusionTxMaxSize())
     {
@@ -895,7 +897,7 @@ double Currency::getBurnPercentage() const {
     uint64_t inputAmount = 0;
     for (auto amount : inputsAmounts)
     {
-      if (amount < defaultDustThreshold())
+      if (amount < defaultDustThreshold() || amount > std::numeric_limits<uint64_t>::max() - inputAmount)
       {
         return false;
       }
@@ -903,27 +905,20 @@ double Currency::getBurnPercentage() const {
       inputAmount += amount;
     }
 
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12) {
+      return isNoteSplitOf(AssetType::XFG, inputAmount, outputsAmounts);
+    }
+
     std::vector<uint64_t> expectedOutputsAmounts;
     expectedOutputsAmounts.reserve(outputsAmounts.size());
     decomposeAmount(inputAmount, defaultDustThreshold(), expectedOutputsAmounts);
     std::sort(expectedOutputsAmounts.begin(), expectedOutputsAmounts.end());
-    if (expectedOutputsAmounts == outputsAmounts) {
-      return true;
-    }
-
-    // From v12 outputs must be notes (Blockchain::validateSettlement), so a
-    // fusion pays the input total as its note split, with nothing left over.
-    std::vector<uint64_t> expectedNotes;
-    if (splitIntoNotes(AssetType::XFG, inputAmount, expectedNotes) != 0) {
-      return false;
-    }
-    std::sort(expectedNotes.begin(), expectedNotes.end());
-    return expectedNotes == outputsAmounts;
+    return expectedOutputsAmounts == outputsAmounts;
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::isFusionTransaction(const Transaction &transaction, size_t size) const
+  bool Currency::isFusionTransaction(const Transaction &transaction, size_t size, uint8_t blockMajorVersion) const
   {
     assert(getObjectBinarySize(transaction) == size);
 
@@ -934,14 +929,14 @@ double Currency::getBurnPercentage() const {
       outputsAmounts.push_back(output.amount);
     }
 
-    return isFusionTransaction(getInputsAmounts(transaction), outputsAmounts, size);
+    return isFusionTransaction(getInputsAmounts(transaction), outputsAmounts, size, blockMajorVersion);
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::isFusionTransaction(const Transaction &transaction) const
+  bool Currency::isFusionTransaction(const Transaction &transaction, uint8_t blockMajorVersion) const
   {
-    return isFusionTransaction(transaction, getObjectBinarySize(transaction));
+    return isFusionTransaction(transaction, getObjectBinarySize(transaction), blockMajorVersion);
   }
 
   /* ---------------------------------------------------------------------------------------------------- */

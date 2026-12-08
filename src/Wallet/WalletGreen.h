@@ -418,10 +418,23 @@ protected:
   // A ring-signable spend of each deposit, with decoys of the deposit's own
   // amount (rings index commitment outputs by amount).
   std::vector<HeatSpend> prepareHeatSpends(const std::vector<size_t> &depositIds, uint64_t mixin);
-  // XFG the transaction spends — at least its fee: selects transfers, adds the
-  // change output, and prepares the key inputs.
-  void prepareXfgInputs(ITransaction &transaction, uint64_t xfgNeeded, uint64_t mixin,
+  // XFG the transaction spends besides its fee (outputs already added, or a
+  // withheld burn or CD creation fee), plus the fee: selects transfers, adds the
+  // change outputs, and prepares the key inputs. Every output but the change
+  // must be in the transaction already: the v12 fee floor counts them.
+  void prepareXfgInputs(ITransaction &transaction, uint64_t xfgSpent, uint64_t fee, uint64_t mixin,
                         std::vector<InputInfo> &keysInfo);
+  // The output rules a transaction built now must meet (walletRulesVersion).
+  uint8_t outputRulesVersion() const;
+  // Transfers covering `xfgSpent` and the fee for `otherOutputs` outputs plus
+  // change; `found` is their total. Throws WRONG_AMOUNT with `shortfall`.
+  std::vector<OutputToTransfer> selectXfgFor(uint64_t xfgSpent, uint64_t fee, size_t otherOutputs, uint8_t version,
+                                             uint64_t &found, const std::string &shortfall);
+  // Pays `available` back to `destination` net of a fee meeting the version's
+  // floor for `otherOutputs` outputs plus the change itself.
+  void addXfgChange(ITransaction &transaction, uint64_t available, size_t otherOutputs, uint64_t fee, uint8_t version,
+                    const AccountPublicAddress &destination);
+  void addHeatNotesToSelf(ITransaction &transaction, const std::vector<uint64_t> &amounts);
   // A commitment output this wallet can find and spend: its key is bound to the
   // primary address's spend public key (deriveSelfCommitmentKey), so the scanner
   // recognises it and only this wallet's spend secret can sign for it. The signing
@@ -454,8 +467,9 @@ protected:
                            std::vector<OutputToTransfer> &selectedTransfers);
 
   std::vector<ReceiverAmounts> splitDestinations(const std::vector<WalletTransfer> &destinations,
-                                                 uint64_t dustThreshold, const Currency &currency);
-  ReceiverAmounts splitAmount(uint64_t amount, const AccountPublicAddress &destination, uint64_t dustThreshold, bool isSubaddress = false);
+                                                 uint8_t version, const Currency &currency);
+  ReceiverAmounts splitAmount(uint64_t amount, const AccountPublicAddress &destination, uint8_t version, bool isSubaddress = false);
+  static size_t countOutputs(const std::vector<ReceiverAmounts> &receivers);
 
   std::unique_ptr<CryptoNote::ITransaction> makeTransaction(const std::vector<ReceiverAmounts> &decomposedOutputs,
                                                             std::vector<InputInfo> &keysInfo, const std::vector<WalletMessage> &messages, const std::string &extra, uint64_t unlockTimestamp, Crypto::SecretKey &transactionSK);
@@ -508,7 +522,7 @@ protected:
   std::vector<OutputToTransfer> pickRandomFusionInputs(const std::vector<std::string> &addresses,
                                                        uint64_t threshold, size_t minInputCount, size_t maxInputCount);
 
-  static ReceiverAmounts decomposeFusionOutputs(const AccountPublicAddress &address, uint64_t inputsAmount);
+  ReceiverAmounts decomposeFusionOutputs(const AccountPublicAddress &address, uint64_t inputsAmount, uint8_t version);
 
   enum class WalletState
   {

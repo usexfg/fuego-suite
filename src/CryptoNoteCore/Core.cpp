@@ -373,7 +373,7 @@ bool core::check_tx_fee(const Transaction& tx, size_t blobSize, uint8_t blockMaj
 	Crypto::Hash h = NULL_HASH;
 	getObjectHash(tx, h, blobSize);
 	const uint64_t fee = inputs_amount - outputs_amount;
-	bool isFusionTransaction = fee == 0 && m_currency.isFusionTransaction(tx, blobSize);
+	bool isFusionTransaction = fee == 0 && m_currency.isFusionTransaction(tx, blobSize, blockMajorVersion);
 
 	// Use flat minimum fee (no dynamic calculation)
 	if (!isFusionTransaction && fee < m_currency.minimumFee(blockMajorVersion)) {

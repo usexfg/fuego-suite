@@ -59,6 +59,8 @@ namespace CryptoNote {
     // `outputCount` outputs (none before v12); the pool's own floor applies
     // when it is higher.
     virtual uint64_t nextBlockMinimumFee(size_t outputCount) { return 0; }
+    // Major version of the next block, whose rules a fusion must follow.
+    virtual uint8_t nextBlockMajorVersion() { return BLOCK_MAJOR_VERSION_1; }
     // True when the chain is loaded at v11 or later and an alias tag of tx can
     // no longer apply to it (its alias or owner went to a confirmed claim).
     virtual bool aliasTagsCannotApply(const CryptoNote::Transaction& tx) { return false; }

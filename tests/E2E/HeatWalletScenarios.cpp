@@ -25,6 +25,7 @@
 
 #include "Common/Int128.h"
 #include "Common/StringTools.h"
+#include "CryptoNoteCore/WalletOutputs.h"
 #include "CryptoNoteCore/Core.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -843,15 +844,17 @@ TEST_F(HeatWalletScenario, WalletdHeatToFunsaReadsLikeAnyPayment) {
   const uint64_t burned = 200 * parameters::COIN;
   const HeatMintQuote quote = quoteHeatMint(*inode, burned);
   std::string mintHash;
+  const uint8_t rules = walletRulesVersion(currency, static_cast<uint32_t>(nodeHeight() + 1));
+  const uint64_t minted = payableHeat(quote.heatToMinter, rules);
   green.wallet.mintHeatV10(burned, quote.heatToMinter, currency.minimumFee(), 0, mintHash);
   confirm();
   ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
-  ASSERT_EQ(quote.heatToMinter, green.heat());
+  ASSERT_EQ(minted, green.heat());
 
   ScenarioWallet& recipient = addWallet();
   const std::string funsa = recipient.wallet.registerSubAddress(0, 1);
   ASSERT_TRUE(syncAll());
-  const uint64_t heatSent = quote.heatToMinter / 3;
+  const uint64_t heatSent = payableHeat(minted / 3, rules);
   std::string sendHash;
   green.wallet.sendHeatV10(funsa, heatSent, currency.minimumFee(), 0, sendHash);
   Crypto::Hash sendId;
@@ -860,7 +863,7 @@ TEST_F(HeatWalletScenario, WalletdHeatToFunsaReadsLikeAnyPayment) {
   confirm();
   ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
   EXPECT_EQ(heatSent, heatOf(recipient));
-  EXPECT_EQ(quote.heatToMinter - heatSent, green.heat());
+  EXPECT_EQ(minted - heatSent, green.heat());
 }
 
 // walletd alias registration: the alias is owned by a fresh subaddress whose key

@@ -127,3 +127,36 @@ TEST(NoteDenominations, RandomAmountsSplitExactlyAboveTheRemainder) {
     }
   }
 }
+
+TEST(NoteDenominations, NoteSplitCheckMatchesTheAscendingSplit) {
+  std::mt19937_64 rng(1208);
+  for (int i = 0; i < 20000; ++i) {
+    const uint64_t amount = roundDownToSmallestNote(AssetType::XFG, rng() % (40000 * parameters::COIN));
+    std::vector<uint64_t> notes;
+    splitIntoNotes(AssetType::XFG, amount, notes);
+    std::reverse(notes.begin(), notes.end());
+    ASSERT_TRUE(isNoteSplitOf(AssetType::XFG, amount, notes));
+    if (notes.empty()) continue;
+    ASSERT_FALSE(isNoteSplitOf(AssetType::XFG, amount + 1000, notes));
+    std::vector<uint64_t> descending(notes.rbegin(), notes.rend());
+    if (descending != notes) ASSERT_FALSE(isNoteSplitOf(AssetType::XFG, amount, descending));
+    notes.pop_back();
+    ASSERT_FALSE(isNoteSplitOf(AssetType::XFG, amount, notes));
+  }
+}
+
+TEST(NoteDenominations, NoteSplitCheckRefusesARemainderAndExtraOutputs) {
+  EXPECT_FALSE(isNoteSplitOf(AssetType::XFG, 1001, {1000}));
+  EXPECT_FALSE(isNoteSplitOf(AssetType::XFG, 1000, {1000, 1000}));
+  EXPECT_FALSE(isNoteSplitOf(AssetType::XFG, 4000, {1000, 1000, 1000, 1000}));
+  EXPECT_TRUE(isNoteSplitOf(AssetType::XFG, 4000, {1000, 3000}));
+  EXPECT_TRUE(isNoteSplitOf(AssetType::XFG, 0, {}));
+  EXPECT_FALSE(isNoteSplitOf(AssetType::LP, 1000, {1000}));
+}
+
+// The split of UINT64_MAX is about 1.8e9 top notes; the check must answer
+// from the outputs it is given without building it.
+TEST(NoteDenominations, NoteSplitCheckOfAHugeAmountCostsOnlyTheOutputs) {
+  EXPECT_FALSE(isNoteSplitOf(AssetType::XFG, UINT64_MAX, {10000000000ULL}));
+  EXPECT_FALSE(isNoteSplitOf(AssetType::XFG, UINT64_MAX - UINT64_MAX % 1000, std::vector<uint64_t>(64, 10000000000ULL)));
+}

@@ -97,6 +97,7 @@ namespace CryptoNote {
     virtual bool aliasTagsCannotApply(const CryptoNote::Transaction& tx) override;
     virtual uint64_t blockMintCapHeat() override;
     virtual uint64_t nextBlockMinimumFee(size_t outputCount) override;
+    virtual uint8_t nextBlockMajorVersion() override;
     bool paysMinimumFee(const Transaction& tx, size_t blobSize, uint64_t fee, uint8_t blockMajorVersion) const;
     // The Hearth state the next block must commit to (see HearthState).
     HearthState currentHearthState() const;
@@ -160,7 +161,10 @@ namespace CryptoNote {
     uint64_t remintDue(uint32_t height, uint8_t blockMajorVersion) const;
     // The coinbase's last output pays exactly `amount` to the dev fund.
     bool coinbasePaysRemint(const Transaction& coinbase, uint64_t amount, uint8_t blockMajorVersion) const;
-    bool coinbasePaysOnlyNotes(const Transaction& coinbase) const;
+    // From v12 the miner's outputs are the note split of what they pay, largest
+    // first as constructMinerTx builds them, so a miner cannot flood small notes;
+    // the re-mint's notes follow (coinbasePaysRemint).
+    bool coinbasePaysMinerNoteSplit(const Transaction& coinbase, uint64_t remint) const;
     uint64_t getHearthstoneCents() const;
     uint64_t getHeatOnDeposit() const { return m_heatOnDeposit; }
     uint64_t getDigmSupply() const { return m_digmSupply; }

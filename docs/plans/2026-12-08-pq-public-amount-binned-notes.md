@@ -104,19 +104,21 @@ Outputs created before bins use per-amount random rings, so no per-bin cap fits 
 
 ### 5.2 Recommended system
 
-**Series: 1-3 per decade (×1, ×3) for both assets.** Two notes per decade balance best when the second sits near the decade's geometric middle, √10 ≈ 3.16.
+**Series: 1-3 per decade (×1, ×3) for both assets.** XFG goes up to 1000 (owner decision, 2026-12-08). Two notes per decade balance best when the second sits near the decade's geometric middle, √10 ≈ 3.16.
 
-| Series | Streams per decade | Notes per decimal digit | Mean per stream | Slowest stream | Payment + change outputs: mean, share over 32 |
-|---|---|---|---|---|---|
-| 1-9 (today) | 9 | 0.9 | 0.10 | 0.10 (each) | 12.6, 0% |
-| 1-2-5 | 3 | 1.7 | 0.57 | 0.40 (the 1) | 23.8, 0.4% |
-| **1-3** | **2** | **2.1** | **1.05** | **0.90 (the 1)** | **29.4, 23%** |
-| 1-5 | 2 | 2.5 | 1.25 | 0.50 (the 5) | 35.0, 67% |
-| powers of 10 | 1 | 4.5 | 4.50 | 4.50 | 63.0, 99.8% |
+| Series (XFG up to 1000) | XFG notes | Payment + change notes: mean, share over 32 | Transactions using the slowest note | Distinct transactions per 16-note bin | Seal wait, one note per transaction per bin | Phase 1 signature bytes vs today |
+|---|---|---|---|---|---|---|
+| 1-9 (today) | 64 | 12.6, 0% | 19% | 15.3 | 10.4 windows | 2.0× |
+| 1-2-5 | 22 | 23.8, 0.4% | 64% | 11.9 | 2.7 windows | 3.8× |
+| **1-3** | **15** | **29.4, 23%** | **84%** | **9.4** | **2.3 windows** | **4.7×** |
+| 1-5 | 15 | 35.0, 67% | 75% | 8.8 | 2.2 windows | 5.6× |
+| 8 powers of ten | 8 | 62.9, 99.8% | 99% | 6.4 | 1.9 windows | about 10× |
 
-Model: uniform digits, 7-digit payment and change, 200,000 trials. At Fuego's volume bin fill time binds, and the slowest stream sets it. 1-3 gives that stream 2.25× the volume of 1-2-5 and 1.8× that of 1-5. It also needs fewer notes than 1-5, so 1-5 is dominated. Against 1-2-5 it costs 1.24× the notes, and every note is a future input. A Phase 1 input costs about 1.1 KiB at β = 16, so Phase 1 signature bytes per payment come to 4.7× today's (1-2-5: 3.8×, 1-5: 5.6×). Phase 2 inputs share one proof per transaction. If measured Phase 1 bytes prove too heavy, 1-2-5 has the fewest notes and is the series most fiat currencies use (§10).
+Model: uniform digits, 7-digit payment and change, 100,000 trials. The bin columns simulate 4 transactions per 2-hour window and β = 16. The wait counts whole windows after the note's own window, before the fixed W + k (§5.3).
 
-- XFG: 0.0001 (today's dust threshold) to 300 XFG, 14 streams. HEAT: 0.01 to 300 HEAT, 10 streams. Larger amounts repeat the top note. The top denomination is provisional until measured (§5.3).
+Counting notes overstates what fewer streams buy. Eight powers of ten send about 9 notes of one transaction into the same stream, so a random 16-note bin holds 6.4 distinct transactions against 9.4 for 1-3. Bins that take at most one note per transaction (§5.3) remove that effect. Eight tiers then seal 17% sooner (1.9 against 2.3 windows), for 2.1× the notes and about 10× today's Phase 1 signature bytes. Every note is also a later input, and a payee who spends one payment's notes together links them (§8). The 1-5 series costs more notes than 1-3 for no gain, so it is dominated. Against 1-2-5, 1-3 costs 1.24× the notes and reaches 31% more transactions in its slowest stream. Phase 2 inputs share one proof per transaction, so there the byte cost of extra notes mostly disappears; the bin and co-spend costs remain. If measured Phase 1 bytes prove too heavy, 1-2-5 has the fewest notes.
+
+- XFG: 0.0001 (today's dust threshold) to 1000 XFG, 15 streams. Few holders exceed 100,000 XFG, which is 100 top notes. HEAT: 0.01 to 300 HEAT, 10 streams, replacing today's bills of 0.1 to 500 HEAT (`HEAT_BILL_DENOMINATIONS`); 300 HEAT is worth about 2,400 XFG at the launch ratio. Larger amounts repeat the top note.
 - Consensus rejects any new note output (XFG key output, HEAT bill, PQ note) that is not a denomination of its asset. Positions stay exempt: CDs, LP shares, pool markers and escrows are public state, not notes.
 - No remainder ever becomes an output:
   - Coinbase pays the reward rounded down to 0.0001 XFG. Since v10 the coinbase must equal the computed reward exactly (`Blockchain.cpp:2214`), so this is a rule change: it must equal the rounded-down reward. `already_generated_coins` must then grow by what was paid minus fees, as the checkpoint path already computes (`Blockchain.cpp:2191`), not by the computed base reward (`Currency.cpp:324`). The remainder stays on the emission curve and later blocks pay it.
@@ -130,12 +132,12 @@ Model: uniform digits, 7-digit payment and change, 200,000 trials. At Fuego's vo
 
 ### 5.3 Bin parameters
 - Stream = (asset, denomination). CDs, LP shares and other positions are public positions, not binned (§7).
-- Seal window: W = 15 blocks (2 h). The seed is the hash of the first block after the window. Bins seal k = 10 blocks after the window ends (reorg margin), when the outputs and the seed are both buried. Each stream's new outputs plus carried leftovers are shuffled and cut into bins of size s; leftovers carry forward. Outputs are spendable once their bin seals.
+- Seal window: W = 15 blocks (2 h). The seed is the hash of the first block after the window. Bins seal k = 10 blocks after the window ends (reorg margin), when the outputs and the seed are both buried. Each stream's new outputs plus carried leftovers are shuffled, then dealt into bins of size s. No bin takes two outputs of the same transaction; outputs that cannot be placed carry forward. Outputs are spendable once their bin seals.
 - Seed bias: the seed block's miner can discard it for a fresh draw and lose the block reward each time. That is one bit of bias per forfeited reward, as with RANDAO. It moves outputs between bins and never mints. Hardening, if grinding shows up on chain: pass the seed through a verifiable delay function longer than one block interval, posted with its proof. A STARK over a sequential hash chain keeps it post-quantum and reuses the Phase 2 backend.
 - β: Phase 1 uses 16 (explicit-key rings; CryptoNote ring signatures cost 1 KiB per input). Phase 2 uses 64 if measured seal delays allow, else 32, never below 16. Larger β buys anonymity with pruning: see State below.
-- Seal delay per stream ≈ k + W·⌈β / (r_d·W)⌉ blocks, where r_d is the stream's outputs per block. Measure r_d on mainnet history before fixing β and the top denomination.
+- Seal delay per stream ≈ k + W·⌈β / (r_d·W)⌉ blocks, where r_d is the number of transactions per block that create an output in the stream. Measure r_d on mainnet history before fixing β.
 - Locked outputs join their stream in the window where they unlock: coinbase after its 60-block maturity, `unlock_time` outputs at their unlock. New notes may lock for at most one year, so pending state stays bounded. Every ring member must be unlocked (`Blockchain.cpp:3087`), so a locked member would freeze its whole bin. Ignoring the lock instead would let its owner spend early.
-- Stuck-output guard: after 24 h a pending output seals into a bin of 16 once its stream has 16 pending; this matters from Phase 2, when β > 16. After 7 days it seals with whatever its stream holds, so no output waits forever. Such a small bin gives little privacy; wallets warn and avoid slow streams.
+- Stuck-output guard: after 24 h a pending output seals into a bin of 16 once its stream has 16 pending, even if some share a transaction. This matters for large transfers and, from Phase 2, when β > 16. After 7 days it seals with whatever its stream holds, so no output waits forever. Such a small bin gives little privacy; wallets warn and avoid slow streams.
 - Flooding: an attacker owning most of a stream owns most of each bin. Bins grow while a flood lasts, after the paper's §7: `s = min(cap, max(β, ⌊β·n_w / m_w⌋))` in integers, where `n_w` is the stream's outputs this window and `m_w` its trailing 100-day mean per window. The cap is 32 in Phase 1 (today's maximum ring, `MAX_TX_MIXIN_SIZE`) and 4β in Phase 2. Expected honest members per bin stay at β for floods up to 2× normal volume in Phase 1 and 4× in Phase 2. Monero's March 2024 flood ran about 3-4× (paper Fig. 16). Phase 1 rings grow with the bin while the flood lasts. A slow ramp lifts `m_w`, but only by paying the per-output fee floor for months. Other defences: the seed above, the fee floor, β above 16 when volume allows. Probabilistic, not absolute; the paper reaches the same conclusion.
 - Targeted capture: a payer who pays a victim in a slow stream and fills the same window owns the rest of the victim's bin. Defences: the per-output fee (§9 item 4), and wallets that pay only in streams with measured volume. Payment requests name the streams the payee accepts. A payee churns a note from a suspicious bin to itself before using it. The churn hop is exposed, the hops after it are not.
 - Reorg: bins rebuild deterministically from the chain. A spend of a bin that a reorg changed becomes invalid and the wallet re-proves.
@@ -208,15 +210,17 @@ One proof per transaction covers all its inputs.
 | A forger can take lost coins' slots | Bounded by bins; issued supply is never exceeded. Same exposure as any chain whose lost keys become reachable. |
 | PQ data is larger: ~1.3 KB addresses, ~1.1 KB per recipient slot, proofs not yet measured | Aliases, two fixed slots, one proof per transaction, the per-output fee, later aggregation. Gate on measured numbers. |
 | Flooding a stream | Bins grow with the flood (to 32 in Phase 1, 4β in Phase 2), unpredictable seed, per-output fee floor (§5.3, §9). Probabilistic: the paper finds no defence perfect against a well-funded attacker. |
+| A payee who spends several notes of one payment together links them: each referenced bin holds one of that payment's notes, and the intersection points back at the payment. Today's rings leak the same way. | Fewer notes per payment: 1-3 makes 14.7 payment notes in the model, eight powers of ten 31.5. Wallets spend one payment's notes over separate transactions when time allows. Anyone who co-spends still leaks common ownership. |
+| A large transfer's top notes are rare, so their bins fill slowly, and the sender's own notes would fill them | One note per transaction per bin; the stuck-output guard bounds the wait; wallets split large transfers across windows. A large transfer still gets less privacy than a small one. |
 | Sealing adds latency (W + k = 25 blocks, about 3.3 h, plus fill time) | Comparable to Fuego's 60-block coinbase lock. Wallets show "spendable at". |
 
 ## 9. Phased plan
 
-**Phase 0: rules only, no new cryptography (next upgrade)**
+**Phase 0: rules only, no new cryptography (activates at v12)**
 1. Canonical-denomination rule for new note outputs, the remainder rules, exact wallet decomposition (fixes D1-D4). Verify: a non-canonical output is rejected; mint, coinbase, AMM and CD payouts are canonical.
 2. Legacy per-index cap (§4.5). Verify: a test chain whose key images in one index exceed its ring-eligible outputs is rejected.
 3. Versioned seed format (wallets only). Verify: vectors; old mnemonic restore unchanged.
-4. Per-output fee floor. Today's minimum fee is a flat 0.0008 XFG per transaction (`CryptoNoteConfig.h:60-62`), so outputs for a flood cost almost nothing. At today's fee spread over 32 outputs, a flood output costs 0.000025 XFG; a higher floor buys flood cost with every user's fee. Verify: a transaction below the floor is rejected.
+4. Per-output fee floor: minimum fee = max(0.0008 XFG, 0.0001 XFG × outputs) (owner decision, 2026-12-08). Today's minimum is a flat 0.0008 XFG per transaction (`CryptoNoteConfig.h:60-62`), so a flood output in a 32-output transaction costs 0.000025 XFG. The floor makes it 0.0001 XFG, and a padded 32-output payment pays at least 0.0032 XFG. Verify: a transaction below the floor is rejected.
 
 **Phase 1: bins with today's ring signatures (rules on existing input types)**
 5. Bin state: windows, seal seed, adaptive size, assignment, `refs` counter, close and prune, reorg journal. A ring must equal its bin's member list; an input names its bin instead of listing member offsets. Verify: replay, reorg and rebuild produce identical bin state, including through the checkpoint zone, where signature checks are skipped. A spend past a bin's size is rejected both by a node that pruned the bin and by one that kept it.
@@ -235,11 +239,11 @@ One proof per transaction covers all its inputs.
 
 1. Public amounts as the permanent base layer. Hidden amounts, if ever wanted, only as an opt-in side pool with a capped public balance, never as the base.
 2. β: 16 for Phase 1; 32 or 64 for Phase 2 after measurement.
-3. Series: 1-3 (proposed), 1-2-5 (fewest notes, the common fiat series), or 1-5 (dominated by 1-3).
+3. Series: decided 2026-12-08, 1-3 with XFG up to 1000.
 4. Canary response: alarm only, or automatic suspension of the affected proof version; and whether to add the daily spend cap (§4.4).
 5. Freeze trigger: date, canary, or both.
 6. Ship Phase 1 before Phase 2 (recommended: it needs no new cryptography and puts the supply cap in place before any PQ code exists), or merge them into one upgrade.
-7. Per-output fee floor level (§9 item 4).
+7. Per-output fee floor: decided 2026-12-08, 0.0001 XFG per output.
 
 ## 11. Not verified here
 

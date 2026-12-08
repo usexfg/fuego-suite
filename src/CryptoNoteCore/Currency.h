@@ -290,9 +290,12 @@ public:
                           const BinaryArray &extraNonce = BinaryArray(), size_t maxOuts = 1, uint64_t burnedCoinsOverride = UINT64_MAX,
                           uint64_t bankingFeesInBlock = 0, uint64_t remint = 0) const;
 
-  bool isFusionTransaction(const Transaction &transaction) const;
-  bool isFusionTransaction(const Transaction &transaction, size_t size) const;
-  bool isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size) const;
+  // A fusion pays its input total back as the digit split before v12 and as
+  // the note split from v12, outputs ascending, with no fee.
+  bool isFusionTransaction(const Transaction &transaction, uint8_t blockMajorVersion) const;
+  bool isFusionTransaction(const Transaction &transaction, size_t size, uint8_t blockMajorVersion) const;
+  bool isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size,
+                           uint8_t blockMajorVersion) const;
   bool isAmountApplicableInFusionTransactionInput(uint64_t amount, uint64_t threshold, uint32_t height) const;
   bool isAmountApplicableInFusionTransactionInput(uint64_t amount, uint64_t threshold, uint8_t &amountPowerOfTen, uint32_t height) const;
 

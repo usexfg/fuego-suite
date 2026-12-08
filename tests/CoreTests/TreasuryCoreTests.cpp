@@ -18,6 +18,7 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/CommitmentIndex.h"
 #include "CryptoNoteCore/NoteDenominations.h"
+#include "CryptoNoteCore/WalletOutputs.h"
 #include "CryptoNoteCore/Currency.h"
 #include "Treasury/VaultUtxoSet.h"
 #include "Common/Int128.h"
@@ -3244,15 +3245,36 @@ void testV12CoinbasePaysOnlyNotes() {
   plain.majorVersion = BLOCK_MAJOR_VERSION_12;
   TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_12, plainHeight, 0, generated, 0, 0, miner, plain.baseTransaction));
   TEST(plain.baseTransaction.outputs.size() >= 2);
-  TEST(t.chain.coinbasePaysOnlyNotes(plain.baseTransaction));
+  TEST(t.chain.coinbasePaysMinerNoteSplit(plain.baseTransaction, 0));
   TEST(VaultCoreTestAccess::validateCoinbase(t.chain, plain, plainHeight, generated, 0));
 
   // Same total, two amounts moved off the note table: refused for that alone.
   Block offTable = plain;
   offTable.baseTransaction.outputs[0].amount += smallestNote(AssetType::XFG);
   offTable.baseTransaction.outputs[1].amount -= smallestNote(AssetType::XFG);
-  TEST(!t.chain.coinbasePaysOnlyNotes(offTable.baseTransaction));
+  TEST(!t.chain.coinbasePaysMinerNoteSplit(offTable.baseTransaction, 0));
   TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, offTable, plainHeight, generated, 0));
+
+  // Same total in canonical notes, but not the greedy split: the top note paid
+  // as smaller ones would let a miner flood the small notes for free.
+  Block flood = plain;
+  const uint64_t top = flood.baseTransaction.outputs[0].amount;
+  const std::vector<uint64_t> parts = top % 3 == 0 ? std::vector<uint64_t>(3, top / 3)
+                                                   : std::vector<uint64_t>{3 * top / 10, 3 * top / 10, 3 * top / 10, top / 10};
+  for (uint64_t part : parts) TEST(isCanonicalNote(AssetType::XFG, part));
+  TransactionOutput partOut = flood.baseTransaction.outputs[0];
+  flood.baseTransaction.outputs.erase(flood.baseTransaction.outputs.begin());
+  for (uint64_t part : parts) {
+    partOut.amount = part;
+    flood.baseTransaction.outputs.push_back(partOut);
+  }
+  std::stable_sort(flood.baseTransaction.outputs.begin(), flood.baseTransaction.outputs.end(),
+                   [](const TransactionOutput& a, const TransactionOutput& b) { return a.amount > b.amount; });
+  TEST(!t.chain.coinbasePaysMinerNoteSplit(flood.baseTransaction, 0));
+  TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, flood, plainHeight, generated, 0));
+  Block ascending = plain;
+  std::reverse(ascending.baseTransaction.outputs.begin(), ascending.baseTransaction.outputs.end());
+  TEST(!t.chain.coinbasePaysMinerNoteSplit(ascending.baseTransaction, 0));
 
   // 523.4567 XFG splits into 16 notes; the quarter pays the first 12 (523.453).
   const uint64_t burned = 5234567000;
@@ -3266,7 +3288,7 @@ void testV12CoinbasePaysOnlyNotes() {
   withRemint.majorVersion = BLOCK_MAJOR_VERSION_12;
   TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_12, remintHeight, 0, generated, 0, 0, miner,
                                    withRemint.baseTransaction, BinaryArray(), 1, UINT64_MAX, 0, remint));
-  TEST(t.chain.coinbasePaysOnlyNotes(withRemint.baseTransaction));
+  TEST(t.chain.coinbasePaysMinerNoteSplit(withRemint.baseTransaction, remint));
   TEST(t.chain.coinbasePaysRemint(withRemint.baseTransaction, remint, BLOCK_MAJOR_VERSION_12));
   TEST(!t.chain.coinbasePaysRemint(withRemint.baseTransaction, remint, BLOCK_MAJOR_VERSION_11));
   TEST(!t.chain.coinbasePaysRemint(withRemint.baseTransaction, burned, BLOCK_MAJOR_VERSION_12));
@@ -3418,6 +3440,20 @@ void testV12NoteOutputsAreOnTheTable() {
   multisig.amount = 2 * C + 1;
   multisig.target = MultisignatureOutput{};
   TEST(settles({multisig}, v12Height));
+
+  // Only listed targets escape the rule: a plain commitment (term 0, HEAT) is a
+  // HEAT note, and a target with no listed meaning is refused at any amount.
+  TEST(!settles({commitmentOut(heatIn, parameters::TERM_REGULAR)}, v12Height, true) && offTable());
+  TransactionOutput unified;
+  unified.amount = 3 * C;
+  unified.target = TransactionOutputUnified{};
+  TEST(!settles({unified}, v12Height) && offTable());
+  TransactionOutput order;
+  order.amount = 3 * C;
+  order.target = TransactionOutputOrder{};
+  TEST(!settles({order}, v12Height) && offTable());
+  TEST(settles({commitmentOut(3 * C, parameters::DEPOSIT_TERM_POOL_XFG)}, v12Height) || !offTable());
+  TEST(settles({commitmentOut(heatIn, t.currency.depositMinTerm())}, v12Height, true) || !offTable());
 }
 
 // Plan 2026-12-08 Phase 0: from v12 the minimum fee is max(0.0008 XFG, 0.0001
@@ -3444,15 +3480,27 @@ void testV12FeeFloorPerOutput() {
   // 14 inputs of 1 XFG: the digit split is {10, 4}, the note split {10, 3, 1}.
   const std::vector<uint64_t> fourteenOnes(parameters::FUSION_TX_MIN_INPUT_COUNT + 2, C);
   const Transaction noteFusion = settlementTx(fourteenOnes, {keyOut(C), keyOut(3 * C), keyOut(10 * C)}, {});
-  TEST(t.currency.isFusionTransaction(noteFusion));
+  TEST(t.currency.isFusionTransaction(noteFusion, BLOCK_MAJOR_VERSION_12));
   TEST(t.chain.paysMinimumFee(noteFusion, getObjectBinarySize(noteFusion), 0, BLOCK_MAJOR_VERSION_12));
+  // Before v12 a fusion is the digit split; old nodes judge it so.
+  TEST(!t.currency.isFusionTransaction(noteFusion, BLOCK_MAJOR_VERSION_11));
+  const Transaction digitFusion = settlementTx(fourteenOnes, {keyOut(4 * C), keyOut(10 * C)}, {});
+  TEST(t.currency.isFusionTransaction(digitFusion, BLOCK_MAJOR_VERSION_11));
+  TEST(!t.currency.isFusionTransaction(digitFusion, BLOCK_MAJOR_VERSION_12));
   const Transaction offByOne = settlementTx(fourteenOnes, {keyOut(C), keyOut(3 * C), keyOut(10 * C - 1000)}, {});
-  TEST(!t.currency.isFusionTransaction(offByOne));
+  TEST(!t.currency.isFusionTransaction(offByOne, BLOCK_MAJOR_VERSION_12));
   TEST(!t.chain.paysMinimumFee(offByOne, getObjectBinarySize(offByOne), 0, BLOCK_MAJOR_VERSION_12));
   // Inputs whose total is no whole number of notes cannot fuse without a fee.
   const std::vector<uint64_t> withRemainder(parameters::FUSION_TX_MIN_INPUT_COUNT + 2, C + 1);
   const Transaction remainderFusion = settlementTx(withRemainder, {keyOut(C), keyOut(3 * C), keyOut(10 * C)}, {});
-  TEST(!t.currency.isFusionTransaction(remainderFusion));
+  TEST(!t.currency.isFusionTransaction(remainderFusion, BLOCK_MAJOR_VERSION_12));
+  // Inputs claiming a total near 2^64 must not make the check build its split,
+  // and a sum that wraps is no fusion.
+  const std::vector<uint64_t> huge(parameters::FUSION_TX_MIN_INPUT_COUNT, UINT64_MAX / 16);
+  TEST(!t.currency.isFusionTransaction(huge, {10000000000ULL}, 0, BLOCK_MAJOR_VERSION_12));
+  const std::vector<uint64_t> wrapping(parameters::FUSION_TX_MIN_INPUT_COUNT, UINT64_MAX / 4);
+  TEST(!t.currency.isFusionTransaction(wrapping, {1000}, 0, BLOCK_MAJOR_VERSION_12));
+  TEST(!t.currency.isFusionTransaction(wrapping, {1000}, 0, BLOCK_MAJOR_VERSION_11));
 }
 
 // The epoch oracle reads 900 end-of-block spots. The history kept only
@@ -3485,7 +3533,7 @@ AccountPublicAddress newMinerAddress() {
 
 // Built the way core::get_block_template builds one, so pushBlock sees what a
 // node's own miner would hand it.
-Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool payRemint) {
+Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool payRemint, uint64_t fees = 0) {
   Blockchain& chain = t.chain;
   const uint32_t height = chain.getCurrentBlockchainHeight();
   Block b = boost::value_initialized<Block>();
@@ -3505,7 +3553,7 @@ Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool pa
   }
   const uint64_t burned = chain.getBurnedXfgAtHeight(height - 1);
   TEST(t.currency.constructMinerTx(b.majorVersion, height, chain.getCurrentCumulativeBlocksizeLimit() / 2,
-                                   chain.getCoinsInCirculation(), 0, 0, miner, b.baseTransaction,
+                                   chain.getCoinsInCirculation(), 0, fees, miner, b.baseTransaction,
                                    BinaryArray(), 1, burned, 0, remint));
   return b;
 }
@@ -3564,9 +3612,75 @@ void testChainMinesThroughV12() {
   }
   Block next = nextBlockTemplate(t, miner, true);
   TEST(next.majorVersion == BLOCK_MAJOR_VERSION_12);
-  TEST(t.chain.coinbasePaysOnlyNotes(next.baseTransaction));
+  TEST(t.chain.coinbasePaysMinerNoteSplit(next.baseTransaction, 0));
   next.baseTransaction.outputs[0].amount += 1;
   TEST(!mineAndConnect(t, next));
+}
+
+// pushBlock enforces the v12 floor itself. A block carrying a real spend that
+// pays the flat fee for more outputs than it covers is refused; the same input
+// paying the floor connects. The pool takes the cheap spend only as part of a
+// received block, the way a peer's block would bring it.
+void testV12BlockRefusesSpendBelowTheFloor() {
+  TestChain t("v12_block_floor", true);
+  TEST(t.ok);
+  AccountBase miner;
+  miner.generate();
+  const AccountPublicAddress minerAddress = miner.getAccountKeys().address;
+  const uint32_t firstV12 = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_12) + 1;
+  TEST(mineUpTo(t, minerAddress, firstV12 + 3));
+
+  Block funding;
+  TEST(t.chain.getBlockByHash(t.chain.getBlockIdByHeight(firstV12), funding));
+  const Transaction& coinbase = funding.baseTransaction;
+  std::vector<uint32_t> globalIndexes;
+  TEST(t.chain.getTransactionOutputGlobalIndexes(getObjectHash(coinbase), globalIndexes));
+  TransactionSourceEntry source;
+  source.amount = coinbase.outputs[0].amount;
+  source.realTransactionPublicKey = getTransactionPublicKeyFromExtra(coinbase.extra);
+  source.realOutputIndexInTransaction = 0;
+  source.outputs.push_back({globalIndexes[0], boost::get<KeyOutput>(coinbase.outputs[0].target).key});
+  source.realOutput = 0;
+
+  const AccountPublicAddress recipient = newMinerAddress();
+  auto spendTo = [&](const std::vector<uint64_t>& amounts) {
+    std::vector<TransactionDestinationEntry> destinations;
+    for (uint64_t amount : amounts) destinations.emplace_back(amount, recipient);
+    Transaction tx;
+    Crypto::SecretKey txKey;
+    const uint32_t height = t.chain.getCurrentBlockchainHeight();
+    TEST(constructTransaction(miner.getAccountKeys(), {source}, destinations, {}, 0, {}, tx, 0, t.log, txKey,
+                              t.currency.janusBaseRequiredAtHeight(height)));
+    return tx;
+  };
+  auto addToPool = [&](const Transaction& tx, bool keptByBlock) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    t.pool.add_tx(tx, getObjectHash(tx), toBinaryArray(tx).size(), tvc, keptByBlock, t.chain.getCurrentBlockchainHeight());
+    return tvc;
+  };
+
+  const uint64_t flatFee = parameters::MINIMUM_FEE_8KH;
+  std::vector<uint64_t> cheapNotes;
+  TEST(splitIntoNotes(AssetType::XFG, source.amount - flatFee, cheapNotes) == 0);
+  TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_12, cheapNotes.size()) > flatFee);
+  const Transaction cheap = spendTo(cheapNotes);
+  TEST(addToPool(cheap, false).m_tx_fee_too_small);
+  TEST(addToPool(cheap, true).m_added_to_pool);
+  Block refused = nextBlockTemplate(t, minerAddress, true, flatFee);
+  refused.transactionHashes.push_back(getObjectHash(cheap));
+  TEST(!mineAndConnect(t, refused));
+
+  Transaction removed;
+  size_t removedSize = 0;
+  uint64_t removedFee = 0;
+  t.pool.take_tx(getObjectHash(cheap), removed, removedSize, removedFee);
+  XfgChange paying;
+  TEST(settleXfgChange(t.currency, source.amount, 0, 0, BLOCK_MAJOR_VERSION_12, paying));
+  const Transaction floorPaying = spendTo(paying.amounts);
+  TEST(addToPool(floorPaying, false).m_added_to_pool);
+  Block connected = nextBlockTemplate(t, minerAddress, true, paying.fee);
+  connected.transactionHashes.push_back(getObjectHash(floorPaying));
+  TEST(mineAndConnect(t, connected));
 }
 
 // From v11 a coinbase pays only key outputs: a commitment output would be HEAT,
@@ -3910,6 +4024,7 @@ int main() {
   testSpotHistoryCoversDeepestRollback();
   testBlockConnectEnforcesHearthStateAndRemint();
   testChainMinesThroughV12();
+  testV12BlockRefusesSpendBelowTheFloor();
   testLimitOrderAddressHashMatchesKeys();
   testRestingOrderListFollowsEveryChange();
   testRebuildCacheForgetsUnreplayedDeposits();

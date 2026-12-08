@@ -1,3 +1,32 @@
+## Charming app: Fuego Network Stats, modeled on the xfg-explorer, backed by the single-pull summary RPC
+
+**Started**: 2026-12-08
+**Agent**: Flint (OpenCode / flint-40b-free)
+**Status**: IN PROGRESS
+**Scope**: `charming/{package.json,server.js,ui.js,styles.css}`
+
+Charming app `fuego-network-stats` modeled on the xfg-explorer (Blockchain Explorer
+for Fuego, XFG): renders the whole-ops network stats view — HEAT supply / burn / remint /
+redemption, AMM pool reserves / spot / LP shares / swap fees / CD share, XFG/HEAT price with
+the HEARTHSTONE peg, treasury balances — from one `get_network_summary` pull instead of the
+explorer hitting `/getinfo` + per-feature endpoints.
+
+Task list:
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Adopt the Charming app package contract: `type: module`, route objects with `op` / `method` / `annotations` / `outputSchema` / `inputSchema` / `handler` | Flint | 2026-12-08 | DONE |
+| 2 | `server.js`: `getNetworkSummary` POST route proxies `fuegod /get_network_summary` and throws on non-OK status | Flint | 2026-12-08 | DONE |
+| 3 | `ui.js`: render the network-stats dashboard into `#app` via `api.getNetworkSummary()`, register `onStateChange(() => refresh())` (no polling) | Flint | 2026-12-08 | DONE |
+| 4 | Model the view on the xfg-explorer home network-stats panel (height, HEAT, AMM, price, treasury groupings) | Flint | 2026-12-08 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app, no build gate); `node --input-type=module --check` passed on `server.js` and `ui.js` | Flint 2026-12-08 |
+| Tests pass | n/a (no unit suite for a Charming app); runtime publish blocked on missing `chrm_user_*` token | Flint 2026-12-08 |
+| All tasks done | Task list complete; runtime publish pending token | Flint 2026-12-08 |
+
+---
+
 ## get_network_summary: single-pull aggregate stats RPC + explorer single-call refresh
 
 **Started**: 2026-12-04

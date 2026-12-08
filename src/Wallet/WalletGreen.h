@@ -19,6 +19,7 @@
 
 #include "IWallet.h"
 
+#include <optional>
 #include <queue>
 #include <unordered_map>
 
@@ -421,19 +422,25 @@ protected:
   // XFG the transaction spends besides its fee (outputs already added, or a
   // withheld burn or CD creation fee), plus the fee: selects transfers, adds the
   // change outputs, and prepares the key inputs. Every output but the change
-  // must be in the transaction already: the v12 fee floor counts them.
-  void prepareXfgInputs(ITransaction &transaction, uint64_t xfgSpent, uint64_t fee, uint64_t mixin,
-                        std::vector<InputInfo> &keysInfo);
+  // must be in the transaction already: the v12 fee floor counts them. Returns
+  // the fee the change settled on.
+  uint64_t prepareXfgInputs(ITransaction &transaction, uint64_t xfgSpent, uint64_t fee, uint64_t mixin,
+                            std::vector<InputInfo> &keysInfo);
   // The output rules a transaction built now must meet (walletRulesVersion).
   uint8_t outputRulesVersion() const;
   // Transfers covering `xfgSpent` and the fee for `otherOutputs` outputs plus
-  // change; `found` is their total. Throws WRONG_AMOUNT with `shortfall`.
+  // change; `found` is their total. Selects for the most change notes the fee can
+  // need, but accepts any selection whose leftover settles into change and fee.
+  // Throws WRONG_AMOUNT with `shortfall` when none does.
   std::vector<OutputToTransfer> selectXfgFor(uint64_t xfgSpent, uint64_t fee, size_t otherOutputs, uint8_t version,
                                              uint64_t &found, const std::string &shortfall);
   // Pays `available` back to `destination` net of a fee meeting the version's
-  // floor for `otherOutputs` outputs plus the change itself.
-  void addXfgChange(ITransaction &transaction, uint64_t available, size_t otherOutputs, uint64_t fee, uint8_t version,
-                    const AccountPublicAddress &destination);
+  // floor for `otherOutputs` outputs plus the change itself. Returns the fee.
+  uint64_t addXfgChange(ITransaction &transaction, uint64_t available, size_t otherOutputs, uint64_t fee, uint8_t version,
+                        const AccountPublicAddress &destination);
+  // Refuses a form only v12 accepts while the next block is still before v12.
+  void refuseV12OnlyForm(const std::string &form) const;
+  void addHeatDust(std::vector<uint8_t> &extra, uint64_t unpaidHeat) const;
   void addHeatNotesToSelf(ITransaction &transaction, const std::vector<uint64_t> &amounts);
   // A commitment output this wallet can find and spend: its key is bound to the
   // primary address's spend public key (deriveSelfCommitmentKey), so the scanner
@@ -475,7 +482,8 @@ protected:
                                                             std::vector<InputInfo> &keysInfo, const std::vector<WalletMessage> &messages, const std::string &extra, uint64_t unlockTimestamp, Crypto::SecretKey &transactionSK);
 
   void sendTransaction(const CryptoNote::Transaction &cryptoNoteTransaction);
-  size_t validateSaveAndSendTransaction(const ITransactionReader &transaction, const std::vector<WalletTransfer> &destinations, bool isFusion, bool send);
+  size_t validateSaveAndSendTransaction(const ITransactionReader &transaction, const std::vector<WalletTransfer> &destinations, bool isFusion, bool send,
+                                       std::optional<uint64_t> settledFee = std::nullopt);
 
   size_t insertBlockchainTransaction(const TransactionInformation &info, int64_t txBalance);
   size_t insertOutgoingTransactionAndPushEvent(const Crypto::Hash &transactionHash, uint64_t fee, const BinaryArray &extra, uint64_t unlockTimestamp);

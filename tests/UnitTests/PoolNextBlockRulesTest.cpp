@@ -90,14 +90,16 @@ protected:
     return tvc;
   }
 
-  size_t templateCount(uint8_t blockVersion) {
+  size_t templateCount(uint8_t blockVersion) { return templateHashes(blockVersion).size(); }
+
+  std::vector<Crypto::Hash> templateHashes(uint8_t blockVersion) {
     Block block{};
     block.majorVersion = blockVersion;
     size_t totalSize = 0;
     uint64_t fee = 0;
     uint32_t height = 0;
     EXPECT_TRUE(pool.fill_block_template(block, 100000, 1000000, 0, totalSize, fee, height));
-    return block.transactionHashes.size();
+    return block.transactionHashes;
   }
 
   const uint64_t C = parameters::COIN;
@@ -149,6 +151,20 @@ TEST_F(PoolNextBlockRules, TransactionsOfAReceivedBlockSkipTheNextBlockRules) {
   EXPECT_EQ(0u, templateCount(BLOCK_MAJOR_VERSION_12)) << "the template re-checks settlement";
 }
 
+// Before v12 the pool judges a received block's transactions as it always did.
+TEST_F(PoolNextBlockRules, TransactionsOfAReceivedBlockFaceTheNextBlockRulesBeforeV12) {
+  validator.version = BLOCK_MAJOR_VERSION_11;
+  const tx_verification_context freeOfFee = add(spend({3 * C}, {3 * C}), true);
+  EXPECT_FALSE(freeOfFee.m_added_to_pool);
+  EXPECT_TRUE(freeOfFee.m_tx_fee_too_small);
+
+  validator.settles = false;
+  const tx_verification_context unsettled = add(spend({3 * C}, {C}), true);
+  EXPECT_FALSE(unsettled.m_added_to_pool);
+  EXPECT_TRUE(unsettled.m_verification_failed);
+  EXPECT_FALSE(unsettled.m_verification_impossible);
+}
+
 // 14 inputs of 1 XFG: the digit split is {4, 10}, the note split {1, 3, 10}.
 TEST_F(PoolNextBlockRules, AFusionFollowsTheNextBlockVersion) {
   const std::vector<uint64_t> fourteenOnes(parameters::FUSION_TX_MIN_INPUT_COUNT + 2, C);
@@ -162,5 +178,7 @@ TEST_F(PoolNextBlockRules, AFusionFollowsTheNextBlockVersion) {
   validator.version = BLOCK_MAJOR_VERSION_12;
   validator.floor = currency.minimumFee();
   EXPECT_TRUE(add(noteFusion, false).m_added_to_pool);
-  EXPECT_EQ(1u, templateCount(BLOCK_MAJOR_VERSION_12)) << "the digit fusion pays no v12 floor";
+  const std::vector<Crypto::Hash> templated = templateHashes(BLOCK_MAJOR_VERSION_12);
+  ASSERT_EQ(1u, templated.size());
+  EXPECT_EQ(getObjectHash(noteFusion), templated.front()) << "the digit fusion pays no v12 floor";
 }

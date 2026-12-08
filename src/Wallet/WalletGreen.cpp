@@ -497,12 +497,13 @@ namespace CryptoNote
     const uint64_t fee = m_currency.minimumFee();
     const uint8_t version = outputRulesVersion();
     const bool commitmentDeposit = transfer.type == TransactionTypes::OutputType::Commitment;
+    uint64_t settledFee = fee;
     if (commitmentDeposit) {
       uint64_t unpaidHeat = 0;
       addHeatNotesToSelf(*transaction, heatPayoutAmounts(deposit.amount + claimedInterest, version, unpaidHeat));
       if (unpaidHeat > 0) {
         std::vector<uint8_t> dustExtra;
-        addHeatDustToExtra(dustExtra, unpaidHeat);
+        addHeatDust(dustExtra, unpaidHeat);
         transaction->appendExtra(dustExtra);
       }
     } else {
@@ -511,6 +512,7 @@ namespace CryptoNote
         throw std::system_error(make_error_code(CryptoNote::error::WRONG_AMOUNT),
                                 "Deposit does not cover the withdrawal fee");
       }
+      settledFee = payout.fee;
       for (uint64_t amount : payout.amounts) {
         transaction->addOutput(amount, account.address);
       }
@@ -605,7 +607,7 @@ namespace CryptoNote
       // the CD input by its real index, and every input goes in before any is
       // signed (the extra was appended after signing before, which throws).
       std::vector<InputInfo> keysInfo;
-      prepareXfgInputs(*transaction, 0, fee, 0, keysInfo);
+      settledFee = prepareXfgInputs(*transaction, 0, fee, 0, keysInfo);
 
       // v11+: declare the BV-backed bonus portion (drawn from BONUS_VAULT).
       if (claimedBonus > 0) {
@@ -643,7 +645,7 @@ namespace CryptoNote
     }
 
     transactionHash = Common::podToHex(transaction->getTransactionHash());
-    size_t id = validateSaveAndSendTransaction(*transaction, {}, false, true);
+    size_t id = validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
   }
 
   Crypto::SecretKey WalletGreen::getTransactionDeterministicSecretKey(Crypto::Hash &transactionHash) const
@@ -1472,17 +1474,18 @@ namespace CryptoNote
     if (xfgSpent > std::numeric_limits<uint64_t>::max() - reserve) {
       throw std::system_error(make_error_code(error::WRONG_AMOUNT), shortfall);
     }
-    const uint64_t needed = xfgSpent + reserve;
     std::vector<OutputToTransfer> selectedTransfers;
-    found = selectTransfers(needed, false, m_currency.defaultDustThreshold(), pickWalletsWithMoney(), selectedTransfers);
-    if (found < needed || selectedTransfers.empty()) {
+    found = selectTransfers(xfgSpent + reserve, false, m_currency.defaultDustThreshold(), pickWalletsWithMoney(), selectedTransfers);
+    XfgChange leftover;
+    if (selectedTransfers.empty() || found < xfgSpent ||
+        !settleXfgChange(m_currency, found - xfgSpent, otherOutputs, fee, version, leftover)) {
       throw std::system_error(make_error_code(error::WRONG_AMOUNT), shortfall);
     }
     return selectedTransfers;
   }
 
-  void WalletGreen::addXfgChange(ITransaction &transaction, uint64_t available, size_t otherOutputs, uint64_t fee,
-                                 uint8_t version, const AccountPublicAddress &destination)
+  uint64_t WalletGreen::addXfgChange(ITransaction &transaction, uint64_t available, size_t otherOutputs, uint64_t fee,
+                                     uint8_t version, const AccountPublicAddress &destination)
   {
     XfgChange change;
     if (!settleXfgChange(m_currency, available, otherOutputs, fee, version, change)) {
@@ -1491,6 +1494,20 @@ namespace CryptoNote
     for (uint64_t amount : change.amounts) {
       transaction.addOutput(amount, destination);
     }
+    return change.fee;
+  }
+
+  void WalletGreen::refuseV12OnlyForm(const std::string &form) const
+  {
+    if (v12OnlyFormsNotYetValid(m_currency, m_node.getLastKnownBlockHeight() + 1)) {
+      throw std::system_error(make_error_code(error::WRONG_PARAMETERS), v12OnlyFormRefusal(m_currency, form));
+    }
+  }
+
+  void WalletGreen::addHeatDust(std::vector<uint8_t> &extra, uint64_t unpaidHeat) const
+  {
+    refuseV12OnlyForm("A HEAT dust declaration");
+    addHeatDustToExtra(extra, unpaidHeat);
   }
 
   void WalletGreen::addHeatNotesToSelf(ITransaction &transaction, const std::vector<uint64_t> &amounts)
@@ -1500,8 +1517,8 @@ namespace CryptoNote
     }
   }
 
-  void WalletGreen::prepareXfgInputs(ITransaction &transaction, uint64_t xfgSpent, uint64_t fee, uint64_t mixin,
-                                     std::vector<InputInfo> &keysInfo)
+  uint64_t WalletGreen::prepareXfgInputs(ITransaction &transaction, uint64_t xfgSpent, uint64_t fee, uint64_t mixin,
+                                         std::vector<InputInfo> &keysInfo)
   {
     mixin = normalizeMixinProbe(mixin, m_currency.maxMixin());
     const uint8_t version = outputRulesVersion();
@@ -1509,11 +1526,12 @@ namespace CryptoNote
     uint64_t found = 0;
     std::vector<OutputToTransfer> selectedTransfers =
         selectXfgFor(xfgSpent, fee, otherOutputs, version, found, "Insufficient XFG for the fee");
-    addXfgChange(transaction, found - xfgSpent, otherOutputs, fee, version,
-                 standardDerivationAddressFor(*selectedTransfers[0].wallet));
+    const uint64_t settledFee = addXfgChange(transaction, found - xfgSpent, otherOutputs, fee, version,
+                                             standardDerivationAddressFor(*selectedTransfers[0].wallet));
     std::vector<CryptoNote::COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount> mixinResult;
     mixin = requestMixinOuts(selectedTransfers, mixin, mixinResult);
     prepareInputs(selectedTransfers, mixinResult, mixin, keysInfo);
+    return settledFee;
   }
 
   void WalletGreen::addCommitmentToSelf(ITransaction &transaction, uint64_t amount, uint32_t term)
@@ -1620,8 +1638,8 @@ namespace CryptoNote
       transaction->addOutput(billAmount, heatOut);
     }
 
-    addXfgChange(*transaction, foundMoney - xfgBurned, heatBills.size(), fee, version,
-                 standardDerivationAddressFor(*selectedTransfers[0].wallet));
+    const uint64_t settledFee = addXfgChange(*transaction, foundMoney - xfgBurned, heatBills.size(), fee, version,
+                                             standardDerivationAddressFor(*selectedTransfers[0].wallet));
 
     transaction->setUnlockTime(0);
 
@@ -1649,7 +1667,7 @@ namespace CryptoNote
     }
 
     transactionHash = Common::podToHex(transaction->getTransactionHash());
-    size_t id = validateSaveAndSendTransaction(*transaction, {}, false, true);
+    size_t id = validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
   }
 
   void WalletGreen::placeLimitOrderV13(
@@ -1704,15 +1722,15 @@ namespace CryptoNote
       std::vector<uint8_t> extra;
       addLimitDepositToExtra(extra, side, amount, targetPrice, expiration, orderId, addressHash);
       if (unpaidHeat > 0) {
-        addHeatDustToExtra(extra, unpaidHeat);
+        addHeatDust(extra, unpaidHeat);
       }
       transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
 
       std::vector<InputInfo> keysInfo;
-      prepareXfgInputs(*transaction, 0, fee, mixin, keysInfo);
+      const uint64_t settledFee = prepareXfgInputs(*transaction, 0, fee, mixin, keysInfo);
       addAndSignInputs(*transaction, keysInfo, prepareHeatSpends(heatDepositIds, mixin));
       transactionHash = Common::podToHex(transaction->getTransactionHash());
-      validateSaveAndSendTransaction(*transaction, {}, false, true);
+      validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
       return;
     }
 
@@ -1733,8 +1751,8 @@ namespace CryptoNote
     poolOut.term = poolTerm;
     transaction->addOutput(amount, poolOut);
 
-    addXfgChange(*transaction, foundMoney - amount, escrowOutputs, fee, version,
-                 standardDerivationAddressFor(*selectedTransfers[0].wallet));
+    const uint64_t settledFee = addXfgChange(*transaction, foundMoney - amount, escrowOutputs, fee, version,
+                                             standardDerivationAddressFor(*selectedTransfers[0].wallet));
     transaction->setUnlockTime(0);
 
     const Crypto::Hash orderId = randomUserOrderId();
@@ -1757,7 +1775,7 @@ namespace CryptoNote
       transaction->signInputKey(i++, input.keyInfo, input.ephKeys);
     }
     transactionHash = Common::podToHex(transaction->getTransactionHash());
-    validateSaveAndSendTransaction(*transaction, {}, false, true);
+    validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
   }
 
   void WalletGreen::cancelLimitOrderV13(
@@ -1839,8 +1857,8 @@ namespace CryptoNote
         selectXfgFor(0, fee, payoutOutputs, version, foundMoney, "Insufficient funds for cancel fee");
     std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
     transaction->setUnlockTime(0);
-    addXfgChange(*transaction, foundMoney, payoutOutputs, fee, version,
-                 standardDerivationAddressFor(*selectedTransfers[0].wallet));
+    const uint64_t settledFee = addXfgChange(*transaction, foundMoney, payoutOutputs, fee, version,
+                                             standardDerivationAddressFor(*selectedTransfers[0].wallet));
     for (uint64_t amount : xfgPayout) {
       transaction->addOutput(amount, standardDerivationAddressFor(*ownerWallet));
     }
@@ -1862,7 +1880,7 @@ namespace CryptoNote
                               orderKeys.viewPublicKey, outputsHash, proof);
     }
     if (unpaidHeat > 0) {
-      addHeatDustToExtra(extra, unpaidHeat);
+      addHeatDust(extra, unpaidHeat);
     }
     wipeLimitOrderSecret(orderKeys);
     transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
@@ -1879,7 +1897,7 @@ namespace CryptoNote
       transaction->signInputKey(i++, input.keyInfo, input.ephKeys);
     }
     transactionHash = Common::podToHex(transaction->getTransactionHash());
-    validateSaveAndSendTransaction(*transaction, {}, false, true);
+    validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
   }
 
   void WalletGreen::heatDepositV10(
@@ -1965,18 +1983,18 @@ namespace CryptoNote
     std::vector<uint8_t> cdFeeExtra;
     addCdCreationFeeToExtra(cdFeeExtra, bankingFee);
     if (unpaidHeat > 0) {
-      addHeatDustToExtra(cdFeeExtra, unpaidHeat);
+      addHeatDust(cdFeeExtra, unpaidHeat);
     }
     transaction->appendExtra(CryptoNote::BinaryArray(cdFeeExtra.begin(), cdFeeExtra.end()));
 
     // XFG pays the network fee and the CD creation fee — HEAT must balance
     // exactly — and every input goes in before any is signed.
     std::vector<InputInfo> keysInfo;
-    prepareXfgInputs(*transaction, bankingFee, fee, mixin, keysInfo);
+    const uint64_t settledFee = prepareXfgInputs(*transaction, bankingFee, fee, mixin, keysInfo);
     addAndSignInputs(*transaction, keysInfo, prepareHeatSpends(selectedDepositIds, mixin));
 
     transactionHash = Common::podToHex(transaction->getTransactionHash());
-    validateSaveAndSendTransaction(*transaction, {}, false, true);
+    validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
   }
 
   void WalletGreen::ammSwapV10(
@@ -2029,10 +2047,10 @@ namespace CryptoNote
       addAmmSwapAuthToExtra(extra, direction, inputAmount, outputAmount, minOutput);
       transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
       std::vector<InputInfo> keysInfo;
-      prepareXfgInputs(*transaction, inputAmount, fee, mixin, keysInfo);
+      const uint64_t settledFee = prepareXfgInputs(*transaction, inputAmount, fee, mixin, keysInfo);
       addAndSignInputs(*transaction, keysInfo, {});
       transactionHash = Common::podToHex(transaction->getTransactionHash());
-      validateSaveAndSendTransaction(*transaction, {}, false, true);
+      validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
       return;
     }
 
@@ -2104,7 +2122,7 @@ namespace CryptoNote
     std::vector<uint8_t> extra;
     addAmmSwapAuthToExtra(extra, direction, inputAmount, outputAmount, minOutput);
     if (unpaidHeat > 0) {
-      addHeatDustToExtra(extra, unpaidHeat);
+      addHeatDust(extra, unpaidHeat);
     }
     transaction->appendExtra(CryptoNote::BinaryArray(extra.begin(), extra.end()));
 
@@ -2115,7 +2133,7 @@ namespace CryptoNote
     addAndSignInputs(*transaction, noXfgInputs, prepareHeatSpends(selectedDepositIds, mixin));
 
     transactionHash = Common::podToHex(transaction->getTransactionHash());
-    validateSaveAndSendTransaction(*transaction, {}, false, true);
+    validateSaveAndSendTransaction(*transaction, {}, false, true, proceeds.fee);
   }
 
   void WalletGreen::sendHeatV10(
@@ -2204,7 +2222,7 @@ namespace CryptoNote
     std::vector<uint8_t> extra;
     addHeatSendAuthToExtra(extra, amount);
     if (unpaidHeat > 0) {
-      addHeatDustToExtra(extra, unpaidHeat);
+      addHeatDust(extra, unpaidHeat);
     }
     CryptoNote::BinaryArray extraData(extra.begin(), extra.end());
     transaction->appendExtra(extraData);
@@ -2213,11 +2231,11 @@ namespace CryptoNote
     // XFG pays the fee — HEAT must balance exactly — and every input goes in
     // before any is signed.
     std::vector<InputInfo> keysInfo;
-    prepareXfgInputs(*transaction, 0, fee, mixin, keysInfo);
+    const uint64_t settledFee = prepareXfgInputs(*transaction, 0, fee, mixin, keysInfo);
     addAndSignInputs(*transaction, keysInfo, prepareHeatSpends(selectedDepositIds, mixin));
 
     transactionHash = Common::podToHex(transaction->getTransactionHash());
-    size_t id = validateSaveAndSendTransaction(*transaction, {}, false, true);
+    size_t id = validateSaveAndSendTransaction(*transaction, {}, false, true, settledFee);
   }
 
   void WalletGreen::validateOrders(const std::vector<WalletOrder> &orders) const
@@ -4044,7 +4062,7 @@ namespace CryptoNote
     std::vector<OutputToTransfer> selectedTransfers;
     uint64_t foundMoney = selectTransfers(preparedTransaction.neededMoney, mixIn == 0, m_currency.defaultDustThreshold(), std::move(wallets), selectedTransfers);
 
-    if (foundMoney < preparedTransaction.neededMoney)
+    if (foundMoney < sentMoney)
     {
       throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Not enough money");
     }
@@ -4060,7 +4078,7 @@ namespace CryptoNote
     std::vector<InputInfo> keysInfo;
     prepareInputs(selectedTransfers, mixinResult, mixIn, keysInfo);
 
-    uint64_t donationAmount = pushDonationTransferIfPossible(donation, foundMoney - preparedTransaction.neededMoney, m_currency, version, preparedTransaction.destinations);
+    uint64_t donationAmount = pushDonationTransferIfPossible(donation, foundMoney > preparedTransaction.neededMoney ? foundMoney - preparedTransaction.neededMoney : 0, m_currency, version, preparedTransaction.destinations);
 
     std::vector<ReceiverAmounts> decomposedOutputs = splitDestinations(preparedTransaction.destinations, version, m_currency);
     XfgChange change;
@@ -4868,7 +4886,8 @@ namespace CryptoNote
       const ITransactionReader &transaction,
       const std::vector<WalletTransfer> &destinations,
       bool isFusion,
-      bool send)
+      bool send,
+      std::optional<uint64_t> settledFee)
   {
     BinaryArray transactionData = transaction.getTransactionData();
 
@@ -4890,7 +4909,11 @@ namespace CryptoNote
       throw std::system_error(make_error_code(error::INTERNAL_WALLET_ERROR), "Failed to deserialize created transaction");
     }
 
+    const std::vector<uint8_t> extra = transaction.getExtra();
     uint64_t fee = transaction.getInputTotalAmount() < transaction.getOutputTotalAmount() ? m_currency.minimumFee() : transaction.getInputTotalAmount() - transaction.getOutputTotalAmount();
+    if (settledFee) {
+      fee = *settledFee + withheldXfg(std::string(extra.begin(), extra.end()));
+    }
     size_t transactionId = insertOutgoingTransactionAndPushEvent(transaction.getTransactionHash(), fee, transaction.getExtra(), transaction.getUnlockTime());
     Tools::ScopeExit rollbackTransactionInsertion([this, transactionId] {
       updateTransactionStateAndPushEvent(transactionId, WalletTransactionState::FAILED);
@@ -6137,6 +6160,7 @@ namespace CryptoNote
 
     validateSourceAddresses(sourceAddresses);
     validateChangeDestination(sourceAddresses, destinationAddress, true);
+    refuseV12OnlyForm("A note fusion");
 
     const size_t MAX_FUSION_OUTPUT_COUNT = 8;
 

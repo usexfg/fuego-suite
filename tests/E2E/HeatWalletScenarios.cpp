@@ -326,11 +326,37 @@ protected:
     return actor;
   }
 
+  uint8_t rules() {
+    return walletRulesVersion(currency, static_cast<uint32_t>(nodeHeight() + 1));
+  }
+
+  uint64_t recordedFee(ScenarioWallet& owner, TransactionId transactionId) {
+    WalletLegacyTransaction recorded;
+    EXPECT_TRUE(owner.wallet.getTransaction(transactionId, recorded));
+    EXPECT_GE(recorded.fee, currency.minimumFee());
+    return recorded.fee;
+  }
+
+  uint64_t feesPaidSince(ScenarioWallet& owner, TransactionId firstTransactionId) {
+    uint64_t total = 0;
+    for (TransactionId id = firstTransactionId; id < owner.wallet.getTransactionCount(); ++id) {
+      WalletLegacyTransaction recorded;
+      EXPECT_TRUE(owner.wallet.getTransaction(id, recorded));
+      total += recorded.fee;
+    }
+    return total;
+  }
+
+  uint64_t payable(uint64_t heat) {
+    return payableHeat(heat, rules());
+  }
+
   uint64_t mintFor(ScenarioWallet& actor, uint64_t xfgBurned) {
     const HeatMintQuote quote = quoteHeatMint(*inode, xfgBurned);
+    const uint64_t minted = payable(quote.heatToMinter);
     expectSent(actor, actor.wallet.mintHeatV10(xfgBurned, quote.heatToMinter, currency.minimumFee(), 0));
     confirm();
-    return quote.heatToMinter;
+    return minted;
   }
 
   AccountPublicAddress addressOf(ScenarioWallet& w) {
@@ -392,10 +418,12 @@ protected:
     return currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + currency.bootstrapBlocks() + 2;
   }
 
-  void send(ScenarioWallet& sender, const WalletSendPlan& plan) {
+  TransactionId send(ScenarioWallet& sender, const WalletSendPlan& plan) {
     Crypto::SecretKey transactionSecret;
     std::vector<WalletLegacyTransfer> transfers = plan.transfers;
-    expectSent(sender, sender.wallet.sendTransaction(transactionSecret, transfers, plan.fee, plan.extra, 0));
+    const TransactionId transactionId = sender.wallet.sendTransaction(transactionSecret, transfers, plan.fee, plan.extra, 0);
+    expectSent(sender, transactionId);
+    return transactionId;
   }
 
   // What the console's auto-withdraw does each sync: withdraw every order the
@@ -406,6 +434,38 @@ protected:
       expectSent(owner, owner.wallet.cancelOrderV13(orderId, currency.minimumFee(), 0, false));
     }
     return due.size();
+  }
+
+  Crypto::Hash hashOf(const std::string& hex) {
+    Crypto::Hash hash;
+    EXPECT_TRUE(Common::podFromHex(hex, hash));
+    return hash;
+  }
+
+  Transaction minedTransaction(const Crypto::Hash& hash) {
+    Transaction mined;
+    EXPECT_TRUE(nodeCore().getTransaction(hash, mined, true));
+    return mined;
+  }
+
+  uint64_t keyInputTotal(const Transaction& tx) {
+    uint64_t total = 0;
+    for (const auto& input : tx.inputs) {
+      if (input.type() == typeid(KeyInput)) {
+        total += boost::get<KeyInput>(input).amount;
+      }
+    }
+    return total;
+  }
+
+  uint64_t keyOutputTotal(const Transaction& tx) {
+    uint64_t total = 0;
+    for (const auto& output : tx.outputs) {
+      if (output.target.type() == typeid(KeyOutput)) {
+        total += output.amount;
+      }
+    }
+    return total;
   }
 
   uint64_t xfgOf(ScenarioWallet& w) { return w.wallet.actualBalance() + w.wallet.pendingBalance(); }
@@ -448,6 +508,7 @@ TEST_F(HeatWalletScenario, MintedHeatReachesTheWalletAndTheSupply) {
 
   const HeatMintQuote quote = quoteHeatMint(*inode, kMintBurnXfg);
   ASSERT_GT(quote.heatToMinter, 0u);
+  const uint64_t minted = payable(quote.heatToMinter);
   const uint64_t supplyBefore = nodeCore().getHeatMetrics().heatSupply;
 
   const TransactionId mint = minter.wallet.mintHeatV10(kMintBurnXfg, quote.heatToMinter, currency.minimumFee(), 0);
@@ -457,9 +518,9 @@ TEST_F(HeatWalletScenario, MintedHeatReachesTheWalletAndTheSupply) {
   ASSERT_TRUE(mineBlocks(address, 2));
   ASSERT_TRUE(syncAll());
 
-  EXPECT_EQ(quote.heatToMinter, minter.wallet.actualHeatBalance() + minter.wallet.pendingHeatBalance());
+  EXPECT_EQ(minted, minter.wallet.actualHeatBalance() + minter.wallet.pendingHeatBalance());
   const uint64_t supplyAfter = nodeCore().getHeatMetrics().heatSupply;
-  EXPECT_EQ(quote.heatToMinter + quote.premiumHeat, supplyAfter - supplyBefore);
+  EXPECT_EQ(minted + quote.premiumHeat, supplyAfter - supplyBefore);
 }
 
 // Send HEAT: the recipient's wallet shows exactly the amount sent, and the
@@ -471,7 +532,7 @@ TEST_F(HeatWalletScenario, SentHeatArrivesInTheOtherWallet) {
   const uint64_t minted = mintFor(sender, kMintBurnXfg);
   ASSERT_EQ(minted, sender.wallet.actualHeatBalance());
 
-  const uint64_t sent = minted / 3;
+  const uint64_t sent = payable(minted / 3);
   expectSent(sender, sender.wallet.sendHeatV10(addressOf(recipient), sent, currency.minimumFee(), 0));
   confirm();
 
@@ -487,14 +548,15 @@ TEST_F(HeatWalletScenario, SoldHeatPaysXfgFromThePool) {
   const uint64_t xfgBefore = seller.wallet.actualBalance() + seller.wallet.pendingBalance();
   const ICore::AmmPoolInfo poolBefore = pool();
 
-  const uint64_t sold = minted / 2;
+  const uint64_t sold = payable(minted / 2);
   const uint64_t xfgOut = quoteSwapOutput(*inode, 1, sold);
   ASSERT_GT(xfgOut, 0u);
-  expectSent(seller, seller.wallet.ammSwapV10(1, sold, xfgOut, xfgOut, currency.minimumFee(), 0));
+  const TransactionId sale = seller.wallet.ammSwapV10(1, sold, xfgOut, xfgOut, currency.minimumFee(), 0);
+  expectSent(seller, sale);
   confirm();
 
   EXPECT_EQ(minted - sold, seller.wallet.actualHeatBalance() + seller.wallet.pendingHeatBalance());
-  EXPECT_EQ(xfgBefore + xfgOut - currency.minimumFee(), seller.wallet.actualBalance() + seller.wallet.pendingBalance());
+  EXPECT_EQ(xfgBefore + xfgOut - recordedFee(seller, sale), seller.wallet.actualBalance() + seller.wallet.pendingBalance());
   const ICore::AmmPoolInfo poolAfter = pool();
   EXPECT_GT(poolAfter.reserveHeat, poolBefore.reserveHeat);
   EXPECT_LE(poolAfter.reserveXfg, poolBefore.reserveXfg - xfgOut);
@@ -508,7 +570,7 @@ TEST_F(HeatWalletScenario, LiquidityAddedThenRemovedReturnsToTheProvider) {
   const ICore::AmmPoolInfo poolBefore = pool();
   const uint64_t providerSharesBefore = providerLpShares();
 
-  const uint64_t heatIn = minted / 2;
+  const uint64_t heatIn = payable(minted / 2);
   const uint64_t xfgIn = static_cast<uint64_t>(
       (static_cast<uint128_t>(heatIn) * poolBefore.reserveXfg) / poolBefore.reserveHeat);
   const uint64_t shares = quoteLpAddShares(*inode, xfgIn, heatIn);
@@ -520,11 +582,12 @@ TEST_F(HeatWalletScenario, LiquidityAddedThenRemovedReturnsToTheProvider) {
 
   const uint64_t xfgBeforeRemove = provider.wallet.actualBalance() + provider.wallet.pendingBalance();
   const LpRemovePayout payout = quoteLpRemovePayout(*inode, shares);
-  expectSent(provider, provider.wallet.lpRemoveV10(shares, payout.xfg, payout.heat, currency.minimumFee(), 0));
+  const TransactionId removal = provider.wallet.lpRemoveV10(shares, payout.xfg, payout.heat, currency.minimumFee(), 0);
+  expectSent(provider, removal);
   confirm();
   EXPECT_EQ(providerSharesBefore, providerLpShares());
-  EXPECT_EQ(minted - heatIn + payout.heat, provider.wallet.actualHeatBalance() + provider.wallet.pendingHeatBalance());
-  EXPECT_EQ(xfgBeforeRemove + payout.xfg - currency.minimumFee(),
+  EXPECT_EQ(minted - heatIn + payable(payout.heat), provider.wallet.actualHeatBalance() + provider.wallet.pendingHeatBalance());
+  EXPECT_EQ(xfgBeforeRemove + payout.xfg - recordedFee(provider, removal),
             provider.wallet.actualBalance() + provider.wallet.pendingBalance());
 }
 
@@ -565,7 +628,7 @@ TEST_F(HeatWalletScenario, ResetWalletRescansToTheSameBalances) {
   ScenarioWallet& recipient = addWallet();
   ASSERT_TRUE(syncAll());
   const uint64_t minted = mintFor(holder, kMintBurnXfg);
-  expectSent(holder, holder.wallet.sendHeatV10(addressOf(recipient), minted / 4, currency.minimumFee(), 0));
+  expectSent(holder, holder.wallet.sendHeatV10(addressOf(recipient), payable(minted / 4), currency.minimumFee(), 0));
   confirm();
   const uint64_t heat = holder.wallet.actualHeatBalance() + holder.wallet.pendingHeatBalance();
   const uint64_t xfg = holder.wallet.actualBalance() + holder.wallet.pendingBalance();
@@ -587,12 +650,13 @@ TEST_F(HeatWalletScenario, BoughtHeatArrivesFromThePool) {
   ScenarioWallet& buyer = fundedActor(kActorFunding);
   const uint64_t xfgBefore = xfgOf(buyer);
   const uint64_t spent = 50 * parameters::COIN;
-  const uint64_t heatOut = quoteSwapOutput(*inode, 0, spent);
+  const uint64_t heatOut = payable(quoteSwapOutput(*inode, 0, spent));
   ASSERT_GT(heatOut, 0u);
-  expectSent(buyer, buyer.wallet.ammSwapV10(0, spent, heatOut, heatOut, currency.minimumFee(), 0));
+  const TransactionId purchase = buyer.wallet.ammSwapV10(0, spent, heatOut, heatOut, currency.minimumFee(), 0);
+  expectSent(buyer, purchase);
   confirm();
   EXPECT_EQ(heatOut, heatOf(buyer));
-  EXPECT_EQ(xfgBefore - spent - currency.minimumFee(), xfgOf(buyer));
+  EXPECT_EQ(xfgBefore - spent - recordedFee(buyer, purchase), xfgOf(buyer));
 }
 
 // funsa: XFG and HEAT sent to a V2 subaddress are credited to the wallet that derived
@@ -612,7 +676,7 @@ TEST_F(HeatWalletScenario, FunsaSubaddressReceivesAndSpendsXfgAndHeat) {
   Crypto::SecretKey transactionSecret;
   WalletLegacyTransfer toFunsa{funsa, static_cast<int64_t>(xfgSent)};
   expectSent(sender, sender.wallet.sendTransaction(transactionSecret, toFunsa, currency.minimumFee(), "", 0));
-  const uint64_t heatSent = minted / 4;
+  const uint64_t heatSent = payable(minted / 4);
   const TransactionId heatSend = sender.wallet.sendHeatV10(funsaAddress, heatSent, currency.minimumFee(), 0, true);
   expectSent(sender, heatSend);
   expectReadsLikeAnyPayment(sender, heatSend);
@@ -621,15 +685,63 @@ TEST_F(HeatWalletScenario, FunsaSubaddressReceivesAndSpendsXfgAndHeat) {
   EXPECT_EQ(xfgSent, xfgOf(recipient));
   ASSERT_EQ(heatSent, heatOf(recipient));
 
-  const uint64_t heatReturned = heatSent / 2;
+  const uint64_t heatReturned = payable(heatSent / 2);
   const uint64_t senderHeatBefore = heatOf(sender);
   AccountPublicAddress senderAddress;
   ASSERT_TRUE(currency.parseAccountAddressString(sender.wallet.getAddress(), senderAddress, isSubaddress));
-  expectSent(recipient, recipient.wallet.sendHeatV10(senderAddress, heatReturned, currency.minimumFee(), 0, false));
+  const TransactionId giveBack = recipient.wallet.sendHeatV10(senderAddress, heatReturned, currency.minimumFee(), 0, false);
+  expectSent(recipient, giveBack);
   confirm();
   EXPECT_EQ(senderHeatBefore + heatReturned, heatOf(sender));
   EXPECT_EQ(heatSent - heatReturned, heatOf(recipient));
-  EXPECT_EQ(xfgSent - currency.minimumFee(), xfgOf(recipient));
+  EXPECT_EQ(xfgSent - recordedFee(recipient, giveBack), xfgOf(recipient));
+}
+
+// Wallets build v12-shaped transactions while the next block is still v11; a
+// note fusion is valid in neither, so it is refused naming the first v12 height.
+TEST_F(HeatWalletScenario, ANoteFusionIsRefusedUntilTheNextBlockIsV12) {
+  ScenarioWallet& actor = fundedActor(kActorFunding);
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_12, rules());
+  ASSERT_LE(nodeHeight() + 1, currency.upgradeHeight(BLOCK_MAJOR_VERSION_12));
+  const std::string refusal = v12OnlyFormRefusal(currency, "A note fusion");
+  try {
+    actor.wallet.sendFusionTransaction({}, currency.minimumFee());
+    ADD_FAILURE() << "the fusion was not refused";
+  } catch (const std::system_error& refused) {
+    EXPECT_NE(std::string::npos, std::string(refused.what()).find(refusal)) << refused.what();
+  }
+}
+
+// Sending the whole balance needs only the floor of the transaction's own
+// outputs as fee, not the fee headroom for the most change notes; the record
+// holds the fee the transaction pays.
+TEST_F(HeatWalletScenario, SendingTheWholeBalanceNeedsOnlyTheFloorAsFee) {
+  ScenarioWallet& sender = fundedActor(kActorFunding);
+  ScenarioWallet& recipient = addWallet();
+  ASSERT_TRUE(syncAll());
+  const uint8_t version = rules();
+  uint64_t fee = currency.minimumFee(version, 1);
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    uint64_t unpaid = 0;
+    const size_t notes = xfgOutputAmounts(currency, kActorFunding - fee, version, unpaid).size();
+    const uint64_t floor = currency.minimumFee(version, notes);
+    if (floor == fee) break;
+    fee = floor;
+  }
+  const uint64_t amount = kActorFunding - fee;
+  Crypto::SecretKey transactionSecret;
+  WalletLegacyTransfer all{recipient.wallet.getAddress(), static_cast<int64_t>(amount)};
+  const TransactionId sent = sender.wallet.sendTransaction(transactionSecret, all, fee, "", 0);
+  expectSent(sender, sent);
+  confirm();
+  EXPECT_EQ(0u, xfgOf(sender));
+  EXPECT_EQ(amount, xfgOf(recipient));
+
+  WalletLegacyTransaction record;
+  ASSERT_TRUE(sender.wallet.getTransaction(sent, record));
+  const Transaction mined = minedTransaction(record.hash);
+  EXPECT_EQ(fee, record.fee);
+  EXPECT_EQ(keyInputTotal(mined) - keyOutputTotal(mined), record.fee);
 }
 
 // walletd (WalletGreen) on the scenario node. It runs on this thread's
@@ -681,15 +793,39 @@ protected:
     return green;
   }
 
+  uint64_t recordedFeeOfLast(GreenScenarioWallet& green) {
+    return green.api.getTransaction(green.api.getTransactionCount() - 1).fee;
+  }
+
   void confirmWith(GreenScenarioWallet& green) {
     confirm();
     ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
   }
 
-  Crypto::Hash hashOf(const std::string& hex) {
-    Crypto::Hash hash;
-    EXPECT_TRUE(Common::podFromHex(hex, hash));
-    return hash;
+  // XFG the wallet put into the transaction beyond `spent`, plus what commitments paid it, less what came back
+  // as notes: the miner's fee and any change too small to be a note.
+  uint64_t feeOfXfgTransaction(const std::string& hex, uint64_t spent, uint64_t received) {
+    const Transaction tx = minedTransaction(hashOf(hex));
+    const uint64_t inflow = keyInputTotal(tx) + received;
+    const uint64_t outflow = keyOutputTotal(tx) + spent;
+    EXPECT_GE(inflow, outflow);
+    const uint64_t fee = inflow - outflow;
+    EXPECT_GE(fee, currency.minimumFee(BLOCK_MAJOR_VERSION_12, tx.outputs.size()));
+    return fee;
+  }
+
+  uint64_t feesOfPayoutsSince(GreenScenarioWallet& green, size_t firstTransaction, uint64_t declared) {
+    uint64_t inflow = declared;
+    uint64_t outflow = 0;
+    uint64_t floor = 0;
+    for (size_t index = firstTransaction; index < green.api.getTransactionCount(); ++index) {
+      const Transaction tx = minedTransaction(green.api.getTransaction(index).hash);
+      inflow += keyInputTotal(tx);
+      outflow += keyOutputTotal(tx);
+      floor += currency.minimumFee(BLOCK_MAJOR_VERSION_12, tx.outputs.size());
+    }
+    EXPECT_GE(inflow, outflow + floor);
+    return inflow - outflow;
   }
 
   Crypto::Hash placedOrderId(const std::string& placementHash) {
@@ -723,22 +859,24 @@ TEST_F(WalletdScenario, BuysAndSellsHeatAtTheQuote) {
   const uint64_t funding = 300 * parameters::COIN;
   auto green = fundedWalletd(funding);
   const uint64_t spent = 50 * parameters::COIN;
-  const uint64_t heatOut = quoteSwapOutput(*inode, 0, spent);
+  const uint64_t heatOut = payable(quoteSwapOutput(*inode, 0, spent));
   ASSERT_GT(heatOut, 0u);
   std::string buy;
   green->wallet.ammSwapV10(0, spent, heatOut, heatOut, currency.minimumFee(), 0, buy);
   confirmWith(*green);
   EXPECT_EQ(heatOut, green->heat());
-  EXPECT_EQ(funding - spent - currency.minimumFee(), green->xfg());
+  const uint64_t xfgAfterBuy = funding - spent - feeOfXfgTransaction(buy, spent, 0);
+  EXPECT_EQ(xfgAfterBuy, green->xfg());
 
-  const uint64_t heatSold = heatOut / 2;
+  const uint64_t heatSold = payable(heatOut / 2);
   const uint64_t xfgOut = quoteSwapOutput(*inode, 1, heatSold);
   ASSERT_GT(xfgOut, 0u);
   std::string sell;
   green->wallet.ammSwapV10(1, heatSold, xfgOut, xfgOut, currency.minimumFee(), 0, sell);
   confirmWith(*green);
   EXPECT_EQ(heatOut - heatSold, green->heat());
-  EXPECT_EQ(funding - spent - currency.minimumFee() + xfgOut - currency.minimumFee(), green->xfg());
+  EXPECT_EQ(xfgAfterBuy + xfgOut - feeOfXfgTransaction(sell, 0, xfgOut), green->xfg());
+  EXPECT_EQ(feeOfXfgTransaction(sell, 0, xfgOut), recordedFeeOfLast(*green));
 }
 
 // walletd SELL_XFG order priced under the pool fills; withdrawing pays the HEAT
@@ -746,6 +884,7 @@ TEST_F(WalletdScenario, BuysAndSellsHeatAtTheQuote) {
 // found by walletd's auto-withdraw, which returns its escrow.
 TEST_F(WalletdScenario, LimitOrdersFillStopAndWithdraw) {
   auto green = fundedWalletd(300 * parameters::COIN);
+  enterAliasEra();
   ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
   ASSERT_TRUE(green->waitSyncedTo(nodeHeight()));
   const uint64_t escrow = 10 * parameters::COIN;
@@ -763,8 +902,8 @@ TEST_F(WalletdScenario, LimitOrdersFillStopAndWithdraw) {
   green->wallet.cancelLimitOrderV13(filledId, currency.minimumFee(), 0, withdrawal, false);
   confirmWith(*green);
   EXPECT_TRUE(nodeOrder(filledId).withdrawn);
-  EXPECT_EQ(heatBefore + filled.proceedsHeat, green->heat());
-  EXPECT_EQ(xfgBefore + filled.amount + filled.proceedsXfg - currency.minimumFee(), green->xfg());
+  EXPECT_EQ(heatBefore + payable(filled.proceedsHeat), green->heat());
+  EXPECT_EQ(xfgBefore + filled.amount + filled.proceedsXfg - feeOfXfgTransaction(withdrawal, 0, filled.amount + filled.proceedsXfg), green->xfg());
 
   std::string restingPlacement;
   green->wallet.placeLimitOrderV13(1, escrow, poolPriceTimes(1000), nodeHeight() + 200, currency.minimumFee(), 0,
@@ -773,13 +912,14 @@ TEST_F(WalletdScenario, LimitOrdersFillStopAndWithdraw) {
   const Crypto::Hash restingId = placedOrderId(restingPlacement);
   EXPECT_EQ(0u, nodeOrder(restingId).proceedsHeat);
   const uint64_t xfgWhileResting = green->xfg();
+  const size_t firstRestingTransaction = green->api.getTransactionCount();
   std::string stop;
   green->wallet.cancelLimitOrderV13(restingId, currency.minimumFee(), 0, stop, true);
   confirmWith(*green);
   EXPECT_EQ(1u, autoWithdrawEndedOrders(*green));
   confirmWith(*green);
   EXPECT_TRUE(nodeOrder(restingId).withdrawn);
-  EXPECT_EQ(xfgWhileResting + escrow - 2 * currency.minimumFee(), green->xfg());
+  EXPECT_EQ(xfgWhileResting + escrow - feesOfPayoutsSince(*green, firstRestingTransaction, escrow), green->xfg());
   EXPECT_EQ(0u, autoWithdrawEndedOrders(*green)) << "a withdrawn order is not withdrawn again";
 }
 
@@ -794,7 +934,36 @@ TEST_F(WalletdScenario, DevDonationIsBurned) {
   ASSERT_FALSE(donated) << donated.message();
   confirmWith(*green);
   EXPECT_EQ(burnedBefore + amount, nodeCore().getHeatMetrics().remintBurnedXfg);
-  EXPECT_EQ(funding - amount - currency.minimumFee(), green->xfg());
+  EXPECT_EQ(funding - amount - feeOfXfgTransaction(Common::podToHex(donation), amount, 0), green->xfg());
+}
+
+TEST_F(WalletdScenario, ANoteFusionIsRefusedUntilTheNextBlockIsV12) {
+  auto green = fundedWalletd(100 * parameters::COIN);
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_12, rules());
+  const std::string refusal = v12OnlyFormRefusal(currency, "A note fusion");
+  try {
+    static_cast<IFusionManager&>(green->wallet).createFusionTransaction(parameters::COIN, 0, {}, green->address);
+    ADD_FAILURE() << "the fusion was not refused";
+  } catch (const std::system_error& refused) {
+    EXPECT_NE(std::string::npos, std::string(refused.what()).find(refusal)) << refused.what();
+  }
+}
+
+// walletd donating the whole balance pays only the floor as fee, and records the
+// burn together with the fee it pays.
+TEST_F(WalletdScenario, DonatingTheWholeBalanceNeedsOnlyTheFloorAsFee) {
+  const uint64_t funding = 100 * parameters::COIN;
+  auto green = fundedWalletd(funding);
+  const uint64_t floor = currency.minimumFee();
+  const uint64_t amount = funding - 2 * floor;
+  Crypto::Hash donation;
+  const std::error_code donated = green->wallet.devDonate(amount, donation);
+  ASSERT_FALSE(donated) << donated.message();
+  const uint64_t recorded = recordedFeeOfLast(*green);
+  confirmWith(*green);
+  EXPECT_EQ(floor, green->xfg());
+  EXPECT_EQ(floor, feeOfXfgTransaction(Common::podToHex(donation), amount, 0));
+  EXPECT_EQ(amount + floor, recorded);
 }
 
 // walletd receives XFG and HEAT on a funsa subaddress and spends that HEAT.
@@ -812,20 +981,20 @@ TEST_F(WalletdScenario, FunsaSubaddressReceivesAndSpendsXfgAndHeat) {
   Crypto::SecretKey transactionSecret;
   WalletLegacyTransfer toFunsa{funsa, static_cast<int64_t>(xfgSent)};
   expectSent(sender, sender.wallet.sendTransaction(transactionSecret, toFunsa, currency.minimumFee(), "", 0));
-  const uint64_t heatSent = minted / 4;
+  const uint64_t heatSent = payable(minted / 4);
   expectSent(sender, sender.wallet.sendHeatV10(funsaAddress, heatSent, currency.minimumFee(), 0, true));
   confirmWith(green);
   ASSERT_EQ(xfgSent, green.xfg());
   ASSERT_EQ(heatSent, green.heat());
 
-  const uint64_t heatReturned = heatSent / 2;
+  const uint64_t heatReturned = payable(heatSent / 2);
   const uint64_t senderHeatBefore = heatOf(sender);
   std::string returned;
   green.wallet.sendHeatV10(sender.wallet.getAddress(), heatReturned, currency.minimumFee(), 0, returned);
   confirmWith(green);
   EXPECT_EQ(senderHeatBefore + heatReturned, heatOf(sender));
   EXPECT_EQ(heatSent - heatReturned, green.heat());
-  EXPECT_EQ(xfgSent - currency.minimumFee(), green.xfg());
+  EXPECT_EQ(xfgSent - feeOfXfgTransaction(returned, 0, 0), green.xfg());
 }
 
 // walletd: HEAT sent to one funsa subaddress takes the single-key form and the
@@ -924,22 +1093,24 @@ TEST_F(HeatWalletScenario, FunsaHeldXfgPaysForMintSwapAndOrders) {
   ScenarioWallet& orderer = addWallet();
   const uint64_t orderEscrow = 10 * parameters::COIN;
   const uint64_t swapSpent = 50 * parameters::COIN;
+  const uint64_t feeHeadroom = 5 * currency.minimumFee();
   auto fundFunsa = [&](ScenarioWallet& holder, uint64_t amount) {
+    const uint64_t before = xfgOf(holder);
     Crypto::SecretKey transactionSecret;
     WalletLegacyTransfer toFunsa{holder.wallet.registerSubAddress(0, 1), static_cast<int64_t>(amount)};
     expectSent(funder, funder.wallet.sendTransaction(transactionSecret, toFunsa, currency.minimumFee(), "", 0));
     confirm();
-    ASSERT_EQ(amount, xfgOf(holder));
+    ASSERT_EQ(before + amount, xfgOf(holder));
   };
-  fundFunsa(minter, kMintBurnXfg + currency.minimumFee());
-  fundFunsa(swapper, swapSpent + currency.minimumFee());
-  fundFunsa(orderer, orderEscrow + currency.minimumFee());
+  fundFunsa(minter, kMintBurnXfg + feeHeadroom);
+  fundFunsa(swapper, swapSpent + feeHeadroom);
+  fundFunsa(orderer, orderEscrow + feeHeadroom);
 
   const uint64_t minted = mintFor(minter, kMintBurnXfg);
   EXPECT_EQ(minted, heatOf(minter));
-  EXPECT_EQ(0u, xfgOf(minter));
+  EXPECT_EQ(feeHeadroom - recordedFee(minter, minter.wallet.getTransactionCount() - 1), xfgOf(minter));
 
-  const uint64_t heatOut = quoteSwapOutput(*inode, 0, swapSpent);
+  const uint64_t heatOut = payable(quoteSwapOutput(*inode, 0, swapSpent));
   expectSent(swapper, swapper.wallet.ammSwapV10(0, swapSpent, heatOut, heatOut, currency.minimumFee(), 0));
   confirm();
   EXPECT_EQ(heatOut, heatOf(swapper));
@@ -950,13 +1121,15 @@ TEST_F(HeatWalletScenario, FunsaHeldXfgPaysForMintSwapAndOrders) {
       orderer.wallet.placeOrderV13(1, orderEscrow, poolPriceTimes(1000), nodeHeight() + 200, currency.minimumFee(), 0);
   expectSent(orderer, placement);
   confirm();
-  EXPECT_EQ(0u, xfgOf(orderer));
+  EXPECT_EQ(feeHeadroom - recordedFee(orderer, placement), xfgOf(orderer));
   const Crypto::Hash orderId = placedOrderId(orderer, placement);
   fundFunsa(orderer, parameters::COIN);
-  expectSent(orderer, orderer.wallet.cancelOrderV13(orderId, currency.minimumFee(), 0, false));
+  const uint64_t xfgBeforeCancel = xfgOf(orderer);
+  const TransactionId cancellation = orderer.wallet.cancelOrderV13(orderId, currency.minimumFee(), 0, false);
+  expectSent(orderer, cancellation);
   confirm();
   EXPECT_TRUE(nodeOrder(orderId).withdrawn);
-  EXPECT_EQ(orderEscrow + parameters::COIN - currency.minimumFee(), xfgOf(orderer));
+  EXPECT_EQ(xfgBeforeCancel + orderEscrow - recordedFee(orderer, cancellation), xfgOf(orderer));
 }
 
 // dev_donate: the donation is burned (withheld from the miner) and re-minted to the
@@ -966,10 +1139,13 @@ TEST_F(HeatWalletScenario, DevDonationIsBurnedAndRemintedAtTheQuarter) {
   const uint64_t amount = 25 * parameters::COIN;
   const auto before = nodeCore().getHeatMetrics();
   const uint64_t xfgBefore = xfgOf(donor);
-  send(donor, planDevDonation(currency, donor.wallet.getAddress(), amount));
+  const TransactionId donation = send(donor, planDevDonation(currency, donor.wallet.getAddress(), amount));
+  WalletLegacyTransaction sent;
+  ASSERT_TRUE(donor.wallet.getTransaction(donation, sent));
   confirm();
   EXPECT_EQ(before.remintBurnedXfg + amount, nodeCore().getHeatMetrics().remintBurnedXfg);
-  EXPECT_EQ(xfgBefore - amount - currency.minimumFee(), xfgOf(donor));
+  EXPECT_GE(sent.fee, amount + currency.minimumFee());
+  EXPECT_EQ(xfgBefore - sent.fee, xfgOf(donor));
 
   const uint32_t quarterBlocks = parameters::FCI_EPOCHS_PER_QUARTER * static_cast<uint32_t>(parameters::TESTNET_EPOCH_DURATION_BLOCKS);
   ASSERT_TRUE(mineTo(minerAddress, (nodeHeight() / quarterBlocks + 1) * quarterBlocks + 2));
@@ -1047,6 +1223,7 @@ TEST_F(HeatWalletScenario, RacingAliasRegistrationsBurnOnlyForTheWinner) {
 // backstop; withdrawing pays the HEAT proceeds and returns any unfilled XFG.
 TEST_F(HeatWalletScenario, SellXfgOrderFillsAndWithdrawPaysTheProceeds) {
   ScenarioWallet& seller = fundedActor(kActorFunding);
+  enterAliasEra();
   ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
   ASSERT_TRUE(syncAll());
   const uint64_t escrow = 10 * parameters::COIN;
@@ -1059,11 +1236,12 @@ TEST_F(HeatWalletScenario, SellXfgOrderFillsAndWithdrawPaysTheProceeds) {
 
   const uint64_t xfgBefore = xfgOf(seller);
   const uint64_t heatBefore = heatOf(seller);
-  expectSent(seller, seller.wallet.cancelOrderV13(orderId, currency.minimumFee(), 0, false));
+  const TransactionId withdrawal = seller.wallet.cancelOrderV13(orderId, currency.minimumFee(), 0, false);
+  expectSent(seller, withdrawal);
   confirm();
   EXPECT_TRUE(nodeOrder(orderId).withdrawn);
-  EXPECT_EQ(heatBefore + filled.proceedsHeat, heatOf(seller));
-  EXPECT_EQ(xfgBefore + filled.amount + filled.proceedsXfg - currency.minimumFee(), xfgOf(seller));
+  EXPECT_EQ(heatBefore + payable(filled.proceedsHeat), heatOf(seller));
+  EXPECT_EQ(xfgBefore + filled.amount + filled.proceedsXfg - recordedFee(seller, withdrawal), xfgOf(seller));
 }
 
 // BUY_XFG limit order (HEAT escrow) priced over the pool fills; withdrawing pays
@@ -1071,9 +1249,10 @@ TEST_F(HeatWalletScenario, SellXfgOrderFillsAndWithdrawPaysTheProceeds) {
 TEST_F(HeatWalletScenario, BuyXfgOrderFillsAndWithdrawPaysTheProceeds) {
   ScenarioWallet& buyer = fundedActor(kActorFunding);
   const uint64_t minted = mintFor(buyer, kMintBurnXfg);
+  enterAliasEra();
   ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
   ASSERT_TRUE(syncAll());
-  const uint64_t escrow = minted / 2;
+  const uint64_t escrow = payable(minted / 2);
   const TransactionId placement = buyer.wallet.placeOrderV13(0, escrow, poolPriceTimes(110), nodeHeight() + 200, currency.minimumFee(), 0);
   expectSent(buyer, placement);
   confirm();
@@ -1083,11 +1262,12 @@ TEST_F(HeatWalletScenario, BuyXfgOrderFillsAndWithdrawPaysTheProceeds) {
   EXPECT_EQ(minted - escrow, heatOf(buyer));
 
   const uint64_t xfgBefore = xfgOf(buyer);
-  expectSent(buyer, buyer.wallet.cancelOrderV13(orderId, currency.minimumFee(), 0, false));
+  const TransactionId withdrawal = buyer.wallet.cancelOrderV13(orderId, currency.minimumFee(), 0, false);
+  expectSent(buyer, withdrawal);
   confirm();
   EXPECT_TRUE(nodeOrder(orderId).withdrawn);
-  EXPECT_EQ(minted - escrow + filled.amount + filled.proceedsHeat, heatOf(buyer));
-  EXPECT_EQ(xfgBefore + filled.proceedsXfg - currency.minimumFee(), xfgOf(buyer));
+  EXPECT_EQ(minted - escrow + payable(filled.amount + filled.proceedsHeat), heatOf(buyer));
+  EXPECT_EQ(xfgBefore + filled.proceedsXfg - recordedFee(buyer, withdrawal), xfgOf(buyer));
 }
 
 // A stopped order no longer fills; the auto-withdraw finds it and returns its escrow.
@@ -1097,6 +1277,7 @@ TEST_F(HeatWalletScenario, StoppedOrderIsAutoWithdrawn) {
   ASSERT_TRUE(syncAll());
   const uint64_t escrow = 10 * parameters::COIN;
   const uint64_t xfgBefore = xfgOf(owner);
+  const TransactionId firstOwnTransaction = owner.wallet.getTransactionCount();
   const TransactionId placement = owner.wallet.placeOrderV13(1, escrow, poolPriceTimes(1000), nodeHeight() + 200, currency.minimumFee(), 0);
   expectSent(owner, placement);
   confirm();
@@ -1108,7 +1289,7 @@ TEST_F(HeatWalletScenario, StoppedOrderIsAutoWithdrawn) {
   EXPECT_EQ(1u, autoWithdrawEndedOrders(owner));
   confirm();
   EXPECT_TRUE(nodeOrder(orderId).withdrawn);
-  EXPECT_EQ(xfgBefore - 3 * currency.minimumFee(), xfgOf(owner));
+  EXPECT_EQ(xfgBefore - feesPaidSince(owner, firstOwnTransaction), xfgOf(owner));
   EXPECT_EQ(0u, autoWithdrawEndedOrders(owner)) << "a withdrawn order is not withdrawn again";
 }
 
@@ -1119,6 +1300,7 @@ TEST_F(HeatWalletScenario, ExpiredOrderIsAutoWithdrawn) {
   ASSERT_TRUE(syncAll());
   const uint64_t escrow = 10 * parameters::COIN;
   const uint64_t xfgBefore = xfgOf(owner);
+  const TransactionId firstOwnTransaction = owner.wallet.getTransactionCount();
   const TransactionId placement = owner.wallet.placeOrderV13(1, escrow, poolPriceTimes(1000), nodeHeight() + 6, currency.minimumFee(), 0);
   expectSent(owner, placement);
   confirm();
@@ -1128,6 +1310,6 @@ TEST_F(HeatWalletScenario, ExpiredOrderIsAutoWithdrawn) {
   EXPECT_EQ(1u, autoWithdrawEndedOrders(owner));
   confirm();
   EXPECT_TRUE(nodeOrder(orderId).withdrawn);
-  EXPECT_EQ(xfgBefore - 2 * currency.minimumFee(), xfgOf(owner));
+  EXPECT_EQ(xfgBefore - feesPaidSince(owner, firstOwnTransaction), xfgOf(owner));
 }
 

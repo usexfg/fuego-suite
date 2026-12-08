@@ -3498,9 +3498,12 @@ void testV12FeeFloorPerOutput() {
   // and a sum that wraps is no fusion.
   const std::vector<uint64_t> huge(parameters::FUSION_TX_MIN_INPUT_COUNT, UINT64_MAX / 16);
   TEST(!t.currency.isFusionTransaction(huge, {10000000000ULL}, 0, BLOCK_MAJOR_VERSION_12));
-  const std::vector<uint64_t> wrapping(parameters::FUSION_TX_MIN_INPUT_COUNT, UINT64_MAX / 4);
-  TEST(!t.currency.isFusionTransaction(wrapping, {1000}, 0, BLOCK_MAJOR_VERSION_12));
-  TEST(!t.currency.isFusionTransaction(wrapping, {1000}, 0, BLOCK_MAJOR_VERSION_11));
+  // Eleven inputs of 1000 and one of 2^64 - 8000 wrap to a total of 3000, which
+  // the output {3000} would split exactly.
+  std::vector<uint64_t> wrapping(parameters::FUSION_TX_MIN_INPUT_COUNT - 1, 1000);
+  wrapping.push_back(0 - uint64_t(8000));
+  TEST(!t.currency.isFusionTransaction(wrapping, {3000}, 0, BLOCK_MAJOR_VERSION_12));
+  TEST(!t.currency.isFusionTransaction(wrapping, {3000}, 0, BLOCK_MAJOR_VERSION_11));
 }
 
 // The epoch oracle reads 900 end-of-block spots. The history kept only

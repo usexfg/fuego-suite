@@ -1473,7 +1473,7 @@ bool core::handleIncomingTransaction(const Transaction& tx, const Crypto::Hash& 
       logger(ERROR) << "Transaction verification failed: " << txHash;
     }
   } else if (tvc.m_verification_impossible) {
-    logger(ERROR) << "Transaction verification impossible: " << txHash;
+    logger(DEBUGGING) << "Transaction verification impossible: " << txHash;
   }
 
   if (tvc.m_added_to_pool) {

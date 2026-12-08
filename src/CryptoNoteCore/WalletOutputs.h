@@ -22,12 +22,25 @@ class Currency;
 // output is a note, the part of an amount below the smallest note cannot be
 // paid, and the minimum fee grows with the output count.
 
+// A split into more notes than this is refused: std::invalid_argument from the
+// output-amount functions, false from settleXfgChange.
+constexpr uint64_t kMaxNotesPerSplit = 100000;
+
 // The block version a transaction built for `nextHeight` may still be mined
 // under while the pool keeps it, so wallets switch before the fork.
 uint8_t walletRulesVersion(const Currency& currency, uint32_t nextHeight);
 
+// True while wallets build v12-shaped transactions but the next block is still
+// before v12: a form only v12 accepts (HEAT dust tag, note fusion) is valid in
+// no block yet, where notes and fees are valid in both.
+bool v12OnlyFormsNotYetValid(const Currency& currency, uint32_t nextHeight);
+
+// The message refusing `form` in that window, naming the first v12 height.
+std::string v12OnlyFormRefusal(const Currency& currency, const std::string& form);
+
 // XFG output amounts paying `amount`: notes from v12, with the part below the
-// smallest note returned in `unpaid`; the digit split before, unpaid 0.
+// smallest note returned in `unpaid`; the digit split before, unpaid 0. Throws
+// std::invalid_argument for an amount above the money supply.
 std::vector<uint64_t> xfgOutputAmounts(const Currency& currency, uint64_t amount, uint8_t version, uint64_t& unpaid);
 
 // HEAT output amounts paying `amount`: notes from v12, with the part below the

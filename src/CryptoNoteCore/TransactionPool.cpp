@@ -243,6 +243,8 @@ namespace CryptoNote
 
   bool tx_memory_pool::add_tx(const Transaction &tx, /*const Crypto::Hash& tx_prefix_hash,*/ const Crypto::Hash &id, size_t blobSize, tx_verification_context &tvc, bool keptByBlock, uint32_t height)
   {
+    const bool judgedByItsBlock = keptByBlock && m_validator.nextBlockMajorVersion() >= BLOCK_MAJOR_VERSION_12;
+
     if (!check_inputs_types_supported(tx))
     {
       tvc.m_verification_failed = true;
@@ -295,14 +297,15 @@ namespace CryptoNote
     // against the tip and takes the XFG surplus; before v11 it is inputs minus
     // outputs. Admitting outputs above inputs for mint and swap tags let the
     // fee underflow into the block template's coinbase.
-    // A transaction of a received block is judged by pushBlock under that
-    // block's own version; the next block's rules here could refuse a valid
-    // block from a branch that forks below an upgrade height.
+    // From v12 a transaction of a received block is judged by pushBlock under
+    // that block's own version; the next block's rules here could refuse a valid
+    // block from a branch that forks below an upgrade height. Before v12 the
+    // pool refuses it as it always did.
     uint64_t fee = 0;
     const bool settlesInNextBlock = m_validator.checkTransactionSettlement(tx, fee);
     if (!settlesInNextBlock)
     {
-      if (!keptByBlock)
+      if (!judgedByItsBlock)
       {
         logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
                                        << " rejected: outputs exceed inputs or its settlement is invalid";
@@ -351,7 +354,7 @@ namespace CryptoNote
     // Check minimum fee based on current block version
     // For mempool transactions, use the latest version rules
     const uint64_t minimumFee = std::max(m_currency.minimumFee(), m_validator.nextBlockMinimumFee(tx.outputs.size()));
-    if (!keptByBlock && !isFusionTransaction && fee < minimumFee) {
+    if (!judgedByItsBlock && !isFusionTransaction && fee < minimumFee) {
       logger(DEBUGGING) << "transaction fee is not enough: " << m_currency.formatAmount(fee) <<
         ", minimum fee: " << m_currency.formatAmount(minimumFee);
       tvc.m_verification_failed = true;

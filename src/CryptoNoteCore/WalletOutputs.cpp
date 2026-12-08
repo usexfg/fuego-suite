@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteFormatUtils.h"
@@ -35,7 +36,19 @@ std::vector<uint64_t> digitSplit(uint64_t amount, uint64_t dustThreshold) {
   return amounts;
 }
 
+bool splitIsBounded(uint64_t amount, uint64_t largestUnit) {
+  return amount / largestUnit <= kMaxNotesPerSplit;
+}
+
+void requireBoundedSplit(uint64_t amount, uint64_t largestUnit) {
+  if (!splitIsBounded(amount, largestUnit)) {
+    throw std::invalid_argument("amount " + std::to_string(amount) + " would split into more than " +
+                                std::to_string(kMaxNotesPerSplit) + " outputs");
+  }
+}
+
 std::vector<uint64_t> heatBillSplit(uint64_t amount) {
+  requireBoundedSplit(amount, parameters::HEAT_BILL_DENOMINATIONS.front());
   std::vector<uint64_t> bills;
   uint64_t rest = amount;
   for (uint64_t bill : parameters::HEAT_BILL_DENOMINATIONS) {
@@ -53,6 +66,7 @@ std::vector<uint64_t> heatBillSplit(uint64_t amount) {
 }
 
 std::vector<uint64_t> noteSplit(AssetType asset, uint64_t amount, uint64_t& unpaid) {
+  requireBoundedSplit(amount, noteDenominations(asset).front());
   std::vector<uint64_t> notes;
   unpaid = splitIntoNotes(asset, amount, notes);
   return notes;
@@ -77,7 +91,20 @@ uint8_t walletRulesVersion(const Currency& currency, uint32_t nextHeight) {
   return currency.blockMajorVersionAtHeight(static_cast<uint32_t>(lastPoolHeight));
 }
 
+bool v12OnlyFormsNotYetValid(const Currency& currency, uint32_t nextHeight) {
+  return walletRulesVersion(currency, nextHeight) >= BLOCK_MAJOR_VERSION_12 &&
+         currency.blockMajorVersionAtHeight(nextHeight) < BLOCK_MAJOR_VERSION_12;
+}
+
+std::string v12OnlyFormRefusal(const Currency& currency, const std::string& form) {
+  return form + " is valid only from block height " +
+         std::to_string(currency.upgradeHeight(BLOCK_MAJOR_VERSION_12) + 1) + ", when the network upgrades to v12";
+}
+
 std::vector<uint64_t> xfgOutputAmounts(const Currency& currency, uint64_t amount, uint8_t version, uint64_t& unpaid) {
+  if (amount > currency.moneySupply()) {
+    throw std::invalid_argument("amount " + std::to_string(amount) + " exceeds the money supply");
+  }
   if (notesApply(version)) return noteSplit(AssetType::XFG, amount, unpaid);
   unpaid = 0;
   return digitSplit(amount, currency.defaultDustThreshold());
@@ -140,6 +167,7 @@ bool settleXfgChange(const Currency& currency, uint64_t available, size_t otherO
     change.amounts = digitSplit(available - requestedFee, currency.defaultDustThreshold());
     return true;
   }
+  if (!splitIsBounded(available, noteDenominations(AssetType::XFG).front())) return false;
   uint64_t fee = std::max(requestedFee, currency.minimumFee(version, otherOutputs));
   while (available >= fee) {
     uint64_t unpaid = 0;

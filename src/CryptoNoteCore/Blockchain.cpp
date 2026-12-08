@@ -280,8 +280,8 @@ uint64_t declaredRemintBurn(const CryptoNote::Transaction& tx) {
 }
 
 // From v12 an output later spent in a ring of its amount is a note of its
-// asset. Positions (CD terms, LP shares, pool markers, DIGM markers, escrows,
-// multisig) keep exact amounts; any target not listed here is refused.
+// asset. CD terms, LP shares and DIGM are ring-spendable by amount but are
+// positions that keep exact amounts by design, as are markers and escrows.
 bool followsNoteRule(const CryptoNote::Currency& currency, const CryptoNote::TransactionOutput& out) {
   using namespace CryptoNote;
   const auto& type = out.target.type();

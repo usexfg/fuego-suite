@@ -215,7 +215,12 @@ private:
   const AccountKeys& keysSpending(const TransactionSourceEntry& source) const;
   void attachCommitmentInputs(SendTransactionContext& context, const std::vector<DepositId>& depositIds,
                               bool capDecoysAtDepositHeight);
-  void selectXfg(SendTransactionContext& context, uint64_t needed);
+  // XFG covering `xfgSpent` and a fee meeting the output rules' floor for
+  // `otherOutputs` outputs plus the change.
+  void selectXfg(SendTransactionContext& context, uint64_t xfgSpent, uint64_t fee, size_t otherOutputs);
+  uint8_t outputRulesVersion() const;
+  // Refuses a form only v12 accepts while the next block is still before v12.
+  void refuseV12OnlyForm(const std::string& form) const;
   std::unique_ptr<WalletRequest> registerCommitmentSpend(std::shared_ptr<SendTransactionContext>&& context,
                                                          TransactionId& transactionId, uint64_t xfgLeavingWallet,
                                                          uint64_t fee, std::deque<std::unique_ptr<WalletLegacyEvent>>& events);
@@ -235,8 +240,16 @@ private:
   void buildCommitmentWithdraw(ITransaction& transaction, SendTransactionContext& context);
   CdClaims claimableInterest(const SendTransactionContext& context);
   uint64_t commitmentInputTotal(const SendTransactionContext& context);
-  void addOwnHeatOutputs(ITransaction& transaction, uint64_t amount);
-  void addOwnXfgOutputs(ITransaction& transaction, uint64_t amount, const SendTransactionContext& context);
+  // HEAT to this wallet as the output rules shape it; returns the part below
+  // the smallest note, which the caller declares as HEAT dust.
+  uint64_t addOwnHeatOutputs(ITransaction& transaction, uint64_t amount, uint8_t version);
+  // Pays `available` XFG back to this wallet net of a fee meeting the floor for
+  // every output already in the transaction plus the change. A fee above the
+  // recorded one is written to the record; returns how much it rose.
+  uint64_t addOwnXfgChange(ITransaction& transaction, SendTransactionContext& context, uint64_t available);
+  // XFG outputs paying `amount` exactly under the context's output rules.
+  std::vector<uint64_t> exactXfgAmounts(uint64_t amount, const SendTransactionContext& context) const;
+  void appendHeatDust(ITransaction& transaction, uint64_t unpaidHeat);
   void addOwnCommitmentOutput(ITransaction& transaction, uint64_t amount, uint32_t term);
   void addAndSignAllInputs(ITransaction& transaction, SendTransactionContext& context, CommitmentSigningKeys& signingKeys);
   std::unique_ptr<WalletRequest> relayBuiltTransaction(std::shared_ptr<SendTransactionContext>&& context,
@@ -275,7 +288,9 @@ private:
                                                                uint64_t mixIn);
   std::vector<MultisignatureInput> prepareMultisignatureInputs(const std::vector<TransactionOutputInformation>& selectedTransfers);
   void splitDestinations(TransferId firstTransferId, size_t transfersCount, const TransactionDestinationEntry& changeDts,
-    const TxDustPolicy& dustPolicy, std::vector<TransactionDestinationEntry>& splittedDests);
+    const TxDustPolicy& dustPolicy, uint8_t version, std::vector<TransactionDestinationEntry>& splittedDests);
+  void noteSplitStrategy(TransferId firstTransferId, size_t transfersCount, const TransactionDestinationEntry& change_dst,
+    uint8_t version, std::vector<TransactionDestinationEntry>& splitted_dsts);
   void digitSplitStrategy(TransferId firstTransferId, size_t transfersCount, const TransactionDestinationEntry& change_dst, uint64_t dust_threshold,
     std::vector<TransactionDestinationEntry>& splitted_dsts, uint64_t& dust);
   bool checkIfEnoughMixins(const std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount>& outs, uint64_t mixIn);

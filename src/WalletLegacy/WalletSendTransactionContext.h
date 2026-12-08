@@ -62,6 +62,8 @@ struct SendTransactionContext
   uint32_t depositTerm;
   std::string extra;
   bool dynamicRingSize = false; // true: select optimal ring size from actual daemon-returned outs
+  uint8_t outputVersion = 0;    // walletRulesVersion when the request was made
+  bool isFusion = false;
 
   // v10 auth context
   bool isV10HeatMint = false;

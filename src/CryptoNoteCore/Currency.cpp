@@ -33,6 +33,7 @@
 #include "TransactionExtra.h"
 #include "UpgradeDetector.h"
 #include "CommitmentIndex.h"
+#include "NoteDenominations.h"
 #include "../crypto/hash.h"
 #include "../crypto/keccak.h"
 #include <algorithm>
@@ -323,6 +324,12 @@ double Currency::getBurnPercentage() const {
 
     emissionChange = penalizedBaseReward - (fee - penalizedFee);
     reward = penalizedBaseReward + penalizedFee;
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12) {
+      // A v12 coinbase pays whole notes; what it cannot pay stays on the emission curve.
+      const uint64_t unpayable = reward - roundDownToSmallestNote(AssetType::XFG, reward);
+      reward -= unpayable;
+      emissionChange -= static_cast<int64_t>(unpayable);
+    }
 
     return true;
   }
@@ -762,7 +769,9 @@ double Currency::getBurnPercentage() const {
 
     // Decompose miner reward into outputs
     std::vector<uint64_t> outAmounts;
-    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) {
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12) {
+      splitIntoNotes(AssetType::XFG, minerReward, outAmounts);
+    } else if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) {
       // V11+: Uniform denomination decomposition for coinbase privacy.
       // Produces multiple outputs at standard power-of-10 tiers so all coinbase
       // outputs are indistinguishable across blocks regardless of reward amount.
@@ -780,7 +789,8 @@ double Currency::getBurnPercentage() const {
       return false;
     }
 
-    while (maxOuts < outAmounts.size())
+    // Merging tail outputs would leave a v12 coinbase with a non-note amount.
+    while (blockMajorVersion < BLOCK_MAJOR_VERSION_12 && maxOuts < outAmounts.size())
     {
       outAmounts[outAmounts.size() - 2] += outAmounts.back();
       outAmounts.resize(outAmounts.size() - 1);
@@ -826,9 +836,17 @@ double Currency::getBurnPercentage() const {
       outputIndex++;
     }
 
-    if (remint > 0 && !appendDevFundOutput(tx, txkey.secretKey, outputIndex, remint)) {
-      logger(ERROR, BRIGHT_RED) << "Failed to add the alias re-mint output to the dev fund";
-      return false;
+    std::vector<uint64_t> remintAmounts;
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12) {
+      splitIntoNotes(AssetType::XFG, remint, remintAmounts);
+    } else if (remint > 0) {
+      remintAmounts.push_back(remint);
+    }
+    for (uint64_t amount : remintAmounts) {
+      if (!appendDevFundOutput(tx, txkey.secretKey, outputIndex++, amount)) {
+        logger(ERROR, BRIGHT_RED) << "Failed to add the alias re-mint output to the dev fund";
+        return false;
+      }
     }
 
     // Validate: miner outputs sum to the miner reward.

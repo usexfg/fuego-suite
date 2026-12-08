@@ -42,6 +42,7 @@
 #include "../crypto/crypto.h"
 #include "../Common/StringTools.h"
 #include "CommitmentIndex.h"
+#include "NoteDenominations.h"
 #include "CryptoNoteConfig.h"
 #include "OrderbookIndex.h"
 #include "OrderbookMempool.h"
@@ -2167,6 +2168,12 @@ bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t
   uint64_t alreadyGeneratedCoins, uint64_t fee, uint64_t& reward, int64_t& emissionChange, const std::vector<Transaction>& blockTransactions,
   uint64_t remint) {
 
+  const uint8_t blockMajorVersion = getBlockMajorVersionForHeight(height);
+  if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12 && !coinbasePaysOnlyNotes(b.baseTransaction)) {
+    logger(ERROR, BRIGHT_RED) << "Coinbase at height " << height << " pays an amount that is not an XFG note";
+    return false;
+  }
+
   uint64_t coinbaseTotal = 0;
   for (auto& o : b.baseTransaction.outputs) {
     coinbaseTotal += o.amount;
@@ -2174,7 +2181,7 @@ bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t
   // The quarterly re-mint returns coins generated once already: it is
   // outside the block reward and outside emission.
   if (remint > 0) {
-    if (!coinbasePaysRemint(b.baseTransaction, remint)) {
+    if (!coinbasePaysRemint(b.baseTransaction, remint, blockMajorVersion)) {
       logger(ERROR, BRIGHT_RED) << "Coinbase at height " << height << " does not re-mint the "
                                 << m_currency.formatAmount(remint) << " XFG of re-mint burns to the dev fund";
       return false;
@@ -2197,8 +2204,6 @@ bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t
   std::vector<size_t> lastBlocksSizes;
   get_last_n_blocks_sizes(lastBlocksSizes, m_currency.rewardBlocksWindow());
   size_t blocksSizeMedian = Common::medianValue(lastBlocksSizes);
-
-  auto blockMajorVersion = getBlockMajorVersionForHeight(height);
 
   // Use deterministic height-indexed burn amount for reward calculation
   // Burns through block N-1 determine the reward for block N
@@ -8993,23 +8998,50 @@ uint64_t CryptoNote::Blockchain::remintDue(uint32_t height, uint8_t blockMajorVe
   const uint64_t epochBlocks = m_currency.isTestnet()
       ? parameters::TESTNET_EPOCH_DURATION_BLOCKS : parameters::EPOCH_DURATION_BLOCKS;
   if (height % (parameters::FCI_EPOCHS_PER_QUARTER * epochBlocks) != 0) return 0;
-  return m_remintBurnedXfg > m_remintedXfg ? m_remintBurnedXfg - m_remintedXfg : 0;
+  const uint64_t due = m_remintBurnedXfg > m_remintedXfg ? m_remintBurnedXfg - m_remintedXfg : 0;
+  if (blockMajorVersion < BLOCK_MAJOR_VERSION_12) return due;
+  return payableInNotes(AssetType::XFG, due, parameters::REMINT_PAYOUT_MAX_NOTES);
 }
 
-bool CryptoNote::Blockchain::coinbasePaysRemint(const Transaction& coinbase, uint64_t amount) const {
-  if (coinbase.outputs.empty()) return false;
-  const size_t index = coinbase.outputs.size() - 1;
-  const TransactionOutput& out = coinbase.outputs[index];
-  if (out.amount != amount || out.target.type() != typeid(KeyOutput)) return false;
+// Before v12 the re-mint is the coinbase's last output; from v12 it is the
+// last outputs, one per note of its split.
+bool CryptoNote::Blockchain::coinbasePaysRemint(const Transaction& coinbase, uint64_t amount,
+                                                uint8_t blockMajorVersion) const {
+  std::vector<uint64_t> payout;
+  if (blockMajorVersion >= BLOCK_MAJOR_VERSION_12) {
+    if (splitIntoNotes(AssetType::XFG, amount, payout) != 0) return false;
+  } else {
+    payout.push_back(amount);
+  }
+  if (payout.empty() || coinbase.outputs.size() < payout.size()) return false;
   AccountPublicAddress devFund;
   Crypto::SecretKey devViewSecret;
   Crypto::KeyDerivation derivation;
-  Crypto::PublicKey expected;
-  return m_currency.devFundAddress(devFund) &&
-         Common::podFromHex(std::string(FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX), devViewSecret) &&
-         Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(coinbase.extra), devViewSecret, derivation) &&
-         Crypto::derive_public_key(derivation, index, devFund.spendPublicKey, expected) &&
-         expected == boost::get<KeyOutput>(out.target).key;
+  if (!m_currency.devFundAddress(devFund) ||
+      !Common::podFromHex(std::string(FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX), devViewSecret) ||
+      !Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(coinbase.extra), devViewSecret, derivation)) {
+    return false;
+  }
+  const size_t first = coinbase.outputs.size() - payout.size();
+  for (size_t i = 0; i < payout.size(); ++i) {
+    const TransactionOutput& out = coinbase.outputs[first + i];
+    Crypto::PublicKey expected;
+    if (out.amount != payout[i] || out.target.type() != typeid(KeyOutput) ||
+        !Crypto::derive_public_key(derivation, first + i, devFund.spendPublicKey, expected) ||
+        expected != boost::get<KeyOutput>(out.target).key) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool CryptoNote::Blockchain::coinbasePaysOnlyNotes(const Transaction& coinbase) const {
+  for (const auto& out : coinbase.outputs) {
+    if (out.target.type() != typeid(KeyOutput) || !isCanonicalNote(AssetType::XFG, out.amount)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void CryptoNote::Blockchain::recordRemint(uint32_t height, uint64_t amount) {

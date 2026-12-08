@@ -17,6 +17,7 @@
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/CommitmentIndex.h"
+#include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteCore/Currency.h"
 #include "Treasury/VaultUtxoSet.h"
 #include "Common/Int128.h"
@@ -3196,20 +3197,86 @@ void testAliasBurnsRemintedQuarterly() {
   b.majorVersion = BLOCK_MAJOR_VERSION_1;
   TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_1, 1, 0, generated, 0, 0, miner, b.baseTransaction,
                                    BinaryArray(), 1, UINT64_MAX, 0, 2 * fee));
-  TEST(t.chain.coinbasePaysRemint(b.baseTransaction, 2 * fee));
-  TEST(!t.chain.coinbasePaysRemint(b.baseTransaction, fee));
+  TEST(t.chain.coinbasePaysRemint(b.baseTransaction, 2 * fee, BLOCK_MAJOR_VERSION_1));
+  TEST(!t.chain.coinbasePaysRemint(b.baseTransaction, fee, BLOCK_MAJOR_VERSION_1));
   TEST(VaultCoreTestAccess::validateCoinbase(t.chain, b, 1, generated, 2 * fee));
 
   Block withoutRemint = boost::value_initialized<Block>();
   withoutRemint.majorVersion = BLOCK_MAJOR_VERSION_1;
   TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_1, 1, 0, generated, 0, 0, miner, withoutRemint.baseTransaction));
-  TEST(!t.chain.coinbasePaysRemint(withoutRemint.baseTransaction, 2 * fee));
+  TEST(!t.chain.coinbasePaysRemint(withoutRemint.baseTransaction, 2 * fee, BLOCK_MAJOR_VERSION_1));
   TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, withoutRemint, 1, generated, 2 * fee));
 
   // A re-mint to the miner's own address in the dev fund's place is refused.
   Block toMiner = withoutRemint;
   toMiner.baseTransaction.outputs.back().amount = 2 * fee;
-  TEST(!t.chain.coinbasePaysRemint(toMiner.baseTransaction, 2 * fee));
+  TEST(!t.chain.coinbasePaysRemint(toMiner.baseTransaction, 2 * fee, BLOCK_MAJOR_VERSION_1));
+}
+
+// Plan 2026-12-08 Phase 0: from v12 every coinbase output is an XFG note. The
+// reward rounds down to the smallest note and the unpaid part stays on the
+// emission curve. A quarter's re-mint pays at most REMINT_PAYOUT_MAX_NOTES notes;
+// the rest stays due for the next quarter.
+void testV12CoinbasePaysOnlyNotes() {
+  TestChain t("v12_coinbase_notes", true);
+  TEST(t.ok);
+  const uint64_t generated = t.chain.getCoinsInCirculation();
+  const uint32_t quarter = static_cast<uint32_t>(parameters::FCI_EPOCHS_PER_QUARTER *
+                                                 VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t remintHeight = (parameters::TESTNET_UPGRADE_HEIGHT_V12 / quarter + 1) * quarter;
+  const uint32_t plainHeight = remintHeight + 1;
+
+  const uint64_t feeWithDust = 1234567;
+  uint64_t v11Reward = 0, v12Reward = 0;
+  int64_t v11Emission = 0, v12Emission = 0;
+  TEST(t.currency.getBlockReward(BLOCK_MAJOR_VERSION_11, 0, 0, generated, feeWithDust, plainHeight, v11Reward, v11Emission));
+  TEST(t.currency.getBlockReward(BLOCK_MAJOR_VERSION_12, 0, 0, generated, feeWithDust, plainHeight, v12Reward, v12Emission));
+  TEST(v11Reward % smallestNote(AssetType::XFG) != 0);
+  TEST(v12Reward == roundDownToSmallestNote(AssetType::XFG, v11Reward));
+  TEST(v11Emission - v12Emission == static_cast<int64_t>(v11Reward - v12Reward));
+
+  AccountPublicAddress miner;
+  KeyPair minerSpend = generateKeyPair(), minerView = generateKeyPair();
+  miner.spendPublicKey = minerSpend.publicKey;
+  miner.viewPublicKey = minerView.publicKey;
+
+  Block plain = boost::value_initialized<Block>();
+  plain.majorVersion = BLOCK_MAJOR_VERSION_12;
+  TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_12, plainHeight, 0, generated, 0, 0, miner, plain.baseTransaction));
+  TEST(plain.baseTransaction.outputs.size() >= 2);
+  TEST(t.chain.coinbasePaysOnlyNotes(plain.baseTransaction));
+  TEST(VaultCoreTestAccess::validateCoinbase(t.chain, plain, plainHeight, generated, 0));
+
+  // Same total, two amounts moved off the note table: refused for that alone.
+  Block offTable = plain;
+  offTable.baseTransaction.outputs[0].amount += smallestNote(AssetType::XFG);
+  offTable.baseTransaction.outputs[1].amount -= smallestNote(AssetType::XFG);
+  TEST(!t.chain.coinbasePaysOnlyNotes(offTable.baseTransaction));
+  TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, offTable, plainHeight, generated, 0));
+
+  // 523.4567 XFG splits into 16 notes; the quarter pays the first 12 (523.453).
+  const uint64_t burned = 5234567000;
+  const uint64_t firstTwelveNotes = 5234530000;
+  VaultCoreTestAccess::setRemintBurned(t.chain, burned);
+  TEST(t.chain.remintDue(remintHeight, BLOCK_MAJOR_VERSION_11) == burned);
+  const uint64_t remint = t.chain.remintDue(remintHeight, BLOCK_MAJOR_VERSION_12);
+  TEST(remint == firstTwelveNotes);
+
+  Block withRemint = boost::value_initialized<Block>();
+  withRemint.majorVersion = BLOCK_MAJOR_VERSION_12;
+  TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_12, remintHeight, 0, generated, 0, 0, miner,
+                                   withRemint.baseTransaction, BinaryArray(), 1, UINT64_MAX, 0, remint));
+  TEST(t.chain.coinbasePaysOnlyNotes(withRemint.baseTransaction));
+  TEST(t.chain.coinbasePaysRemint(withRemint.baseTransaction, remint, BLOCK_MAJOR_VERSION_12));
+  TEST(!t.chain.coinbasePaysRemint(withRemint.baseTransaction, remint, BLOCK_MAJOR_VERSION_11));
+  TEST(!t.chain.coinbasePaysRemint(withRemint.baseTransaction, burned, BLOCK_MAJOR_VERSION_12));
+  TEST(VaultCoreTestAccess::validateCoinbase(t.chain, withRemint, remintHeight, generated, remint));
+  TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, plain, remintHeight, generated, remint));
+
+  VaultCoreTestAccess::recordRemint(t.chain, remintHeight, remint);
+  TEST(t.chain.remintDue(remintHeight + quarter, BLOCK_MAJOR_VERSION_12) == burned - firstTwelveNotes);
+  VaultCoreTestAccess::unrecordRemint(t.chain, remintHeight);
+  TEST(t.chain.remintDue(remintHeight, BLOCK_MAJOR_VERSION_12) == firstTwelveNotes);
 }
 
 // The epoch oracle reads 900 end-of-block spots. The history kept only
@@ -3655,6 +3722,7 @@ int main() {
   testAliasTagsRefusedInV11Settlement();
   testAliasTagsNotAppliedByV11Block();
   testAliasBurnsRemintedQuarterly();
+  testV12CoinbasePaysOnlyNotes();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

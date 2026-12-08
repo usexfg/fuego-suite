@@ -40,6 +40,22 @@ target_link_libraries(alias_index_tests PRIVATE
 )
 add_test(NAME alias_index_tests COMMAND alias_index_tests)
 
+# v12 note denominations (1 and 3 per decade): canonical check, greedy split
+# with remainder, fewest notes. See docs/plans/2026-12-08-pq-public-amount-binned-notes.md.
+add_executable(note_denomination_tests
+    UnitTests/NoteDenominationsTest.cpp
+)
+target_include_directories(note_denomination_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(note_denomination_tests PRIVATE
+    CryptoNoteCore
+    gtest
+    gtest_main
+)
+add_test(NAME note_denomination_tests COMMAND note_denomination_tests)
+
 # HEAT mint conservation. The sums in scanMintTx run over amounts the
 # transaction author chose, so they must be checked: an unchecked
 # `xfgOutputs + fee` wraps and lets an unbacked mint pass conservation.

@@ -1,3 +1,36 @@
+## Phase 0 (v12): canonical notes, coinbase rounding, HEAT dust sink, fee floor, legacy cap, seed format
+
+**Started**: 2026-12-08
+**Agent**: Claude Code
+**Status**: IN PROGRESS
+**Plan**: `docs/plans/2026-12-08-pq-public-amount-binned-notes.md` §9 Phase 0. Owner decisions 2026-12-08: XFG notes 1-3 per decade from 0.0001 to 1000 XFG; HEAT notes 1-3 per decade from 0.01 to 300 HEAT; fee floor 0.0001 XFG per output.
+
+Assumptions:
+- Every rule activates at v12 (mainnet `UPGRADE_HEIGHT_V12`, testnet 1000). Testnet chains past their v12 height restart.
+- XFG remainders below 0.0001 go to the fee on the wallet side, so XFG payouts need no consensus change.
+- Declared payouts (HEAT mint, AMM output, LP remove minimums, CD claims) are already checked as upper bounds, so wallets round them down and the paying pool keeps the remainder.
+- HEAT amounts consensus fixes exactly (limit-order withdrawal escrow and proceeds, legacy HEAT inputs) leave their sub-0.01 remainder to the treasury HEAT reserve through a declared dust sink. Mint transactions may not carry it, so the HeatMintEngine input miscount (`AssetType.h`) stays unreachable.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Note tables and helpers: `XFG_NOTE_DENOMINATIONS`, `HEAT_NOTE_DENOMINATIONS`, canonical check, greedy split with remainder; unit tests (`note_denomination_tests`, 8 cases; greedy equals the DP minimum for 1..2500 units) | Claude Code | 2026-12-08 | DONE |
+| 2 | Consensus: from v12 every new note output (key output, HEAT_TERM or term-0 commitment, swap-receive XFG commitment) is a note of its asset; positions exempt; same check in the pool | Claude Code | 2026-12-08 | TODO |
+| 3 | Consensus: v12 coinbase pays the reward rounded down to 0.0001 XFG in canonical notes, emission counts only what was paid, re-mint payout in at most `REMINT_PAYOUT_MAX_NOTES` (12) notes with the remainder still due. Test `testV12CoinbasePaysOnlyNotes`; mutation (notes rule off) fails it at the off-table case | Claude Code | 2026-12-08 | DONE |
+| 4 | Consensus: HEAT dust sink (extra tag 0x10, below 0.01 HEAT) credited to the treasury HEAT reserve, reversed on pop; refused before v12 and on mint transactions | Claude Code | 2026-12-08 | TODO |
+| 5 | Consensus: from v12 minimum fee = max(0.0008 XFG, 0.0001 XFG x outputs) in block validation and the pool; fusion exempt | Claude Code | 2026-12-08 | TODO |
+| 6 | Wallets (WalletGreen, WalletLegacy): canonical XFG and HEAT decomposition, remainders to fee or dust sink, declared payouts rounded down, fee floor | Claude Code | 2026-12-08 | TODO |
+| 7 | Consensus: legacy per-index spend cap (input type, asset, amount) against ring-eligible outputs; push, pop, rebuild, cache version | Claude Code | 2026-12-08 | TODO |
+| 8 | Wallets: versioned 26-word seed (256-bit seed, domain-separated key derivation); old restore unchanged; vectors | Claude Code | 2026-12-08 | TODO |
+| 9 | Docs (AGENTS.md, V12 launch list, V12 label), fuego-guardian review of each consensus task, CI | Claude Code | 2026-12-08 | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | | |
+| Tests pass | | |
+| All tasks done | | |
+
+---
+
 ## PQ stance: public amounts, binned denominations (docs only)
 
 **Started**: 2026-12-08

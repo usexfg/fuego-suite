@@ -412,6 +412,24 @@ const uint64_t HEAT_MINT_MIN_HEAT = 1000000; // 0.1 HEAT minimum mint
 const uint64_t HEAT_MINT_PREMIUM_BPS =
     100; // 1.0% of the burn → AuntPoL XFG + HEAT legs (v11+)
 
+// v12+ note denominations, descending, atomic units: 1 and 3 per decade
+// (docs/plans/2026-12-08-pq-public-amount-binned-notes.md §5.2). From v12
+// every new note output of an asset is one of its values; larger amounts
+// repeat the top note.
+const std::vector<uint64_t> XFG_NOTE_DENOMINATIONS = {
+    10000000000, 3000000000, 1000000000, 300000000, 100000000, // 1000 .. 10 XFG
+    30000000,    10000000,   3000000,    1000000,   300000,    // 3 .. 0.03 XFG
+    100000,      30000,      10000,      3000,      1000,      // 0.01 .. 0.0001 XFG
+};
+// v12+: a quarter's re-mint payout is at most this many notes; the rest stays
+// due. With a miner reward under 1000 XFG (at most 21 notes) the coinbase stays
+// within the 33 outputs block templates budget for.
+const size_t REMINT_PAYOUT_MAX_NOTES = 12;
+const std::vector<uint64_t> HEAT_NOTE_DENOMINATIONS = {
+    3000000000, 1000000000, 300000000, 100000000, 30000000, // 300 .. 3 HEAT
+    10000000,   3000000,    1000000,   300000,    100000,   // 1 .. 0.01 HEAT
+};
+
 // HEAT output bill denominations (descending, in atomic units).
 // Every HEAT mint decomposes into these standard sizes so outputs pool
 // into shared per-amount decoy pools for ring-signature privacy.

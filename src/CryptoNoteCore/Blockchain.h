@@ -157,7 +157,8 @@ namespace CryptoNote {
     // Read from the parent state, before the block's transactions apply.
     uint64_t remintDue(uint32_t height, uint8_t blockMajorVersion) const;
     // The coinbase's last output pays exactly `amount` to the dev fund.
-    bool coinbasePaysRemint(const Transaction& coinbase, uint64_t amount) const;
+    bool coinbasePaysRemint(const Transaction& coinbase, uint64_t amount, uint8_t blockMajorVersion) const;
+    bool coinbasePaysOnlyNotes(const Transaction& coinbase) const;
     uint64_t getHearthstoneCents() const;
     uint64_t getHeatOnDeposit() const { return m_heatOnDeposit; }
     uint64_t getDigmSupply() const { return m_digmSupply; }

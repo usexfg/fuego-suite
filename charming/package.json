@@ -5,14 +5,6 @@
   "type": "module",
   "dependencies": {},
   "charming": {
-    "name": "Fuego Network Stats",
-    "icon": "🔥",
-    "permissions": {
-      "browser.img-src": [],
-      "browser.frame-src": [],
-      "browser.connect-src": [],
-      "server.fetch": ["https://fuego-rpc.example"],
-      "server.connectors": {}
-    }
+    "name": "Fuego Network Stats"
   }
 }

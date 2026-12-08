@@ -60,6 +60,9 @@ const uint64_t MINIMUM_FEE_V2 = UINT64_C(80000); /* 0.008 XFG  (80Kilofire) */
 const uint64_t MINIMUM_FEE_8KH =
     UINT64_C(8000); /* 0.0008 XFG (8Kilofire)  BMv10+ Flat Fee */
 const uint64_t MINIMUM_FEE = MINIMUM_FEE_8KH;
+// v12+: the minimum fee is also 0.0001 XFG per output, so a flood of notes
+// into the denomination bins costs in proportion to its size.
+const uint64_t MINIMUM_FEE_PER_OUTPUT_V12 = UINT64_C(1000);
 
 // MAINNET banking fees (0.1% of AMOUNT_TIER)
 const uint64_t BANK_FEE_TIER_0 =

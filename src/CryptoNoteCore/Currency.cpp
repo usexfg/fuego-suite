@@ -266,6 +266,15 @@ namespace CryptoNote
 		}
 	}
 
+	uint64_t Currency::minimumFee(uint8_t blockMajorVersion, size_t outputCount) const {
+		const uint64_t flatFee = minimumFee(blockMajorVersion);
+		if (blockMajorVersion < BLOCK_MAJOR_VERSION_12) {
+			return flatFee;
+		}
+		const uint64_t perOutputFee = parameters::MINIMUM_FEE_PER_OUTPUT_V12 * static_cast<uint64_t>(outputCount);
+		return std::max(flatFee, perOutputFee);
+	}
+
 void Currency::syncEternalFlame(uint64_t authoritativeTotal) {
   m_ethereal_xfg = std::min(authoritativeTotal, m_moneySupply);
 }
@@ -898,8 +907,18 @@ double Currency::getBurnPercentage() const {
     expectedOutputsAmounts.reserve(outputsAmounts.size());
     decomposeAmount(inputAmount, defaultDustThreshold(), expectedOutputsAmounts);
     std::sort(expectedOutputsAmounts.begin(), expectedOutputsAmounts.end());
+    if (expectedOutputsAmounts == outputsAmounts) {
+      return true;
+    }
 
-    return expectedOutputsAmounts == outputsAmounts;
+    // From v12 outputs must be notes (Blockchain::validateSettlement), so a
+    // fusion pays the input total as its note split, with nothing left over.
+    std::vector<uint64_t> expectedNotes;
+    if (splitIntoNotes(AssetType::XFG, inputAmount, expectedNotes) != 0) {
+      return false;
+    }
+    std::sort(expectedNotes.begin(), expectedNotes.end());
+    return expectedNotes == outputsAmounts;
   }
 
   /* ---------------------------------------------------------------------------------------------------- */

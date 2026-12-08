@@ -340,9 +340,10 @@ namespace CryptoNote
 
     // Check minimum fee based on current block version
     // For mempool transactions, use the latest version rules
-    if (!isFusionTransaction && fee < m_currency.minimumFee()) {
+    const uint64_t minimumFee = std::max(m_currency.minimumFee(), m_validator.nextBlockMinimumFee(tx.outputs.size()));
+    if (!isFusionTransaction && fee < minimumFee) {
       logger(DEBUGGING) << "transaction fee is not enough: " << m_currency.formatAmount(fee) <<
-        ", minimum fee: " << m_currency.formatAmount(m_currency.minimumFee());
+        ", minimum fee: " << m_currency.formatAmount(minimumFee);
       tvc.m_verification_failed = true;
       tvc.m_tx_fee_too_small = true;
       return false;
@@ -433,7 +434,7 @@ namespace CryptoNote
 
     if (height >= parameters::UPGRADE_HEIGHT_V8) {
       tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = inputsValid && (fee >= m_currency.minimumFee() || isFusionTransaction || isWithdrawalTransaction || ttl.ttl != 0);
+      tvc.m_should_be_relayed = inputsValid && (fee >= minimumFee || isFusionTransaction || isWithdrawalTransaction || ttl.ttl != 0);
       tvc.m_verification_failed = true;
     } else {
       tvc.m_added_to_pool = true;

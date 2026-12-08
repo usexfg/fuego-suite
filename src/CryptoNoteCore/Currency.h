@@ -119,6 +119,7 @@ public:
 
   uint64_t minimumFee() const { return minimumFee(BLOCK_MAJOR_VERSION_10); } // Default to latest version (0.00008 XFG)
   uint64_t minimumFee(uint8_t blockMajorVersion) const;
+  uint64_t minimumFee(uint8_t blockMajorVersion, size_t outputCount) const;
   uint64_t minimumFeeV1() const { return m_minimumFeeV1; }
   uint64_t minimumFeeV2() const { return m_minimumFeeV2; }
   uint64_t minimumFeeBanking() const { return m_minimumFeeBanking; }

@@ -43,6 +43,8 @@
 #include <utility>
 #include <vector>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <functional>
 #ifdef _WIN32
 #include <process.h>
@@ -1257,6 +1259,8 @@ public:
     return bytes;
   }
   static void resetToStartup(Blockchain& chain) { chain.rebuildCache(); }
+  static bool rollbackTo(Blockchain& chain, uint32_t height) { return chain.rollbackBlockchainTo(height); }
+  static void setEpochSwapFees(Blockchain& chain, uint64_t fees) { chain.m_currentEpochSwapFees = fees; }
   static void recordSpots(Blockchain& chain, uint32_t fromHeight, uint32_t count, uint64_t price) {
     for (uint32_t i = 0; i < count; ++i) chain.m_blockSpotHistory.push_back({fromHeight + i, price});
   }
@@ -3321,24 +3325,120 @@ EpochSwapFeeState captureEpochSwapFeeState(const Blockchain& chain) {
           chain.getAmmPool().reserveHeat, getHearthStateHash(chain.currentHearthState())};
 }
 
+uint8_t storedMajorVersion(TestChain& t, uint32_t height) {
+  Block stored{};
+  return t.chain.getBlockByHash(t.chain.getBlockIdByHeight(height), stored) ? stored.majorVersion : 0;
+}
+
+std::vector<char> readFileBytes(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::vector<char>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void writeFileBytes(const std::filesystem::path& path, const std::vector<char>& bytes) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+struct ReloadedNode {
+  tx_memory_pool pool;
+  Blockchain chain;
+  ReloadedNode(const Currency& currency, ITimeProvider& timeProvider, Logging::ILogger& log)
+      : pool(currency, chain, timeProvider, log), chain(currency, pool, log, false, false) {}
+};
+
 // Epoch work reads m_currentEpochSwapFees. Nothing on chain sets it, so it is
 // 0 on every node and the epoch state a running node holds must equal what a
-// node that replays the chain (rebuildCache) computes. An RPC used to add fees
-// to a single node, so the two disagreed; the API is now gone (static_asserts
-// above are the compile-level check that it stays gone).
-void testEpochStateMatchesRebuildAcrossBoundary() {
-  TestChain t("epoch_swap_fee_rebuild", true);
-  TEST(t.ok);
+// node that replays the chain (rebuildCache) computes, what a node loading the
+// saved block cache holds, and what a node that popped the boundary block holds
+// after returning to the pre-boundary height. An RPC used to add fees to a
+// single node, so these disagreed; the API is now gone (static_asserts above
+// are the compile-level check that it stays gone). Run on a pre-v11 boundary
+// and on a v11 boundary (v11 is where the swap-fee split and the CD claim
+// rules apply).
+void checkEpochStateAcrossBoundary(const std::string& tag, uint32_t boundary, bool expectV11) {
   const AccountPublicAddress miner = newMinerAddress();
-  const uint32_t boundary = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
-  TEST(mineUpTo(t, miner, boundary + 2));
-  const EpochSwapFeeState running = captureEpochSwapFeeState(t.chain);
-  TEST(running.epochFees == 0);
-  t.chain.rebuildCache();
-  TEST(t.chain.getCurrentBlockchainHeight() == boundary + 2);
-  const EpochSwapFeeState rebuilt = captureEpochSwapFeeState(t.chain);
-  TEST(rebuilt.epochFees == 0);
-  TEST(running == rebuilt);
+  EpochSwapFeeState before{};
+  EpochSwapFeeState running{};
+  std::filesystem::path dir;
+  std::vector<char> cacheBytes;
+  Logging::LoggerGroup log;
+  Currency currency = TestChain::configuredCurrency(log, [](CurrencyBuilder& builder) { builder.testnet(true); });
+  RealTimeProvider timeProvider;
+  const uint64_t cacheMarker = 424242;
+
+  {
+    TestChain t(tag + "_cache", true);
+    TEST(t.ok);
+    TEST(boundary % VaultCoreTestAccess::epochDuration(t.chain) == 0);
+    TEST(mineUpTo(t, miner, boundary - 1));
+    before = captureEpochSwapFeeState(t.chain);
+    TEST(mineUpTo(t, miner, boundary + 2));
+    TEST(storedMajorVersion(t, boundary) != 0);
+    TEST((storedMajorVersion(t, boundary) >= BLOCK_MAJOR_VERSION_11) == expectV11);
+    running = captureEpochSwapFeeState(t.chain);
+    TEST(running.epochFees == 0);
+
+    t.chain.rebuildCache();
+    TEST(t.chain.getCurrentBlockchainHeight() == boundary + 2);
+    const EpochSwapFeeState rebuilt = captureEpochSwapFeeState(t.chain);
+    TEST(rebuilt.epochFees == 0);
+    TEST(running == rebuilt);
+
+    VaultCoreTestAccess::setEpochSwapFees(t.chain, cacheMarker);
+    TEST(t.chain.storeCache());
+    dir = t.dir;
+    t.keepDirectory = true;
+    cacheBytes = readFileBytes(dir / t.currency.blocksCacheFileName());
+  }
+  const std::filesystem::path cacheFile = dir / currency.blocksCacheFileName();
+  TEST(!cacheBytes.empty());
+  TEST(static_cast<uint8_t>(cacheBytes[0]) == 25);
+
+  {
+    writeFileBytes(cacheFile, cacheBytes);
+    ReloadedNode loaded(currency, timeProvider, log);
+    TEST(loaded.chain.init(dir.string(), true));
+    TEST(loaded.chain.getCurrentBlockchainHeight() == boundary + 2);
+    TEST(loaded.chain.getCurrentEpochSwapFees() == cacheMarker);
+    EpochSwapFeeState viaCache = captureEpochSwapFeeState(loaded.chain);
+    viaCache.epochFees = 0;
+    TEST(viaCache == running);
+  }
+
+  {
+    std::vector<char> oldVersionCache = cacheBytes;
+    oldVersionCache[0] = 24;
+    writeFileBytes(cacheFile, oldVersionCache);
+    ReloadedNode replayed(currency, timeProvider, log);
+    TEST(replayed.chain.init(dir.string(), true));
+    TEST(replayed.chain.getCurrentBlockchainHeight() == boundary + 2);
+    TEST(replayed.chain.getCurrentEpochSwapFees() == 0);
+    TEST(captureEpochSwapFeeState(replayed.chain) == running);
+  }
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+
+  TestChain popped(tag + "_pop", true);
+  TEST(popped.ok);
+  TEST(mineUpTo(popped, miner, boundary - 1));
+  const EpochSwapFeeState preBoundary = captureEpochSwapFeeState(popped.chain);
+  TEST(mineUpTo(popped, miner, boundary + 2));
+  TEST((storedMajorVersion(popped, boundary) >= BLOCK_MAJOR_VERSION_11) == expectV11);
+  TEST(storedMajorVersion(popped, boundary) != 0);
+  TEST(VaultCoreTestAccess::rollbackTo(popped.chain, boundary - 2));
+  TEST(popped.chain.getCurrentBlockchainHeight() == boundary - 1);
+  TEST(captureEpochSwapFeeState(popped.chain) == preBoundary);
+}
+
+void testEpochStateMatchesRebuildAcrossBoundary() {
+  const uint32_t v11Height = parameters::TESTNET_UPGRADE_HEIGHT_V11;
+  const uint32_t epoch = static_cast<uint32_t>(parameters::TESTNET_EPOCH_DURATION_BLOCKS);
+  const uint32_t preV11Boundary = epoch;
+  const uint32_t v11Boundary = (v11Height / epoch + 1) * epoch;
+  TEST(preV11Boundary <= v11Height);
+  checkEpochStateAcrossBoundary("epoch_swap_fee_prev11", preV11Boundary, false);
+  checkEpochStateAcrossBoundary("epoch_swap_fee_v11", v11Boundary, true);
 }
 
 // From v11 a coinbase pays only key outputs: a commitment output would be HEAT,

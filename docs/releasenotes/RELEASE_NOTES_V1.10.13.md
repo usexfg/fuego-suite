@@ -70,6 +70,11 @@ check.
   `escrow_refund_fee_report_attempted`; old swap records that contain them still
   load.
 - Scripts that call `/addswapfee` get a 404 and should drop the call.
+- The RPC fields `current_epoch_swap_fees`, `swap_fees_collected` and
+  `epoch_swap_fees` remain and now always read 0. Explorers and dashboards that
+  show them will show no swap fees.
+- The swap-fee share of CD yield and of the bonus vault has no input until
+  on-chain fee carriage lands in the v11 package. Until then those shares are 0.
 
 ### RPC behavior to know about
 

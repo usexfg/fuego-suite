@@ -430,9 +430,13 @@ public:
   // requires peer cooperation after funding.
   bool broadcastEscrowClaimDirect(SwapStateMachine& sm);
   bool broadcastEscrowRefundDirect(SwapStateMachine& sm);
-  // A persisted refund that breaks the v12 rules and that the node has never
-  // seen can be rebuilt; any other persisted refund is kept.
+  // A persisted refund that breaks the v12 rules, that the node answered it
+  // does not have, with the escrow confirmed unspent, can be rebuilt; any other
+  // persisted refund is kept (SwapTxBuilder::refundNeedsRebuild).
   bool persistedRefundNeedsRebuild(const SwapParams& params);
+  SpentState escrowSpendState(const SwapParams& params);
+  // Why new swaps are refused at the node's next block height; empty when allowed.
+  std::string newSwapRefusalFromNode();
   bool refundFundedLeg(SwapStateMachine& sm, uint32_t currentHeight);
 
   // The deterministic claim tx prefix hash — the presig session message

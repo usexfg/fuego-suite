@@ -56,9 +56,11 @@ TEST_F(WalletOutputsTest, RulesSwitchTwoPoolLifetimesBeforeTheFork) {
 TEST_F(WalletOutputsTest, SmallestNoteIsSelectableFromV12Only) {
   EXPECT_EQ(mainnet.defaultDustThreshold(), xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_11));
   EXPECT_EQ(1000u, xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_11));
-  EXPECT_EQ(0u, xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_12));
+  EXPECT_EQ(smallestNote(AssetType::XFG) - 1, xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_12));
+  EXPECT_EQ(999u, xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_12));
   EXPECT_FALSE(1000u > xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_11));
   EXPECT_TRUE(1000u > xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_12));
+  EXPECT_FALSE(999u > xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_12));
 }
 
 namespace {
@@ -113,6 +115,35 @@ TEST_F(WalletOutputsTest, EqualAmountPaymentAndChangeLandInRandomOrder) {
   }
   EXPECT_GT(recipientFirst, 0u);
   EXPECT_LT(recipientFirst, runs);
+}
+
+// HEAT sends add the change after the recipient's notes; ordering the two
+// lists together must put either first when the amounts tie.
+TEST_F(WalletOutputsTest, HeatPaymentAndChangeNotesLandInRandomOrder) {
+  const std::vector<uint64_t> payment{5000};
+  const std::vector<uint64_t> change{5000};
+  size_t paymentFirst = 0;
+  const size_t runs = 200;
+  for (size_t run = 0; run < runs; ++run) {
+    const std::vector<PaymentOrChangeNote> ordered = paymentAndChangeInOutputOrder(payment, change);
+    ASSERT_EQ(2u, ordered.size());
+    ASSERT_NE(ordered[0].isChange, ordered[1].isChange);
+    paymentFirst += ordered[0].isChange ? 0 : 1;
+  }
+  EXPECT_GT(paymentFirst, 0u);
+  EXPECT_LT(paymentFirst, runs);
+}
+
+TEST_F(WalletOutputsTest, PaymentAndChangeNotesComeOutAscendingWithNothingLost) {
+  const std::vector<PaymentOrChangeNote> ordered = paymentAndChangeInOutputOrder({9000, 1000, 5000}, {2000, 7000});
+  ASSERT_EQ(5u, ordered.size());
+  uint64_t paymentSum = 0, changeSum = 0;
+  for (size_t i = 0; i < ordered.size(); ++i) {
+    if (i > 0) EXPECT_LE(ordered[i - 1].amount, ordered[i].amount);
+    (ordered[i].isChange ? changeSum : paymentSum) += ordered[i].amount;
+  }
+  EXPECT_EQ(15000u, paymentSum);
+  EXPECT_EQ(9000u, changeSum);
 }
 
 TEST_F(WalletOutputsTest, BeforeV12OutputsKeepTheirOldShape) {

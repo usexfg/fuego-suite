@@ -16,6 +16,7 @@
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/TransactionExtra.h"
+#include "CryptoNoteCore/WalletOutputs.h"
 #include "Common/StringTools.h"
 #include "Serialization/BinarySerializationTools.h"
 #include "CryptoNoteConfig.h"
@@ -41,10 +42,15 @@ namespace XfgSwap {
 
 namespace {
 
-uint64_t minimumFeeForOutputCount(size_t outputCount) {
+const CryptoNote::Currency& defaultCurrency() {
   static Logging::LoggerGroup logger;
   static const CryptoNote::Currency currency = CryptoNote::CurrencyBuilder(logger).currency();
-  return std::max(SwapTxBuilder::MIN_FEE, currency.minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_12, outputCount));
+  return currency;
+}
+
+uint64_t minimumFeeForOutputCount(size_t outputCount) {
+  return std::max(SwapTxBuilder::MIN_FEE,
+                  defaultCurrency().minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_12, outputCount));
 }
 
 uint64_t sumOf(const std::vector<uint64_t>& amounts) {
@@ -68,6 +74,7 @@ uint64_t SwapTxBuilder::EscrowSpendOutputs::treasuryTotal() const {
 bool SwapTxBuilder::planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t protocolFee, uint64_t networkFee,
                                            EscrowSpendOutputs& plan) {
   plan = EscrowSpendOutputs{};
+  if (escrowAmount > defaultCurrency().moneySupply()) return false;
   if (protocolFee > escrowAmount) return false;
   plan.destinationAmounts = xfgNotesFor(escrowAmount - protocolFee);
 
@@ -128,6 +135,22 @@ bool SwapTxBuilder::buildSignedDirectRefundTx(const SwapParams& params, const Cr
   Crypto::generate_signature(prefixHash, params.ourSwapPubKey, params.ourSwapSecKey, refundSig);
   tx.signatures.push_back(std::vector<Crypto::Signature>{refundSig});
   return true;
+}
+
+std::string SwapTxBuilder::newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
+  if (CryptoNote::walletRulesVersion(currency, nextBlockHeight) < CryptoNote::BLOCK_MAJOR_VERSION_12) return "";
+  return "New swaps are refused: the escrow funding transaction (one exact input, no fee) is valid only before v12, and a "
+         "transaction built now can still be mined at v12, which starts at block height " +
+         std::to_string(currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_12) + 1);
+}
+
+std::string SwapTxBuilder::newSwapRefusal(uint32_t nextBlockHeight) {
+  return newSwapRefusal(defaultCurrency(), nextBlockHeight);
+}
+
+bool SwapTxBuilder::refundNeedsRebuild(bool persistedMeetsV12Rules, NodeLookup persistedTx, SpentState escrow) {
+  if (persistedMeetsV12Rules) return false;
+  return persistedTx == NodeLookup::Missing && escrow == SpentState::Unspent;
 }
 
 bool SwapTxBuilder::escrowSpendMeetsV12Rules(const CryptoNote::Transaction& tx, uint64_t escrowAmount) {

@@ -1290,7 +1290,7 @@ namespace CryptoNote
     }
 
     /* For the sake of privacy, we shuffle the output order randomly */
-    std::shuffle(amountsToAddresses.begin(), amountsToAddresses.end(), std::default_random_engine{Crypto::rand<std::default_random_engine::result_type>()});
+    std::shuffle(amountsToAddresses.begin(), amountsToAddresses.end(), Crypto::random_engine<uint64_t>{});
     std::sort(amountsToAddresses.begin(), amountsToAddresses.end(), [](const AmountToAddress &left, const AmountToAddress &right) {
       return left.second < right.second;
     });
@@ -2234,15 +2234,19 @@ namespace CryptoNote
       CryptoNote::wipeSecretKey(sender.viewSecretKey);
     }
     uint64_t unpaidRecipientHeat = 0;
-    for (uint64_t note : heatPayoutAmounts(amount, version, unpaidRecipientHeat)) {
+    uint64_t unpaidHeat = 0;
+    const std::vector<uint64_t> recipientNotes = heatPayoutAmounts(amount, version, unpaidRecipientHeat);
+    const std::vector<uint64_t> changeNotes = heatPayoutAmounts(changeAmount, version, unpaidHeat);
+    for (const PaymentOrChangeNote &note : paymentAndChangeInOutputOrder(recipientNotes, changeNotes)) {
+      if (note.isChange) {
+        addHeatNotesToSelf(*transaction, {note.amount});
+        continue;
+      }
       CryptoNote::TransactionOutputCommitment rcptOut;
       rcptOut.commitKey = deriveCommitmentKeyFor(*transaction, transaction->getOutputCount(), recipientAddr, recipientIsSubaddress);
       rcptOut.term = parameters::HEAT_TERM;
-      transaction->addOutput(note, rcptOut);
+      transaction->addOutput(note.amount, rcptOut);
     }
-
-    uint64_t unpaidHeat = 0;
-    addHeatNotesToSelf(*transaction, heatPayoutAmounts(changeAmount, version, unpaidHeat));
 
     transaction->setUnlockTime(0);
 
@@ -4846,7 +4850,7 @@ namespace CryptoNote
       }
     }
 
-    std::shuffle(amountsToAddresses.begin(), amountsToAddresses.end(), std::default_random_engine{Crypto::rand<std::default_random_engine::result_type>()});
+    std::shuffle(amountsToAddresses.begin(), amountsToAddresses.end(), Crypto::random_engine<uint64_t>{});
     std::sort(amountsToAddresses.begin(), amountsToAddresses.end(), [](const AmountToAddress &left, const AmountToAddress &right) {
       return left.amount < right.amount;
     });

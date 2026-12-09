@@ -14,7 +14,9 @@
 #include "SwapDaemon/SwapTxBuilder.h"
 #include "SwapDaemon/SwapTypes.h"
 #include "SwapDaemon/SwapPeerProtocol.h"
+#include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/NoteDenominations.h"
+#include "Logging/LoggerGroup.h"
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -320,6 +322,52 @@ static bool test_peer_without_the_note_rule_is_refused_before_funding() {
   return true;
 }
 
+static bool test_amount_above_the_money_supply_is_not_planned() {
+  std::cout << "[7] Escrow spend plan refuses an amount above the money supply\n";
+  Logging::LoggerGroup logger;
+  const uint64_t supply = CryptoNote::CurrencyBuilder(logger).currency().moneySupply();
+  SwapTxBuilder::EscrowSpendOutputs plan;
+  CHECK(SwapTxBuilder::planEscrowSpendOutputs(supply, SwapTxBuilder::claimProtocolFee(supply), SwapTxBuilder::MIN_FEE, plan),
+        "the whole money supply is planned");
+  CHECK(!SwapTxBuilder::planEscrowSpendOutputs(supply + 1, SwapTxBuilder::claimProtocolFee(supply), SwapTxBuilder::MIN_FEE, plan),
+        "one atomic unit above it is refused");
+  CHECK(plan.destinationAmounts.empty() && plan.treasuryAmounts.empty(), "the refusal splits nothing");
+  const uint64_t hostile = UINT64_MAX / 100;
+  CHECK(!SwapTxBuilder::planEscrowSpendOutputs(hostile, SwapTxBuilder::claimProtocolFee(hostile), SwapTxBuilder::MIN_FEE, plan) &&
+        plan.destinationAmounts.empty(), "an amount that would split into millions of notes is refused unsplit");
+  return true;
+}
+
+static bool test_new_swaps_are_refused_from_two_pool_lifetimes_before_v12() {
+  std::cout << "[8] New swaps are refused from the wallet-rules margin before v12\n";
+  Logging::LoggerGroup logger;
+  const CryptoNote::Currency mainnet = CryptoNote::CurrencyBuilder(logger).currency();
+  const uint32_t fork = mainnet.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_12);
+  CHECK(SwapTxBuilder::newSwapRefusal(mainnet, fork - 180).empty(), "allowed 180 blocks before the fork");
+  const std::string refusal = SwapTxBuilder::newSwapRefusal(mainnet, fork - 179);
+  CHECK(!refusal.empty(), "refused 179 blocks before the fork");
+  CHECK(refusal.find(std::to_string(fork + 1)) != std::string::npos, "the refusal names the first v12 height");
+  CHECK(!SwapTxBuilder::newSwapRefusal(mainnet, fork + 1000).empty(), "refused after the fork");
+  CHECK(SwapTxBuilder::newSwapRefusal(fork - 180).empty() && !SwapTxBuilder::newSwapRefusal(fork - 179).empty(),
+        "the daemon's default-currency overload agrees");
+  return true;
+}
+
+static bool test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow() {
+  std::cout << "[9] Persisted refund rebuild decision\n";
+  const NodeLookup lookups[] = {NodeLookup::Found, NodeLookup::Missing, NodeLookup::Error};
+  const SpentState spends[] = {SpentState::Unspent, SpentState::Spent, SpentState::Unknown};
+  for (NodeLookup lookup : lookups) {
+    for (SpentState spend : spends) {
+      const bool expected = lookup == NodeLookup::Missing && spend == SpentState::Unspent;
+      CHECK(SwapTxBuilder::refundNeedsRebuild(false, lookup, spend) == expected,
+            "old-shape refund, lookup " + std::to_string(int(lookup)) + ", escrow " + std::to_string(int(spend)));
+      CHECK(!SwapTxBuilder::refundNeedsRebuild(true, lookup, spend), "a refund that meets the v12 rules is kept");
+    }
+  }
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
@@ -328,6 +376,9 @@ int main() {
   test_serialization_roundtrip();
   test_escrow_spend_outputs_are_notes_above_the_floor();
   test_peer_without_the_note_rule_is_refused_before_funding();
+  test_amount_above_the_money_supply_is_not_planned();
+  test_new_swaps_are_refused_from_two_pool_lifetimes_before_v12();
+  test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

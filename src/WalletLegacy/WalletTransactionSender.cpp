@@ -2044,14 +2044,21 @@ namespace CryptoNote
       transaction.sendToOneSubaddress(recipient, m_keys);
     }
     uint64_t unpaidRecipientHeat = 0;
-    for (uint64_t note : heatPayoutAmounts(amount, context.outputVersion, unpaidRecipientHeat)) {
+    uint64_t unpaidHeat = 0;
+    const std::vector<uint64_t> recipientNotes = heatPayoutAmounts(amount, context.outputVersion, unpaidRecipientHeat);
+    const std::vector<uint64_t> changeNotes =
+        heatOutputAmounts(commitmentInputTotal(context) - amount, context.outputVersion, unpaidHeat);
+    for (const PaymentOrChangeNote &note : paymentAndChangeInOutputOrder(recipientNotes, changeNotes)) {
+      if (note.isChange) {
+        addOwnCommitmentOutput(transaction, note.amount, parameters::HEAT_TERM);
+        continue;
+      }
       CryptoNote::TransactionOutputCommitment recipientOutput;
       recipientOutput.commitKey = deriveCommitmentKeyFor(transaction, transaction.getOutputCount(), recipient, recipientIsSubaddress);
       recipientOutput.term = parameters::HEAT_TERM;
-      transaction.addOutput(note, recipientOutput);
+      transaction.addOutput(note.amount, recipientOutput);
     }
 
-    const uint64_t unpaidHeat = addOwnHeatOutputs(transaction, commitmentInputTotal(context) - amount, context.outputVersion);
     const uint64_t feeRaise = addOwnXfgChange(transaction, context, context.foundMoney);
     context.xfgSpentOnFees = getSumWithOverflowCheck(context.xfgSpentOnFees, feeRaise);
 

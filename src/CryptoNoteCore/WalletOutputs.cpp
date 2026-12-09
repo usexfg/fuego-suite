@@ -85,7 +85,7 @@ uint64_t saturatingAdd(uint64_t a, uint64_t b) {
 } // namespace
 
 uint64_t xfgSelectionDustThreshold(const Currency& currency, uint8_t version) {
-  return notesApply(version) ? 0 : currency.defaultDustThreshold();
+  return notesApply(version) ? smallestNote(AssetType::XFG) - 1 : currency.defaultDustThreshold();
 }
 
 uint8_t walletRulesVersion(const Currency& currency, uint32_t nextHeight) {
@@ -126,6 +126,15 @@ std::vector<uint64_t> heatPayoutAmounts(uint64_t amount, uint8_t version, uint64
 
 std::vector<uint64_t> xfgPayoutAmounts(uint64_t amount, uint8_t version, uint64_t& unpaid) {
   return payoutAmounts(AssetType::XFG, amount, version, unpaid);
+}
+
+std::vector<PaymentOrChangeNote> paymentAndChangeInOutputOrder(const std::vector<uint64_t>& paymentNotes,
+                                                               const std::vector<uint64_t>& changeNotes) {
+  std::vector<PaymentOrChangeNote> notes;
+  for (uint64_t amount : paymentNotes) notes.push_back({amount, false});
+  for (uint64_t amount : changeNotes) notes.push_back({amount, true});
+  shuffleThenSortByAmount(notes, [](const PaymentOrChangeNote& note) { return note.amount; });
+  return notes;
 }
 
 uint64_t withheldXfg(const std::string& extra) {

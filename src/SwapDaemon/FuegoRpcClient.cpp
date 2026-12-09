@@ -525,6 +525,11 @@ bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,
 
 bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
                                            std::vector<TxOutputInfo>& outputs) {
+  return lookupTransactionOutputs(txHashHex, outputs) == NodeLookup::Found;
+}
+
+NodeLookup FuegoRpcClient::lookupTransactionOutputs(const std::string& txHashHex,
+                                                    std::vector<TxOutputInfo>& outputs) {
   try {
     // POST /gettransactions with {"txs_hashes": ["<hash>"]}
     std::ostringstream body;
@@ -534,24 +539,24 @@ bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
     Common::JsonValue json = Common::JsonValue::fromString(responseBody);
 
     if (!json.isObject()) {
-      return false;
+      return NodeLookup::Error;
     }
 
-    // Check that the tx was found (not in missed_tx)
+    // The node answered and does not know the tx (not on chain, not in pool)
     if (json.contains("missed_tx")) {
       const auto& missed = json("missed_tx");
       if (missed.isArray() && missed.size() > 0) {
-        return false;  // tx not found on chain or in pool
+        return NodeLookup::Missing;
       }
     }
 
     if (!json.contains("txs_as_hex")) {
-      return false;
+      return NodeLookup::Error;
     }
 
     const auto& txsHex = json("txs_as_hex");
     if (!txsHex.isArray() || txsHex.size() == 0) {
-      return false;
+      return NodeLookup::Error;
     }
 
     // Parse the raw transaction binary to extract outputs.
@@ -559,12 +564,12 @@ bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
     std::string txHex = txsHex[0].getString();
     std::vector<uint8_t> txBlob;
     if (!Common::fromHex(txHex, txBlob) || txBlob.empty()) {
-      return false;
+      return NodeLookup::Error;
     }
 
     CryptoNote::Transaction tx;
     if (!CryptoNote::fromBinaryArray(tx, txBlob)) {
-      return false;
+      return NodeLookup::Error;
     }
 
     outputs.clear();
@@ -587,9 +592,25 @@ bool FuegoRpcClient::getTransactionOutputs(const std::string& txHashHex,
         outputs.push_back(info);
       }
     }
-    return true;
+    return NodeLookup::Found;
   } catch (const std::exception&) {
-    return false;
+    return NodeLookup::Error;
+  }
+}
+
+
+SpentState FuegoRpcClient::keyImageSpentState(const Crypto::KeyImage& keyImage) {
+  try {
+    Common::JsonValue request(Common::JsonValue::OBJECT);
+    request.insert("key_image", Common::podToHex(keyImage));
+    const auto json = Common::JsonValue::fromString(daemonPost("/is_key_image_spent", request.toString()));
+    if (!json.isObject() || !json.contains("status") || json("status").getString() != "OK" ||
+        !json.contains("spent") || !json("spent").isBool()) {
+      return SpentState::Unknown;
+    }
+    return json("spent").getBool() ? SpentState::Spent : SpentState::Unspent;
+  } catch (const std::exception&) {
+    return SpentState::Unknown;
   }
 }
 

@@ -462,6 +462,32 @@ protected:
     return mined;
   }
 
+  size_t coinbaseOutputsBelowTheSmallestNote() {
+    size_t count = 0;
+    for (uint32_t height = 1; height < nodeHeight(); ++height) {
+      Block block;
+      EXPECT_TRUE(nodeCore().getBlockByHash(nodeCore().getBlockIdByHeight(height), block));
+      for (const auto& output : block.baseTransaction.outputs) {
+        count += output.amount < smallestNote(AssetType::XFG) ? 1 : 0;
+      }
+    }
+    return count;
+  }
+
+  size_t keyInputsBelowTheSmallestNote() {
+    size_t count = 0;
+    for (uint32_t height = 1; height < nodeHeight(); ++height) {
+      Block block;
+      EXPECT_TRUE(nodeCore().getBlockByHash(nodeCore().getBlockIdByHeight(height), block));
+      for (const Crypto::Hash& hash : block.transactionHashes) {
+        for (const auto& input : minedTransaction(hash).inputs) {
+          if (input.type() == typeid(KeyInput) && boost::get<KeyInput>(input).amount < smallestNote(AssetType::XFG)) ++count;
+        }
+      }
+    }
+    return count;
+  }
+
   uint64_t keyInputTotal(const Transaction& tx) {
     uint64_t total = 0;
     for (const auto& input : tx.inputs) {
@@ -782,6 +808,58 @@ TEST_F(HeatWalletScenario, OnlySmallestNotesStillPayFromV12) {
   WalletLegacyTransaction record;
   ASSERT_TRUE(holder.wallet.getTransaction(sent, record));
   expectEveryKeyOutputIsANote(minedTransaction(record.hash));
+}
+
+// Mining before v12 pays the miner coinbase outputs below the smallest note, each
+// of an amount no other output has, so no decoys exist for them. From v12 the
+// wallet selects 0.0001 XFG notes but must leave those outputs alone: spending
+// one reveals it, or fails the send when decoys are required. The funding send
+// (no decoys) and the send with decoys both come from the miner holding them.
+TEST_F(HeatWalletScenario, LegacyOutputsBelowTheSmallestNoteStayUnselectedWhenSendingWithDecoys) {
+  ScenarioWallet& recipient = fundedActor(kActorFunding);
+  ScenarioWallet& miner = *wallets.front();
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_12, rules());
+  ASSERT_GT(coinbaseOutputsBelowTheSmallestNote(), 0u);
+  const uint64_t payment = 10 * parameters::COIN;
+  const uint64_t mixIn = 3;
+  Crypto::SecretKey transactionSecret;
+  WalletLegacyTransfer transfer{recipient.wallet.getAddress(), static_cast<int64_t>(payment)};
+  const TransactionId sent = miner.wallet.sendTransaction(transactionSecret, transfer, currency.minimumFee(), "", mixIn);
+  expectSent(miner, sent);
+  confirm();
+  EXPECT_EQ(0u, keyInputsBelowTheSmallestNote());
+}
+
+// The smallest note itself is selectable with decoys from v12: its own amount
+// has plenty of outputs to draw a ring from.
+TEST_F(HeatWalletScenario, SmallestNotesPayWithDecoysFromV12) {
+  ScenarioWallet& funder = fundedActor(kActorFunding);
+  ScenarioWallet& holder = addWallet();
+  ASSERT_TRUE(syncAll());
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_12, rules());
+  const size_t noteCount = 20;
+  const uint64_t note = smallestNote(AssetType::XFG);
+  const uint64_t mixIn = 3;
+  Crypto::SecretKey transactionSecret;
+  std::vector<WalletLegacyTransfer> notes = smallestNotesTo(holder.wallet.getAddress(), noteCount);
+  expectSent(funder, funder.wallet.sendTransaction(transactionSecret, notes, 0, "", 0));
+  confirm();
+  ASSERT_EQ(noteCount * note, holder.wallet.actualBalance());
+
+  WalletLegacyTransfer payment{funder.wallet.getAddress(), static_cast<int64_t>(note)};
+  const TransactionId sent = holder.wallet.sendTransaction(transactionSecret, payment, currency.minimumFee(), "", mixIn);
+  expectSent(holder, sent);
+  confirm();
+  WalletLegacyTransaction record;
+  ASSERT_TRUE(holder.wallet.getTransaction(sent, record));
+  const Transaction mined = minedTransaction(record.hash);
+  ASSERT_FALSE(mined.inputs.empty());
+  for (const auto& input : mined.inputs) {
+    ASSERT_EQ(typeid(KeyInput), input.type());
+    const KeyInput& spent = boost::get<KeyInput>(input);
+    EXPECT_EQ(note, spent.amount);
+    EXPECT_GT(spent.outputIndexes.size(), 1u) << "the input carries no decoys";
+  }
 }
 
 // At v12 a plain send, a HEAT mint and a HEAT send each mine only notes of

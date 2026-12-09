@@ -30,6 +30,13 @@ struct NodeInfo {
   std::string status;
 };
 
+// What a transaction lookup learned: the node has it, answered that it does not,
+// or could not be asked (network or parse failure).
+enum class NodeLookup { Found, Missing, Error };
+
+// Whether the node holds a key image as spent, or could not be asked.
+enum class SpentState { Unspent, Spent, Unknown };
+
 // Live Hearth pool price from fuegod /get_fuego_price
 struct FuegoPrice {
   uint64_t reserveXfg;
@@ -143,6 +150,13 @@ public:
   // txHashHex: 64-char hex hash. Returns false if tx not found.
   bool getTransactionOutputs(const std::string& txHashHex,
                              std::vector<TxOutputInfo>& outputs);
+
+  // Same lookup, telling "the node does not have it" (Missing) from "could not
+  // ask" (Error).
+  NodeLookup lookupTransactionOutputs(const std::string& txHashHex,
+                                      std::vector<TxOutputInfo>& outputs);
+
+  SpentState keyImageSpentState(const Crypto::KeyImage& keyImage);
 
   // Main-chain confirmations for a transaction. Pool transactions return zero.
   // Returns false when the transaction or chain status cannot be verified.

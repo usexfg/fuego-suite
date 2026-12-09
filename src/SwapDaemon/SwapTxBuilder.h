@@ -23,6 +23,8 @@
 #include <vector>
 #include <string>
 
+namespace CryptoNote { class Currency; }
+
 namespace XfgSwap {
 
 // State for collaborative ring signature between Alice and Bob.
@@ -102,6 +104,18 @@ public:
   // initiation fee back to our swap key, signed with a plain Schnorr signature.
   static bool buildSignedDirectRefundTx(const SwapParams& params, const Crypto::PublicKey& treasuryKey,
                                         CryptoNote::Transaction& tx);
+
+  // Empty when new swaps may start with the next block at `nextBlockHeight`;
+  // otherwise the reason, naming the first v12 height. Funding is valid only
+  // before v12, and a transaction built now can be mined up to two pool
+  // lifetimes later, so the refusal starts that early (walletRulesVersion).
+  static std::string newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
+  static std::string newSwapRefusal(uint32_t nextBlockHeight);
+
+  // A persisted refund is replaced only when it breaks the v12 note rules, the
+  // node answered that it does not have it, and the escrow is confirmed unspent.
+  // An RPC failure or a spent escrow keeps the persisted refund and its txid.
+  static bool refundNeedsRebuild(bool persistedMeetsV12Rules, NodeLookup persistedTx, SpentState escrow);
 
   // True when every key output of the escrow spend is a note and its fee (the
   // escrow amount less its outputs) meets the v12 floor for that output count.

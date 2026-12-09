@@ -47,8 +47,9 @@ bool v12OnlyFormsNotYetValid(const Currency& currency, uint32_t nextHeight);
 // The message refusing `form` in that window, naming the first v12 height.
 std::string v12OnlyFormRefusal(const Currency& currency, const std::string& form);
 
-// Selectors skip outputs not above this amount. The smallest note is spendable
-// from v12 (and consensus accepts it in a fusion), so nothing is skipped then.
+// Selectors skip outputs not above this amount. From v12 the smallest note is
+// selectable (consensus accepts it in a fusion) and the amounts below it stay
+// unselected: they have no decoys, so one in a send fails the whole send.
 uint64_t xfgSelectionDustThreshold(const Currency& currency, uint8_t version);
 
 // XFG output amounts paying `amount`: notes from v12, with the part below the
@@ -66,14 +67,27 @@ std::vector<uint64_t> heatPayoutAmounts(uint64_t amount, uint8_t version, uint64
 std::vector<uint64_t> xfgPayoutAmounts(uint64_t amount, uint8_t version, uint64_t& unpaid);
 
 // Outputs go ascending by amount. Shuffling first puts equal amounts in random
-// order, so a note's position never says whether it is change.
+// order, so a note's position never says whether it is change. Entries must
+// carry more than the amount (an amount-only list shuffles to the same list):
+// pass (amount, destination) pairs.
 template <typename Entry, typename AmountOf>
 void shuffleThenSortByAmount(std::vector<Entry>& entries, AmountOf amountOf) {
-  std::shuffle(entries.begin(), entries.end(),
-               std::default_random_engine{Crypto::rand<std::default_random_engine::result_type>()});
+  std::shuffle(entries.begin(), entries.end(), Crypto::random_engine<uint64_t>{});
   std::sort(entries.begin(), entries.end(),
             [&amountOf](const Entry& left, const Entry& right) { return amountOf(left) < amountOf(right); });
 }
+
+// One output of a payment with change: its amount and whether it returns to
+// the sender.
+struct PaymentOrChangeNote {
+  uint64_t amount;
+  bool isChange;
+};
+
+// Payment and change notes in output order: shuffled together, then ascending by
+// amount, so equal notes of the payment and of the change land in random order.
+std::vector<PaymentOrChangeNote> paymentAndChangeInOutputOrder(const std::vector<uint64_t>& paymentNotes,
+                                                               const std::vector<uint64_t>& changeNotes);
 
 // XFG a transaction's extra withholds from the miner (re-mint burn, CD creation
 // fee). The miner keeps the rest of the XFG surplus, and the v12 floor applies

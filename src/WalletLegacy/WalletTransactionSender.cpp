@@ -350,6 +350,7 @@ namespace CryptoNote
       uint64_t unlockTimestamp,
       const std::vector<TransactionMessage> &messages,
       uint64_t ttl)
+  try
   {
     throwIf(transfers.empty(), error::ZERO_DESTINATION);
     validateTransfersAddresses(transfers);
@@ -381,7 +382,7 @@ namespace CryptoNote
       const size_t destinationOutputs = destinationNoteCount(m_currency, transfers, version);
       const uint64_t reservedMoney = getSumWithOverflowCheck(getSumWithOverflowCheck(destinationMoney, withheld),
                                                              xfgFeeToReserve(m_currency, destinationOutputs, minerFee, version));
-      context->foundMoney = selectTransfersToSend(reservedMoney, false, context->dustPolicy.dustThreshold, context->selectedTransfers);
+      context->foundMoney = selectTransfersToSend(reservedMoney, false, xfgSelectionDustThreshold(m_currency, version), context->selectedTransfers);
       throwIf(context->foundMoney < getSumWithOverflowCheck(destinationMoney, withheld), error::WRONG_AMOUNT);
       XfgChange change;
       throwIf(!settleXfgChange(m_currency, context->foundMoney - destinationMoney - withheld, destinationOutputs, minerFee, version, change),
@@ -420,6 +421,10 @@ namespace CryptoNote
 
     return doSendTransaction(std::move(context), events, transactionSK);
   }
+  catch (const std::invalid_argument &e)
+  {
+    throw std::system_error(make_error_code(error::WRONG_AMOUNT), e.what());
+  }
 
   std::unique_ptr<WalletRequest> WalletTransactionSender::makeDepositRequest(
       TransactionId &transactionId,
@@ -442,6 +447,12 @@ namespace CryptoNote
       uint64_t mixIn)
   {
 
+    const uint8_t version = outputRulesVersion();
+    if (version >= BLOCK_MAJOR_VERSION_12) {
+      throw std::system_error(make_error_code(error::WRONG_PARAMETERS),
+                              "XFG deposits are retired from v12; mint HEAT and deposit it as a CD");
+    }
+
     // Skip term range validation for special terms (FOREVER burns)
     bool isSpecialTerm = (term == CryptoNote::parameters::HEAT_TERM);
     if (!isSpecialTerm) {
@@ -458,6 +469,7 @@ namespace CryptoNote
     std::shared_ptr<SendTransactionContext> context = std::make_shared<SendTransactionContext>();
     context->dynamicRingSize = true;
     context->dustPolicy.dustThreshold = m_currency.defaultDustThreshold();
+    context->outputVersion = version;
 
     context->foundMoney = selectTransfersToSend(neededMoney, false, context->dustPolicy.dustThreshold, context->selectedTransfers);
 
@@ -494,7 +506,7 @@ namespace CryptoNote
       std::shared_ptr<SendTransactionContext> context = newCommitmentSpendContext(0);
       attachCommitmentInputs(*context, depositIds, true);
       const uint64_t estimatedHeat = getSumWithOverflowCheck(commitmentInputTotal(*context), claimableInterest(*context).total);
-      selectXfg(*context, 0, fee, heatNoteCount(estimatedHeat, context->outputVersion) + kMaxNotesBelowTopNote);
+      selectXfg(*context, 0, fee, heatNoteCount(estimatedHeat, context->outputVersion));
       context->isCommitmentWithdraw = true;
       context->xfgSpentOnFees = fee;
       return registerCommitmentSpend(std::move(context), transactionId, depositsTotal, fee, events);
@@ -532,7 +544,7 @@ namespace CryptoNote
     context->outputVersion = version;
 
     uint64_t neededMoney = getSumWithOverflowCheck(amount, xfgFeeToReserve(m_currency, 0, fee, version));
-    context->foundMoney = selectTransfersToSend(neededMoney, false, context->dustPolicy.dustThreshold, context->selectedTransfers);
+    context->foundMoney = selectTransfersToSend(neededMoney, false, xfgSelectionDustThreshold(m_currency, version), context->selectedTransfers);
     throwIf(context->foundMoney < amount, error::WRONG_AMOUNT);
     XfgChange change;
     throwIf(!settleXfgChange(m_currency, context->foundMoney - amount, 0, fee, version, change), error::WRONG_AMOUNT);
@@ -1907,7 +1919,7 @@ namespace CryptoNote
   void WalletTransactionSender::selectXfg(SendTransactionContext &context, uint64_t xfgSpent, uint64_t fee, size_t otherOutputs)
   {
     const uint64_t target = getSumWithOverflowCheck(xfgSpent, xfgFeeToReserve(m_currency, otherOutputs, fee, context.outputVersion));
-    context.foundMoney = selectTransfersToSend(target, false, context.dustPolicy.dustThreshold, context.selectedTransfers);
+    context.foundMoney = selectTransfersToSend(target, false, xfgSelectionDustThreshold(m_currency, context.outputVersion), context.selectedTransfers);
     throwIf(context.foundMoney < xfgSpent, error::WRONG_AMOUNT);
     XfgChange leftover;
     throwIf(!settleXfgChange(m_currency, context.foundMoney - xfgSpent, otherOutputs, fee, context.outputVersion, leftover),
@@ -2221,6 +2233,7 @@ namespace CryptoNote
     XfgChange change;
     throwIf(!settleXfgChange(m_currency, available, transaction.getOutputCount(), record.fee, context.outputVersion, change),
             error::WRONG_AMOUNT);
+    shuffleThenSortByAmount(change.amounts, [](uint64_t amount) { return amount; });
     for (uint64_t note : change.amounts) {
       transaction.addOutput(note, m_keys.address);
     }

@@ -761,7 +761,7 @@ target_include_directories(test_orderbook_auction PRIVATE
 add_executable(core_tests
     ../tests/CoreTests/TreasuryCoreTests.cpp)
 target_link_libraries(core_tests PRIVATE
-    CryptoNoteCore Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+    SwapDaemonLib CryptoNoteCore Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 target_include_directories(core_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
 

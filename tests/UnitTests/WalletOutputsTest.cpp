@@ -15,6 +15,9 @@
 #include <stdexcept>
 
 #include "CryptoNoteConfig.h"
+#include "CryptoNoteCore/Account.h"
+#include "CryptoNoteCore/CryptoNoteFormatUtils.h"
+#include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteCore/WalletOutputs.h"
@@ -38,12 +41,78 @@ protected:
 
 } // namespace
 
-TEST_F(WalletOutputsTest, RulesSwitchOnePoolLifetimeBeforeTheFork) {
-  const uint64_t poolLife = mainnet.mempoolTxLiveTime() / mainnet.difficultyTarget();
+// Mainnet: a pooled transaction lives 12 hours = 43200 s, blocks target 480 s,
+// so one pool lifetime is 90 blocks and the margin is twice that, 180 blocks.
+TEST_F(WalletOutputsTest, RulesSwitchTwoPoolLifetimesBeforeTheFork) {
+  ASSERT_EQ(43200u, mainnet.mempoolTxLiveTime());
+  ASSERT_EQ(480u, mainnet.difficultyTarget());
   const uint32_t fork = parameters::UPGRADE_HEIGHT_V12;
-  EXPECT_EQ(BLOCK_MAJOR_VERSION_11, walletRulesVersion(mainnet, static_cast<uint32_t>(fork - poolLife)));
-  EXPECT_EQ(BLOCK_MAJOR_VERSION_12, walletRulesVersion(mainnet, static_cast<uint32_t>(fork - poolLife + 1)));
+  EXPECT_EQ(BLOCK_MAJOR_VERSION_11, walletRulesVersion(mainnet, fork - 180));
+  EXPECT_EQ(BLOCK_MAJOR_VERSION_12, walletRulesVersion(mainnet, fork - 179));
+  EXPECT_EQ(BLOCK_MAJOR_VERSION_12, walletRulesVersion(mainnet, fork - 90));
   EXPECT_EQ(BLOCK_MAJOR_VERSION_12, walletRulesVersion(testnet, 1));
+}
+
+TEST_F(WalletOutputsTest, SmallestNoteIsSelectableFromV12Only) {
+  EXPECT_EQ(mainnet.defaultDustThreshold(), xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_11));
+  EXPECT_EQ(1000u, xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_11));
+  EXPECT_EQ(0u, xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_12));
+  EXPECT_FALSE(1000u > xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_11));
+  EXPECT_TRUE(1000u > xfgSelectionDustThreshold(mainnet, BLOCK_MAJOR_VERSION_12));
+}
+
+namespace {
+
+TransactionSourceEntry sourceOwnedBy(const AccountKeys& owner, uint64_t amount) {
+  KeyPair previousTxKey = generateKeyPair();
+  Crypto::KeyDerivation derivation;
+  Crypto::PublicKey outputKey;
+  EXPECT_TRUE(Crypto::generate_key_derivation(previousTxKey.publicKey, owner.viewSecretKey, derivation));
+  EXPECT_TRUE(Crypto::derive_public_key(derivation, 0, owner.address.spendPublicKey, outputKey));
+  TransactionSourceEntry source;
+  source.outputs.push_back({0, outputKey});
+  source.realOutput = 0;
+  source.realTransactionPublicKey = previousTxKey.publicKey;
+  source.realOutputIndexInTransaction = 0;
+  source.amount = amount;
+  return source;
+}
+
+bool outputBelongsTo(const Transaction& tx, size_t index, const AccountKeys& account) {
+  Crypto::KeyDerivation derivation;
+  Crypto::PublicKey expected;
+  return Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(tx.extra), account.viewSecretKey, derivation) &&
+         Crypto::derive_public_key(derivation, index, account.address.spendPublicKey, expected) &&
+         boost::get<KeyOutput>(tx.outputs[index].target).key == expected;
+}
+
+} // namespace
+
+// A payment and its change of the same amount: if the tie always fell the same
+// way, the position of an output would say which one is the change.
+TEST_F(WalletOutputsTest, EqualAmountPaymentAndChangeLandInRandomOrder) {
+  AccountBase sender, recipient;
+  sender.generate();
+  recipient.generate();
+  Logging::LoggerGroup quiet;
+  const std::vector<TransactionDestinationEntry> destinations{
+      {3000, recipient.getAccountKeys().address, false}, {3000, sender.getAccountKeys().address, false}};
+
+  size_t recipientFirst = 0;
+  const size_t runs = 200;
+  for (size_t run = 0; run < runs; ++run) {
+    Transaction tx;
+    Crypto::SecretKey txSecret;
+    ASSERT_TRUE(constructTransaction(sender.getAccountKeys(), {sourceOwnedBy(sender.getAccountKeys(), 7000)}, destinations,
+                                     {}, 0, {}, tx, 0, quiet, txSecret, true));
+    ASSERT_EQ(2u, tx.outputs.size());
+    ASSERT_EQ(tx.outputs[0].amount, tx.outputs[1].amount);
+    const bool firstIsRecipient = outputBelongsTo(tx, 0, recipient.getAccountKeys());
+    ASSERT_NE(firstIsRecipient, outputBelongsTo(tx, 1, recipient.getAccountKeys()));
+    recipientFirst += firstIsRecipient ? 1 : 0;
+  }
+  EXPECT_GT(recipientFirst, 0u);
+  EXPECT_LT(recipientFirst, runs);
 }
 
 TEST_F(WalletOutputsTest, BeforeV12OutputsKeepTheirOldShape) {
@@ -91,6 +160,33 @@ TEST_F(WalletOutputsTest, ChangeAndFeeSettleTogetherFromV12) {
     ASSERT_GE(change.fee, mainnet.minimumFee(BLOCK_MAJOR_VERSION_12, otherOutputs + change.amounts.size()));
     for (uint64_t note : change.amounts) ASSERT_TRUE(isCanonicalNote(AssetType::XFG, note));
   }
+}
+
+// 999.9999 XFG has a nine in every decade from 0.0001 to 100 XFG, and a nine
+// needs three notes: 7 decades x 3 = 21 notes, the most any change below the top
+// note splits into. A wallet that selects wanted + reserve must always get at
+// least `wanted` back with a fee inside the reserve, including where the change
+// lands on that 21-note split; kMaxNotesBelowTopNote (28) has to cover it.
+TEST_F(WalletOutputsTest, TheFeeReserveCoversTheWorstCaseChange) {
+  const uint64_t worstChange = 9999999000ULL;
+  std::vector<uint64_t> worstNotes;
+  ASSERT_EQ(0u, splitIntoNotes(AssetType::XFG, worstChange, worstNotes));
+  ASSERT_EQ(21u, worstNotes.size());
+
+  bool reachedTheWorstSplit = false;
+  for (size_t otherOutputs : {size_t(0), size_t(1), size_t(10)}) {
+    const uint64_t reserve = xfgFeeToReserve(mainnet, otherOutputs, parameters::MINIMUM_FEE, BLOCK_MAJOR_VERSION_12);
+    for (int64_t offset = -40000; offset <= 40000; offset += 1000) {
+      const uint64_t wanted = worstChange - reserve + 1000 * (otherOutputs + 21) + offset;
+      XfgChange change;
+      ASSERT_TRUE(settleXfgChange(mainnet, wanted + reserve, otherOutputs, parameters::MINIMUM_FEE,
+                                  BLOCK_MAJOR_VERSION_12, change));
+      EXPECT_LE(change.fee, reserve) << "other " << otherOutputs << " offset " << offset;
+      EXPECT_GE(sum(change.amounts), wanted) << "other " << otherOutputs << " offset " << offset;
+      reachedTheWorstSplit = reachedTheWorstSplit || change.amounts.size() >= 21;
+    }
+  }
+  EXPECT_TRUE(reachedTheWorstSplit);
 }
 
 TEST_F(WalletOutputsTest, SettleRefusesWhatCannotCoverTheFloor) {
@@ -160,10 +256,9 @@ TEST_F(WalletOutputsTest, V12OnlyFormsAreRefusedWhileTheNextBlockIsBeforeV12) {
   EXPECT_TRUE(v12OnlyFormsNotYetValid(testnet, lastV11Height));
   EXPECT_FALSE(v12OnlyFormsNotYetValid(testnet, lastV11Height + 1));
 
-  const uint64_t poolLife = mainnet.mempoolTxLiveTime() / mainnet.difficultyTarget();
   const uint32_t fork = parameters::UPGRADE_HEIGHT_V12;
-  EXPECT_FALSE(v12OnlyFormsNotYetValid(mainnet, static_cast<uint32_t>(fork - poolLife)));
-  EXPECT_TRUE(v12OnlyFormsNotYetValid(mainnet, static_cast<uint32_t>(fork - poolLife + 1)));
+  EXPECT_FALSE(v12OnlyFormsNotYetValid(mainnet, fork - 180));
+  EXPECT_TRUE(v12OnlyFormsNotYetValid(mainnet, fork - 179));
   EXPECT_FALSE(v12OnlyFormsNotYetValid(mainnet, fork + 1));
 
   const std::string refusal = v12OnlyFormRefusal(testnet, "A note fusion");

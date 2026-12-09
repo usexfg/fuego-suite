@@ -84,9 +84,13 @@ uint64_t saturatingAdd(uint64_t a, uint64_t b) {
 
 } // namespace
 
+uint64_t xfgSelectionDustThreshold(const Currency& currency, uint8_t version) {
+  return notesApply(version) ? 0 : currency.defaultDustThreshold();
+}
+
 uint8_t walletRulesVersion(const Currency& currency, uint32_t nextHeight) {
   const uint64_t poolLifeBlocks = currency.mempoolTxLiveTime() / std::max<uint64_t>(1, currency.difficultyTarget());
-  const uint64_t lastPoolHeight = std::min<uint64_t>(uint64_t(nextHeight) + poolLifeBlocks,
+  const uint64_t lastPoolHeight = std::min<uint64_t>(uint64_t(nextHeight) + kPoolLifetimesBeforeTheFork * poolLifeBlocks,
                                                      std::numeric_limits<uint32_t>::max());
   return currency.blockMajorVersionAtHeight(static_cast<uint32_t>(lastPoolHeight));
 }

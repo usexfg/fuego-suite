@@ -114,6 +114,11 @@ static bool decodePubKeys(const std::string& hex, std::vector<Crypto::PublicKey>
 //
 // Anything outside the union for the message's type is excluded.
 
+// Bound into every version-2 key exchange signature. A peer that builds claim
+// and refund outputs by another rule (before the v12 note rule) signs a digest
+// without it, so its key exchange is refused before either side funds.
+static constexpr uint8_t kNoteSettlementMarker = 0x12;
+
 static void appendU32LE(std::vector<uint8_t>& buf, uint32_t v) {
   buf.push_back(static_cast<uint8_t>(v & 0xFF));
   buf.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
@@ -148,6 +153,7 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
         appendU64LE(buf, msg.keyExchange.xfgAmount);
         const auto amountBytes = atomicAmountToBigEndian(msg.keyExchange.ctrAmount);
         buf.insert(buf.end(), amountBytes.begin(), amountBytes.end());
+        buf.push_back(kNoteSettlementMarker);
       }
       break;
     case PeerMessageType::ADAPTOR_EXCHANGE:

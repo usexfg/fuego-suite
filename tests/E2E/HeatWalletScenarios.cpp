@@ -25,6 +25,7 @@
 
 #include "Common/Int128.h"
 #include "Common/StringTools.h"
+#include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteCore/WalletOutputs.h"
 #include "CryptoNoteCore/Core.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
@@ -328,6 +329,19 @@ protected:
 
   uint8_t rules() {
     return walletRulesVersion(currency, static_cast<uint32_t>(nodeHeight() + 1));
+  }
+
+  // `count` payments of the smallest XFG note to one address, as one transaction.
+  std::vector<WalletLegacyTransfer> smallestNotesTo(const std::string& address, size_t count) {
+    return std::vector<WalletLegacyTransfer>(count, WalletLegacyTransfer{address, static_cast<int64_t>(smallestNote(AssetType::XFG))});
+  }
+
+  void expectEveryKeyOutputIsANote(const Transaction& tx) {
+    for (const auto& output : tx.outputs) {
+      if (output.target.type() == typeid(KeyOutput)) {
+        EXPECT_TRUE(isCanonicalNote(AssetType::XFG, output.amount)) << output.amount;
+      }
+    }
   }
 
   uint64_t recordedFee(ScenarioWallet& owner, TransactionId transactionId) {
@@ -744,6 +758,68 @@ TEST_F(HeatWalletScenario, SendingTheWholeBalanceNeedsOnlyTheFloorAsFee) {
   EXPECT_EQ(keyInputTotal(mined) - keyOutputTotal(mined), record.fee);
 }
 
+// From v12 the smallest note (0.0001 XFG) is spendable: a wallet holding nothing
+// else pays from it, with the fee taken from the same notes.
+TEST_F(HeatWalletScenario, OnlySmallestNotesStillPayFromV12) {
+  ScenarioWallet& funder = fundedActor(kActorFunding);
+  ScenarioWallet& holder = addWallet();
+  ASSERT_TRUE(syncAll());
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_12, rules());
+  const size_t noteCount = 20;
+  const uint64_t note = smallestNote(AssetType::XFG);
+  Crypto::SecretKey transactionSecret;
+  std::vector<WalletLegacyTransfer> notes = smallestNotesTo(holder.wallet.getAddress(), noteCount);
+  expectSent(funder, funder.wallet.sendTransaction(transactionSecret, notes, 0, "", 0));
+  confirm();
+  ASSERT_EQ(noteCount * note, holder.wallet.actualBalance());
+
+  WalletLegacyTransfer payment{funder.wallet.getAddress(), static_cast<int64_t>(note)};
+  const TransactionId sent = holder.wallet.sendTransaction(transactionSecret, payment, currency.minimumFee(), "", 0);
+  expectSent(holder, sent);
+  confirm();
+  const uint64_t fee = recordedFee(holder, sent);
+  EXPECT_EQ(noteCount * note - note - fee, xfgOf(holder));
+  WalletLegacyTransaction record;
+  ASSERT_TRUE(holder.wallet.getTransaction(sent, record));
+  expectEveryKeyOutputIsANote(minedTransaction(record.hash));
+}
+
+// At v12 a plain send, a HEAT mint and a HEAT send each mine only notes of
+// their asset, and the wallet's recorded fee covers the output-count floor.
+TEST_F(HeatWalletScenario, EveryOutputOfSendMintAndHeatSendIsANoteAtV12) {
+  ScenarioWallet& sender = fundedActor(kActorFunding);
+  ScenarioWallet& recipient = addWallet();
+  enterAliasEra();
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_12, rules());
+  const auto expectNotesAndFloor = [this](ScenarioWallet& owner, TransactionId id) {
+    expectSent(owner, id);
+    confirm();
+    WalletLegacyTransaction record;
+    ASSERT_TRUE(owner.wallet.getTransaction(id, record));
+    const Transaction mined = minedTransaction(record.hash);
+    size_t keyOutputs = 0;
+    for (const auto& output : mined.outputs) {
+      if (output.target.type() != typeid(KeyOutput)) continue;
+      ++keyOutputs;
+      const AssetType asset = Currency::classifyOutputAsset(output.target, 0);
+      EXPECT_TRUE(isCanonicalNote(asset, output.amount)) << output.amount;
+    }
+    EXPECT_GT(keyOutputs, 0u);
+    EXPECT_GE(record.fee, currency.minimumFee(BLOCK_MAJOR_VERSION_12, mined.outputs.size()));
+  };
+
+  Crypto::SecretKey transactionSecret;
+  WalletLegacyTransfer payment{recipient.wallet.getAddress(), static_cast<int64_t>(12345000)};
+  expectNotesAndFloor(sender, sender.wallet.sendTransaction(transactionSecret, payment, currency.minimumFee(), "", 0));
+
+  const HeatMintQuote quote = quoteHeatMint(*inode, kMintBurnXfg);
+  ASSERT_GT(quote.heatToMinter, 0u);
+  expectNotesAndFloor(sender, sender.wallet.mintHeatV10(kMintBurnXfg, quote.heatToMinter, currency.minimumFee(), 0));
+  const uint64_t heat = sender.wallet.actualHeatBalance();
+  ASSERT_GT(heat, 0u);
+  expectNotesAndFloor(sender, sender.wallet.sendHeatV10(addressOf(recipient), payable(heat / 3), currency.minimumFee(), 0));
+}
+
 // walletd (WalletGreen) on the scenario node. It runs on this thread's
 // dispatcher, so waiting for it sleeps on that dispatcher.
 class GreenScenarioWallet {
@@ -923,6 +999,33 @@ TEST_F(WalletdScenario, LimitOrdersFillStopAndWithdraw) {
   EXPECT_EQ(0u, autoWithdrawEndedOrders(*green)) << "a withdrawn order is not withdrawn again";
 }
 
+// An escrow that is not a whole number of notes pays out in notes; the remainder
+// goes to the miner, and the recorded fee of the withdrawal must include it.
+TEST_F(WalletdScenario, WithdrawalRecordsTheUnpaidRemainderAsFee) {
+  auto green = fundedWalletd(300 * parameters::COIN);
+  enterAliasEra();
+  ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
+  ASSERT_TRUE(green->waitSyncedTo(nodeHeight()));
+  const uint64_t remainder = 234;
+  const uint64_t escrow = 10 * parameters::COIN + 1000 + remainder;
+  std::string placement;
+  green->wallet.placeLimitOrderV13(1, escrow, poolPriceTimes(1000), nodeHeight() + 200, currency.minimumFee(), 0,
+                                   placement);
+  confirmWith(*green);
+  const Crypto::Hash orderId = placedOrderId(placement);
+  ASSERT_EQ(escrow, nodeOrder(orderId).amount);
+  ASSERT_EQ(0u, nodeOrder(orderId).proceedsHeat);
+
+  std::string withdrawal;
+  green->wallet.cancelLimitOrderV13(orderId, currency.minimumFee(), 0, withdrawal, false);
+  confirmWith(*green);
+  ASSERT_TRUE(nodeOrder(orderId).withdrawn);
+  const Transaction tx = minedTransaction(hashOf(withdrawal));
+  const uint64_t surplus = keyInputTotal(tx) + escrow - keyOutputTotal(tx);
+  EXPECT_GE(surplus, remainder + currency.minimumFee(BLOCK_MAJOR_VERSION_12, tx.outputs.size()));
+  EXPECT_EQ(surplus, recordedFeeOfLast(*green));
+}
+
 // walletd dev_donate: the donation is burned and counted for the quarter re-mint.
 TEST_F(WalletdScenario, DevDonationIsBurned) {
   const uint64_t funding = 100 * parameters::COIN;
@@ -935,6 +1038,82 @@ TEST_F(WalletdScenario, DevDonationIsBurned) {
   confirmWith(*green);
   EXPECT_EQ(burnedBefore + amount, nodeCore().getHeatMetrics().remintBurnedXfg);
   EXPECT_EQ(funding - amount - feeOfXfgTransaction(Common::podToHex(donation), amount, 0), green->xfg());
+}
+
+// walletd holding only smallest notes pays from them from v12.
+TEST_F(WalletdScenario, OnlySmallestNotesStillPayFromV12) {
+  ScenarioWallet& funder = fundedActor(kActorFunding);
+  GreenScenarioWallet green(currency, *inode, logger, dataDir + "/walletd-small-notes.wallet");
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_12, rules());
+  const size_t noteCount = 20;
+  const uint64_t note = smallestNote(AssetType::XFG);
+  Crypto::SecretKey transactionSecret;
+  std::vector<WalletLegacyTransfer> notes = smallestNotesTo(green.address, noteCount);
+  expectSent(funder, funder.wallet.sendTransaction(transactionSecret, notes, 0, "", 0));
+  confirmWith(green);
+  ASSERT_EQ(noteCount * note, green.xfg());
+
+  TransactionParameters payment;
+  payment.destinations.push_back({funder.wallet.getAddress(), note});
+  payment.fee = currency.minimumFee();
+  payment.mixIn = 0;
+  Crypto::SecretKey paymentSecret;
+  const size_t sent = green.api.transfer(payment, paymentSecret);
+  confirmWith(green);
+  const WalletTransaction record = green.api.getTransaction(sent);
+  EXPECT_GE(record.fee, currency.minimumFee());
+  EXPECT_EQ(noteCount * note - note - record.fee, green.xfg());
+  expectEveryKeyOutputIsANote(minedTransaction(record.hash));
+}
+
+// A rolled-over CD is a new CD, so the chain wants its creation fee declared and
+// paid; the rollover used to omit it and no block would carry the transaction.
+TEST_F(WalletdScenario, RolledOverCdIsMinedAtV12) {
+  ScenarioWallet& sender = fundedActor(kActorFunding);
+  const uint64_t minted = mintFor(sender, kMintBurnXfg);
+  // A CD needs a funded yield pool: a Hearth swap fee, minted into the pool at
+  // the next epoch boundary, which the climb to v12 crosses.
+  const uint64_t swapped = 50 * parameters::COIN;
+  const uint64_t swapOutput = payable(quoteSwapOutput(*inode, 0, swapped));
+  expectSent(sender, sender.wallet.ammSwapV10(0, swapped, swapOutput, swapOutput, currency.minimumFee(), 0));
+  confirm();
+  enterAliasEra();
+  GreenScenarioWallet green(currency, *inode, logger, dataDir + "/walletd-rollover.wallet");
+  AccountPublicAddress greenAddress;
+  bool isSubaddress = false;
+  ASSERT_TRUE(currency.parseAccountAddressString(green.address, greenAddress, isSubaddress));
+  Crypto::SecretKey transactionSecret;
+  WalletLegacyTransfer feeMoney{green.address, static_cast<int64_t>(20 * parameters::COIN)};
+  expectSent(sender, sender.wallet.sendTransaction(transactionSecret, feeMoney, currency.minimumFee(), "", 0));
+  const uint64_t heatSent = payable(minted / 2);
+  expectSent(sender, sender.wallet.sendHeatV10(greenAddress, heatSent, currency.minimumFee(), 0, false));
+  confirmWith(green);
+  ASSERT_EQ(heatSent, green.heat());
+
+  const uint32_t termEpochs = 1;
+  const uint32_t termBlocks = static_cast<uint32_t>(termEpochs * parameters::TESTNET_EPOCH_DURATION_BLOCKS);
+  std::string created;
+  green.wallet.heatDepositV10(payable(heatSent / 2), termEpochs, 0, currency.minimumFee(), 0, created);
+  confirmWith(green);
+  ASSERT_TRUE(mineBlocks(minerAddress, termBlocks + kConfirmationBlocks));
+  ASSERT_TRUE(syncAll());
+  ASSERT_TRUE(green.waitSyncedTo(nodeHeight()));
+
+  const size_t depositsBefore = green.api.getWalletDepositCount();
+  DepositId maturedCd = WALLET_INVALID_DEPOSIT_ID;
+  for (DepositId id = 0; id < depositsBefore; ++id) {
+    if (green.api.getDeposit(id).term == termBlocks) {
+      maturedCd = id;
+    }
+  }
+  ASSERT_NE(WALLET_INVALID_DEPOSIT_ID, maturedCd);
+
+  std::string rolled;
+  ASSERT_TRUE(green.wallet.rolloverDeposit(maturedCd, termBlocks, uint64_t(0), rolled));
+  confirmWith(green);
+  Transaction mined;
+  EXPECT_TRUE(nodeCore().getTransaction(hashOf(rolled), mined, false)) << "the rollover was not mined";
+  EXPECT_GT(green.api.getWalletDepositCount(), depositsBefore);
 }
 
 TEST_F(WalletdScenario, ANoteFusionIsRefusedUntilTheNextBlockIsV12) {

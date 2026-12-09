@@ -13,6 +13,8 @@
 #include "SwapDaemon/AdaptorSwap.h"
 #include "SwapDaemon/SwapTxBuilder.h"
 #include "SwapDaemon/SwapTypes.h"
+#include "SwapDaemon/SwapPeerProtocol.h"
+#include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -246,12 +248,86 @@ static bool test_serialization_roundtrip() {
   return true;
 }
 
+static uint64_t sumAmounts(const std::vector<uint64_t>& amounts) {
+  uint64_t total = 0;
+  for (uint64_t a : amounts) total += a;
+  return total;
+}
+
+static bool test_escrow_spend_outputs_are_notes_above_the_floor() {
+  std::cout << "[5] Escrow spend outputs: notes, floor, protocol fee split\n";
+  const uint64_t amounts[] = {100000000, 12345678, 9999999, 20000000 + 1234, 3000000000ULL};
+  for (uint64_t amount : amounts) {
+    for (uint64_t protocolFee : {SwapTxBuilder::claimProtocolFee(amount), SwapTxBuilder::refundProtocolFee(amount)}) {
+      SwapTxBuilder::EscrowSpendOutputs plan;
+      CHECK(SwapTxBuilder::planEscrowSpendOutputs(amount, protocolFee, SwapTxBuilder::MIN_FEE, plan),
+            "plan exists for " + std::to_string(amount));
+      bool allNotes = true;
+      for (uint64_t note : plan.destinationAmounts) allNotes &= CryptoNote::isCanonicalNote(CryptoNote::AssetType::XFG, note);
+      for (uint64_t note : plan.treasuryAmounts) allNotes &= CryptoNote::isCanonicalNote(CryptoNote::AssetType::XFG, note);
+      CHECK(allNotes, "every output is a note");
+      CHECK(sumAmounts(plan.destinationAmounts) + sumAmounts(plan.treasuryAmounts) + plan.fee == amount,
+            "outputs plus fee equal the escrow");
+      const uint64_t outputCount = plan.destinationAmounts.size() + plan.treasuryAmounts.size();
+      CHECK(plan.fee >= SwapTxBuilder::MIN_FEE && plan.fee >= 1000 * outputCount, "fee meets the per-output floor");
+      CHECK(sumAmounts(plan.destinationAmounts) <= amount - protocolFee &&
+            amount - protocolFee - sumAmounts(plan.destinationAmounts) < 1000,
+            "destination loses less than one smallest note");
+    }
+  }
+  CHECK(SwapTxBuilder::claimProtocolFee(12345678) == 246912, "claim fee rounds each percent down on its own");
+  SwapTxBuilder::EscrowSpendOutputs unaffordable;
+  CHECK(!SwapTxBuilder::planEscrowSpendOutputs(100000, 5000, SwapTxBuilder::MIN_FEE, unaffordable),
+        "a protocol fee below the network fee is refused");
+  return true;
+}
+
+static bool test_peer_without_the_note_rule_is_refused_before_funding() {
+  std::cout << "[6] Key exchange signed without the note-settlement marker does not verify\n";
+  SwapParams alice;
+  adaptor_generate_keys(alice);
+  PeerMessage kx{};
+  kx.type = PeerMessageType::KEY_EXCHANGE;
+  kx.swapId = "note-rule-gate";
+  kx.keyExchange.swapPubKey = alice.ourSwapPubKey;
+  kx.keyExchange.amountProtocolVersion = 2;
+  kx.keyExchange.pair = SwapPair::ETH;
+  kx.keyExchange.xfgAmount = 100000000;
+  kx.keyExchange.ctrAmount = 5;
+
+  std::vector<uint8_t> legacy;
+  legacy.push_back(static_cast<uint8_t>(kx.type));
+  const uint32_t idLength = static_cast<uint32_t>(kx.swapId.size());
+  for (unsigned i = 0; i < 4; ++i) legacy.push_back(static_cast<uint8_t>(idLength >> (8 * i)));
+  legacy.insert(legacy.end(), kx.swapId.begin(), kx.swapId.end());
+  const uint8_t* key = reinterpret_cast<const uint8_t*>(&kx.keyExchange.swapPubKey);
+  legacy.insert(legacy.end(), key, key + sizeof(Crypto::PublicKey));
+  legacy.push_back(2);
+  legacy.push_back(static_cast<uint8_t>(kx.keyExchange.pair));
+  for (unsigned i = 0; i < 8; ++i) legacy.push_back(static_cast<uint8_t>(kx.keyExchange.xfgAmount >> (8 * i)));
+  const auto amountBytes = atomicAmountToBigEndian(kx.keyExchange.ctrAmount);
+  legacy.insert(legacy.end(), amountBytes.begin(), amountBytes.end());
+  Crypto::Hash legacyDigest;
+  Crypto::cn_fast_hash(legacy.data(), legacy.size(), legacyDigest);
+
+  PeerMessage oldPeer = kx;
+  Crypto::generate_signature(legacyDigest, alice.ourSwapPubKey, alice.ourSwapSecKey, oldPeer.signature);
+  CHECK(!verifyPeerMessage(oldPeer, alice.ourSwapPubKey), "pre-note-rule key exchange is refused");
+
+  PeerMessage newPeer = kx;
+  signPeerMessage(newPeer, alice.ourSwapPubKey, alice.ourSwapSecKey);
+  CHECK(verifyPeerMessage(newPeer, alice.ourSwapPubKey), "current key exchange verifies");
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
   test_refund_signature();
   test_escrow_key_image_determinism();
   test_serialization_roundtrip();
+  test_escrow_spend_outputs_are_notes_above_the_floor();
+  test_peer_without_the_note_rule_is_refused_before_funding();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

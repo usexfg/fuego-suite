@@ -428,6 +428,12 @@ protected:
                             std::vector<InputInfo> &keysInfo);
   // The output rules a transaction built now must meet (walletRulesVersion).
   uint8_t outputRulesVersion() const;
+  uint64_t cdEpochBlocks() const;
+  // Writes the CD creation fee tag into `extra` and returns the declared fee:
+  // the oracle's fee padded against the price moving, or `requestedFee` if more.
+  // The XFG leg of the transaction must pay it (prepareXfgInputs xfgSpent).
+  uint64_t declareCdCreationFee(std::vector<uint8_t> &extra, uint64_t heatAmount, uint32_t termBlocks,
+                                uint64_t requestedFee);
   // Transfers covering `xfgSpent` and the fee for `otherOutputs` outputs plus
   // change; `found` is their total. Selects for the most change notes the fee can
   // need, but accepts any selection whose leftover settles into change and fee.

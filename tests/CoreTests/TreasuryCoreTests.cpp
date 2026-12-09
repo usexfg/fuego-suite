@@ -21,6 +21,7 @@
 #include "CryptoNoteCore/WalletOutputs.h"
 #include "CryptoNoteCore/Currency.h"
 #include "Treasury/VaultUtxoSet.h"
+#include "SwapDaemon/SwapTxBuilder.h"
 #include "Common/Int128.h"
 #include "Logging/LoggerGroup.h"
 #include "CryptoNoteCore/Blockchain.h"
@@ -3532,6 +3533,65 @@ void testV12FeeFloorPerOutput() {
   TEST(!t.currency.isFusionTransaction(wrapping, {3000}, 0, BLOCK_MAJOR_VERSION_11));
 }
 
+// Plan 2026-12-08 Phase 0: the claim and refund the SwapDaemon builds for an
+// escrow of 1.2345678 XFG (no note sum) must settle at v12: every key output a
+// note, the fee at the per-output floor. The collaborative signing is not
+// driven here: the builder's transactions go through the settlement check and
+// the fee floor the block uses, unsigned in the claim's case.
+void testSwapEscrowSpendsFollowV12Rules() {
+  TestChain t("v12_swap_spends", true);
+  TEST(t.ok);
+  const uint32_t v12Height = parameters::TESTNET_UPGRADE_HEIGHT_V12 + 1;
+  const uint32_t v11Height = parameters::TESTNET_UPGRADE_HEIGHT_V12;
+
+  XfgSwap::SwapParams params;
+  params.role = XfgSwap::SwapRole::BOB;
+  params.xfgAmount = 12345678;
+  std::memset(params.escrowTxHash.data, 0x5C, sizeof(params.escrowTxHash.data));
+  Crypto::generate_keys(params.ourSwapPubKey, params.ourSwapSecKey);
+  Crypto::PublicKey treasuryKey, claimDestination;
+  Crypto::SecretKey unusedSecret;
+  Crypto::generate_keys(treasuryKey, unusedSecret);
+  Crypto::generate_keys(claimDestination, unusedSecret);
+
+  Transaction claim, refund;
+  Crypto::Hash prefixHash;
+  TEST(XfgSwap::SwapTxBuilder::buildDeterministicClaimTx(
+      params, claimDestination, XfgSwap::SwapTxBuilder::claimProtocolFee(params.xfgAmount), treasuryKey, claim, prefixHash));
+  TEST(XfgSwap::SwapTxBuilder::buildSignedDirectRefundTx(params, treasuryKey, refund));
+
+  for (const Transaction* tx : {&claim, &refund}) {
+    uint64_t paidOut = 0;
+    for (const auto& out : tx->outputs) {
+      TEST(isCanonicalNote(AssetType::XFG, out.amount));
+      paidOut += out.amount;
+    }
+    TEST(paidOut < params.xfgAmount);
+    const uint64_t fee = params.xfgAmount - paidOut;
+
+    Blockchain::SettlementScratch scratch;
+    AssetFlows flows;
+    uint64_t settledFee = 0;
+    std::string err;
+    TEST(t.chain.validateSettlement(*tx, v12Height, scratch, flows, settledFee, err));
+    TEST(settledFee == fee);
+    TEST(t.chain.paysMinimumFee(*tx, getObjectBinarySize(*tx), fee, BLOCK_MAJOR_VERSION_12));
+    TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_12, tx->outputs.size()) <= fee);
+    TEST(t.chain.validateSettlement(*tx, v11Height, scratch, flows, settledFee, err));
+  }
+
+  // The shape the builders had before: one output of escrow - protocol fee.
+  Transaction oldClaim = claim;
+  oldClaim.outputs.assign(1, keyOut(params.xfgAmount - XfgSwap::SwapTxBuilder::claimProtocolFee(params.xfgAmount)));
+  Blockchain::SettlementScratch scratch;
+  AssetFlows flows;
+  uint64_t settledFee = 0;
+  std::string err;
+  TEST(!t.chain.validateSettlement(oldClaim, v12Height, scratch, flows, settledFee, err));
+  TEST(err.find("is not a note of its asset") != std::string::npos);
+  TEST(t.chain.validateSettlement(oldClaim, v11Height, scratch, flows, settledFee, err));
+}
+
 // The epoch oracle reads 900 end-of-block spots. The history kept only
 // MAX_ROLLBACK_HISTORY + 8, sized for the old 8-block mean, so a rollback
 // deeper than 108 blocks left the epoch median short of a full window and the
@@ -4355,6 +4415,7 @@ int main() {
   testBlockConnectEnforcesHearthStateAndRemint();
   testChainMinesThroughV12();
   testV12BlockRefusesSpendBelowTheFloor();
+  testSwapEscrowSpendsFollowV12Rules();
   testLegacySpendCapRefusesExcessSpendAtV12();
   testBlockTemplateKeepsLegacySpendCap();
   testLegacySpendCapOffBeforeV12();

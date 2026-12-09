@@ -76,6 +76,42 @@ public:
   // Minimum fee in atomic units (0.001 XFG)
   static constexpr uint64_t MIN_FEE = 10000;
 
+  // What an escrow spend pays out. From v12 every key output is a note, so the
+  // destination amount and the treasury amount are note splits and whatever
+  // falls below the smallest note joins the network fee, which also covers the
+  // per-output floor. Notes are valid before v12 as well, so the plan is built
+  // unconditionally; both parties derive it from the agreed amounts alone.
+  struct EscrowSpendOutputs {
+    std::vector<uint64_t> destinationAmounts;
+    std::vector<uint64_t> treasuryAmounts;
+    uint64_t fee = 0;
+
+    uint64_t treasuryTotal() const;
+  };
+
+  // False when the protocol fee cannot cover the network fee the outputs need.
+  static bool planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t protocolFee, uint64_t networkFee,
+                                     EscrowSpendOutputs& plan);
+
+  // Destination notes first, then treasury notes, each largest first.
+  static void appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
+                                       const Crypto::PublicKey& destinationKey,
+                                       const Crypto::PublicKey& treasuryKey);
+
+  // The maker's unilateral refund after the timeout: pays the escrow minus the
+  // initiation fee back to our swap key, signed with a plain Schnorr signature.
+  static bool buildSignedDirectRefundTx(const SwapParams& params, const Crypto::PublicKey& treasuryKey,
+                                        CryptoNote::Transaction& tx);
+
+  // True when every key output of the escrow spend is a note and its fee (the
+  // escrow amount less its outputs) meets the v12 floor for that output count.
+  static bool escrowSpendMeetsV12Rules(const CryptoNote::Transaction& tx, uint64_t escrowAmount);
+
+  // 1% on initiation and 1% on claim, each rounded down on its own; the refund
+  // pays the initiation part only.
+  static uint64_t claimProtocolFee(uint64_t xfgAmount);
+  static uint64_t refundProtocolFee(uint64_t xfgAmount);
+
   // F8: once the daemon's tip block is v11, a key-input tx carries the filler
   // 0x09 janus base of its tx secret. Fails if the daemon cannot be asked.
   static bool janusFillerExpectedAtTip(FuegoRpcClient& rpc, bool& expected);

@@ -9,10 +9,14 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <random>
 #include <string>
 #include <vector>
+
+#include "crypto/crypto.h"
 
 namespace CryptoNote {
 
@@ -26,6 +30,11 @@ class Currency;
 // output-amount functions, false from settleXfgChange.
 constexpr uint64_t kMaxNotesPerSplit = 100000;
 
+// Blocks arrive faster than the nominal target, so the nominal pool lifetime in
+// blocks underestimates how long a pooled transaction can wait: wallets switch
+// this many pool lifetimes before the fork.
+constexpr uint64_t kPoolLifetimesBeforeTheFork = 2;
+
 // The block version a transaction built for `nextHeight` may still be mined
 // under while the pool keeps it, so wallets switch before the fork.
 uint8_t walletRulesVersion(const Currency& currency, uint32_t nextHeight);
@@ -37,6 +46,10 @@ bool v12OnlyFormsNotYetValid(const Currency& currency, uint32_t nextHeight);
 
 // The message refusing `form` in that window, naming the first v12 height.
 std::string v12OnlyFormRefusal(const Currency& currency, const std::string& form);
+
+// Selectors skip outputs not above this amount. The smallest note is spendable
+// from v12 (and consensus accepts it in a fusion), so nothing is skipped then.
+uint64_t xfgSelectionDustThreshold(const Currency& currency, uint8_t version);
 
 // XFG output amounts paying `amount`: notes from v12, with the part below the
 // smallest note returned in `unpaid`; the digit split before, unpaid 0. Throws
@@ -51,6 +64,16 @@ std::vector<uint64_t> heatOutputAmounts(uint64_t amount, uint8_t version, uint64
 // from v12 with the part below the smallest note returned in `unpaid`.
 std::vector<uint64_t> heatPayoutAmounts(uint64_t amount, uint8_t version, uint64_t& unpaid);
 std::vector<uint64_t> xfgPayoutAmounts(uint64_t amount, uint8_t version, uint64_t& unpaid);
+
+// Outputs go ascending by amount. Shuffling first puts equal amounts in random
+// order, so a note's position never says whether it is change.
+template <typename Entry, typename AmountOf>
+void shuffleThenSortByAmount(std::vector<Entry>& entries, AmountOf amountOf) {
+  std::shuffle(entries.begin(), entries.end(),
+               std::default_random_engine{Crypto::rand<std::default_random_engine::result_type>()});
+  std::sort(entries.begin(), entries.end(),
+            [&amountOf](const Entry& left, const Entry& right) { return amountOf(left) < amountOf(right); });
+}
 
 // XFG a transaction's extra withholds from the miner (re-mint burn, CD creation
 // fee). The miner keeps the rest of the XFG surplus, and the v12 floor applies

@@ -3099,14 +3099,14 @@ bool CryptoNote::Blockchain::outputsCountAsRingSpendable(uint32_t term, uint8_t 
   return !(creatingBlockVersion >= BLOCK_MAJOR_VERSION_11 && refusedFromV11);
 }
 
-bool CryptoNote::Blockchain::commitmentSpendIndex(const TransactionInputCommitmentSpend& input, SpendIndex& index) const {
-  auto amountOutputs = m_indexManager.commitmentOutputs().find(input.amount);
-  if (amountOutputs == m_indexManager.commitmentOutputs().end() || input.outputIndexes.empty() ||
-      input.outputIndexes.front() >= amountOutputs->second.size()) {
+bool CryptoNote::Blockchain::commitmentSpendIndex(uint64_t amount, const std::vector<uint32_t>& outputIndexes, SpendIndex& index) const {
+  auto amountOutputs = m_indexManager.commitmentOutputs().find(amount);
+  if (amountOutputs == m_indexManager.commitmentOutputs().end() || outputIndexes.empty() ||
+      outputIndexes.front() >= amountOutputs->second.size()) {
     return false;
   }
   index = SpendIndex{SpendIndexKind::Commitment,
-                     classifyCommitmentTermAsset(amountOutputs->second[input.outputIndexes.front()].term), input.amount};
+                     classifyCommitmentTermAsset(amountOutputs->second[outputIndexes.front()].term), amount};
   return true;
 }
 
@@ -3124,8 +3124,17 @@ void CryptoNote::Blockchain::tallyLegacySpends(const Transaction& tx, SpendTally
     SpendIndex index;
     if (input.type() == typeid(KeyInput)) {
       index = SpendIndex{SpendIndexKind::Key, AssetType::XFG, boost::get<KeyInput>(input).amount};
-    } else if (input.type() != typeid(TransactionInputCommitmentSpend) ||
-               !commitmentSpendIndex(boost::get<TransactionInputCommitmentSpend>(input), index)) {
+    } else if (input.type() == typeid(TransactionInputCommitmentSpend)) {
+      const auto& spend = boost::get<TransactionInputCommitmentSpend>(input);
+      if (!commitmentSpendIndex(spend.amount, spend.outputIndexes, index)) {
+        continue;
+      }
+    } else if (input.type() == typeid(TransactionInputCommitmentTransfer)) {
+      const auto& transfer = boost::get<TransactionInputCommitmentTransfer>(input);
+      if (!commitmentSpendIndex(transfer.amount, transfer.outputIndexes, index)) {
+        continue;
+      }
+    } else {
       continue;
     }
     uint64_t& spends = pending[index];
@@ -7053,6 +7062,7 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
     m_treasuryHeatReserve = m_treasuryHeatReserve > UINT64_MAX - heatDust ? UINT64_MAX : m_treasuryHeatReserve + heatDust;
   }
 
+  std::vector<std::pair<AssetType, uint64_t>> eligibleCommitmentsCreated;
   transaction.m_global_output_indexes.resize(transaction.tx.outputs.size());
   for (uint16_t output = 0; output < transaction.tx.outputs.size(); ++output) {
     if (transaction.tx.outputs[output].target.type() == typeid(KeyOutput)) {
@@ -7080,8 +7090,8 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
       ref.term                = commitOut.term;
       amountOutputs.push_back(ref);
       if (outputsCountAsRingSpendable(commitOut.term, block.bl.majorVersion, transactionIndex.transaction == 0)) {
-        m_legacySpendCap.addEligibleCommitment(classifyCommitmentTermAsset(commitOut.term),
-                                               transaction.tx.outputs[output].amount);
+        eligibleCommitmentsCreated.emplace_back(classifyCommitmentTermAsset(commitOut.term),
+                                                transaction.tx.outputs[output].amount);
       }
       // Track total XFG locked in CDs
       m_totalCdLocked += transaction.tx.outputs[output].amount;
@@ -7381,6 +7391,9 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   SpendTally spends;
   tallyLegacySpends(transaction.tx, spends);
   m_legacySpendCap.addSpends(spends);
+  for (const auto& created : eligibleCommitmentsCreated) {
+    m_legacySpendCap.addEligibleCommitment(created.first, created.second);
+  }
 
   guard.commit();
   return true;

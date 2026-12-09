@@ -991,7 +991,7 @@ namespace CryptoNote {
     // block that are not pushed yet (the block template).
     bool checkLegacySpendCap(const Transaction& tx, const SpendTally& pending, uint8_t blockMajorVersion);
     uint64_t ringSpendableOutputs(const SpendIndex& index) const;
-    bool commitmentSpendIndex(const TransactionInputCommitmentSpend& input, SpendIndex& index) const;
+    bool commitmentSpendIndex(uint64_t amount, const std::vector<uint32_t>& outputIndexes, SpendIndex& index) const;
     static bool outputsCountAsRingSpendable(uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase);
     LegacySpendCap m_legacySpendCap;
     static bool isTimeLockedRingMember(const CommitmentOutputRef& ref, uint8_t blockMajorVersion);

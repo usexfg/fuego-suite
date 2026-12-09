@@ -1309,6 +1309,8 @@ public:
                          block.height, block.bl.majorVersion);
   }
   static LegacySpendCap legacyCap(const Blockchain& chain) { return chain.m_legacySpendCap; }
+  static void setPendingXfg(Blockchain& chain, uint64_t amount) { chain.m_ammPool.pendingXfg = amount; }
+  static uint64_t pendingXfg(const Blockchain& chain) { return chain.m_ammPool.pendingXfg; }
   static void addLegacySpend(Blockchain& chain, const SpendIndex& index) {
     chain.m_legacySpendCap.addSpends({{index, 1}});
   }
@@ -4073,6 +4075,155 @@ void testLegacySpendCapCountsOnlyRingSpendableCommitments() {
   TEST(VaultCoreTestAccess::legacyCap(t.chain) == empty);
 }
 
+// A commitment transfer input pays the full amount of its ring index exactly as
+// a commitment spend does, so it counts in the same index: it fills it, is
+// refused at v12 once the index is full, counts before v12 without being
+// refused, and pops back to the state before it.
+void testLegacySpendCapCountsCommitmentTransfers() {
+  TestChain t("legacy_cap_transfers", true);
+  TEST(t.ok);
+  const uint64_t amount = 11 * parameters::COIN;
+  Transaction created = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM),
+                                           commitmentOut(amount, parameters::HEAT_TERM)}, {});
+  created.inputs.clear();
+  auto creation = VaultCoreTestAccess::blockWith(created, 3000, BLOCK_MAJOR_VERSION_12);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, creation));
+  const SpendIndex heatIndex{SpendIndexKind::Commitment, AssetType::HEAT, amount};
+  const LegacySpendCap afterCreation = VaultCoreTestAccess::legacyCap(t.chain);
+  TEST(afterCreation.eligibleCommitments(AssetType::HEAT, amount) == 2);
+
+  auto spendTx = [&](uint8_t tag, bool asTransfer) {
+    Transaction tx = settlementTx({}, {}, {});
+    tx.inputs.clear();
+    if (asTransfer) {
+      TransactionInputCommitmentTransfer in{};
+      in.amount = amount;
+      in.outputIndexes = {0};
+      in.keyImage.data[0] = tag;
+      in.newTerm = 1;
+      tx.inputs.push_back(in);
+    } else {
+      TransactionInputCommitmentSpend in{};
+      in.amount = amount;
+      in.outputIndexes = {0};
+      in.keyImage.data[0] = tag;
+      tx.inputs.push_back(in);
+    }
+    tx.version = TRANSACTION_VERSION_2;
+    tx.signatures.assign(1, std::vector<Crypto::Signature>(1));
+    return tx;
+  };
+  auto admitsAtV12 = [&](const Transaction& tx) {
+    return VaultCoreTestAccess::legacyCapAdmits(t.chain, tx, BLOCK_MAJOR_VERSION_12);
+  };
+  auto spent = [&] { return VaultCoreTestAccess::legacyCap(t.chain).spentCount(heatIndex); };
+
+  // One spend and one transfer fill the two-output index.
+  auto spendBlock = VaultCoreTestAccess::blockWith(spendTx(1, false), 3001, BLOCK_MAJOR_VERSION_12);
+  auto transferBlock = VaultCoreTestAccess::blockWith(spendTx(2, true), 3002, BLOCK_MAJOR_VERSION_12);
+  TEST(admitsAtV12(spendTx(2, true)));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, spendBlock));
+  TEST(admitsAtV12(spendTx(2, true)));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, transferBlock));
+  TEST(spent() == 2);
+  TEST(!admitsAtV12(spendTx(3, true)));
+  TEST(!admitsAtV12(spendTx(3, false)));
+  TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, spendTx(3, true), BLOCK_MAJOR_VERSION_11));
+  VaultCoreTestAccess::popTx(t.chain, transferBlock);
+  TEST(spent() == 1);
+  TEST(admitsAtV12(spendTx(3, true)));
+  VaultCoreTestAccess::popTx(t.chain, spendBlock);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == afterCreation);
+
+  // Transfers alone fill it as well, and a transfer from a v11 block counts.
+  auto first = VaultCoreTestAccess::blockWith(spendTx(4, true), 3003, BLOCK_MAJOR_VERSION_12);
+  auto second = VaultCoreTestAccess::blockWith(spendTx(5, true), 3004, BLOCK_MAJOR_VERSION_12);
+  auto beforeV12 = VaultCoreTestAccess::blockWith(spendTx(6, true), 3005, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, first));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, second));
+  TEST(!admitsAtV12(spendTx(7, true)));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, beforeV12));
+  TEST(spent() == 3);
+  VaultCoreTestAccess::popTx(t.chain, beforeV12);
+  VaultCoreTestAccess::popTx(t.chain, second);
+  VaultCoreTestAccess::popTx(t.chain, first);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == afterCreation);
+  VaultCoreTestAccess::popTx(t.chain, creation);
+}
+
+// A transaction that fails after its commitment outputs are pushed must leave
+// the eligible counts as they were: a node that replays the chain never sees
+// the failed transaction, so a raised count would let this node admit a spend
+// the rest of the network refuses.
+void testFailedPushLeavesLegacySpendCapUnchanged() {
+  TestChain t("legacy_cap_failed_push", true);
+  TEST(t.ok);
+  const uint64_t amount = 11 * parameters::COIN;
+  const LegacySpendCap before = VaultCoreTestAccess::legacyCap(t.chain);
+
+  std::vector<uint8_t> depositExtra;
+  addLimitDepositToExtra(depositExtra, 1, 5 * parameters::COIN, parameters::ORDER_PRICE_TICK, 100000,
+                         hearthOrderId(140), hearthOrderId(141));
+  Transaction failing = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM),
+                                           commitmentOut(amount, parameters::DEPOSIT_TERM_POOL_XFG)}, depositExtra);
+  failing.inputs.clear();
+  auto block = VaultCoreTestAccess::blockWith(failing, 3100, BLOCK_MAJOR_VERSION_12);
+
+  const uint64_t pendingBefore = VaultCoreTestAccess::pendingXfg(t.chain);
+  VaultCoreTestAccess::setPendingXfg(t.chain, UINT64_MAX);
+  TEST(!VaultCoreTestAccess::pushTx(t.chain, block));
+  VaultCoreTestAccess::setPendingXfg(t.chain, pendingBefore);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == before);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain).eligibleCommitments(AssetType::HEAT, amount) == 0);
+}
+
+// The v25 block cache carries the cap. Spend counts injected through the test
+// access class cannot be rebuilt from the blocks, so they survive a reload only
+// if the cache wrote and read them; the eligible counts come from pushed
+// commitment outputs.
+void testLegacySpendCapSurvivesBlockCacheRoundTrip() {
+  Logging::LoggerGroup log;
+  Currency currency = TestChain::configuredCurrency(log, [](CurrencyBuilder& builder) { builder.testnet(true); });
+  RealTimeProvider timeProvider;
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() / ("fuego_core_tests_legacy_cap_cache_" + std::to_string(currentProcessId()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+
+  const uint64_t amount = 11 * parameters::COIN;
+  const SpendIndex keyIndex{SpendIndexKind::Key, AssetType::XFG, 7777};
+  const SpendIndex heatIndex{SpendIndexKind::Commitment, AssetType::HEAT, amount};
+  struct Node {
+    tx_memory_pool pool;
+    Blockchain chain;
+    Node(const Currency& currency, ITimeProvider& timeProvider, Logging::ILogger& log)
+        : pool(currency, chain, timeProvider, log), chain(currency, pool, log, false, false) {}
+  };
+  LegacySpendCap saved;
+  {
+    auto node = std::make_unique<Node>(currency, timeProvider, log);
+    Blockchain* chain = &node->chain;
+    TEST(chain->init(dir.string(), false));
+    Transaction created = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM),
+                                             commitmentOut(amount, parameters::DEPOSIT_TERM_LP)}, {});
+    created.inputs.clear();
+    auto creation = VaultCoreTestAccess::blockWith(created, 3200, BLOCK_MAJOR_VERSION_12);
+    TEST(VaultCoreTestAccess::pushTx(*chain, creation));
+    VaultCoreTestAccess::addLegacySpend(*chain, keyIndex);
+    VaultCoreTestAccess::addLegacySpend(*chain, heatIndex);
+    saved = VaultCoreTestAccess::legacyCap(*chain);
+    TEST(saved.eligibleCommitments(AssetType::HEAT, amount) == 1);
+    TEST(saved.eligibleCommitments(AssetType::LP, amount) == 1);
+    TEST(chain->storeCache());
+  }
+
+  Node reloaded(currency, timeProvider, log);
+  TEST(reloaded.chain.init(dir.string(), true));
+  TEST(VaultCoreTestAccess::legacyCap(reloaded.chain) == saved);
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 // From v11 a coinbase pays only key outputs: a commitment output would be HEAT,
 // CD principal or LP shares with nothing burned behind it.
 void testCoinbaseMintsOnlyKeyOutputsFromV11() {
@@ -4420,6 +4571,9 @@ int main() {
   testBlockTemplateKeepsLegacySpendCap();
   testLegacySpendCapOffBeforeV12();
   testLegacySpendCapCountsOnlyRingSpendableCommitments();
+  testLegacySpendCapCountsCommitmentTransfers();
+  testFailedPushLeavesLegacySpendCapUnchanged();
+  testLegacySpendCapSurvivesBlockCacheRoundTrip();
   testLimitOrderAddressHashMatchesKeys();
   testRestingOrderListFollowsEveryChange();
   testRebuildCacheForgetsUnreplayedDeposits();

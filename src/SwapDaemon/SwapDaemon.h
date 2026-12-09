@@ -454,7 +454,6 @@ public:
   // access to its chain client even if current configuration is incomplete.
   bool hasConfirmedCounterpartyClaim(const SwapParams& params,
                                       IChainClient* client);
-  bool reportSwapFeeOnce(SwapStateMachine& sm, bool claim);
 
   // Save with conflict-retry. saveSwap() now fails when the on-disk record
   // advanced concurrently (P2P writeback between our load and save). For

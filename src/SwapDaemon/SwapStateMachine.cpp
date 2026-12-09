@@ -418,10 +418,6 @@ std::string SwapStateMachine::serialize() const {
   root.insert("escrowRefundTxId", m_params.escrowRefundTxId);
   root.insert("escrowClaimTxHex", m_params.escrowClaimTxHex);
   root.insert("escrowClaimTxId", m_params.escrowClaimTxId);
-  root.insert("escrow_claim_fee_report_attempted",
-              static_cast<int64_t>(m_params.escrow_claim_fee_report_attempted ? 1 : 0));
-  root.insert("escrow_refund_fee_report_attempted",
-              static_cast<int64_t>(m_params.escrow_refund_fee_report_attempted ? 1 : 0));
   root.insert("useSpvVerification", static_cast<int64_t>(m_params.useSpvVerification ? 1 : 0));
   root.insert("ctrAddress", m_params.ctrAddress);
   root.insert("ctrPubKey", m_params.ctrPubKey);
@@ -652,12 +648,6 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.escrowClaimTxHex = root("escrowClaimTxHex").getString();
   if (root.contains("escrowClaimTxId"))
     params.escrowClaimTxId = root("escrowClaimTxId").getString();
-  if (root.contains("escrow_claim_fee_report_attempted"))
-    params.escrow_claim_fee_report_attempted =
-        root("escrow_claim_fee_report_attempted").getInteger() != 0;
-  if (root.contains("escrow_refund_fee_report_attempted"))
-    params.escrow_refund_fee_report_attempted =
-        root("escrow_refund_fee_report_attempted").getInteger() != 0;
   if (root.contains("useSpvVerification"))
     params.useSpvVerification = root("useSpvVerification").getInteger() != 0;
   params.ctrAddress = root("ctrAddress").getString();

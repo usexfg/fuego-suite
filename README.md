@@ -185,7 +185,7 @@ Navigate with arrow keys or j/k, select with Enter, quit with q or Ctrl+C.
 | ΗΞΔŦ Metrics | `heat_info` | Show ΗΞΔŦ supply, redemption price, treasury, CD yield |
 | ΗΞΔŦ Balance | `balance` | Shows ΗΞΔŦ balance alongside XFG |
 
-**Daemon RPC endpoints**: `/heat_metrics`, `/amm_quote`, `/amm_pool_info`, `/addswapfee`
+**Daemon RPC endpoints**: `/heat_metrics`, `/amm_quote`, `/amm_pool_info`
 
 **Key Properties**:
 - Launch ratio 8:1 (1 ΗΞΔŦ = 8 XFG) at genesis

@@ -292,8 +292,6 @@ struct SwapParams {
   // until Fuego confirms it. Broadcast alone is not swap completion.
   std::string escrowClaimTxHex;
   std::string escrowClaimTxId;
-  bool escrow_claim_fee_report_attempted = false;
-  bool escrow_refund_fee_report_attempted = false;
   uint32_t requiredConfirmations = 6;  // SPV confirmations required (default 6 for BCH)
 
   // Counterparty-specific

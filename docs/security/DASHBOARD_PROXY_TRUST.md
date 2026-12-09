@@ -48,7 +48,6 @@ Ten RPCs are registered through the `jsonMethodSwapAuth` wrapper that enforces i
 | `COMMAND_RPC_CANCEL_SWAP_OFFER` | cancels offer |
 | `COMMAND_RPC_PLACE_ORDER` | places an order |
 | `COMMAND_RPC_CANCEL_ORDER` | cancels order |
-| `COMMAND_RPC_ADD_SWAP_FEE` | changes swap fees |
 
 Read RPCs (`getbalance`, `list_swaps`, `swap_status`, `list_chains`, `get_reserve_proof`,
 `check_timeouts`, …) are registered with the plain `jsonMethod` wrapper and never call

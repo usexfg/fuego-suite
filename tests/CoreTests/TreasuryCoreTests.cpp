@@ -39,6 +39,8 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <filesystem>
 #include <functional>
@@ -3293,6 +3295,52 @@ bool mineUpTo(TestChain& t, const AccountPublicAddress& miner, uint32_t nextHeig
   return true;
 }
 
+template <typename T, typename = void>
+struct HasAddSwapFee : std::false_type {};
+template <typename T>
+struct HasAddSwapFee<T, std::void_t<decltype(std::declval<T&>().addSwapFee(uint64_t{}))>> : std::true_type {};
+static_assert(!HasAddSwapFee<Blockchain>::value,
+              "no API may add swap fees to epoch state: no block carries them, so nodes would diverge");
+static_assert(!HasAddSwapFee<core>::value,
+              "no API may add swap fees to epoch state: no block carries them, so nodes would diverge");
+
+struct EpochSwapFeeState {
+  uint64_t epochFees, heatSupply, feePool, bonusVault, cdYieldPool, reserveXfg, reserveHeat;
+  Crypto::Hash hearthStateHash;
+  bool operator==(const EpochSwapFeeState& o) const {
+    return epochFees == o.epochFees && heatSupply == o.heatSupply && feePool == o.feePool &&
+           bonusVault == o.bonusVault && cdYieldPool == o.cdYieldPool &&
+           reserveXfg == o.reserveXfg && reserveHeat == o.reserveHeat &&
+           hearthStateHash == o.hearthStateHash;
+  }
+};
+
+EpochSwapFeeState captureEpochSwapFeeState(const Blockchain& chain) {
+  return {chain.getCurrentEpochSwapFees(), chain.getHeatSupply(), chain.getFeePoolBalance(),
+          chain.getBonusVaultBalance(), chain.getCdYieldPool(), chain.getAmmPool().reserveXfg,
+          chain.getAmmPool().reserveHeat, getHearthStateHash(chain.currentHearthState())};
+}
+
+// Epoch work reads m_currentEpochSwapFees. Nothing on chain sets it, so it is
+// 0 on every node and the epoch state a running node holds must equal what a
+// node that replays the chain (rebuildCache) computes. An RPC used to add fees
+// to a single node, so the two disagreed; the API is now gone (static_asserts
+// above are the compile-level check that it stays gone).
+void testEpochStateMatchesRebuildAcrossBoundary() {
+  TestChain t("epoch_swap_fee_rebuild", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t boundary = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  TEST(mineUpTo(t, miner, boundary + 2));
+  const EpochSwapFeeState running = captureEpochSwapFeeState(t.chain);
+  TEST(running.epochFees == 0);
+  t.chain.rebuildCache();
+  TEST(t.chain.getCurrentBlockchainHeight() == boundary + 2);
+  const EpochSwapFeeState rebuilt = captureEpochSwapFeeState(t.chain);
+  TEST(rebuilt.epochFees == 0);
+  TEST(running == rebuilt);
+}
+
 // From v11 a coinbase pays only key outputs: a commitment output would be HEAT,
 // CD principal or LP shares with nothing burned behind it.
 void testCoinbaseMintsOnlyKeyOutputsFromV11() {
@@ -3655,6 +3703,7 @@ int main() {
   testAliasTagsRefusedInV11Settlement();
   testAliasTagsNotAppliedByV11Block();
   testAliasBurnsRemintedQuarterly();
+  testEpochStateMatchesRebuildAcrossBoundary();
   fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

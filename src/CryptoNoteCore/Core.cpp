@@ -1523,10 +1523,6 @@ uint64_t core::getBurnedXfgAtHeight(size_t height) const {
   return m_blockchain.getBurnedXfgAtHeight(height);
 }
 
-void core::addSwapFee(uint64_t amount) {
-  m_blockchain.addSwapFee(amount);
-}
-
 void core::setXfgMarketValue(uint64_t val) {
   // PI controller removed — XFG price is unrestrained via Hearth AMM.
   // Callers (SwapDaemon oracle, testnet sim) still invoke this but the value is ignored.

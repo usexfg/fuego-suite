@@ -47,6 +47,30 @@ plus the new `blockhashing_blob` (see "Pool operators" below);
 `reserved_offset` points one byte past the first byte of the reserved nonce,
 as before, so write at most `reserve_size - 1` bytes.
 
+### Swap fees are no longer injected into consensus state
+
+The embedded swap daemon used to report each swap fee to its own node through
+`/addswapfee`, which added it to the epoch fee counter. No block carries that
+number, so epoch work (CD yield pool, bonus vault and, before v11, the LP and
+AMM reserves) saw different inputs on different nodes: a node restarted from
+its cache kept the value, a node that rebuilt from the chain computed 0, and
+anyone holding the swap-control token could add up to 1e14 atomic units per
+call. Those state differences reach CD claim validity and the v11 Hearth state
+check.
+
+- `/addswapfee` is removed, along with the RPC handler, `core::addSwapFee`,
+  `Blockchain::addSwapFee` and the swap daemon's `FuegoRpcClient::addSwapFee`
+  and both callers. The swap fee is recorded only as the stealth treasury
+  output of the escrow spend, as before.
+- The epoch fee counter is now 0 on every node, which is what a node replaying
+  the chain computes. The serialized fields stay.
+- The block cache archive version is 25. The first start rebuilds the node
+  cache once.
+- swapd no longer stores `escrow_claim_fee_report_attempted` and
+  `escrow_refund_fee_report_attempted`; old swap records that contain them still
+  load.
+- Scripts that call `/addswapfee` get a 404 and should drop the call.
+
 ### RPC behavior to know about
 
 - Plain `/getinfo` and `/getheight` work. JSON-RPC `getinfo` and `get_info`
@@ -98,7 +122,8 @@ Grouped from `git log 1.10.11..HEAD` (380 commits). The list is not exhaustive.
   transactions are unwound when a block is rejected for cumulative size.
 - Block cache loads only an exact archive version and rebuilds otherwise.
   Cache version 24 makes nodes drop alias tags their cache applied from v11
-  blocks, so expect a cache rebuild on first start.
+  blocks; version 25 drops the swap-fee counters (see above). Expect one cache
+  rebuild on first start.
 - Treasury vault: any transaction naming a vault key image is rejected; vault
   cache deserialization hardened.
 - Input-total overflow guard; intra-transaction key-image uniqueness.
@@ -161,7 +186,7 @@ Grouped from `git log 1.10.11..HEAD` (380 commits). The list is not exhaustive.
 2. Replace the `fuegod` binary (and `fire_wallet`, `walletd`, `xfg-swapd` if you
    run them) with the 1.10.13 builds.
 3. Start the daemon with your existing data directory. The first start may
-   rebuild the block cache (cache version 24); allow it to finish before
+   rebuild the block cache (cache version 25); allow it to finish before
    restarting.
 4. Mining pools: restart pool software against the new daemon, and test share
    and block submission before height 1,111,111 (see the `blockhashing_blob` note

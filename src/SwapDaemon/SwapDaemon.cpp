@@ -990,38 +990,6 @@ bool SwapDaemon::hasConfirmedCounterpartyClaim(const SwapParams& params,
          (!params.useSpvVerification || status.spvVerified);
 }
 
-bool SwapDaemon::reportSwapFeeOnce(SwapStateMachine& sm, bool claim) {
-  const std::string swap_id = sm.params().swapId;
-  for (int attempt = 0; attempt < 5; ++attempt) {
-    auto& params = sm.params();
-    bool& report_attempted = claim
-        ? params.escrow_claim_fee_report_attempted
-        : params.escrow_refund_fee_report_attempted;
-    if (report_attempted) return true;
-    const uint64_t one_percent =
-        (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-        CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-    const uint64_t nominal_fee = claim ? 2 * one_percent : one_percent;
-    // The deterministic claim and direct refund spend the network fee out of
-    // the protocol fee. Only the treasury output is available for distribution.
-    const uint64_t fee = nominal_fee > SwapTxBuilder::MIN_FEE
-        ? nominal_fee - SwapTxBuilder::MIN_FEE : 0;
-    report_attempted = true;
-    if (m_db.saveSwap(sm)) {
-      // /addswapfee has no idempotency key. A failed or interrupted call is
-      // ambiguous, so never retry it automatically and risk double accrual.
-      if (fee > 0 && !m_rpc.addSwapFee(fee))
-        m_logger(Logging::ERROR) << "  Swap fee report outcome unresolved for "
-                                  << swap_id << "; reconcile accounting manually";
-      return true;
-    }
-    SwapStateMachine latest;
-    if (!m_db.loadSwap(swap_id, latest)) return false;
-    sm = std::move(latest);
-  }
-  return false;
-}
-
 bool SwapDaemon::preparePeerIdentity(SwapParams& params) {
   static const Crypto::PublicKey ZERO{};
   if (std::memcmp(&params.peerSwapPubKey, &ZERO, sizeof(ZERO)) == 0) return true;
@@ -1045,7 +1013,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
   // proves it can cover THIS escrow plus its fees. Checked before anything is
   // persisted or broadcast. Refreshed because the amount is only known here.
   {
-    // Same fee constant the rest of the daemon uses (reportSwapFeeOnce). Nothing else
+    // Same fee constant the rest of the daemon uses. Nothing else
     // in this file selects a testnet variant, so this does not invent one either.
     const uint64_t bps = CryptoNote::parameters::SWAP_FEE_RATE_BPS;
     // The multiply needs its own guard. xfgAmount * 100 overflows above ~1.8e17 atomic,
@@ -2518,7 +2486,6 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
     if (!params.escrowClaimTxId.empty() &&
         m_rpc.getTransactionConfirmations(params.escrowClaimTxId, confirmations) &&
         confirmations >= 6) {
-      if (!reportSwapFeeOnce(sm, true)) return false;
       if (!sm.transition(SwapState::ADAPTOR_XFG_SPENT) || !m_db.saveSwap(sm))
         return false;
       m_logger(Logging::INFO) << "  Escrow claim confirmed. Swap " << swapId << " completed.";
@@ -3407,7 +3374,6 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
       if (!params.escrowRefundTxId.empty() &&
           m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) &&
           confirmations >= 6) {
-        if (!reportSwapFeeOnce(sm, false)) return false;
         if (!sm.transition(SwapState::ADAPTOR_REFUNDED, currentHeight) ||
             !m_db.saveSwap(sm)) return false;
         m_logger(Logging::INFO) << "  XFG escrow refund confirmed; swap refunded";
@@ -3996,21 +3962,6 @@ bool SwapDaemon::broadcastCooperativeEscrowSpend(const SwapParams& params, const
   }
   m_logger(Logging::INFO) << "  " << spend.txType << " tx " << txId << " broadcast";
 
-  // The leader alone records the protocol fee, so a tx both parties send is counted once.
-  if (params.role != spend.leader || spend.terms.treasuryFee == 0) {
-    return true;
-  }
-  bool accounted = false;
-  for (int attempt = 0; attempt < 3 && !accounted; ++attempt) {
-    accounted = m_rpc.addSwapFee(spend.terms.treasuryFee);
-  }
-  if (accounted) {
-    m_logger(Logging::INFO) << "  Swap protocol fee (" << spend.txType << "): " << spend.terms.treasuryFee
-                            << " → treasury vault";
-  } else {
-    m_logger(Logging::ERROR) << "  addSwapFee failed after retries for " << spend.txType
-                             << " — fee paid on chain but not accounted";
-  }
   return true;
 }
 

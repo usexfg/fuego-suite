@@ -39,10 +39,11 @@ the flag and 0 with it.
   instead of `127.0.0.1` (commit 22e7e264). Nodes started with a specific
   `--rpc-bind-ip` no longer log "Cannot query fuegod height" every 30 seconds.
 
-The `getblocktemplate`, `submitblock`, `getlastblockheader`,
-`getblockheaderbyhash` and `getblockheaderbyheight` handlers are unchanged
-between 1.10.05, 1.10.11 and this release. `getblocktemplate` still returns
-`blocktemplate_blob`, `difficulty`, `height`, `reserved_offset` and `status`;
+The `submitblock`, `getlastblockheader`, `getblockheaderbyhash` and
+`getblockheaderbyheight` handlers are unchanged between 1.10.05, 1.10.11 and
+this release. `getblocktemplate` changed only by the added field. `getblocktemplate` still returns
+`blocktemplate_blob`, `difficulty`, `height`, `reserved_offset` and `status`,
+plus the new `blockhashing_blob` (see "Pool operators" below);
 `reserved_offset` points one byte past the first byte of the reserved nonce,
 as before, so write at most `reserve_size - 1` bytes.
 
@@ -62,14 +63,26 @@ as before, so write at most `reserve_size - 1` bytes.
   `getblocks.bin` held an empty-body POST open until the client timeout in a
   local test. Other requests were served meanwhile.
 
-### Pool operators: v11 changes the hashing blob
+### Pool operators: v11 changes the hashing blob, `blockhashing_blob` added
 
 From v11 the block hashing blob carries a 32-byte Hearth state hash after the
 transaction count (`get_block_hashing_blob`). Pool software that builds the
 hashing blob itself from `blocktemplate_blob` (for example with a generic
-CryptoNote `convert_blob`) does not know this field. Test the pool against a
-v11 chain before height 1,111,111. `getblocktemplate` does not return a
-hashing blob.
+CryptoNote `convert_blob`) does not know this field, and from v11 it commits
+the wrong hash.
+
+`getblocktemplate` now also returns `blockhashing_blob`: the hex of the exact
+bytes the daemon produces with `get_block_hashing_blob` for that template, for
+every height. The new field is additive; existing fields keep their name, type
+and value. From v11 pools must take the hashing blob from this field.
+
+How it is used, as checked on a local testnet: the template carries no
+merge-mining tag. The miner sets the tag's merkle root in the parent block
+coinbase extra to `cn_fast_hash` of `blockhashing_blob` serialized as a byte
+array (varint length, then the bytes), then searches the nonce. The daemon
+recomputes that hash from the block when it validates. On the testnet schedule
+the blob was 67 bytes at height 30 (v10) and 99 bytes at height 31 (v11), the 32
+extra bytes being the Hearth hash. The proof-of-work hash itself is unchanged.
 
 ## Changes since 1.10.11
 
@@ -151,7 +164,7 @@ Grouped from `git log 1.10.11..HEAD` (380 commits). The list is not exhaustive.
    rebuild the block cache (cache version 24); allow it to finish before
    restarting.
 4. Mining pools: restart pool software against the new daemon, and test share
-   and block submission before height 1,111,111 (see the hashing blob note
+   and block submission before height 1,111,111 (see the `blockhashing_blob` note
    above).
 5. Wallet RPC users: if you read `privateViewKey` or `privateSpendKey` from
    `walletd`, those fields are gone.

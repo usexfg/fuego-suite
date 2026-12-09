@@ -3,7 +3,7 @@
 **Started**: 2026-12-09
 **Agent**: Claude Code (Sonnet subagent)
 **Status**: DONE (release prepared from origin/master b3273b13; not tagged, not pushed)
-**Scope**: `tests/Hash/HashVectorsMain.cpp`, `tests/CMakeLists.txt`, `src/version.h.in`, `docs/releasenotes/RELEASE_NOTES_V1.10.13.md`
+**Scope**: `tests/Hash/HashVectorsMain.cpp`, `tests/UnitTests/GetBlockTemplateHashingBlobTest.cpp`, `src/Rpc/RpcServer.cpp`, `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `tests/CMakeLists.txt`, `src/version.h.in`, `docs/releasenotes/RELEASE_NOTES_V1.10.13.md`
 
 Tag 1.10.11 broke mining pools. Cause shown on this tree: its Release flags
 (`-O3 -DNDEBUG`) lack `-fno-strict-aliasing`, and GCC 13.3 then miscompiles
@@ -20,14 +20,13 @@ master lacked was a test that fails without it.
 | 3 | Mutation: with the two `-fno-strict-aliasing` lines removed from `CMakeLists.txt` (separate build dir), `hash_vectors_extra-jh` fails with "315 of 321 vectors mismatched"; restored, all five pass | Claude Code (Sonnet subagent) | 2026-12-09 | DONE |
 | 4 | `src/version.h.in`: `PROJECT_VERSION` 1.11.00 to 1.10.13, `PROJECT_VERSION_BUILD_NO` 1175 to 1176; `PROJECT_RELEASE` stays "Heatwave" (1.10.05 said Wildfire, 1.10.06 through 1.10.12 say Heatwave) | Claude Code (Sonnet subagent) | 2026-12-09 | DONE |
 | 5 | `docs/releasenotes/RELEASE_NOTES_V1.10.13.md` | Claude Code (Sonnet subagent) | 2026-12-09 | DONE |
-| 6 | Open, not changed: v11 hashing blob carries a 32-byte Hearth state hash (`get_block_hashing_blob`), and `getblocktemplate` returns no hashing blob; pool software that builds it from `blocktemplate_blob` needs a v11 test before height 1,111,111 | Claude Code (Sonnet subagent) | 2026-12-09 | TODO (owner decision) |
-
+| 6 | `getblocktemplate` returns additive `blockhashing_blob` (hex of `get_block_hashing_blob`, all heights): `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.cpp`. It is the only template endpoint (grep: no plain `/getblocktemplate`, no pool-specific method). Test `getblocktemplate_blob_tests` (`tests/UnitTests/GetBlockTemplateHashingBlobTest.cpp`, `tests/CMakeLists.txt`): real testnet core, RPC via `processRequest`, pre-v11 and v11 templates, equality with `get_block_hashing_blob`, v11 differs from the blob without the Hearth hash, and a block built only from the RPC fields is accepted. Mutation (blob without the Hearth hash at v11) fails the test. Local testnet daemon: blocks 1 to 34 mined from the RPC fields and accepted by `submitblock` | Claude Code (Sonnet subagent) | 2026-12-09 | DONE |
 | Gate | Status | Signed |
 |------|--------|--------|
 | Build compiles | `cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_VENDORED_SECP256K1=OFF -DBUILD_TESTS=ON`, `ninja -j4`: 0 failures | Claude Code (Sonnet subagent) 2026-12-09 |
-| Tests pass | `ctest -j4 --output-on-failure`: 85 of 88 passed; failed: `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (need network or live nodes, the three the owner named); `hash_vectors_*` 5/5, `core_tests`, `heat_e2e_tests` passed | Claude Code (Sonnet subagent) 2026-12-09 |
-| Mutation check | Removing `-fno-strict-aliasing` fails `hash_vectors_extra-jh` | Claude Code (Sonnet subagent) 2026-12-09 |
-| All tasks done | Rows 1-5 DONE; row 6 left open for the owner | Claude Code (Sonnet subagent) 2026-12-09 |
+| Tests pass | `ctest -j4 --output-on-failure`: 86 of 89 passed (adds `getblocktemplate_blob_tests`); failed: `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (need network or live nodes, the three the owner named); `hash_vectors_*` 5/5, `core_tests`, `heat_e2e_tests` passed | Claude Code (Sonnet subagent) 2026-12-09 |
+| Mutation check | Removing `-fno-strict-aliasing` fails `hash_vectors_extra-jh`; the v11 blob without the Hearth hash fails `getblocktemplate_blob_tests` | Claude Code (Sonnet subagent) 2026-12-09 |
+| All tasks done | Rows 1-6 DONE | Claude Code (Sonnet subagent) 2026-12-09 |
 | OKOC gates | Applied by Claude Code (Sonnet subagent); GATE-1 not triggered (flag already on master, no migration); no push, tag or delete | Claude Code (Sonnet subagent) 2026-12-09 |
 
 ## get_network_summary: single-pull aggregate stats RPC + explorer single-call refresh

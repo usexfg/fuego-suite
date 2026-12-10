@@ -56,12 +56,19 @@ Task list:
 | 10 | Stand up a public HTTPS origin for the node: `fuegod --rpc-bind-ip 0.0.0.0` + `ngrok http 18180` → allowlist the tunnel origin in `charming/package.json`, point `server.js` at it, republish | Flint | 2026-12-09 | DONE |
 | 11 | New-block arrival inside Free limits: cheap `getChainTip` op (`/getheight`, no full summary) polled once a minute by the UI; the full summary re-pulls only when the height advances, so an open page costs ~1 small Run/min instead of a full-summary Run | Flint | 2026-12-09 | DONE |
 | 12 | Fix the tip route to the real path (`/getheight`, not `/get_height`) after the first live call returned `Requested url is not found`; republish rev 9 | Flint | 2026-12-09 | DONE |
+| 13 | Fix unreadable stats: the host shell's utility classes left the value text dark-on-dark. Ship a self-contained `styles.css` (own `fuego-*` classes, explicit dark theme, tabular numbers, responsive grid) so contrast does not depend on the host CSS | Flint | 2026-12-10 | DONE |
+| 14 | Fix HEAT units: HEAT uses the same 1e7 atomic scale as XFG (`parameters::COIN`), matching the 1,000 HEAT genesis seed and the dashboard's `fmtHeat`; spot price also divides by 1e7 (`spot_price / COIN`) | Flint | 2026-12-10 | DONE |
+| 15 | Make the app public (`PUT /app/{id}/public`) so the link opens without a Charming login | Flint | 2026-12-10 | DONE |
+| 16 | Make the tunnel URL meaningful: run a small RPC bridge on `:18180` (fuegod moved to `:18182`) serving a live status page at `GET /` and proxying `POST /<rpc>` verbatim; the existing ngrok URL and allowlist stay unchanged | Flint | 2026-12-10 | DONE |
+| 17 | Republish rev 10 (theme) and rev 11 (units), verify anonymously with a rendered screenshot and live op calls | Flint | 2026-12-10 | DONE |
+| 18 | Fix the doubled unit on Ethereal (`formattedAmount` already ends in XFG); republish rev 12; commit `bridge.mjs` + `README.md` so the data path is reproducible | Flint | 2026-12-10 | DONE |
+| 19 | Harden the public bridge: forward only read-only endpoints (`/get_network_summary`, `/getheight`, `/getinfo`, `/peers`), refuse the rest with 403, so the tunnel cannot submit transactions | Flint | 2026-12-10 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | n/a (Charming app, no build gate); `node --input-type=module --check` passed on `server.js`, `node --check` on `ui.js` | Flint 2026-12-08 / Flint 2026-12-09 |
-| Tests pass | live ops on the published app: `GET /app/{id}/api/getNetworkSummary` → `ok:true` with all 16 groups; `GET /app/{id}/api/getChainTip` → `{height:1033016,network:"mainnet",status:"OK"}` | Flint 2026-12-09 |
-| All tasks done | active revision 9 published; upstream origin reachable through the public HTTPS tunnel | Flint 2026-12-09 |
+| Build compiles | n/a (Charming app, no build gate); `node --input-type=module --check` passed on `server.js`, `node --check` on `ui.js` | Flint 2026-12-08 / Flint 2026-12-10 |
+| Tests pass | live ops on the published app: `GET /app/{id}/api/getNetworkSummary` → `ok:true` with all 16 groups; `GET /app/{id}/api/getChainTip` → live height; anonymous page render verified in a browser (rev 10/11 screenshots, readable values) | Flint 2026-12-10 |
+| All tasks done | active revision 12 published; public link opens without login; tunnel root now serves a status page | Flint 2026-12-10 |
 
 ---
 

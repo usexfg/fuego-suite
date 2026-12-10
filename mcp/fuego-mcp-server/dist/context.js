@@ -388,6 +388,34 @@ send_raw_transaction
   → Response: { status: string }
 \`\`\`
 
+### HEAT / AMM / Aggregate Stats
+
+get_network_summary
+  → Response: { status, height, heat: { heat_supply, heat_on_deposit, burned_xfg,
+                  total_burned_xfg, redemption_price_num, redemption_price_denom, ... },
+                  amm: { reserve_xfg, reserve_heat, spot_price, epoch_swap_fees, ... },
+                  treasury: { treasury_balance, fee_pool_balance, bonus_vault_balance, ... },
+                  price: { xfg_heat_ratio, hearthstone, xfg_spot_usd, ... },
+                  get_info: { status, height, version, network, difficulty, ... },
+                  get_height: { height, network, status },
+                  peer_list: { peers, status },
+                  fee_address: { fee_address, status },
+                  ethereal: { ethereal_xfg, ... },
+                  active_swaps: { swap_id, state, pair, role, xfg_amount, ... },
+                  all_aliases: { total, aliases, status },
+                  commitment_stats: { total_commitments, heat_commitments, ... },
+                  commitment_merkle_root: { merkle_root, total_leaves, status },
+                  release_root: { merkle_root, count, status },
+                  fee_pool_info: { fee_pool_balance, treasury_balance, ... },
+                  public_audit: { ... },
+                  note }
+  → Single pull composing heat_metrics + amm_pool_info + get_treasury_info +
+    get_fuego_price plus every parameterless read-only single-node endpoint
+    (getinfo, getheight, peers, feeaddress, getethereal, getactiveswaps,
+    getallaliases, getcommitmentstats, getcommitmentmerkleroot, getreleaseroot,
+    getfee_pool_info, getpublicaudit) into one response; whole HEAT/Hearth/price/
+    treasury ops summary, node info and coin/registry stats in a single RPC call.
+
 ### Mining
 \`\`\`
 get_block_template

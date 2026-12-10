@@ -5,6 +5,11 @@
   "type": "module",
   "dependencies": {},
   "charming": {
-    "name": "Fuego Network Stats"
+    "name": "Fuego Network Stats",
+    "permissions": {
+      "server": {
+        "fetch": ["https://seducing-battered-exclusive.ngrok-free.dev"]
+      }
+    }
   }
 }

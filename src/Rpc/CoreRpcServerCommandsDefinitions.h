@@ -1008,18 +1008,6 @@ struct COMMAND_RPC_QUERY_BLOCKS_LITE {
   };
 };
 
-struct COMMAND_RPC_GEN_PAYMENT_ID {
-  typedef EMPTY_STRUCT request;
-
-  struct response {
-	  std::string payment_id;
-
-	  void serialize(ISerializer &s) {
-		  KV_MEMBER(payment_id)
-	  }
-  };
-};
-
 // v11+ Hearth Orderbook commands
 struct COMMAND_RPC_GET_ORDERBOOK_INFO {
   typedef EMPTY_STRUCT request;
@@ -2855,13 +2843,17 @@ struct COMMAND_RPC_GET_FUEGO_PRICE {
   };
 };
 
-/** @brief Aggregate single-pull snapshot: HEAT metrics, AMM pool, price and treasury.
+/** @brief Aggregate single-pull snapshot: HEAT / AMM / price / treasury sub-responses
+ *  plus every parameterless read-only single-node endpoint (node info, height,
+ *  peer list, fee address, ethereal, payment id, active swaps, all aliases,
+ *  commitment stats + merkle root, release root, fee pool info, public audit).
  *
- *  Combines the standalone HEAT / AMM / price / treasury sub-responses into one payload
- *  so dashboards, explorers, bots and agent-facing apps can answer a whole operations
- *  summary (HEAT supply, burn/mint volume, redemption rate, pool spot and swap fees,
- *  XFG/HEAT price, HEARTHSTONE USD peg, treasury/fee pool) from a single RPC call
- *  against a remote node, instead of one call per endpoint.
+ *  Combines the standalone sub-responses into one payload so dashboards, explorers,
+ *  bots and agent-facing apps can answer a whole operations summary (HEAT supply,
+ *  burn/mint volume, redemption rate, pool spot and swap fees, XFG/HEAT price,
+ *  HEARTHSTONE USD peg, treasury/fee pool, node info, peers, alias and
+ *  commitment/release/fee-pool/audit stats) from a single RPC call against a
+ *  remote node, instead of one call per endpoint.
  */
 struct COMMAND_RPC_GET_NETWORK_SUMMARY {
   typedef EMPTY_STRUCT request;
@@ -2873,6 +2865,18 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     COMMAND_RPC_AMM_POOL_INFO::response amm;
     COMMAND_RPC_GET_TREASURY_INFO::response treasury;
     COMMAND_RPC_GET_FUEGO_PRICE::response price;
+    COMMAND_RPC_GET_INFO::response get_info;
+    COMMAND_RPC_GET_HEIGHT::response get_height;
+    COMMAND_RPC_GET_PEER_LIST::response peer_list;
+    COMMAND_RPC_GET_FEE_ADDRESS::response fee_address;
+    COMMAND_RPC_GET_ETHERNAL_FLAME::response ethereal;
+    COMMAND_RPC_GET_ACTIVE_SWAPS::response active_swaps;
+    COMMAND_RPC_GET_ALL_ALIASES::response all_aliases;
+    COMMAND_RPC_GET_COMMITMENT_STATS::response commitment_stats;
+    COMMAND_RPC_GET_COMMITMENT_MERKLE_ROOT::response commitment_merkle_root;
+    COMMAND_RPC_GET_RELEASE_ROOT::response release_root;
+    COMMAND_RPC_GET_FEE_POOL_INFO::response fee_pool_info;
+    COMMAND_RPC_PUBLIC_AUDIT_BALANCES::response public_audit;
     std::string note;
 
     void serialize(ISerializer &s) {
@@ -2882,6 +2886,18 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
       KV_MEMBER(amm)
       KV_MEMBER(treasury)
       KV_MEMBER(price)
+      KV_MEMBER(get_info)
+      KV_MEMBER(get_height)
+      KV_MEMBER(peer_list)
+      KV_MEMBER(fee_address)
+      KV_MEMBER(ethereal)
+      KV_MEMBER(active_swaps)
+      KV_MEMBER(all_aliases)
+      KV_MEMBER(commitment_stats)
+      KV_MEMBER(commitment_merkle_root)
+      KV_MEMBER(release_root)
+      KV_MEMBER(fee_pool_info)
+      KV_MEMBER(public_audit)
       KV_MEMBER(note)
     }
   };

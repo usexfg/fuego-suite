@@ -1,8 +1,38 @@
+## Remove /paymentid endpoint and payment_id group from get_network_summary (payment ID deprecation)
+
+**Started**: 2026-12-09
+**Agent**: Flint (OpenCode / flint-40b-free)
+**Status**: DONE
+**Scope**: `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.{h,cpp}`, docs surfaces
+
+Payment IDs are being phased out (see `docs/plans/wave1-package-design.md`). Removed the
+`/paymentid` RPC endpoint (`COMMAND_RPC_GEN_PAYMENT_ID`, `RpcServer::on_get_payment_id`)
+and dropped the `payment_id` group from the `get_network_summary` aggregate so one pull
+carries every remaining standalone stat.
+
+Task list:
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove `struct COMMAND_RPC_GEN_PAYMENT_ID` and the `/paymentid` route + handler declaration | Flint | 2026-12-09 | DONE |
+| 2 | Remove `payment_id` member and `KV_MEMBER(payment_id)` from the `get_network_summary` response | Flint | 2026-12-09 | DONE |
+| 3 | Drop the payment id composition block and note text from `on_get_network_summary` | Flint | 2026-12-09 | DONE |
+| 4 | Update docs (api-reference overview, MCP context) to drop payment id mentions | Flint | 2026-12-09 | DONE |
+| 5 | Restart the rebuilt daemon and confirm live: `get_network_summary` has no `payment_id` and `/paymentid` is unregistered | Flint | 2026-12-09 | DONE |
+| 6 | Rebuild the MCP server after the `context.ts` edit | Flint | 2026-12-09 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | full `make -j$(nproc)` rebuild passed (2026-12-09) | Flint 2026-12-09 |
+| Tests pass | live `POST /get_network_summary` → `status: OK`, 16 groups, `payment_id present: False`; `/paymentid` no longer routed | Flint 2026-12-09 |
+| All tasks done | DONE | Flint 2026-12-09 |
+
+---
+
 ## Charming app: Fuego Network Stats, modeled on the xfg-explorer, backed by the single-pull summary RPC
 
 **Started**: 2026-12-08
 **Agent**: Flint (OpenCode / flint-40b-free)
-**Status**: IN PROGRESS
+**Status**: DONE (rev 9 live: both ops return `ok:true` — full summary plus the cheap tip op)
 **Scope**: `charming/{package.json,server.js,ui.js,styles.css}`
 
 Charming app `fuego-network-stats` modeled on the xfg-explorer (Blockchain Explorer
@@ -18,12 +48,20 @@ Task list:
 | 2 | `server.js`: `getNetworkSummary` POST route proxies `fuegod /get_network_summary` and throws on non-OK status | Flint | 2026-12-08 | DONE |
 | 3 | `ui.js`: render the network-stats dashboard into `#app` via `api.getNetworkSummary()`, register `onStateChange(() => refresh())` (no polling) | Flint | 2026-12-08 | DONE |
 | 4 | Model the view on the xfg-explorer home network-stats panel (height, HEAT, AMM, price, treasury groupings) | Flint | 2026-12-08 | DONE |
+| 5 | Live-diagnose the published app: `GET /app/{id}/api/getNetworkSummary` returned 500 `Cannot read properties of undefined (reading 'env')` — Charming server runtime has no Node `process`, no bare `fetch` | Flint | 2026-12-09 | DONE |
+| 6 | Rewrite `charming/server.js` to the Charming runtime contract: `import { fetch } from 'charming:network/fetch@1.0'`, module-level RPC URL constant, handler throws on non-OK, returns body for `outputSchema` | Flint | 2026-12-09 | DONE |
+| 7 | Declare `charming.permissions.server.fetch` origin in `charming/package.json` (exact HTTPS origin allowlist) | Flint | 2026-12-09 | DONE |
+| 8 | Save (PUT + If-Match) → poll build → publish revisions 2→6 of the app; live op calls now execute the fixed handler | Flint | 2026-12-09 | DONE |
+| 9 | Render every mirrored group in `ui.js` (node/peers/fee address/ethereal, swaps, aliases, commitments/releases, fee pool, public audit) instead of only HEAT/AMM/PRICE/TREASURY | Flint | 2026-12-09 | DONE |
+| 10 | Stand up a public HTTPS origin for the node: `fuegod --rpc-bind-ip 0.0.0.0` + `ngrok http 18180` → allowlist the tunnel origin in `charming/package.json`, point `server.js` at it, republish | Flint | 2026-12-09 | DONE |
+| 11 | New-block arrival inside Free limits: cheap `getChainTip` op (`/getheight`, no full summary) polled once a minute by the UI; the full summary re-pulls only when the height advances, so an open page costs ~1 small Run/min instead of a full-summary Run | Flint | 2026-12-09 | DONE |
+| 12 | Fix the tip route to the real path (`/getheight`, not `/get_height`) after the first live call returned `Requested url is not found`; republish rev 9 | Flint | 2026-12-09 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | n/a (Charming app, no build gate); `node --input-type=module --check` passed on `server.js` and `ui.js` | Flint 2026-12-08 |
-| Tests pass | n/a (no unit suite for a Charming app); runtime publish blocked on missing `chrm_user_*` token | Flint 2026-12-08 |
-| All tasks done | Task list complete; runtime publish pending token | Flint 2026-12-08 |
+| Build compiles | n/a (Charming app, no build gate); `node --input-type=module --check` passed on `server.js`, `node --check` on `ui.js` | Flint 2026-12-08 / Flint 2026-12-09 |
+| Tests pass | live ops on the published app: `GET /app/{id}/api/getNetworkSummary` → `ok:true` with all 16 groups; `GET /app/{id}/api/getChainTip` → `{height:1033016,network:"mainnet",status:"OK"}` | Flint 2026-12-09 |
+| All tasks done | active revision 9 published; upstream origin reachable through the public HTTPS tunnel | Flint 2026-12-09 |
 
 ---
 
@@ -31,7 +69,7 @@ Task list:
 
 **Started**: 2026-12-04
 **Agent**: Flint (OpenCode / flint-40b-free)
-**Status**: DONE (core + dashboard wiring + MCP/OpenAPI surface); build verified (make -C build/release + go build)
+**Status**: DONE (core + dashboard wiring + MCP/OpenAPI surface + parameterless read-only single-node endpoints); build verified (make -C build/release + go build)
 **Scope**: `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.{h,cpp}`, `dashboard/main.go`, `dashboard/static/js/hearth.js`, `mcp/fuego-mcp-server/src/context.ts`, `xfgapi/openapi/fuego-openapi.yaml`, `docs/api-reference/overview.mdx`
 
 One pull from a remote Fuego node now answers the whole operations summary for
@@ -41,7 +79,15 @@ standalone HEAT metrics, AMM pool, price and treasury sub-handlers into a single
 response with nested groups: `heat` (HEAT supply, burn/mint volume, redemption
 rate), `amm` (pool reserves, spot price, swap fees, LP shares), `price` (XFG/HEAT
 ratio, HEARTHSTONE USD, implied XFG USD), `treasury` (fee pool, bonus vault, burn
-tallies), plus top-level `status` and `height`.
+tallies), plus top-level `status` and `height`. It also mirrors every parameterless
+read-only single-node endpoint so one pull carries all standalone stats: `get_info`
+(node info), `get_height`, `peer_list`, `fee_address`, `ethereal`,
+`active_swaps`, `all_aliases`, `commitment_stats`, `commitment_merkle_root`,
+`release_root`, `fee_pool_info` and `public_audit`. Input-taking read-only endpoints
+(amm_quote, get_swap_offers/price/trades, get_order_book, get_limit_orders, alias
+lookups, commitment lookups/proofs, release lookups/proofs, estimate_cd_yield) are
+not mirrored because they require request inputs. The `/paymentid` endpoint and its
+`payment_id` group were removed (payment ID deprecation).
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
@@ -52,12 +98,13 @@ tallies), plus top-level `status` and `height`.
 | 5 | Dashboard hearth UI: refreshMetrics single `daemonPost('/network_summary')` pull, adapt nested groups | Flint | 2026-12-04 | DONE |
 | 6 | MCP: document `get_network_summary` in the RPC reference context | Flint | 2026-12-04 | DONE |
 | 7 | xfgapi: add `/node/network_summary` to the OpenAPI spec | Flint | 2026-12-04 | DONE |
+| 8 | Mirror every parameterless read-only single-node endpoint in the aggregate (get_info, get_height, peer_list, fee_address, ethereal, active_swaps, all_aliases, commitment_stats, commitment_merkle_root, release_root, fee_pool_info, public_audit) | Flint | 2026-12-09 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | `make -C build/release` (Rpc + full project) and `go build ./...` in dashboard passed | Flint 2026-12-04 |
+| Build compiles | `make -C build/release` (Rpc + full project) and `go build ./...` in dashboard passed (2026-12-04); full `make -j$(nproc)` rebuild passed (2026-12-09) | Flint 2026-12-04 / Flint 2026-12-09 |
 | Tests pass | `test_hearth_amm` 45 passed / 0 failed (HEAT/AMM suite covering the composed endpoints' logic) | Flint 2026-12-04 |
-| All tasks done | DONE | Flint 2026-12-04 |
+| All tasks done | DONE (task 8 added) | Flint 2026-12-04 / Flint 2026-12-09 |
 
 **Review (fuego-guardian, depth 2: RPC, core, heat/hearth)**: the aggregate delegates to
 the existing sub-handlers (no consensus/crypto math re-implemented, no new state, read-only);

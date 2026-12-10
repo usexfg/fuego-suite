@@ -176,7 +176,6 @@ std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction
   { "/sendrawtransaction", { jsonMethod<COMMAND_RPC_SEND_RAW_TX>(&RpcServer::on_send_raw_tx), false } },
   { "/feeaddress", { jsonMethod<COMMAND_RPC_GET_FEE_ADDRESS>(&RpcServer::on_get_fee_address), true } },
   { "/getethereal", { jsonMethod<COMMAND_RPC_GET_ETHERNAL_FLAME>(&RpcServer::on_get_ethereal_flame), true } },
-  { "/paymentid", { jsonMethod<COMMAND_RPC_GEN_PAYMENT_ID>(&RpcServer::on_get_payment_id), true } },
 
   // swap state persistence endpoints
   { "/listswaps",      { jsonMethod<COMMAND_RPC_LIST_SWAPS>(&RpcServer::on_list_swaps), true } },
@@ -1861,16 +1860,6 @@ bool RpcServer::on_stop_daemon(const COMMAND_RPC_STOP_DAEMON::request& req, COMM
   return true;
 }
 
-bool RpcServer::on_get_payment_id(const COMMAND_RPC_GEN_PAYMENT_ID::request& req, COMMAND_RPC_GEN_PAYMENT_ID::response& res) {
-  std::string pid;
-  try {
-    pid = Common::podToHex(Crypto::rand<Crypto::Hash>());
-  } catch (const std::exception& e) {
-    throw JsonRpc::JsonRpcError{ CORE_RPC_ERROR_CODE_INTERNAL_ERROR, "Internal error: can't generate Payment ID" };
-  }
-  res.payment_id = pid;
-  return true;
-}
 //------------------------------------------------------------------------------------------------------------------------------
 // JSON RPC methods
 //------------------------------------------------------------------------------------------------------------------------------
@@ -3208,16 +3197,72 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
     on_get_fuego_price(COMMAND_RPC_GET_FUEGO_PRICE::request(), price);
     res.price = price;
 
+    // Parameterless read-only single-node endpoints, so the aggregate carries
+    // every standalone stat a site can pull in one call.
+    COMMAND_RPC_GET_INFO::response get_info;
+    on_get_info(COMMAND_RPC_GET_INFO::request(), get_info);
+    res.get_info = get_info;
+
+    COMMAND_RPC_GET_HEIGHT::response get_height;
+    on_get_height(COMMAND_RPC_GET_HEIGHT::request(), get_height);
+    res.get_height = get_height;
+
+    COMMAND_RPC_GET_PEER_LIST::response peer_list;
+    on_get_peer_list(COMMAND_RPC_GET_PEER_LIST::request(), peer_list);
+    res.peer_list = peer_list;
+
+    COMMAND_RPC_GET_FEE_ADDRESS::response fee_address;
+    on_get_fee_address(COMMAND_RPC_GET_FEE_ADDRESS::request(), fee_address);
+    res.fee_address = fee_address;
+
+    COMMAND_RPC_GET_ETHERNAL_FLAME::response ethereal;
+    on_get_ethereal_flame(COMMAND_RPC_GET_ETHERNAL_FLAME::request(), ethereal);
+    res.ethereal = ethereal;
+
+
+    COMMAND_RPC_GET_ACTIVE_SWAPS::response active_swaps;
+    on_get_active_swaps(COMMAND_RPC_GET_ACTIVE_SWAPS::request(), active_swaps);
+    res.active_swaps = active_swaps;
+
+    COMMAND_RPC_GET_ALL_ALIASES::response all_aliases;
+    on_get_all_aliases(COMMAND_RPC_GET_ALL_ALIASES::request(), all_aliases);
+    res.all_aliases = all_aliases;
+
+    COMMAND_RPC_GET_COMMITMENT_STATS::response commitment_stats;
+    on_get_commitment_stats(COMMAND_RPC_GET_COMMITMENT_STATS::request(), commitment_stats);
+    res.commitment_stats = commitment_stats;
+
+    COMMAND_RPC_GET_COMMITMENT_MERKLE_ROOT::response commitment_merkle_root;
+    on_get_commitment_merkle_root(COMMAND_RPC_GET_COMMITMENT_MERKLE_ROOT::request(), commitment_merkle_root);
+    res.commitment_merkle_root = commitment_merkle_root;
+
+    COMMAND_RPC_GET_RELEASE_ROOT::response release_root;
+    on_get_release_root(COMMAND_RPC_GET_RELEASE_ROOT::request(), release_root);
+    res.release_root = release_root;
+
+    COMMAND_RPC_GET_FEE_POOL_INFO::response fee_pool_info;
+    on_get_fee_pool_info(COMMAND_RPC_GET_FEE_POOL_INFO::request(), fee_pool_info);
+    res.fee_pool_info = fee_pool_info;
+
+    COMMAND_RPC_PUBLIC_AUDIT_BALANCES::response public_audit;
+    on_get_public_audit(COMMAND_RPC_PUBLIC_AUDIT_BALANCES::request(), public_audit);
+    res.public_audit = public_audit;
+
     res.height = m_core.get_current_blockchain_height();
     res.status = (heat.status == CORE_RPC_STATUS_OK && amm.status == CORE_RPC_STATUS_OK &&
                   treasury.status == CORE_RPC_STATUS_OK && price.status == CORE_RPC_STATUS_OK)
                      ? CORE_RPC_STATUS_OK
                      : "Failed";
-    res.note = "Single-pull aggregate of HEAT metrics, AMM pool, price and treasury. "
-               "Groups: heat (HEAT supply, burn/mint volume, redemption rate), "
+    res.note = "Single-pull aggregate of HEAT metrics, AMM pool, price and treasury, node info, "
+               "peer list, fee address, ethereal, active swaps, aliases, "
+               "commitment stats and merkle root, release root, fee pool info and public "
+               "audit. Groups: heat (HEAT supply, burn/mint volume, redemption rate), "
                "amm (pool reserves, spot price, swap fees, LP shares), price (XFG/HEAT "
                "ratio, HEARTHSTONE USD, implied XFG USD), treasury (fee pool, bonus "
-               "vault, burn tallies).";
+               "vault, burn tallies), node (getinfo, height, peers, fee address, "
+               "ethereal), swap (active swaps), aliases (all aliases), "
+               "commitments (stats, merkle root), releases (root), fee pool (info), "
+               "public audit.";
     return true;
   } catch (...) {
     res.status = "Failed";

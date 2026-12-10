@@ -481,6 +481,8 @@ endif()
 option(BUILD_TESTS "Build test executables" OFF)
 if(BUILD_TESTS)
     enable_testing()
+    # external/CMakeLists.txt builds the vendored gtest only when DO_TESTS is set.
+    set(DO_TESTS ON)
     add_subdirectory(tests)
 endif()
 

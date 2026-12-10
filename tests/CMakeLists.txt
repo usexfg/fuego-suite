@@ -11,3 +11,13 @@ foreach(hash_name fast extra-blake extra-groestl extra-jh extra-skein)
   add_test(NAME hash_vectors_${hash_name}
            COMMAND hash_vectors_tests ${hash_name} ${CMAKE_CURRENT_SOURCE_DIR}/Hash/tests-${hash_name}.txt)
 endforeach()
+
+# getblocktemplate returns blockhashing_blob, the bytes the daemon hashes into the
+# merge-mining commitment (get_block_hashing_blob). Real testnet core.
+add_executable(getblocktemplate_blob_tests UnitTests/GetBlockTemplateHashingBlobTest.cpp)
+target_include_directories(getblocktemplate_blob_tests PRIVATE ${CMAKE_SOURCE_DIR}/external/gtest/include)
+target_link_libraries(getblocktemplate_blob_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES} gtest gtest_main)
+add_test(NAME getblocktemplate_blob_tests COMMAND getblocktemplate_blob_tests)
+set_tests_properties(getblocktemplate_blob_tests PROPERTIES TIMEOUT 600)

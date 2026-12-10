@@ -95,7 +95,6 @@ fuego-suite/
 | `/heat_metrics` | open | HEAT supply, redemption price, treasury |
 | `/amm_quote` | open | Quote a swap amount |
 | `/amm_pool_info` | open | Pool reserves, spot price |
-| `/addswapfee` | restricted | Fee configuration |
 
 ## Graphify
 

@@ -177,7 +177,7 @@ HΞ∆⟙ is Fuego's algorithmic flatcoin — a stable asset pegged to purchasin
 | HΞ∆⟙ Metrics | `heat_info` | Show HΞ∆⟙ supply, redemption price, treasury, CD yield |
 | HΞ∆⟙ Balance | `balance` | Shows HΞ∆⟙ balance alongside XFG |
 
-**Daemon RPC endpoints**: `/heat_metrics`, `/amm_quote`, `/amm_pool_info`, `/addswapfee`
+**Daemon RPC endpoints**: `/heat_metrics`, `/amm_quote`, `/amm_pool_info`
 
 **Key Properties**:
 - Launch ratio 10:1 (1 HΞ∆T = 10 XFG) at genesis

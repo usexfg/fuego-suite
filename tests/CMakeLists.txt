@@ -21,3 +21,13 @@ target_link_libraries(getblocktemplate_blob_tests PRIVATE
     upnpc-static ${Boost_LIBRARIES} gtest gtest_main)
 add_test(NAME getblocktemplate_blob_tests COMMAND getblocktemplate_blob_tests)
 set_tests_properties(getblocktemplate_blob_tests PROPERTIES TIMEOUT 600)
+
+# Epoch state is the same on a running node, after rebuildCache, after a block cache
+# load, and after popping the boundary block; no API can add swap fees to it.
+add_executable(epoch_swap_fee_tests CoreTests/EpochSwapFeeStateTests.cpp)
+target_include_directories(epoch_swap_fee_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(epoch_swap_fee_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME epoch_swap_fee_tests COMMAND epoch_swap_fee_tests)
+set_tests_properties(epoch_swap_fee_tests PROPERTIES TIMEOUT 600)

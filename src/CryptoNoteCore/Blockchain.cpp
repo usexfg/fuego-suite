@@ -72,7 +72,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 10  // v10: treasury splits, 1:1 pool seed
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 11  // v11: the epoch swap-fee counters (current_epoch_swap_fees, total_swap_fees_collected) were fed by an RPC no block carries, so a cache built with a nonzero value replays. v10: treasury splits, 1:1 pool seed
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -5934,12 +5934,6 @@ bool CryptoNote::Blockchain::withdrawBootstrapRepaymentVault(uint64_t amount) {
   m_bootstrapRepaymentVault -= amount;
   m_treasuryBalance += amount;
   return true;
-}
-
-void CryptoNote::Blockchain::addSwapFee(uint64_t amount) {
-  if (amount == 0) return;
-  m_currentEpochSwapFees += amount;
-  m_totalSwapFeesCollected += amount;
 }
 
 CryptoNote::AssetType CryptoNote::Blockchain::classifyInputAsset(const TransactionInput& in) const {

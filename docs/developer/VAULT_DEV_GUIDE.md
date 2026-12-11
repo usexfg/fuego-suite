@@ -1,5 +1,8 @@
 # Autonomous AuntPoL Vault — Dev Guide
 
+> **Note (2026-12-11):** the vault keys described below (`VaultKeys`, `deriveVaultKeys`, `VAULT_KEY_SEED`, key-image matching) and the R2-1 vault-spend rejection were removed. Vault entries are a consensus ledger only: no chain output ever maps to one, so no transaction can name a vault key image. AuntPoL funds have no keys and move only by consensus. The text below is the original design, kept as history.
+
+
 ## Objective
 
 Replace all virtual AuntPoL accounting counters with real UTXOs owned by a deterministic vault keypair. The vault executes exactly four predetermined operations — nothing else. Every node enforces this via consensus.

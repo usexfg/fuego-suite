@@ -290,6 +290,7 @@ std::string serializePeerMessage(const PeerMessage& msg) {
       payload.insert("swapPubKey", podHex(msg.keyExchange.swapPubKey));
       if (msg.keyExchange.amountProtocolVersion == 2) {
         payload.insert("amountProtocolVersion", static_cast<int64_t>(2));
+        payload.insert("swapPeerProtocol", static_cast<int64_t>(msg.keyExchange.peerProtocolVersion));
         payload.insert("pair", static_cast<int64_t>(static_cast<uint8_t>(msg.keyExchange.pair)));
         payload.insert("xfgAmountAtomic", std::to_string(msg.keyExchange.xfgAmount));
         payload.insert("ctrAmountAtomic", atomicAmountToString(msg.keyExchange.ctrAmount));
@@ -400,6 +401,10 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
               !p.contains("pair") || !p("pair").isInteger() ||
               !p.contains("xfgAmountAtomic") || !p.contains("ctrAmountAtomic"))
             return false;
+          if (!p.contains("swapPeerProtocol") || !p("swapPeerProtocol").isInteger() ||
+              p("swapPeerProtocol").getInteger() != SWAP_PEER_PROTOCOL_VERSION)
+            return false;
+          msg.keyExchange.peerProtocolVersion = SWAP_PEER_PROTOCOL_VERSION;
           const int64_t pairId = p("pair").getInteger();
           if (pairId < 0 || pairId > 255 || !isKnownSwapPair(static_cast<uint8_t>(pairId)))
             return false;

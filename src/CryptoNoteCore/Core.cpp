@@ -760,7 +760,7 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
     std::vector<Transaction> blockTxs;
     std::vector<Crypto::Hash> missed;
     m_mempool.getTransactions(b.transactionHashes, blockTxs, missed);
-    bankingFeesInBlock = Blockchain::computeBankingFeesFromTransactions(blockTxs);
+    bankingFeesInBlock = Blockchain::computeBankingFeesFromTransactions(blockTxs, b.majorVersion);
 
     if (bankingFeesInBlock > 0) {
       logger(DEBUGGING) << "Block template banking fees: " << bankingFeesInBlock;

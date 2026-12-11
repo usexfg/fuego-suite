@@ -1,5 +1,7 @@
 # Fuego Security Audit — Consolidated Findings
 
+> **Note (2026-12-11):** the vault keys and the R2-1 rejection of vault spends were removed. Vault entries are a consensus ledger with synthetic indices that never map to chain outputs, so no transaction can name a vault key image and the R2-1 rule has nothing left to reject. The entries below describe the audit at the time and the code they cite no longer exists.
+
 Single source of truth for every finding across both audit rounds.
 Round 1 detail, fix recipes and verification steps live in
 [`SECURITY_AUDIT_FIX_GUIDE.md`](SECURITY_AUDIT_FIX_GUIDE.md).

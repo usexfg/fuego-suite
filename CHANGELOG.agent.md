@@ -1,3 +1,29 @@
+## Guardian review fixes for 26b4f462..bc2a6ca5 (C-1, H-1, M-4, M-2, L-3, docs)
+
+**Started**: 2026-12-11
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | C-1: the 0xFF Eternal Flame half and total burn are credited in `pushToBankingIndex` (and its empty-index rescan), not `pushTransaction`; a block rejected after its transactions connected no longer leaves the credit. The SWF credit stays in `pushTransaction` (undone by `popTransaction`). Test `testRejectedFundBlockLeavesNoEternalFlame`; `testFundXfgSplitsEternalFlameAndSwf` updated | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | H-1: `EpochStateSnapshot` stores the epoch AuntPoL fee counter and total (no archive bump; serialized as `current_epoch_swap_fees`, `total_swap_fees_collected`); a boundary pop restores them from the snapshot instead of the uncached deque; `recordEpochSnapshot` replaces two duplicated snapshot blocks; fee-contribution deques trimmed to `MAX_ROLLBACK_HISTORY`. Test `testAuntPolFeeBoundaryPopAfterRestart` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 3 | M-4: block-level parsing below v11 is byte-identical to master for an extra holding 0x1D (unknown tag, parse fails): `parseTransactionExtraAt`, `carriesHeatwaveTagAt`, versioned `computeBankingFeesFromTransactions`; the pre-v11 block refusal is removed (the pool may still refuse). Test `testTag0x1DIsUnknownBeforeV11` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | Docs: AGENTS.md, README.md, VAULT_DEV_GUIDE, PQ-MIGRATION-PLAN, SECURITY_AUDIT_FINDINGS state swapd does not yet pay the fee | Claude Code (subagent) | 2026-12-11 | DONE |
+| 5 | M-2: `SWAP_PEER_PROTOCOL_VERSION = 2` in the v2 key exchange; missing, older or newer value refused. Test `testPeerProtocolVersion` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 6 | L-3: walletd/WalletGreen `payAuntPolFee` refuses amounts above the money supply, sum overflow, and amount + fees above the spendable balance; bad binding hex returns `INVALID_ARGUMENT` | Claude Code (subagent) | 2026-12-11 | DONE |
+
+Mutations (each applied, rebuilt, core_tests run, restored): banking credit back in `pushTransaction` 1593/1610; EF credit dropped in `pushToBankingIndex` 1609/1610; snapshot fee restore dropped 1608/1610; `parseTransactionExtraAt` ignoring version 1606/1610; plain parser in banking fees 1609/1610. All fail their intended assertions.
+
+Not proven: H-1 uses a snapshot serializer round trip with cleared deques, not a real cache store and reopen (init rolls back synthetic blocks); the pre-v11 block validation loop has no executable test (helper and banking-fee path only); the walletd range checks have no unit test; the M-4 scan of historical transactions for 0x1D was not run.
+
+Open: swapd pays no protocol fee at all (swap redesign); `popEpochFeeRate` is still skipped at a boundary pop after a restart (pre-existing); M-3 (EF/SWF treatment of fee conversions at epoch close) awaits an owner decision.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | `ninja -j4` exit 0 |
+| Tests pass | core_tests `Passed: 1568 / 1568` before, `Passed: 1610 / 1610` after; `test_ctr_lock_notice` 17 checks, 0 failures; ctest 80/83, the same three failures as before (test_price_status, test_sol_e2e, test_xmr_live_e2e) | Claude Code (subagent) 2026-12-11 |
+
+---
+
 ## Rename treasury to AuntPoL (pure rename, task 9)
 
 **Started**: 2026-12-11

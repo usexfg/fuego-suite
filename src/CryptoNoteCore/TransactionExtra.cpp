@@ -88,6 +88,20 @@ namespace CryptoNote
     }
   }
 
+  bool parseTransactionExtraAt(const std::vector<uint8_t> &transactionExtra, std::vector<TransactionExtraField> &transactionExtraFields,
+                               uint8_t blockMajorVersion)
+  {
+    const bool parsed = parseTransactionExtra(transactionExtra, transactionExtraFields);
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) return parsed;
+    for (auto it = transactionExtraFields.begin(); it != transactionExtraFields.end(); ++it) {
+      if (it->type() == typeid(TransactionExtraAuntPolFee)) {
+        transactionExtraFields.erase(it, transactionExtraFields.end());
+        return false;
+      }
+    }
+    return parsed;
+  }
+
   bool parseTransactionExtra(const std::vector<uint8_t> &transactionExtra, std::vector<TransactionExtraField> &transactionExtraFields)
   {
     transactionExtraFields.clear();

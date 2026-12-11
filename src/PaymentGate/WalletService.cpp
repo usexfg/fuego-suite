@@ -3048,7 +3048,7 @@ namespace PaymentService
       if (bindingHex.empty()) {
         binding = Crypto::rand<Crypto::Hash>();
       } else if (!Common::podFromHex(bindingHex, binding)) {
-        return make_error_code(CryptoNote::error::BAD_ADDRESS);
+        return make_error_code(CryptoNote::error::INVALID_ARGUMENT);
       }
       Crypto::Hash txHash{};
       std::error_code ec = green->payAuntPolFee(amount, binding, txHash);

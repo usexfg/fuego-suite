@@ -131,7 +131,45 @@ static void testLockNotice() {
   check(!deserializePeerMessage(empty, received), "empty lock reference rejected");
 }
 
+static PeerMessage keyExchange() {
+  Crypto::PublicKey pub;
+  Crypto::SecretKey sec;
+  Crypto::generate_keys(pub, sec);
+  PeerMessage msg;
+  msg.type = PeerMessageType::KEY_EXCHANGE;
+  msg.swapId = "swap-peer-version";
+  msg.keyExchange.swapPubKey = pub;
+  msg.keyExchange.amountProtocolVersion = 2;
+  msg.keyExchange.xfgAmount = 1000;
+  msg.keyExchange.ctrAmount = 2000;
+  return msg;
+}
+
+static void testPeerProtocolVersion() {
+  PeerMessage received;
+  check(deserializePeerMessage(serializePeerMessage(keyExchange()), received) &&
+            received.keyExchange.peerProtocolVersion == SWAP_PEER_PROTOCOL_VERSION,
+        "key exchange at the current peer protocol version is accepted");
+
+  const std::string wire = serializePeerMessage(keyExchange());
+  const std::string field = "\"swapPeerProtocol\":" + std::to_string(SWAP_PEER_PROTOCOL_VERSION);
+  check(wire.find(field) != std::string::npos, "key exchange carries the peer protocol version");
+
+  std::string olderVersion = wire;
+  olderVersion.replace(olderVersion.find(field), field.size(), "\"swapPeerProtocol\":1");
+  check(!deserializePeerMessage(olderVersion, received), "key exchange at an older peer protocol version is refused");
+
+  std::string newerVersion = wire;
+  newerVersion.replace(newerVersion.find(field), field.size(), "\"swapPeerProtocol\":3");
+  check(!deserializePeerMessage(newerVersion, received), "key exchange at a newer peer protocol version is refused");
+
+  std::string missing = wire;
+  missing.replace(missing.find(field), field.size(), "\"unrelatedField\":0");
+  check(!deserializePeerMessage(missing, received), "key exchange from a build without the version field is refused");
+}
+
 int main() {
+  testPeerProtocolVersion();
   testClaimKeyIsSigned();
   testLockNotice();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

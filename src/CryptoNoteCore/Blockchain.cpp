@@ -175,6 +175,15 @@ bool isHeatwaveTag(const TransactionExtraField& f) {
          f.type() == typeid(TransactionExtraCdBonusClaim);
 }
 
+bool carriesHeatwaveTagAt(const Transaction& tx, uint8_t blockMajorVersion) {
+  std::vector<TransactionExtraField> fields;
+  if (!parseTransactionExtraAt(tx.extra, fields, blockMajorVersion)) return false;
+  for (const auto& f : fields) {
+    if (isHeatwaveTag(f)) return true;
+  }
+  return false;
+}
+
 bool carriesHeatwaveTag(const Transaction& tx) {
   std::vector<TransactionExtraField> fields;
   if (!parseTransactionExtra(tx.extra, fields)) return false;
@@ -288,6 +297,15 @@ struct FundXfgSplit {
 FundXfgSplit splitFundXfg(uint64_t amount) {
   const uint64_t eternalFlame = amount / 2;
   return {eternalFlame, amount - eternalFlame};
+}
+
+// XFG destroyed by a 0xFF fund, banked with the block's other burns once the
+// block is accepted. From v11 only; earlier blocks never credit the tag.
+uint64_t fundXfgBurned(const CryptoNote::TransactionExtraField& f, uint8_t blockMajorVersion) {
+  using namespace CryptoNote;
+  if (blockMajorVersion < BLOCK_MAJOR_VERSION_11 || f.type() != typeid(TransactionExtraAuntPolFund)) return 0;
+  const auto& fund = boost::get<TransactionExtraAuntPolFund>(f);
+  return fund.asset == 0 ? fund.amount : 0;
 }
 
 uint64_t declaredAuntPolFee(const CryptoNote::Transaction& tx) {
@@ -1311,7 +1329,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
       const BlockEntry &block = m_blocks[b];
       for (const auto &tx : block.transactions) {
         std::vector<TransactionExtraField> extraFields;
-        if (parseTransactionExtra(tx.tx.extra, extraFields)) {
+        if (parseTransactionExtraAt(tx.tx.extra, extraFields, block.bl.majorVersion)) {
           for (const auto& field : extraFields) {
             // Same burns, same routing as pushToBankingIndex.
             const uint64_t burned = bankedBurn(field, block.bl.majorVersion);
@@ -1322,6 +1340,12 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
               uint64_t efShare = static_cast<uint64_t>(
                   ((uint128_t)burned * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100);
               m_bankingIndex.addForeverDeposit(efShare, b);
+            }
+            const uint64_t funded = fundXfgBurned(field, block.bl.majorVersion);
+            if (funded > 0) {
+              totalRescannedBurns += funded;
+              m_bankingIndex.addTotalBurn(funded, b);
+              m_bankingIndex.addForeverDeposit(splitFundXfg(funded).eternalFlame, b);
           }
         }
       }
@@ -1517,36 +1541,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
       }
 
       if (b > 0 && b % epochDuration == 0) {
-        EpochStateSnapshot preEpoch;
-        preEpoch.heatSupply = m_heatSupply;
-        preEpoch.heatOnDeposit = m_heatOnDeposit;
-        preEpoch.heatCdFeePool = m_heatCdFeePool;
-        preEpoch.cdYieldPool = m_cdYieldPool;
-        preEpoch.cdReserve = m_cdReserve;
-        preEpoch.auntPolBalance = m_auntPolBalance;
-        preEpoch.auntPolHeatReserve = m_auntPolHeatReserve;
-        preEpoch.auntPolXfgReserve = m_auntPolXfgReserve;
-        preEpoch.auntPolLpReserve = m_auntPolLpReserve;
-        preEpoch.auntPolSwapFeeXfg = m_auntPolSwapFeeXfg;
-        preEpoch.auntPolLpPendingXfg = m_auntPolLpPendingXfg;
-        preEpoch.swfHeatBalance = m_swfHeatBalance;
-        preEpoch.protocolLpShares = m_protocolLpShares;
-        preEpoch.auntPolLpYield = m_auntPolLpYield;
-        preEpoch.bootstrapRepaymentVault = m_bootstrapRepaymentVault;
-        preEpoch.bootstrapRepaid = m_bootstrapRepaid;
-        preEpoch.bonusVaultBalance = m_bonusVaultBalance;
-        preEpoch.bonusVaultPendingXfg = m_bonusVaultPendingXfg;
-         preEpoch.swfBurnedXfgPendingHeat = m_swfBurnedXfgPendingHeat;
-        preEpoch.twapAccumulatorLo = (uint64_t)(m_twapAccumulator & 0xFFFFFFFFFFFFFFFFULL);
-        preEpoch.twapAccumulatorHi = (uint64_t)(m_twapAccumulator >> 64);
-        preEpoch.twapBlockCount = m_twapBlockCount;
-        preEpoch.ammReserveXfg = m_ammPool.reserveXfg;
-        preEpoch.ammReserveHeat = m_ammPool.reserveHeat;
-        preEpoch.ammTotalLpShares = m_ammPool.totalLpShares;
-        preEpoch.feePoolBalance = m_feePoolBalance;
-        preEpoch.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator;
-        preEpoch.cdFeeHeatFromXfg = m_cdFeeHeatFromXfg;
-        m_epochSnapshots.push_back({b, preEpoch});
+        recordEpochSnapshot(b);
       }
 
       for (uint16_t t = 1; t < block.transactions.size(); ++t)
@@ -2144,7 +2139,7 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
       return false;
     }
     std::vector<TransactionExtraField> extraFields;
-    if (!parseTransactionExtra(b.baseTransaction.extra, extraFields)) {
+    if (!parseTransactionExtraAt(b.baseTransaction.extra, extraFields, b.majorVersion)) {
       logger(INFO, BRIGHT_RED) << "coinbase transaction has malformed extra";
       return false;
     }
@@ -4059,36 +4054,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
         ? CryptoNote::parameters::TESTNET_EPOCH_DURATION_BLOCKS
         : CryptoNote::parameters::EPOCH_DURATION_BLOCKS;
     if (height > 0 && height % epochDuration == 0) {
-      EpochStateSnapshot preEpoch;
-      preEpoch.heatSupply = m_heatSupply;
-      preEpoch.heatOnDeposit = m_heatOnDeposit;
-      preEpoch.heatCdFeePool = m_heatCdFeePool;
-      preEpoch.cdYieldPool = m_cdYieldPool;
-      preEpoch.cdReserve = m_cdReserve;
-      preEpoch.auntPolBalance = m_auntPolBalance;
-      preEpoch.auntPolHeatReserve = m_auntPolHeatReserve;
-      preEpoch.auntPolXfgReserve = m_auntPolXfgReserve;
-      preEpoch.auntPolLpReserve = m_auntPolLpReserve;
-      preEpoch.auntPolSwapFeeXfg = m_auntPolSwapFeeXfg;
-      preEpoch.auntPolLpPendingXfg = m_auntPolLpPendingXfg;
-      preEpoch.swfHeatBalance = m_swfHeatBalance;
-      preEpoch.protocolLpShares = m_protocolLpShares;
-      preEpoch.auntPolLpYield = m_auntPolLpYield;
-      preEpoch.bootstrapRepaymentVault = m_bootstrapRepaymentVault;
-      preEpoch.bootstrapRepaid = m_bootstrapRepaid;
-      preEpoch.bonusVaultBalance = m_bonusVaultBalance;
-      preEpoch.bonusVaultPendingXfg = m_bonusVaultPendingXfg;
-       preEpoch.swfBurnedXfgPendingHeat = m_swfBurnedXfgPendingHeat;
-      preEpoch.twapAccumulatorLo = (uint64_t)(m_twapAccumulator & 0xFFFFFFFFFFFFFFFFULL);
-      preEpoch.twapAccumulatorHi = (uint64_t)(m_twapAccumulator >> 64);
-      preEpoch.twapBlockCount = m_twapBlockCount;
-      preEpoch.ammReserveXfg = m_ammPool.reserveXfg;
-      preEpoch.ammReserveHeat = m_ammPool.reserveHeat;
-      preEpoch.ammTotalLpShares = m_ammPool.totalLpShares;
-      preEpoch.feePoolBalance = m_feePoolBalance;
-      preEpoch.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator;
-      preEpoch.cdFeeHeatFromXfg = m_cdFeeHeatFromXfg;
-      m_epochSnapshots.push_back({height, preEpoch});
+      recordEpochSnapshot(height);
     }
   }
 
@@ -4132,7 +4098,6 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     bool hasLimitDeposit = false;
     bool hasLimitWithdraw = false;
     bool hasAuntPolFund = false;
-    bool hasAuntPolFee = false;
     uint8_t auntPolFundAsset = 0;
     uint64_t auntPolFundAmount = 0;
 
@@ -4141,7 +4106,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
       outAssets = m_currency.getTransactionOutputAssetAmounts(transactions[i]);
 
       std::vector<TransactionExtraField> tx_extra_fields;
-      if (parseTransactionExtra(transactions[i].extra, tx_extra_fields)) {
+      if (parseTransactionExtraAt(transactions[i].extra, tx_extra_fields, block.bl.majorVersion)) {
         for (const auto& field : tx_extra_fields) {
           if (field.type() == typeid(TransactionExtraHeatMintAuth)) {
             hasHeatMintAuth = true;
@@ -4161,8 +4126,6 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
             hasLimitDeposit = true;
           } else if (field.type() == typeid(TransactionExtraLimitWithdraw)) {
             hasLimitWithdraw = true;
-          } else if (field.type() == typeid(TransactionExtraAuntPolFee)) {
-            hasAuntPolFee = true;
           } else if (field.type() == typeid(TransactionExtraAuntPolFund) && !hasAuntPolFund) {
             const auto& fund = boost::get<TransactionExtraAuntPolFund>(field);
             hasAuntPolFund = true;
@@ -4176,13 +4139,13 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     bool isTransactionValid = true;
 
     if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 &&
-        (hasAuntPolFund || hasAuntPolFee || hasLimitDeposit || hasLimitWithdraw)) {
+        (hasAuntPolFund || hasLimitDeposit || hasLimitWithdraw)) {
       isTransactionValid = false;
       logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id
                                  << " carries a v11 settlement tag before activation";
     }
     if (isTransactionValid && block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 &&
-        block.height >= m_currency.heatwaveTagCutoffHeight() && carriesHeatwaveTag(transactions[i])) {
+        block.height >= m_currency.heatwaveTagCutoffHeight() && carriesHeatwaveTagAt(transactions[i], block.bl.majorVersion)) {
       isTransactionValid = false;
       logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id
                                  << " carries a HEAT/Hearth or 0x08 tag in a pre-v11 block past the cutoff";
@@ -4555,7 +4518,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     for (size_t i = 1; i < block.transactions.size(); ++i) {
       blockTxs.push_back(block.transactions[i].tx);
     }
-    uint64_t blockBankingFee = computeBankingFeesFromTransactions(blockTxs);
+    uint64_t blockBankingFee = computeBankingFeesFromTransactions(blockTxs, block.bl.majorVersion);
     if (blockBankingFee > 0) {
       m_commitmentIndex.addBlockBankingFee(blockHeight, blockBankingFee);
     }
@@ -5213,12 +5176,12 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
     return m_commitmentIndex.getAllLeaves();
   }
 
-  uint64_t CryptoNote::Blockchain::computeBankingFeesFromTransactions(const std::vector<Transaction>& txs) {
+  uint64_t CryptoNote::Blockchain::computeBankingFeesFromTransactions(const std::vector<Transaction>& txs, uint8_t blockMajorVersion) {
     // Banking fees go to miners. Fixed rate: 0.1% on HEAT commitments.
     uint64_t totalBankingFees = 0;
     for (const auto& tx : txs) {
       std::vector<TransactionExtraField> extraFields;
-      if (!parseTransactionExtra(tx.extra, extraFields)) continue;
+      if (!parseTransactionExtraAt(tx.extra, extraFields, blockMajorVersion)) continue;
       for (const auto& field : extraFields) {
         if (field.type() == typeid(TransactionExtraHeatCommitment)) {
           const auto& heat = boost::get<TransactionExtraHeatCommitment>(field);
@@ -5248,7 +5211,7 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
     {
       // Parse transaction extra to detect burn types (0X08 0xEF)
       std::vector<TransactionExtraField> extraFields;
-      if (parseTransactionExtra(tx.tx.extra, extraFields)) {
+      if (parseTransactionExtraAt(tx.tx.extra, extraFields, block.bl.majorVersion)) {
         logger(DEBUGGING, "Blockchain") << "Transaction " << getObjectHash(tx.tx)
                                  << " extra: Found " << extraFields.size() << " fields";
         for (size_t i = 0; i < extraFields.size(); ++i) {
@@ -5277,6 +5240,11 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
               logger(ERROR, BRIGHT_RED) << "SWF balance overflow in HEAT burn routing";
             }
             logger(DEBUGGING) << "Detected XFG burn in block " << block.height << ": " << burned << " XFG";
+          }
+          const uint64_t funded = fundXfgBurned(field, block.bl.majorVersion);
+          if (funded > 0) {
+            m_bankingIndex.addTotalBurn(funded, block.height);
+            permanentBurns += splitFundXfg(funded).eternalFlame;
 
             // REMOVED: 0x08 commitment-entry indexing (STARK off-chain data
             // with chainID). The burn tally above stays — it is money
@@ -5510,6 +5478,46 @@ bool CryptoNote::Blockchain::pushBlock(BlockEntry &block) {
   assert(m_blockIndex.size() == m_blocks.size());
 
   return processBlockEpochWork(block.bl, block.height, blockHash, auntPolFeesInBlock(block));
+}
+
+void CryptoNote::Blockchain::recordEpochSnapshot(uint32_t height) {
+  EpochStateSnapshot preEpoch;
+  preEpoch.heatSupply = m_heatSupply;
+  preEpoch.heatOnDeposit = m_heatOnDeposit;
+  preEpoch.heatCdFeePool = m_heatCdFeePool;
+  preEpoch.cdYieldPool = m_cdYieldPool;
+  preEpoch.cdReserve = m_cdReserve;
+  preEpoch.auntPolBalance = m_auntPolBalance;
+  preEpoch.auntPolHeatReserve = m_auntPolHeatReserve;
+  preEpoch.auntPolXfgReserve = m_auntPolXfgReserve;
+  preEpoch.auntPolLpReserve = m_auntPolLpReserve;
+  preEpoch.auntPolSwapFeeXfg = m_auntPolSwapFeeXfg;
+  preEpoch.auntPolLpPendingXfg = m_auntPolLpPendingXfg;
+  preEpoch.swfHeatBalance = m_swfHeatBalance;
+  preEpoch.protocolLpShares = m_protocolLpShares;
+  preEpoch.auntPolLpYield = m_auntPolLpYield;
+  preEpoch.bootstrapRepaymentVault = m_bootstrapRepaymentVault;
+  preEpoch.bootstrapRepaid = m_bootstrapRepaid;
+  preEpoch.bonusVaultBalance = m_bonusVaultBalance;
+  preEpoch.bonusVaultPendingXfg = m_bonusVaultPendingXfg;
+  preEpoch.epochAuntPolFees = m_currentEpochAuntPolFees;
+  preEpoch.totalAuntPolFeesCollected = m_totalAuntPolFeesCollected;
+  preEpoch.swfBurnedXfgPendingHeat = m_swfBurnedXfgPendingHeat;
+  preEpoch.twapAccumulatorLo = (uint64_t)(m_twapAccumulator & 0xFFFFFFFFFFFFFFFFULL);
+  preEpoch.twapAccumulatorHi = (uint64_t)(m_twapAccumulator >> 64);
+  preEpoch.twapBlockCount = m_twapBlockCount;
+  preEpoch.ammReserveXfg = m_ammPool.reserveXfg;
+  preEpoch.ammReserveHeat = m_ammPool.reserveHeat;
+  preEpoch.ammTotalLpShares = m_ammPool.totalLpShares;
+  preEpoch.feePoolBalance = m_feePoolBalance;
+  preEpoch.cdHearthFeeAccumulator = m_ammPool.cdHearthFeeAccumulator;
+  preEpoch.cdFeeHeatFromXfg = m_cdFeeHeatFromXfg;
+  m_epochSnapshots.push_back({height, preEpoch});
+}
+
+void CryptoNote::Blockchain::trimFeeContributionHistory() {
+  while (m_blockAuntPolFeeContributions.size() > MAX_ROLLBACK_HISTORY) m_blockAuntPolFeeContributions.pop_front();
+  while (m_blockEpochDistributions.size() > MAX_ROLLBACK_HISTORY) m_blockEpochDistributions.pop_front();
 }
 
 uint64_t CryptoNote::Blockchain::auntPolFeesInBlock(const BlockEntry& block) const {
@@ -6049,6 +6057,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     // popBlock will subtract this value and pop the matching m_epochFeeRates entry.
     m_blockAuntPolFeeContributions.push_back(epochSwapFees);
     m_blockEpochDistributions.push_back({auntPolShare, 0});
+    trimFeeContributionHistory();
     while (m_epochSnapshots.size() > MAX_ROLLBACK_HISTORY)
       m_epochSnapshots.pop_front();
 
@@ -6091,6 +6100,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     uint64_t blockContribution = m_currentEpochAuntPolFees - epochFeesBefore;
     m_blockAuntPolFeeContributions.push_back(blockContribution);
     m_blockEpochDistributions.push_back({0, 0});  // No distribution on non-epoch blocks
+    trimFeeContributionHistory();
   }
 
   // Fees paid in this block belong to the epoch that starts with it when it is
@@ -6401,7 +6411,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
   // credited. (Epoch-boundary blocks also restore it from their snapshot.)
   for (const auto& blockTx : m_blocks.back().transactions) {
     std::vector<TransactionExtraField> fields;
-    if (!parseTransactionExtra(blockTx.tx.extra, fields)) continue;
+    if (!parseTransactionExtraAt(blockTx.tx.extra, fields, m_blocks.back().bl.majorVersion)) continue;
     for (const auto& f : fields) {
       const uint64_t burned = bankedBurn(f, m_blocks.back().bl.majorVersion);
       const uint64_t swfShare = static_cast<uint64_t>(
@@ -6435,8 +6445,6 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
 
     if (poppedHeight > 0 && poppedHeight % epochDuration == 0) {
       // This block was an epoch boundary: reverse the epoch distributions
-      m_currentEpochAuntPolFees += contribution;
-      m_totalAuntPolFeesCollected -= contribution;
       m_commitmentIndex.popEpochFeeRate();
       
       // Reverse AuntPoL distribution. auntPolShare is routed to
@@ -6480,6 +6488,8 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     m_bootstrapRepaid = snap.bootstrapRepaid;
     m_bonusVaultBalance = snap.bonusVaultBalance;
     m_bonusVaultPendingXfg = snap.bonusVaultPendingXfg;
+    m_currentEpochAuntPolFees = snap.epochAuntPolFees;
+    m_totalAuntPolFeesCollected = snap.totalAuntPolFeesCollected;
      m_swfBurnedXfgPendingHeat = snap.swfBurnedXfgPendingHeat;
     m_twapAccumulator = ((uint128_t)snap.twapAccumulatorHi << 64) | snap.twapAccumulatorLo;
     m_twapBlockCount = snap.twapBlockCount;
@@ -6843,7 +6853,7 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   // HEAT it mints itself.)
   {
     std::vector<TransactionExtraField> supplyFields;
-    if (parseTransactionExtra(transaction.tx.extra, supplyFields)) {
+    if (parseTransactionExtraAt(transaction.tx.extra, supplyFields, block.bl.majorVersion)) {
       for (const auto& f : supplyFields) {
         if (f.type() == typeid(TransactionExtraHeatMintAuth)) {
           const auto& auth = boost::get<TransactionExtraHeatMintAuth>(f);
@@ -7160,11 +7170,6 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
             // its future HEAT entitlement solely in the SWF ledger; it must
             // never enter the unburned AuntPoL reserve or LP pairing path.
             m_swfBurnedXfgPendingHeat += split.swf;
-            m_bankingIndex.addTotalBurn(fund.amount, block.height);
-            if (split.eternalFlame > 0) {
-              m_bankingIndex.addForeverDeposit(split.eternalFlame, block.height);
-              const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
-            }
           } else {
             if (m_auntPolHeatReserve > UINT64_MAX - fund.amount) {
               logger(ERROR, BRIGHT_RED) << "AuntPoL HEAT reserve overflow";
@@ -7502,7 +7507,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
     if (premiumIt != m_mintPremiumHeatByTx.end()) m_mintPremiumHeatByTx.erase(premiumIt);
 
     std::vector<TransactionExtraField> supplyFields;
-    if (parseTransactionExtra(transaction.extra, supplyFields)) {
+    if (parseTransactionExtraAt(transaction.extra, supplyFields, majorVersion)) {
       for (const auto& f : supplyFields) {
         if (f.type() == typeid(TransactionExtraHeatMintAuth)) {
           const auto& auth = boost::get<TransactionExtraHeatMintAuth>(f);

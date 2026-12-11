@@ -1236,7 +1236,32 @@ public:
     for (uint16_t t = 1; t < block.transactions.size(); ++t) {
       if (!chain.pushTransaction(block, getObjectHash(block.transactions[t].tx), TxIndex{block.height, t})) return false;
     }
-    return chain.pushBlock(block);
+    if (!chain.pushBlock(block)) return false;
+    chain.pushToBankingIndex(block, 0);
+    return true;
+  }
+  static bool connectWithMiner(Blockchain& chain, Blockchain::BlockEntry& block) {
+    block.transactions[0].tx = block.bl.baseTransaction;
+    if (!chain.pushTransaction(block, getObjectHash(block.bl.baseTransaction), TxIndex{block.height, 0})) return false;
+    if (block.height > 0 && block.height % epochDuration(chain) == 0) chain.recordEpochSnapshot(block.height);
+    return connectBlock(chain, block);
+  }
+  static void clearFeeContributions(Blockchain& chain) {
+    chain.m_blockAuntPolFeeContributions.clear();
+    chain.m_blockEpochDistributions.clear();
+  }
+  // The newest epoch snapshot written to bytes and read back, as the block cache does.
+  static std::pair<uint64_t, uint64_t> epochSnapshotFeesAfterRoundTrip(const Blockchain& chain) {
+    auto snapshot = chain.m_epochSnapshots.back().second;
+    std::vector<uint8_t> bytes;
+    Common::VectorOutputStream sink(bytes);
+    BinaryOutputStreamSerializer writer(sink);
+    snapshot.serialize(writer);
+    Blockchain::EpochStateSnapshot restored{};
+    Common::MemoryInputStream source(bytes.data(), bytes.size());
+    BinaryInputStreamSerializer reader(source);
+    restored.serialize(reader);
+    return {restored.epochAuntPolFees, restored.totalAuntPolFeesCollected};
   }
   static void disconnectBlock(Blockchain& chain) { chain.popBlock(get_block_hash(chain.m_blocks.back().bl)); }
   static bool spentKeyImage(const Blockchain& chain, const Crypto::KeyImage& keyImage) {
@@ -3121,11 +3146,17 @@ void testFundXfgSplitsEternalFlameAndSwf() {
     auto block = VaultCoreTestAccess::blockWith(tx, 100, BLOCK_MAJOR_VERSION_11);
     TEST(VaultCoreTestAccess::pushTx(t.chain, block));
     const FundLedgers after = fundLedgers(t.chain);
-    TEST(after.eternalFlame - before.eternalFlame == amount / 2);
     TEST(after.swf - before.swf == amount - amount / 2);
-    TEST(after.totalBurned - before.totalBurned == amount);
+    // A connected transaction credits no burn: a block rejected after its
+    // transactions connect unwinds with popTransaction alone.
+    TEST(after.eternalFlame == before.eternalFlame);
+    TEST(after.totalBurned == before.totalBurned);
+    TEST(t.chain.getBurnedXfgAtHeight(100) == before.eternalFlame);
     VaultCoreTestAccess::popTx(t.chain, block);
-    TEST(t.chain.getSwfBurnedXfgPendingHeat() == before.swf);
+    const FundLedgers unwound = fundLedgers(t.chain);
+    TEST(unwound.swf == before.swf);
+    TEST(unwound.eternalFlame == before.eternalFlame);
+    TEST(unwound.totalBurned == before.totalBurned);
   }
 
   const FundLedgers beforeV10 = fundLedgers(t.chain);
@@ -3191,6 +3222,124 @@ void testFundXfgSplitPopAndRebuild() {
   TEST(popped.eternalFlame == genesis.eternalFlame);
   TEST(popped.swf == genesis.swf);
   TEST(popped.totalBurned == genesis.totalBurned);
+}
+
+// A block rejected after its transactions connected unwinds with popTransaction
+// only; the Eternal Flame and the burn tally must stay where they were. Credit
+// comes with acceptance, and a full block pop takes it away again.
+void testRejectedFundBlockLeavesNoEternalFlame() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("fund_rejected_block");
+  TEST(t.ok);
+  const uint32_t h = t.chain.getCurrentBlockchainHeight();
+  const FundLedgers before = fundLedgers(t.chain);
+  const uint64_t atHeightBefore = t.chain.getBurnedXfgAtHeight(h);
+  Transaction tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, 8 * C));
+  auto block = VaultCoreTestAccess::blockWith(tx, h, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, block));
+  VaultCoreTestAccess::popTx(t.chain, block);
+  TEST(t.chain.getBurnedXfgAmount() == before.eternalFlame);
+  TEST(t.chain.getTotalBurnedXfg() == before.totalBurned);
+  TEST(t.chain.getBurnedXfgAtHeight(h) == atHeightBefore);
+  TEST(t.chain.getSwfBurnedXfgPendingHeat() == before.swf);
+}
+
+namespace {
+
+struct EpochBlocks {
+  auto make(uint32_t height, uint64_t fee) const {
+    const uint64_t C = parameters::COIN;
+    auto block = VaultCoreTestAccess::emptyBlock();
+    block.bl.majorVersion = BLOCK_MAJOR_VERSION_11;
+    block.bl.timestamp = 7 + height;
+    block.height = height;
+    block.transactions.resize(fee ? 2 : 1);
+    if (fee) {
+      block.transactions[1].tx = auntPolTx(10 * C + fee, {keyOut(9 * C)}, auntPolFeeExtra(fee, static_cast<uint8_t>(height)));
+      block.bl.transactionHashes = {getObjectHash(block.transactions[1].tx)};
+    }
+    block.bl.baseTransaction.inputs.push_back(BaseInput{height});
+    block.bl.parentBlock.transactionCount = 1;
+    appendMergeMiningTagToExtra(block.bl.parentBlock.baseTransaction.extra, TransactionExtraMergeMiningTag{0, Crypto::Hash{}});
+    return block;
+  }
+};
+
+} // namespace
+
+// Popping the block that closed an epoch restores the closed epoch's AuntPoL
+// fees from the epoch snapshot, so it also works when the per-block contribution
+// history is gone (a restart loads the cache, which holds snapshots only).
+void testAuntPolFeeBoundaryPopAfterRestart() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("auntpol_fee_boundary_pop", true);
+  TEST(t.ok);
+  const EpochBlocks blocks;
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  bool connected = true;
+  for (uint32_t h = t.chain.getCurrentBlockchainHeight(); h < epoch; ++h) {
+    auto block = blocks.make(h, h == 3 ? 4 * C : 0);
+    connected = connected && VaultCoreTestAccess::connectWithMiner(t.chain, block);
+  }
+  TEST(connected);
+  const uint64_t preClose = t.chain.getCurrentEpochAuntPolFees();
+  const uint64_t collectedBefore = VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain);
+  const uint64_t cdBefore = t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT);
+  const uint64_t bonusBefore = t.chain.getVault().partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT);
+  TEST(preClose == 4 * C);
+
+  auto boundary = blocks.make(epoch, 2 * C);
+  TEST(VaultCoreTestAccess::connectWithMiner(t.chain, boundary));
+  TEST(t.chain.getCurrentEpochAuntPolFees() == 2 * C);
+
+  const auto roundTripped = VaultCoreTestAccess::epochSnapshotFeesAfterRoundTrip(t.chain);
+  TEST(roundTripped.first == preClose);
+  TEST(roundTripped.second == collectedBefore);
+
+  VaultCoreTestAccess::disconnectBlock(t.chain);
+  TEST(t.chain.getCurrentEpochAuntPolFees() == preClose);
+  TEST(VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain) == collectedBefore);
+  TEST(t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == cdBefore);
+  TEST(t.chain.getVault().partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT) == bonusBefore);
+
+  auto again = blocks.make(epoch, 2 * C);
+  TEST(VaultCoreTestAccess::connectWithMiner(t.chain, again));
+  VaultCoreTestAccess::clearFeeContributions(t.chain);
+  VaultCoreTestAccess::disconnectBlock(t.chain);
+  TEST(t.chain.getCurrentEpochAuntPolFees() == preClose);
+  TEST(VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain) == collectedBefore);
+  TEST(t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == cdBefore);
+  TEST(t.chain.getVault().partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT) == bonusBefore);
+}
+
+// Tag 0x1D was an unknown tag before this feature: a block before v11 reads an
+// extra containing it exactly as it was read then (parsing fails there), and
+// only v11 and later blocks read the tag.
+void testTag0x1DIsUnknownBeforeV11() {
+  const uint64_t C = parameters::COIN;
+  std::vector<uint8_t> extra;
+  TransactionExtraHeatCommitment commitment{};
+  commitment.amount = 5000;
+  TEST(addHeatCommitmentToExtra(extra, commitment));
+  const size_t beforeTag = extra.size();
+  TEST(addAuntPolFeeToExtra(extra, 1 * C, Crypto::Hash{}));
+  TEST(extra.size() > beforeTag);
+
+  std::vector<TransactionExtraField> fields;
+  TEST(parseTransactionExtraAt(extra, fields, BLOCK_MAJOR_VERSION_10) == false);
+  TEST(fields.size() == 1 && fields[0].type() == typeid(TransactionExtraHeatCommitment));
+  TEST(parseTransactionExtraAt(extra, fields, BLOCK_MAJOR_VERSION_11));
+  TEST(fields.size() == 2 && fields[1].type() == typeid(TransactionExtraAuntPolFee));
+
+  Transaction tx;
+  tx.extra = extra;
+  TEST(!carriesHeatwaveTagAt(tx, BLOCK_MAJOR_VERSION_10));
+  TEST(carriesHeatwaveTagAt(tx, BLOCK_MAJOR_VERSION_11));
+
+  // The banking fee on the commitment is skipped before v11, as when the tag did not parse.
+  const std::vector<Transaction> txs{tx};
+  TEST(Blockchain::computeBankingFeesFromTransactions(txs, BLOCK_MAJOR_VERSION_10) == 0);
+  TEST(Blockchain::computeBankingFeesFromTransactions(txs, BLOCK_MAJOR_VERSION_11) == 5);
 }
 
 namespace {
@@ -4194,6 +4343,9 @@ int main() {
   testAuntPolFeePopAndCache();
   testFundXfgSplitsEternalFlameAndSwf();
   testFundXfgSplitPopAndRebuild();
+  testRejectedFundBlockLeavesNoEternalFlame();
+  testAuntPolFeeBoundaryPopAfterRestart();
+  testTag0x1DIsUnknownBeforeV11();
   testFormerVaultKeyImageIsOrdinary();
   testAliasBurnTotalPushPop();
   testOrderbookBootstrapEndsAtTheNetworksHeight();

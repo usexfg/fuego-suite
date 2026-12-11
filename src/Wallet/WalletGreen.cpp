@@ -6896,6 +6896,13 @@ namespace CryptoNote
     if (nextBlockMajorVersion() < CryptoNote::BLOCK_MAJOR_VERSION_11) {
       return make_error_code(error::WRONG_STATE);
     }
+    const uint64_t networkFee = m_currency.minimumFee();
+    if (amount > m_currency.moneySupply() || amount > UINT64_MAX - networkFee - networkFee) {
+      return make_error_code(error::SUM_OVERFLOW);
+    }
+    if (amount + networkFee + networkFee > getActualBalance()) {
+      return make_error_code(error::WRONG_AMOUNT);
+    }
     std::vector<uint8_t> extraVec;
     CryptoNote::addAuntPolFeeToExtra(extraVec, amount, binding);
 

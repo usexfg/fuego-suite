@@ -1,5 +1,7 @@
 # Fuego PQ Migration Plan (draft v0.1 — Sept 27, 2026)
 
+> **Note (2026-12-11):** `src/AuntPol/VaultKeys.cpp` and the vault keys were removed (AuntPoL funds have no keys), so the vault-key entries below no longer apply. Checkpoint signatures are unaffected.
+
 Status: DRAFT for review. Not consensus. Decisions pending: STARK backend, activation model, legacy-pool sunset.
 
 ## 1. Threat model

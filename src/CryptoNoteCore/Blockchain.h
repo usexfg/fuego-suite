@@ -392,7 +392,7 @@ namespace CryptoNote {
     ReleaseProof getReleaseProof(const Crypto::Hash& contentHash) const;
 
     // Banking fee computation (0.1% on HEAT commitments)
-    static uint64_t computeBankingFeesFromTransactions(const std::vector<Transaction>& txs);
+    static uint64_t computeBankingFeesFromTransactions(const std::vector<Transaction>& txs, uint8_t blockMajorVersion);
 
     // Access CommitmentIndex for epoch boundary checks and fee tracking
     CommitmentIndex& getCommitmentIndex() { return m_commitmentIndex; }
@@ -571,6 +571,8 @@ namespace CryptoNote {
       bool bootstrapRepaid;
       uint64_t bonusVaultBalance;
       uint64_t bonusVaultPendingXfg;
+      uint64_t epochAuntPolFees = 0;
+      uint64_t totalAuntPolFeesCollected = 0;
 
       void serialize(ISerializer& s) {
         s(heatSupply, "heat_supply"); s(heatOnDeposit, "heat_on_deposit");
@@ -598,6 +600,8 @@ namespace CryptoNote {
         s(bootstrapRepaid, "bootstrap_repaid");
         s(bonusVaultBalance, "bonus_vault_balance");
         s(bonusVaultPendingXfg, "bonus_vault_pending_xfg");
+        s(epochAuntPolFees, "current_epoch_swap_fees");
+        s(totalAuntPolFeesCollected, "total_swap_fees_collected");
       }
     };
 
@@ -952,6 +956,8 @@ namespace CryptoNote {
     void rebuildOrderbookFromUtxoSet(uint32_t height);
     bool pushTransaction(BlockEntry &block, const Crypto::Hash &transactionHash, TxIndex transactionIndex);
     uint64_t auntPolFeesInBlock(const BlockEntry& block) const;
+    void trimFeeContributionHistory();
+    void recordEpochSnapshot(uint32_t height);
     bool processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash, uint64_t auntPolFees);
     void processFciBlock(const Block& block, uint32_t height, uint32_t epochBlocks);
     void rebuildFciState(uint32_t blockCount);

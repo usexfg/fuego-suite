@@ -588,6 +588,10 @@ bool findTransactionExtraFieldByType(const std::vector<TransactionExtraField>& t
 }
 
 bool parseTransactionExtra(const std::vector<uint8_t>& tx_extra, std::vector<TransactionExtraField>& tx_extra_fields);
+// Parses as blocks of `blockMajorVersion` do: before v11 tag 0x1D is an unknown
+// tag, so parsing stops there and fails, as it did before the tag existed.
+bool parseTransactionExtraAt(const std::vector<uint8_t>& tx_extra, std::vector<TransactionExtraField>& tx_extra_fields,
+                             uint8_t blockMajorVersion);
 bool writeTransactionExtra(std::vector<uint8_t>& tx_extra, const std::vector<TransactionExtraField>& tx_extra_fields);
 
 Crypto::PublicKey getTransactionPublicKeyFromExtra(const std::vector<uint8_t>& tx_extra);
@@ -699,6 +703,7 @@ bool addAuntPolFundToExtra(std::vector<uint8_t>& tx_extra, uint8_t asset, uint64
 bool isHeatwaveTag(const TransactionExtraField& f);
 // True if any field of the transaction is a settlement tag.
 bool carriesHeatwaveTag(const Transaction& tx);
+bool carriesHeatwaveTagAt(const Transaction& tx, uint8_t blockMajorVersion);
 Crypto::PublicKey computePoolCommitKey();
 Crypto::Hash hashOutput(const TransactionOutput& output);
 std::vector<std::string> get_messages_from_extra(const std::vector<uint8_t>& extra, const Crypto::PublicKey &txkey, const Crypto::SecretKey *recepient_secret_key);

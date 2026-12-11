@@ -86,12 +86,18 @@ enum class PeerMessageType : uint8_t {
 // ── Message payloads ─────────────────────────────────────────────────
 
 // Phase 1: Each party sends their swap public key.
+// Builds before this field existed sent none (version 1). Version 2 claim and
+// refund transactions carry no protocol-fee output, so peers on different
+// versions cannot agree on the signed message and must not start a swap.
+constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 2;
+
 struct MsgKeyExchange {
   Crypto::PublicKey swapPubKey;
   uint8_t amountProtocolVersion = 1; // v1 digest remains readable for recovery
   SwapPair pair = SwapPair::SOL;
   uint64_t xfgAmount = 0;
   AtomicAmount ctrAmount = 0;
+  uint8_t peerProtocolVersion = SWAP_PEER_PROTOCOL_VERSION;
 };
 
 // Phase 2: Bob sends adaptor point T, DLEQ Q, proof, and HTLC hashlock to Alice.

@@ -196,8 +196,8 @@ TEST(PublicAuditSnapshot, RollbackRestoresTheReportedValues) {
   Crypto::Hash txHash{};
   Crypto::PublicKey key{};
 
-  vault.addUtxo(1, 4000, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
-  vault.addUtxo(2, 9000, AssetType::XFG, VaultPartition::LP_RESERVE, txHash, key);
+  vault.addUtxo(1, 4000, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
+  vault.addUtxo(2, 9000, AssetType::XFG, VaultPartition::LP_RESERVE, txHash);
 
   const uint64_t beforeAggregate = idx.getTotalBurnedXfg();
   const uint64_t beforeEf = idx.getBurnedXfgAmount();
@@ -212,7 +212,7 @@ TEST(PublicAuditSnapshot, RollbackRestoresTheReportedValues) {
   idx.addPermanentBurn(4000, 1);
   const uint64_t claimsCounter = idx.getTotalBurnedXfg() - 6000;  // HEAT, as consensus mints it
   vault.spendUtxos(VaultPartition::CD_APY_POOL, AssetType::HEAT, 1500);
-  vault.addUtxo(3, 700, AssetType::XFG, VaultPartition::SWF, txHash, key);
+  vault.addUtxo(3, 700, AssetType::XFG, VaultPartition::SWF, txHash);
 
   EXPECT_EQ(idx.getTotalBurnedXfg(), beforeAggregate + 12000);
   EXPECT_EQ(idx.getBurnedXfgAmount(), beforeEf + 6000);

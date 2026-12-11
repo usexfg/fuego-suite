@@ -20,6 +20,8 @@
 #include "CryptoNoteCore/Currency.h"
 #include "Treasury/VaultUtxoSet.h"
 #include "Common/Int128.h"
+#include "crypto/keccak.h"
+#include "crypto/crypto.h"
 #include "Logging/LoggerGroup.h"
 #include "CryptoNoteCore/Blockchain.h"
 #include "Rpc/CoreRpcServerCommandsDefinitions.h"
@@ -366,8 +368,8 @@ void testVaultSpendNoSurplusBurn() {
   VaultUtxoSet vault;
   Crypto::Hash txHash{};
   Crypto::PublicKey key{};
-  vault.addUtxo(100, 6, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
-  vault.addUtxo(101, 9, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
+  vault.addUtxo(100, 6, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
+  vault.addUtxo(101, 9, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 15);
 
   // Overshooting spend: 6 + 9 selected for 10 needed — surplus 5 must be
@@ -378,7 +380,7 @@ void testVaultSpendNoSurplusBurn() {
   TEST(r.changeSourceIndex == 101);
   TEST(r.spentIndices.size() == 2);
   // Caller mints the change back (mirrors Blockchain::mintVaultChangeUtxo).
-  vault.addUtxo(102, r.changeAmount, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
+  vault.addUtxo(102, r.changeAmount, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 5);
 
   // Exact spend → no change.
@@ -408,9 +410,9 @@ void testVaultPartitionIsolation() {
   Crypto::PublicKey key{};
 
   // Seed three partitions with 100 HEAT each.
-  vault.addUtxo(0, 100, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
-  vault.addUtxo(1, 100, AssetType::HEAT, VaultPartition::BONUS_VAULT, txHash, key);
-  vault.addUtxo(2, 100, AssetType::HEAT, VaultPartition::GENERAL_RESERVE, txHash, key);
+  vault.addUtxo(0, 100, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
+  vault.addUtxo(1, 100, AssetType::HEAT, VaultPartition::BONUS_VAULT, txHash);
+  vault.addUtxo(2, 100, AssetType::HEAT, VaultPartition::GENERAL_RESERVE, txHash);
 
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 100);
   TEST(vault.partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT) == 100);
@@ -448,8 +450,8 @@ void testVaultSurplusMintRoundtrip() {
   Crypto::Hash txHash{};
   Crypto::PublicKey key{};
 
-  vault.addUtxo(0, 30, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
-  vault.addUtxo(1, 70, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
+  vault.addUtxo(0, 30, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
+  vault.addUtxo(1, 70, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 100);
 
   // Spend 25: selects UTXO 0 (30), surplus = 5.
@@ -459,7 +461,7 @@ void testVaultSurplusMintRoundtrip() {
   TEST(r.changeSourceIndex == 0);
 
   // Mint change back (index 2 = 5 HEAT).
-  vault.addUtxo(2, r.changeAmount, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
+  vault.addUtxo(2, r.changeAmount, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 75);
 
   // Spend 50: selectUtxos sorts ascending [5(idx2), 70(idx1)].
@@ -468,7 +470,7 @@ void testVaultSurplusMintRoundtrip() {
   TEST(r2.amountSpent == 75);
   TEST(r2.changeAmount == 25);
   TEST(r2.changeSourceIndex == 1);
-  vault.addUtxo(3, r2.changeAmount, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
+  vault.addUtxo(3, r2.changeAmount, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 25);
 }
 
@@ -483,12 +485,12 @@ void testVaultPopSymmetry() {
   Crypto::PublicKey key{};
 
   // Pre-existing UTXO from a prior block (index 0).
-  vault.addUtxo(0, 50, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
+  vault.addUtxo(0, 50, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 50);
 
   // Block connects: adds its output at index 1, and during the block's
   // transaction processing the pre-existing UTXO 0 is consumed (spent).
-  vault.addUtxo(1, 50, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash, key);
+  vault.addUtxo(1, 50, AssetType::HEAT, VaultPartition::CD_APY_POOL, txHash);
   TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 100);
 
   // The block's claim tx spends UTXO 0 (pre-existing input consumed).
@@ -1216,8 +1218,29 @@ public:
     chain.m_treasuryLpPendingXfg = xfg;
     chain.m_treasuryHeatReserve = heat;
   }
-  static bool runEpochWork(Blockchain& chain, const Block& b, uint32_t height) {
-    return chain.processBlockEpochWork(b, height, Crypto::Hash{});
+  static bool runEpochWork(Blockchain& chain, const Block& b, uint32_t height, uint64_t auntPolFees = 0) {
+    return chain.processBlockEpochWork(b, height, Crypto::Hash{}, auntPolFees);
+  }
+  static uint64_t auntPolFeesInBlock(const Blockchain& chain, const Blockchain::BlockEntry& block) {
+    return chain.auntPolFeesInBlock(block);
+  }
+  static void setEpochAuntPolFees(Blockchain& chain, uint64_t fees) { chain.m_currentEpochAuntPolFees = fees; }
+  static uint64_t totalAuntPolFeesCollected(const Blockchain& chain) { return chain.m_totalAuntPolFeesCollected; }
+  static bool coinbaseValid(Blockchain& chain, const Block& b, uint32_t height, uint64_t alreadyGenerated, uint64_t fee) {
+    uint64_t reward = 0;
+    int64_t emissionChange = 0;
+    return chain.validate_miner_transaction(b, height, 0, alreadyGenerated, fee, reward, emissionChange, {}, 0);
+  }
+  static auto emptyBlock() { return Blockchain::BlockEntry{}; }
+  static bool connectBlock(Blockchain& chain, Blockchain::BlockEntry& block) {
+    for (uint16_t t = 1; t < block.transactions.size(); ++t) {
+      if (!chain.pushTransaction(block, getObjectHash(block.transactions[t].tx), TxIndex{block.height, t})) return false;
+    }
+    return chain.pushBlock(block);
+  }
+  static void disconnectBlock(Blockchain& chain) { chain.popBlock(get_block_hash(chain.m_blocks.back().bl)); }
+  static bool spentKeyImage(const Blockchain& chain, const Crypto::KeyImage& keyImage) {
+    return chain.m_indexManager.spentKeys().contains(keyImage);
   }
   static uint64_t epochDuration(const Blockchain& chain) {
     return chain.m_currency.isTestnet() ? parameters::TESTNET_EPOCH_DURATION_BLOCKS
@@ -1589,16 +1612,10 @@ void testCoinbaseRejectsEverySettlementTag() {
 // restored. The same exit is exercised whether the block is rejected at the size
 // check or anywhere after the transactions landed.
 void testRejectedBlockUnwindsVaultSpend() {
-  Crypto::PublicKey spendPub, viewPub;
-  Crypto::SecretKey spendSec, viewSec;
-  Crypto::generate_keys(spendPub, spendSec);
-  Crypto::generate_keys(viewPub, viewSec);
-
   VaultUtxoSet vault;
-  vault.setSpendKey(spendSec);
   Crypto::Hash h{};
-  vault.addUtxo(100, 1000, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, viewPub);
-  vault.addUtxo(200, 1000, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, viewPub);
+  vault.addUtxo(100, 1000, AssetType::HEAT, VaultPartition::CD_APY_POOL, h);
+  vault.addUtxo(200, 1000, AssetType::HEAT, VaultPartition::CD_APY_POOL, h);
 
   const uint64_t before = vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT);
   TEST(before == 2000);
@@ -1624,19 +1641,12 @@ void testRejectedBlockUnwindsVaultSpend() {
 // `return` left serialize() mid-stream so every field after treasury_vault was read
 // from the wrong offset.
 void testVaultUtxoSetLpSurvivesSerialize() {
-  Crypto::PublicKey spendPub, viewPub;
-  Crypto::SecretKey spendSec, viewSec;
-  Crypto::generate_keys(spendPub, spendSec);
-  Crypto::generate_keys(viewPub, viewSec);
-
   VaultUtxoSet vault;
-  vault.setSpendKey(spendSec);
   Crypto::Hash h{};
-  vault.addUtxo(100, 777, AssetType::LP, VaultPartition::LP_RESERVE, h, viewPub);
+  vault.addUtxo(100, 777, AssetType::LP, VaultPartition::LP_RESERVE, h);
 
   CryptoNote::BinaryArray blob = CryptoNote::storeToBinary<VaultUtxoSet>(vault);
   VaultUtxoSet restored;
-  restored.setSpendKey(spendSec);
   CryptoNote::loadFromBinary<VaultUtxoSet>(restored, blob);
 
   TEST(restored.totalUtxos() == 1);
@@ -1649,62 +1659,32 @@ void testVaultUtxoSetLpSurvivesSerialize() {
   TEST(restored.partitionBalance(VaultPartition::LP_RESERVE, AssetType::LP) == 777);
 }
 
-// Adversarial: the R2-1 gate is `m_vault.isVaultKeyImage(ki)`, and every vault
-// UTXO shares one synthetic key image because every addUtxo site passes
-// m_vaultKeys.viewPub. removeAboveIndex() erases that shared key image when it
-// drops ANY vault UTXO, so a reorg that pops a vault UTXO disarms the gate for
-// the UTXOs that remain -- until the process restarts and the cache rebuilds it.
-void testVaultReorgKeepsKeyImageGate() {
-  Crypto::PublicKey spendPub, viewPub;
-  Crypto::SecretKey spendSec, viewSec;
-  Crypto::generate_keys(spendPub, spendSec);
-  Crypto::generate_keys(viewPub, viewSec);
-
-  VaultUtxoSet vault;
-  vault.setSpendKey(spendSec);
+// A reorg that pops a vault UTXO must leave the older UTXOs in place.
+void testVaultReorgKeepsOlderUtxos() {
   Crypto::Hash h{};
-  // Same shape as Blockchain: every vault UTXO names m_vaultKeys.viewPub.
+  VaultUtxoSet vault;
   vault.addUtxo(uint64_t(100) << 32 | 1, 1000, AssetType::HEAT,
-                VaultPartition::CD_APY_POOL, h, viewPub);
+                VaultPartition::CD_APY_POOL, h);
   vault.addUtxo(uint64_t(200) << 32 | 1, 1000, AssetType::HEAT,
-                VaultPartition::CD_APY_POOL, h, viewPub);
+                VaultPartition::CD_APY_POOL, h);
 
-  Crypto::KeyImage ki;
-  Crypto::generate_key_image(viewPub, spendSec, ki);
-  TEST(vault.isVaultKeyImage(ki));
-
-  // Reorg pops block 200 (Blockchain.cpp:6149). The height-100 UTXO remains.
   vault.removeAboveIndex(uint64_t(200) << 32);
   TEST(vault.totalUtxos() == 1);
-  TEST(vault.isVaultKeyImage(ki));
+  TEST(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 1000);
 }
 
-// Adversarial: the cache is the only persisted copy of `spent`, `spentCount`
-// and the key-image table the consensus gate reads. None of it was round-tripped
-// by a test before this one.
+// Adversarial: the cache is the only persisted copy of `spent` and `spentCount`.
 void testVaultSpentSurvivesSerialize() {
-  Crypto::PublicKey spendPub, viewPub;
-  Crypto::SecretKey spendSec, viewSec;
-  Crypto::generate_keys(spendPub, spendSec);
-  Crypto::generate_keys(viewPub, viewSec);
-
   VaultUtxoSet vault;
-  vault.setSpendKey(spendSec);
   Crypto::Hash h{};
-  vault.addUtxo(100, 777, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, viewPub);
-  vault.addUtxo(101, 500, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, viewPub);
+  vault.addUtxo(100, 777, AssetType::HEAT, VaultPartition::CD_APY_POOL, h);
+  vault.addUtxo(101, 500, AssetType::HEAT, VaultPartition::CD_APY_POOL, h);
   vault.markSpent(101);
   TEST(vault.spentCount() == 1);
 
-  Crypto::KeyImage ki;
-  Crypto::generate_key_image(viewPub, spendSec, ki);
-
   CryptoNote::BinaryArray blob = CryptoNote::storeToBinary<VaultUtxoSet>(vault);
 
-  // Blockchain sets the spend key in its constructor, before init() loads the
-  // cache; mirror that order.
   VaultUtxoSet restored;
-  restored.setSpendKey(spendSec);
   CryptoNote::loadFromBinary<VaultUtxoSet>(restored, blob);
 
   TEST(restored.totalUtxos() == 2);
@@ -1712,8 +1692,6 @@ void testVaultSpentSurvivesSerialize() {
   const VaultOutput* spent = restored.getOutput(101);
   TEST(spent != nullptr && spent->spent);
   TEST(restored.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == 777);
-  // Rebuilt from outputKey + spendKey, not serialized.
-  TEST(restored.isVaultKeyImage(ki));
 
   // removeAboveIndex on a *spent* entry (the untested branch) must decrement
   // spentCount rather than underflow it.
@@ -1801,45 +1779,14 @@ void testVersionHelpersAgree() {
   }
 }
 
-// Vault hardening: setSpendKey retargets the synthetic key, so the derived
-// key-image table must be rebuilt from the (now-current) spend key. Adding UTXOs
-// before the key was set registered nothing; retargeting afterwards must derive
-// for the new key and invalidate the old.
-void testVaultSetSpendKeyRebuildsKeyImageIndex() {
-  Crypto::SecretKey spendSec, viewSec, spendSec2;
-  Crypto::PublicKey spendPub, spendPub2, viewPub;
-  Crypto::generate_keys(spendPub, spendSec);
-  Crypto::generate_keys(viewPub, viewSec);
-  Crypto::generate_keys(spendPub2, spendSec2);
-
-  VaultUtxoSet vault;
-  Crypto::Hash h{};
-  vault.addUtxo(100, 1000, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, viewPub);
-
-  Crypto::KeyImage ki, ki2;
-  Crypto::generate_key_image(viewPub, spendSec, ki);
-  Crypto::generate_key_image(viewPub, spendSec2, ki2);
-  vault.setSpendKey(spendSec);
-  TEST(vault.isVaultKeyImage(ki));
-  TEST(!vault.isVaultKeyImage(ki2));
-
-  vault.setSpendKey(spendSec2);
-  TEST(!vault.isVaultKeyImage(ki));
-  TEST(vault.isVaultKeyImage(ki2));
-}
-
 // Vault hardening: allBalances() sums unspent UTXO amounts into per-partition
 // balances; the adds must saturate rather than wrap at UINT64_MAX.
 void testVaultAllBalancesSaturate() {
-  Crypto::SecretKey spendSec;
-  Crypto::PublicKey spendPub;
-  Crypto::generate_keys(spendPub, spendSec);
-
   VaultUtxoSet vault;
   Crypto::Hash h{};
   vault.addUtxo(100, std::numeric_limits<uint64_t>::max(), AssetType::HEAT,
-                VaultPartition::CD_APY_POOL, h, spendPub);
-  vault.addUtxo(101, 1, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, spendPub);
+                VaultPartition::CD_APY_POOL, h);
+  vault.addUtxo(101, 1, AssetType::HEAT, VaultPartition::CD_APY_POOL, h);
 
   VaultBalance b = vault.allBalances();
   TEST(b.heatCdFeePool == std::numeric_limits<uint64_t>::max());
@@ -1848,14 +1795,10 @@ void testVaultAllBalancesSaturate() {
 // Vault hardening: equal-amount UTXO selection must be deterministic — ties
 // resolve by global index, not unordered-map iteration order.
 void testVaultSelectUtxosDeterministicTies() {
-  Crypto::SecretKey spendSec;
-  Crypto::PublicKey spendPub;
-  Crypto::generate_keys(spendPub, spendSec);
-
   VaultUtxoSet vault;
   Crypto::Hash h{};
-  vault.addUtxo(200, 5, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, spendPub);
-  vault.addUtxo(100, 5, AssetType::HEAT, VaultPartition::CD_APY_POOL, h, spendPub);
+  vault.addUtxo(200, 5, AssetType::HEAT, VaultPartition::CD_APY_POOL, h);
+  vault.addUtxo(100, 5, AssetType::HEAT, VaultPartition::CD_APY_POOL, h);
 
   auto sel = vault.selectUtxos(VaultPartition::CD_APY_POOL, AssetType::HEAT, 5);
   TEST(!sel.empty());
@@ -2919,6 +2862,300 @@ void testAuntPolMintPremiumPushPop() {
   }
 }
 
+
+namespace {
+
+std::vector<uint8_t> auntPolFeeExtra(uint64_t amount, uint8_t bindingByte) {
+  Crypto::Hash binding{};
+  memset(binding.data, bindingByte, sizeof(binding.data));
+  std::vector<uint8_t> extra;
+  addAuntPolFeeToExtra(extra, amount, binding);
+  return extra;
+}
+
+} // namespace
+
+// TX_EXTRA_AUNTPOL_FEE (0x1D): wire form, v11 rules, one per transaction, a
+// positive amount, and the amount withheld from the miner's fee.
+void testAuntPolFeeTagRules() {
+  TestChain t("auntpol_fee_rules");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+
+  Crypto::Hash binding{};
+  memset(binding.data, 0x5A, sizeof(binding.data));
+  std::vector<uint8_t> wire;
+  TEST(addAuntPolFeeToExtra(wire, 0x0102030405060708ULL, binding));
+  TEST(wire.size() == 1 + 8 + 32 && wire[0] == TX_EXTRA_AUNTPOL_FEE && wire[0] == 0x1D);
+  TEST(wire[1] == 0x08 && wire[8] == 0x01);
+  std::vector<TransactionExtraField> fields;
+  TEST(parseTransactionExtra(wire, fields) && fields.size() == 1);
+  TEST(fields.size() == 1 && fields[0].type() == typeid(TransactionExtraAuntPolFee));
+  if (fields.size() == 1 && fields[0].type() == typeid(TransactionExtraAuntPolFee)) {
+    const auto& parsed = boost::get<TransactionExtraAuntPolFee>(fields[0]);
+    TEST(parsed.amount == 0x0102030405060708ULL && parsed.binding == binding);
+  }
+  std::vector<uint8_t> rewritten;
+  TEST(writeTransactionExtra(rewritten, fields) && rewritten == wire);
+
+  AssetFlows flows;
+  uint64_t fee = 0;
+  std::string err;
+  auto settle = [&](uint64_t xfgIn, uint64_t xfgOut, const std::vector<uint8_t>& extra) {
+    Blockchain::SettlementScratch scratch;
+    return t.chain.validateSettlement(settlementTx({xfgIn}, {keyOut(xfgOut)}, extra), 1, scratch, flows, fee, err);
+  };
+
+  // Accepted at v11; the amount is not the miner's fee.
+  TEST(settle(10 * C, 7 * C, auntPolFeeExtra(2 * C, 1)) && fee == 1 * C);
+  // Exactly covered: nothing is left for the miner, and that is allowed here.
+  TEST(settle(10 * C, 8 * C, auntPolFeeExtra(2 * C, 1)) && fee == 0);
+  // outputs + fee + amount above inputs.
+  TEST(!settle(10 * C, 9 * C, auntPolFeeExtra(2 * C, 1)) && err.find("does not cover") != std::string::npos);
+  // One atom short of the amount.
+  TEST(!settle(10 * C, 8 * C + 1, auntPolFeeExtra(2 * C, 1)) && err.find("does not cover") != std::string::npos);
+  // Zero amount.
+  TEST(!settle(10 * C, 7 * C, auntPolFeeExtra(0, 1)) && err.find("zero") != std::string::npos);
+  // Two tags in one transaction.
+  std::vector<uint8_t> twice = auntPolFeeExtra(1 * C, 1);
+  const std::vector<uint8_t> second = auntPolFeeExtra(1 * C, 2);
+  twice.insert(twice.end(), second.begin(), second.end());
+  TEST(!settle(10 * C, 7 * C, twice) && err.find("twice") != std::string::npos);
+  // Overflow of the 64-bit amount against the input total is refused, not wrapped.
+  TEST(!settle(10 * C, 7 * C, auntPolFeeExtra(UINT64_MAX, 1)));
+  // It rides alongside another settlement tag without disturbing it.
+  std::vector<uint8_t> withFund;
+  addTreasuryFundToExtra(withFund, 0, 3 * C);
+  const std::vector<uint8_t> tag = auntPolFeeExtra(2 * C, 3);
+  withFund.insert(withFund.end(), tag.begin(), tag.end());
+  TEST(settle(10 * C, 4 * C, withFund) && fee == 1 * C);
+
+  // Before v11 the pool relays no AuntPoL fee, like any other settlement tag.
+  uint64_t legacyFee = 0;
+  const Transaction tagged = settlementTx({10 * C}, {keyOut(7 * C)}, auntPolFeeExtra(2 * C, 1));
+  TEST(!t.chain.checkTransactionSettlement(tagged, legacyFee));
+  TEST(carriesHeatwaveTag(tagged));
+  TEST(t.chain.checkTransactionSettlement(settlementTx({10 * C}, {keyOut(7 * C)}, {}), legacyFee) && legacyFee == 3 * C);
+
+  // The coinbase carries none.
+  Block coinbase{};
+  coinbase.majorVersion = BLOCK_MAJOR_VERSION_11;
+  coinbase.minorVersion = BLOCK_MINOR_VERSION_1;
+  coinbase.timestamp = 1;
+  coinbase.baseTransaction.inputs.push_back(BaseInput{1});
+  coinbase.baseTransaction.unlockTime = 1 + VaultCoreTestAccess::coinbaseUnlockWindow(t.chain);
+  coinbase.baseTransaction.outputs.push_back(keyOut(50 * C));
+  TEST(VaultCoreTestAccess::prevalidateCoinbase(t.chain, coinbase, 1));
+  coinbase.baseTransaction.extra = auntPolFeeExtra(1 * C, 4);
+  TEST(!VaultCoreTestAccess::prevalidateCoinbase(t.chain, coinbase, 1));
+}
+
+// The miner's fee excludes the AuntPoL amount: a coinbase that claims it is
+// refused, one that claims only the surplus is accepted.
+void testAuntPolFeeIsNotMinerFee() {
+  TestChain t("auntpol_fee_miner");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  Blockchain::SettlementScratch scratch;
+  AssetFlows flows;
+  uint64_t fee = 0;
+  std::string err;
+  TEST(t.chain.validateSettlement(settlementTx({10 * C}, {keyOut(7 * C)}, auntPolFeeExtra(2 * C, 1)),
+                                  1, scratch, flows, fee, err));
+  TEST(fee == 1 * C);
+
+  AccountPublicAddress miner;
+  KeyPair minerSpend = generateKeyPair(), minerView = generateKeyPair();
+  miner.spendPublicKey = minerSpend.publicKey;
+  miner.viewPublicKey = minerView.publicKey;
+  const uint64_t generated = t.chain.getCoinsInCirculation();
+  // Past every checkpoint, where the reward is checked against the fee.
+  const uint32_t height = 5000000;
+  const uint8_t version = t.currency.blockMajorVersionAtHeight(height);
+  auto coinbasePaying = [&](uint64_t fees) {
+    Block b = boost::value_initialized<Block>();
+    b.majorVersion = version;
+    TEST(t.currency.constructMinerTx(version, height, 0, generated, 0, fees, miner, b.baseTransaction));
+    return b;
+  };
+  TEST(VaultCoreTestAccess::coinbaseValid(t.chain, coinbasePaying(fee), height, generated, fee));
+  TEST(!VaultCoreTestAccess::coinbaseValid(t.chain, coinbasePaying(fee + 2 * C), height, generated, fee));
+}
+
+// Connect adds the block's AuntPoL fees to the epoch counter, pop takes them
+// away, and the counter survives the saved cache. At the epoch close the
+// existing v11 split routes them 80/20 into CD_APY_POOL and BONUS_VAULT.
+void testAuntPolFeeEpochCounter() {
+  TestChain t("auntpol_fee_counter");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+
+  auto blockPaying = [&](uint32_t height, const std::vector<uint64_t>& amounts, uint8_t version) {
+    auto block = VaultCoreTestAccess::emptyBlock();
+    block.bl.majorVersion = version;
+    block.height = height;
+    block.transactions.resize(1 + amounts.size());
+    for (size_t i = 0; i < amounts.size(); ++i) {
+      block.transactions[1 + i].tx = auntPolTx(10 * C + amounts[i], {keyOut(9 * C)}, auntPolFeeExtra(amounts[i], static_cast<uint8_t>(i)));
+    }
+    return block;
+  };
+
+  auto v11Block = blockPaying(5, {2 * C, 3 * C}, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::auntPolFeesInBlock(t.chain, v11Block) == 5 * C);
+  auto v10Block = blockPaying(5, {2 * C, 3 * C}, BLOCK_MAJOR_VERSION_10);
+  TEST(VaultCoreTestAccess::auntPolFeesInBlock(t.chain, v10Block) == 0);
+
+  // Connect: the counter is exactly what the block's transactions declare.
+  TEST(t.chain.getCurrentEpochAuntPolFees() == 0);
+  Block header{};
+  header.majorVersion = BLOCK_MAJOR_VERSION_11;
+  TEST(VaultCoreTestAccess::runEpochWork(t.chain, header, 5, VaultCoreTestAccess::auntPolFeesInBlock(t.chain, v11Block)));
+  TEST(t.chain.getCurrentEpochAuntPolFees() == 5 * C);
+  TEST(VaultCoreTestAccess::runEpochWork(t.chain, header, 6, 1 * C));
+  TEST(t.chain.getCurrentEpochAuntPolFees() == 6 * C);
+
+  // Replay produces the same value: a second chain fed the same blocks agrees.
+  TestChain replayed("auntpol_fee_counter_replay");
+  TEST(replayed.ok);
+  TEST(VaultCoreTestAccess::runEpochWork(replayed.chain, header, 5, VaultCoreTestAccess::auntPolFeesInBlock(replayed.chain, v11Block)));
+  TEST(VaultCoreTestAccess::runEpochWork(replayed.chain, header, 6, 1 * C));
+  TEST(replayed.chain.getCurrentEpochAuntPolFees() == t.chain.getCurrentEpochAuntPolFees());
+
+  // Epoch close at the boundary: 80% CD yield, 20% Bonus Vault, counter reset,
+  // the boundary block's own fees counted into the next epoch.
+  const auto& pool = t.chain.getAmmPool();
+  const uint64_t price = ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat);
+  VaultCoreTestAccess::recordSpots(t.chain, 0, 16, price);
+  const uint64_t cdBefore = t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT);
+  const uint64_t bonusBefore = t.chain.getBonusVaultUtxoBalance();
+  const uint64_t collectedBefore = VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain);
+  const uint64_t closing = t.chain.getCurrentEpochAuntPolFees();
+  TEST(VaultCoreTestAccess::runEpochWork(t.chain, header, epoch, 2 * C));
+  const uint64_t cdShareXfg = closing * 80 / 100;
+  const uint64_t bonusShareXfg = closing * 20 / 100;
+  TEST(t.chain.getBonusVaultUtxoBalance() - bonusBefore == static_cast<uint64_t>(((uint128_t)bonusShareXfg * price) / C));
+  TEST(t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) - cdBefore ==
+       static_cast<uint64_t>(((uint128_t)cdShareXfg * price) / C));
+  TEST(VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain) - collectedBefore == closing);
+  TEST(t.chain.getCurrentEpochAuntPolFees() == 2 * C);
+}
+
+namespace {
+
+// Reproduces the key image the retired vault keys used to give every vault
+// UTXO: spend key from keccak(genesis hash || "xfgo_treasury_vault_v1"), output
+// key the view key derived from it.
+Crypto::KeyImage formerVaultKeyImage(const Crypto::Hash& genesisHash) {
+  static const char seed[] = "xfgo_treasury_vault_v1";
+  std::vector<uint8_t> input(genesisHash.data, genesisHash.data + sizeof(genesisHash.data));
+  input.insert(input.end(), seed, seed + sizeof(seed) - 1);
+  Crypto::Hash spendSeed;
+  keccak(input.data(), static_cast<int>(input.size()), spendSeed.data, 32);
+  Crypto::SecretKey spendKey;
+  Crypto::hash_to_scalar(spendSeed.data, sizeof(spendSeed.data), reinterpret_cast<Crypto::EllipticCurveScalar&>(spendKey));
+  Crypto::Hash viewSeed;
+  keccak(spendKey.data, 32, viewSeed.data, 32);
+  Crypto::SecretKey viewKey;
+  Crypto::hash_to_scalar(viewSeed.data, sizeof(viewSeed.data), reinterpret_cast<Crypto::EllipticCurveScalar&>(viewKey));
+  Crypto::PublicKey viewPub;
+  Crypto::secret_key_to_public_key(viewKey, viewPub);
+  Crypto::KeyImage keyImage;
+  Crypto::generate_key_image(viewPub, spendKey, keyImage);
+  return keyImage;
+}
+
+} // namespace
+
+// The vault is a consensus ledger with no keys: a transaction naming what used
+// to be the vault key image is an ordinary spend, accepted once and refused
+// the second time like any other double spend.
+void testFormerVaultKeyImageIsOrdinary() {
+  TestChain t("auntpol_former_vault_key");
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const Crypto::KeyImage keyImage = formerVaultKeyImage(t.currency.genesisBlockHash());
+  Transaction tx = auntPolTx(10 * C, {keyOut(9 * C)}, {});
+  boost::get<KeyInput>(tx.inputs[0]).keyImage = keyImage;
+  auto block = VaultCoreTestAccess::blockWith(tx, 100, BLOCK_MAJOR_VERSION_11);
+  TEST(!VaultCoreTestAccess::spentKeyImage(t.chain, keyImage));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, block));
+  TEST(VaultCoreTestAccess::spentKeyImage(t.chain, keyImage));
+  auto again = VaultCoreTestAccess::blockWith(tx, 101, BLOCK_MAJOR_VERSION_11);
+  TEST(!VaultCoreTestAccess::pushTx(t.chain, again));
+  VaultCoreTestAccess::popTx(t.chain, block);
+  TEST(!VaultCoreTestAccess::spentKeyImage(t.chain, keyImage));
+}
+
+namespace {
+
+struct ReopenedChain {
+  Logging::LoggerGroup log;
+  Currency currency;
+  RealTimeProvider timeProvider;
+  tx_memory_pool pool;
+  Blockchain chain;
+  bool ok = false;
+
+  explicit ReopenedChain(const std::filesystem::path& dir)
+      : currency(TestChain::configuredCurrency(log, [](CurrencyBuilder& builder) { builder.testnet(false); })),
+        pool(currency, chain, timeProvider, log),
+        chain(currency, pool, log, false, false) {
+    ok = chain.init(dir.string(), true);
+  }
+};
+
+} // namespace
+
+// popBlock removes exactly the fees its block connected, through the
+// production connect and pop; the saved cache and a cache rebuild both give
+// the counter back.
+void testAuntPolFeePopAndCache() {
+  const uint64_t C = parameters::COIN;
+  {
+    TestChain t("auntpol_fee_pop");
+    TEST(t.ok);
+    auto block = VaultCoreTestAccess::emptyBlock();
+    block.bl.majorVersion = BLOCK_MAJOR_VERSION_11;
+    block.bl.timestamp = 7;
+    block.height = t.chain.getCurrentBlockchainHeight();
+    block.transactions.resize(3);
+    block.transactions[1].tx = auntPolTx(10 * C, {keyOut(8 * C)}, auntPolFeeExtra(2 * C, 9));
+    block.transactions[2].tx = auntPolTx(10 * C, {keyOut(6 * C)}, auntPolFeeExtra(3 * C, 8));
+    block.bl.transactionHashes = {getObjectHash(block.transactions[1].tx), getObjectHash(block.transactions[2].tx)};
+    block.bl.baseTransaction.inputs.push_back(BaseInput{block.height});
+    block.bl.parentBlock.transactionCount = 1;
+    appendMergeMiningTagToExtra(block.bl.parentBlock.baseTransaction.extra, TransactionExtraMergeMiningTag{0, Crypto::Hash{}});
+
+    TEST(VaultCoreTestAccess::connectBlock(t.chain, block));
+    TEST(t.chain.getCurrentEpochAuntPolFees() == 5 * C);
+
+    VaultCoreTestAccess::resetToStartup(t.chain);
+    TEST(t.chain.getCurrentEpochAuntPolFees() == 5 * C);
+
+    VaultCoreTestAccess::disconnectBlock(t.chain);
+    TEST(t.chain.getCurrentEpochAuntPolFees() == 0);
+  }
+
+  std::filesystem::path dir;
+  {
+    TestChain t("auntpol_fee_cache");
+    TEST(t.ok);
+    t.keepDirectory = true;
+    dir = t.dir;
+    VaultCoreTestAccess::setEpochAuntPolFees(t.chain, 7 * C);
+    TEST(t.chain.storeCache());
+  }
+  {
+    ReopenedChain reopened(dir);
+    TEST(reopened.ok);
+    TEST(reopened.chain.getCurrentEpochAuntPolFees() == 7 * C);
+  }
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 void testAliasBurnTotalPushPop() {
   TestChain t("remint_burn_pushpop");
   TEST(t.ok);
@@ -3775,7 +4012,7 @@ int main() {
   testAuntPolPairsAtV11EpochBoundary();
   testRejectedBlockUnwindsVaultSpend();
   testVaultUtxoSetLpSurvivesSerialize();
-  testVaultReorgKeepsKeyImageGate();
+  testVaultReorgKeepsOlderUtxos();
   testVaultSpentSurvivesSerialize();
   testVersionGatesUseConsensusAuthority();
   testVersionHelpersAgree();
@@ -3810,7 +4047,6 @@ int main() {
   testVaultPartitionIsolation();
   testVaultSurplusMintRoundtrip();
   testVaultPopSymmetry();
-  testVaultSetSpendKeyRebuildsKeyImageIndex();
   testVaultAllBalancesSaturate();
   testVaultSelectUtxosDeterministicTies();
   testHearthSellIntoPoolBandConservesHeat();
@@ -3847,6 +4083,11 @@ int main() {
   testAliasRegistrationFeeBurned();
   testAuntPolCdCreationFeePushPop();
   testAuntPolMintPremiumPushPop();
+  testAuntPolFeeTagRules();
+  testAuntPolFeeIsNotMinerFee();
+  testAuntPolFeeEpochCounter();
+  testAuntPolFeePopAndCache();
+  testFormerVaultKeyImageIsOrdinary();
   testAliasBurnTotalPushPop();
   testOrderbookBootstrapEndsAtTheNetworksHeight();
   testAliasBurnOnlyWhenRegistrationSucceeds();

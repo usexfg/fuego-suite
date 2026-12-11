@@ -13,7 +13,7 @@
 | C2 | CRITICAL | AMM validation | No block-level validation for Claim/Compound | ✅ ADDRESSED | pushBlock validates tx-level (`Blockchain.cpp:3187-3199`) |
 | C3 | CRITICAL | popBlock | m_heatSupply not reversed on reorg | ✅ FIXED | `Blockchain.cpp:4173-4189` `EpochStateSnapshot` saved + restored |
 | C4 | CRITICAL | Rebalancer | Division by zero after TWAP reset | ✅ FIXED | `Blockchain.cpp:3305` epochTwapAvg before TWAP reset; TWAP in snapshot (`3930-3932`) |
-| C5 | CRITICAL | Swap fees | Fees never reach blockchain (SwapDaemon→Blockchain) | ✅ FIXED | `Blockchain.cpp:4990-4994` addSwapFee() → m_currentEpochSwapFees; SwapDaemon→RPC→Core chain complete |
+| C5 | CRITICAL | Swap fees | Fees never reach blockchain (SwapDaemon→Blockchain) | ✅ FIXED | superseded: `/addswapfee` removed; fees are paid on-chain with `TX_EXTRA_AUNTPOL_FEE` and counted in `m_currentEpochAuntPolFees` |
 | C6 | CRITICAL | CD yield | Dead code — double epoch processing | ✅ FIXED | `Blockchain.cpp:3286` consolidated in pushBlock; addNewBlock delegates only |
 | H1 | HIGH | AmmCompound | Zeroes all LP fees — zero-cost griefing | ✅ FIXED | `Blockchain.cpp:3185-3186` Compound is no-op; fees auto-compound in reserves |
 | H2 | HIGH | popTransaction | Swap reversal uses wrong reserves | ✅ FIXED | `Blockchain.cpp:4569-4589` reverses using stored reserves + correct formula |
@@ -60,7 +60,7 @@
 
 | # | Fix | Plan |
 |---|-----|------|
-| C5 | Swap fee routing | Bridge SwapDaemon fees to Blockchain m_currentEpochSwapFees |
+| C5 | Swap fee routing | Bridge swap fees to Blockchain (now `TX_EXTRA_AUNTPOL_FEE` into m_currentEpochAuntPolFees) |
 | C6 | CD yield dead code | Consolidate pushBlock + addNewBlock epoch processing |
 
 ---

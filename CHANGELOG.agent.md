@@ -1,3 +1,61 @@
+## AuntPoL fee transaction tag (0x1D); vault keys, /addswapfee and swapd treasury output removed
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commits, not pushed). Task 9 (treasury -> AuntPoL rename) is on hold by coordinator instruction and was not started.
+**Scope**: `src/Treasury/*`, `src/CryptoNoteCore/{Blockchain,Core,TransactionExtra}.*`, `src/CryptoNoteConfig.h`, `src/Rpc/*`, `src/SwapDaemon/*`, `src/Wallet*`, `src/PaymentGate/*`, `src/SimpleWallet/*`, tests, docs
+
+Owner rule: AuntPoL (protocol) funds have no public or private view key, spend key or signature path. They move only by consensus: interest payouts, transfers between vault partitions, transfers into the Hearth.
+
+Design: a swap fee is paid by an ordinary transaction carrying `TX_EXTRA_AUNTPOL_FEE` (0x1D, `TransactionExtraAuntPolFee{amount, binding}`; wire: tag, 8-byte little-endian amount, 32-byte binding). Valid from block major v11 (refused before in blocks, pool and coinbase, like 0xFF), at most one per transaction, amount > 0, excluded from the miner fee (`validateSettlement` subtracts it from the XFG surplus), overflow-checked. The block's tags are summed by `auntPolFeesInBlock` and added to `m_currentEpochAuntPolFees` in `processBlockEpochWork` after epoch-close handling (a boundary block's fees belong to the next epoch). `popBlock` subtracts the same sum; replay in `rebuildCache` goes through the same call. The amount is part of the transaction's inputs-minus-outputs gap but is not paid to the miner; consensus credits it to the epoch counter (80% CD yield pool / 20% bonus vault at epoch close from v11, pre-v11 69/11/20 retained).
+
+Deviations from the task text: amount is a fixed 8-byte field (not a varint), matching the sibling tags and avoiding malleable encodings. Constant for the XFG-leg share is `AUNTPOL_FEE_XFG_LEG_SHARE_PCT_*`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove vault keys (`VaultKeys.{h,cpp}`, `deriveVaultKeys`, `VAULT_KEY_SEED`, `m_vaultKeys`, `setSpendKey`, key-image index, `classifySpend`, R2-1 gate, `outputKey`); block cache archive 24 -> 25 | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | swapd: remove treasury key/output, `reportSwapFeeOnce`, `FuegoRpcClient::addSwapFee`, fee-report flags; claim and refund pay escrow minus network fee | Claude Code (subagent) | 2026-12-11 | DONE |
+| 3 | Remove `/addswapfee`, `on_add_swap_fee`, `COMMAND_RPC_ADD_SWAP_FEE`, `core::addSwapFee`, `Blockchain::addSwapFee` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | `TX_EXTRA_AUNTPOL_FEE` tag, consensus rules, epoch counter connect/pop/replay, renames | Claude Code (subagent) | 2026-12-11 | DONE |
+| 5 | walletd `pay_auntpol_fee`, SimpleWallet `auntpol_fee` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 6 | Tests (a)-(e), mutation-proven | Claude Code (subagent) | 2026-12-11 | DONE |
+| 7 | Docs (AGENTS.md, README.md, docs/changelog.mdx, docs/security/*) | Claude Code (subagent) | 2026-12-11 | DONE |
+| 8 | This entry | Claude Code (subagent) | 2026-12-11 | DONE |
+| 9 | Rename treasury protocol operations to AuntPoL | Claude Code (subagent) | 2026-12-11 | TODO (on hold, coordinator) |
+
+**Why deleting the R2-1 vault key-image gate is safe**: vault entries (`VaultUtxoSet`) are a consensus ledger with synthetic indices `(height<<32)|counter`; no chain output ever maps to one. The only link from a transaction to the vault was the synthetic key-image set, which no wallet could produce without the seed-derived keys. Every `m_vault` consumer is `addUtxo`, `spendUtxos`, `unSpendUtxos`, `removeAboveIndex`, `partitionBalance`/`allBalances`, `clear` and cache serialization. Test (d) reproduces the former vault key image and shows a transaction spending it is now an ordinary input.
+
+**Consensus hashes**: vault state feeds no block or state hash. `currentHearthState()` (the committed `HearthState`) holds mint price, AMM reserves, clearing price, hearthstone and FCI index only. Vault balances reach consensus through epoch payouts (CD yield, bonus, LP) and the epoch snapshot fields, not through a hash. The removed `outputKey` was serialized in the block cache only. The archive bump to 25 covers the vault layout change.
+
+**Removed symbols**: `VaultKeypair`, `deriveVaultKeys`, `isVaultViewKey`, `VAULT_KEY_SEED`, `Blockchain::m_vaultKeys`, `VaultUtxoSet::{setSpendKey, registerKeyImage, isVaultKeyImage, getOutputIndexForKeyImage, rebuildKeyImageIndex}`, `VaultKeyImageEntry`, `KeyImageHash`, `KeyImageEq`, `VaultPolicy::classifySpend`, `VaultOutput::outputKey`, `addUtxo` outputKey parameter, the R2-1 vault-spend rejection in `pushTransaction`; swapd `getTreasuryPubKey`, `m_treasuryPubKey`, `reportSwapFeeOnce`, `SwapSession::{protocolFee, treasuryPubKey, escrow_claim_fee_report_attempted, escrow_refund_fee_report_attempted}`, `CooperativeSpendTerms::{treasuryFee, treasuryKey}`, `FuegoRpcClient::addSwapFee`; `/addswapfee`, `RpcServer::on_add_swap_fee`, `COMMAND_RPC_ADD_SWAP_FEE`, `core::addSwapFee`, `Blockchain::addSwapFee`. Renamed: `m_currentEpochSwapFees` -> `m_currentEpochAuntPolFees`, `m_totalSwapFeesCollected` -> `m_totalAuntPolFeesCollected`, `m_blockSwapFeeContributions` -> `m_blockAuntPolFeeContributions`, `SWAP_FEE_{CD_SHARE,BONUS_VAULT,TREASURY_SHARE}_PCT*` -> `AUNTPOL_FEE_{CD_SHARE,BONUS_VAULT,XFG_LEG_SHARE}_PCT*`. Unchanged: RPC JSON field names (`epoch_swap_fees`, `current_epoch_swap_fees`, `swap_fees_collected`), cache labels, `SWAP_FEE_RATE_BPS`.
+
+**Tests** (`tests/CoreTests/TreasuryCoreTests.cpp`): `testAuntPolFeeTagRules`, `testAuntPolFeeIsNotMinerFee`, `testAuntPolFeeEpochCounter`, `testAuntPolFeePopAndCache`, `testFormerVaultKeyImageIsOrdinary`; swapd `test_swap_escrow_claim` asserts the claim has one output of `xfgAmount - MIN_FEE`.
+
+Mutations (each applied to `Blockchain.cpp`, `ninja -j4 core_tests`, run, restored; file diffed against the saved original after the run):
+
+| Mutation | Result |
+|----------|--------|
+| remove `xfgFee -= fee->amount` | 1526 / 1530 |
+| drop second-tag refusal | 1529 / 1530 |
+| drop zero-amount refusal | 1529 / 1530 |
+| `xfgFee < amount` -> `xfgFee + 1 < amount` | first run 1530 / 1530 (survived); test for a surplus one atom short added; rerun 1530 / 1531 |
+| remove pop subtraction in `popBlock` | 1529 / 1530 |
+| remove `TransactionExtraAuntPolFee` from `isHeatwaveTag` | 1528 / 1531 |
+| remove the pre-v11 zero in `auntPolFeesInBlock` | 1530 / 1531 |
+
+Not proven by an executable test: the pre-v11 refusal inside the per-transaction block loop (`hasAuntPolFee` in the `< V11` check near `Blockchain.cpp` 4150); pool refusal, `carriesHeatwaveTag` and coinbase refusal are tested. Test (d) has no mutation (re-adding R2-1 would need the removed keys). `testAuntPolFeePopAndCache` checks connect, `resetToStartup` (rebuild) and pop on a synthetic v11 block, and a cache store/reopen with the counter set directly; reopening a cache that contains a synthetic block is not possible because `Blockchain::init` rolls the unverifiable tail back.
+
+Follow-ups: swapd does not yet build or send the separate AuntPoL fee transaction, so swaps pay no protocol fee until it does. The `required` funding calculation in `initiate()` still reserves the 1% fee. `VaultPolicy::isPermitted` is pre-existing dead code, left alone. Pre-v11 mainnet counters fed through `/addswapfee` were not chain data and cannot be reproduced by replay.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `cd build && ninja -j4` exit 0 (101 steps in the final incremental run) | Claude Code (subagent) 2026-12-11 |
+| Tests pass | `./src/test_daemons/core_tests` -> `Passed: 1531 / 1531` (baseline 1477 before this work). `ctest -j4`: 80 of 83 pass; failures `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e`, the same three as the baseline. `ctest -R "swap|Swap"`: 4/4 pass; `test_ring_collab` passes; `./src/test_swap_escrow_claim` (not registered in ctest) `Results: 19 passed, 0 failed`. `python3 tests/docs/test_docs_fee_routing_alignment.py`: `OK` (7 tests) | Claude Code (subagent) 2026-12-11 |
+| Mutations | table above | Claude Code (subagent) 2026-12-11 |
+| All tasks done | tasks 1-8 DONE; 9 on hold | Claude Code (subagent) 2026-12-11 |
+
+---
+
 ## No new MultisignatureOutput from v11; legacy multisig deposits stay withdrawable
 
 **Started**: 2026-12-11

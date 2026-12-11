@@ -69,7 +69,7 @@ Fuego is a privacy-focused blockchain with Certificate of Deposit (CD) yield, at
     "validation_rules": {
       "minimum_lock_period": "30 days",
       "maximum_interest_rate": "20% APY",
-      "fee_pool_split": "80% to CDs, 20% to treasury"
+      "fee_pool_split": "80% to CDs, 20% to AuntPoL"
     }
   }
 }

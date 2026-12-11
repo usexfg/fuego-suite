@@ -44,7 +44,7 @@ RESIDUAL_FACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
             r"\b69%\s+of\s+(?:epoch\s+)?(?:atomic\s+)?swap\s+fees\b|\b69%\s+CD\b"
-            r"|\b20%\s+(?:of\s+)?(?:epoch\s+)?(?:atomic\s+)?swap\s+fees\s+(?:→|to|goes\s+to)\s+Treasury",
+            r"|\b20%\s+(?:of\s+)?(?:epoch\s+)?(?:atomic\s+)?swap\s+fees\s+(?:→|to|goes\s+to)\s+AuntPoL",
             re.I,
         ),
         "pre-v11 swap fee split stated as current",
@@ -160,14 +160,14 @@ class DocsFeeAlignment(unittest.TestCase):
     def setUpClass(cls):
         cls.cfg_text = CONFIG.read_text()
         cls.swap_bps = parse_uint_const("SWAP_FEE_RATE_BPS", cls.cfg_text)
-        # The split is versioned: v11 retired the treasury leg, pre-v11 blocks
+        # The split is versioned: v11 retired the AuntPoL leg, pre-v11 blocks
         # replay the 69/11/20 they settled with.
         cls.cd = parse_uint_const("AUNTPOL_FEE_CD_SHARE_PCT_V11", cls.cfg_text)
         cls.bonus = parse_uint_const("AUNTPOL_FEE_BONUS_VAULT_PCT_V11", cls.cfg_text)
-        cls.treasury = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11", cls.cfg_text)
+        cls.AuntPoL = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11", cls.cfg_text)
         cls.cd_pre = parse_uint_const("AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11", cls.cfg_text)
         cls.bonus_pre = parse_uint_const("AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11", cls.cfg_text)
-        cls.treasury_pre = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11", cls.cfg_text)
+        cls.xfg_leg_pre = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11", cls.cfg_text)
         cls.hearth_bps = parse_uint_const("HEARTH_FEE_BPS", cls.cfg_text)
         cls.hearth_cd_v11 = parse_uint_const("HEARTH_CD_SHARE_PCT_V11", cls.cfg_text)
         cls.hearth_cd_v12 = parse_uint_const("HEARTH_CD_SHARE_PCT_V12", cls.cfg_text)
@@ -180,13 +180,13 @@ class DocsFeeAlignment(unittest.TestCase):
         self.assertEqual(self.swap_bps, 100)
         self.assertEqual(self.cd, 80)
         self.assertEqual(self.bonus, 20)
-        self.assertEqual(self.treasury, 0)
-        self.assertEqual(self.cd + self.bonus + self.treasury, 100)
+        self.assertEqual(self.AuntPoL, 0)
+        self.assertEqual(self.cd + self.bonus + self.AuntPoL, 100)
         # Pre-v11 replay keeps the split those blocks settled with.
         self.assertEqual(self.cd_pre, 69)
         self.assertEqual(self.bonus_pre, 11)
-        self.assertEqual(self.treasury_pre, 20)
-        self.assertEqual(self.cd_pre + self.bonus_pre + self.treasury_pre, 100)
+        self.assertEqual(self.xfg_leg_pre, 20)
+        self.assertEqual(self.cd_pre + self.bonus_pre + self.xfg_leg_pre, 100)
         self.assertEqual(self.hearth_bps, 100)
         # v11 pays for depth (maker-heavy); v12 flips to savers.
         self.assertEqual(self.hearth_cd_v11, 30)

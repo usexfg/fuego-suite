@@ -15,7 +15,7 @@
 #include "CryptoNoteCore/TransactionPool.h"
 #include "Logging/LoggerGroup.h"
 #include "Rpc/CoreRpcServerCommandsDefinitions.h"
-#include "Treasury/VaultUtxoSet.h"
+#include "AuntPol/VaultUtxoSet.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -74,9 +74,9 @@ TEST(PublicAuditSnapshot, EveryFieldMatchesItsNamedSource) {
   EXPECT_EQ(snap.swfCollateralPendingXfg, chain.getSwfBurnedXfgPendingHeat());
   EXPECT_EQ(snap.swfXfgPermanentlyRetiredTotal, chain.getPermanentlyBurnedXfg());
 
-  EXPECT_EQ(snap.treasuryLegacyCounterXfg, chain.getTreasuryBalance());
-  EXPECT_EQ(snap.treasuryPendingXfg, chain.getTreasuryLpPendingXfg());
-  EXPECT_EQ(snap.treasuryHeatReserve, chain.getTreasuryHeatReserve());
+  EXPECT_EQ(snap.auntPolLegacyCounterXfg, chain.getAuntPolBalance());
+  EXPECT_EQ(snap.auntPolPendingXfg, chain.getAuntPolLpPendingXfg());
+  EXPECT_EQ(snap.auntPolHeatReserve, chain.getAuntPolHeatReserve());
   EXPECT_EQ(snap.bonusVaultCounterHeat, chain.getBonusVaultBalance());
 
   const VaultUtxoSet& vault = chain.getVault();
@@ -98,7 +98,7 @@ TEST(PublicAuditSnapshot, EveryFieldMatchesItsNamedSource) {
   EXPECT_EQ(snap.poolReserveHeat, pool.reserveHeat);
   EXPECT_EQ(snap.poolTotalLpShares, pool.totalLpShares);
   EXPECT_EQ(snap.protocolLpShares, chain.getProtocolLpShares());
-  const Blockchain::TreasuryLpValue lp = chain.getTreasuryLpValue();
+  const Blockchain::AuntPolLpValue lp = chain.getAuntPolLpValue();
   EXPECT_EQ(snap.protocolLpValueXfg, lp.xfg);
   EXPECT_EQ(snap.protocolLpValueHeat, lp.heat);
 

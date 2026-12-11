@@ -36,6 +36,6 @@ Older docs and strategy notes sometimes say:
 - “0.3% to LPs” as the Hearth fee — **incorrect for live `HEARTH_FEE_BPS`**
 - “LPs earn the whole Hearth flat fee” — **incorrect**; they earn the maker share (70% at v11, 30% at v12), the CD share goes to CD yield
 - “LPs earn a spread reward `|fill.price − P_clear| × amount`” — **outdated**; that belonged to the retired in-band matcher
-- “69/11/20 is the atomic swap split” — **outdated as current fact**; v11+ is **80/20** with no treasury leg, 69/11/20 is pre-v11 replay only
+- “69/11/20 is the atomic swap split” — **outdated as current fact**; v11+ is **80/20** with no AuntPoL leg, 69/11/20 is pre-v11 replay only
 
 Always prefer `src/CryptoNoteConfig.h` and the consensus fee split code.

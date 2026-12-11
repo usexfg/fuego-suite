@@ -1673,10 +1673,10 @@ core::HeatMetrics core::getHeatMetrics() const {
     m.redemptionPriceNum = 0;
     m.redemptionPriceDenom = 1;
   }
-  m.treasuryBalance = m_blockchain.getTreasuryBalance();
-  m.treasuryHeatReserve = m_blockchain.getTreasuryHeatReserve();
-  m.treasuryLpPendingXfg = m_blockchain.getTreasuryLpPendingXfg();
-  m.treasuryCounterXFG = m.treasuryLpPendingXfg;  // v12 alias — same source, both fields for compat
+  m.auntPolBalance = m_blockchain.getAuntPolBalance();
+  m.auntPolHeatReserve = m_blockchain.getAuntPolHeatReserve();
+  m.auntPolLpPendingXfg = m_blockchain.getAuntPolLpPendingXfg();
+  m.auntPolCounterXFG = m.auntPolLpPendingXfg;  // v12 alias — same source, both fields for compat
   m.swfHeatBalance = m_blockchain.getSwfHeatBalance();
   m.epochSwapFees = m_blockchain.getCurrentEpochAuntPolFees();
   {

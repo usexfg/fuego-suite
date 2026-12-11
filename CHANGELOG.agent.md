@@ -1,3 +1,24 @@
+## Rename treasury to AuntPoL (pure rename, task 9)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: identifiers, constants, files, logs, comments in `src`, `include`, `tests`; `AGENTS.md`; current reference docs
+
+Renamed: `src/Treasury` -> `src/AuntPol` (includes and the CMake glob follow), `tests/CoreTests/TreasuryCoreTests.cpp` -> `AuntPolCoreTests.cpp`, `TX_EXTRA_TREASURY_FUND` -> `TX_EXTRA_AUNTPOL_FUND` (wire byte 0xFF unchanged), `TransactionExtraTreasuryFund` -> `TransactionExtraAuntPolFund`, `addTreasuryFundToExtra` -> `addAuntPolFundToExtra`, `m_treasury*` members and `getTreasury*` accessors -> `m_auntPol*`/`getAuntPol*`, `donateToTreasury` -> `donateToAuntPol`, `COMMAND_RPC_GET_TREASURY_INFO` -> `COMMAND_RPC_GET_AUNTPOL_INFO`, `on_get_treasury_info` -> `on_get_auntpol_info`, `TREASURY_*` constants -> `AUNTPOL_*`, log and error text, the daemon `Treasury HEAT Reserve` line. `MINT_BURN_TREASURY_PCT` -> `MINT_BURN_SWF_PCT` because it is the SWF share, not AuntPoL. SWF, Eternal Flame and the dev fund keep their names.
+
+Unchanged on purpose: block cache serialization labels (`treasury_balance`, `treasury_vault`, `treasury_lp_pending_xfg` ...; the archive stays at 25, no second bump and no label change), RPC JSON field names and routes (`treasury`, `treasury_accounts`, `treasury_balance`, `treasury_counter_xfg`, `treasury_heat_reserve`, route `/get_treasury_info`, and the `struct treasury` response type behind `treasury_accounts`), the `xfgo_treasury_vault_v1` string (it reproduces the former vault key image in a test), and historical docs (deprecated features, plans, implementation plans, CD-apy models, release notes, audit findings, changelog).
+
+| Check | Before (bc2a6ca5) | After |
+|-------|-------------------|-------|
+| `./src/test_daemons/core_tests` | `Passed: 1568 / 1568` | `Passed: 1568 / 1568` |
+| `ctest -j4` | 80/83 pass; `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` fail | identical |
+| `python3 tests/docs/test_docs_fee_routing_alignment.py` | OK | OK |
+
+`tests/UnitTests/PublicAuditSnapshotTest.cpp` is not built (commented out in `tests/CMakeLists.txt`); it keeps `Bal::treasury` to match the unchanged RPC struct type. `docs/developer/VAULT_DEV_GUIDE.md` still describes the removed vault keys.
+
+---
+
 ## 0xFF treasury fund XFG splits 50/50 between the Eternal Flame and the SWF (v11+)
 
 **Started**: 2026-12-11
@@ -12,7 +33,7 @@
 | 10a | Inventory v11+ treasury credit paths | Claude Code (subagent) | 2026-12-11 | DONE |
 | 10b | Split, pop reversal, rebuild equality | Claude Code (subagent) | 2026-12-11 | DONE |
 | 10c | Tests and mutation proofs | Claude Code (subagent) | 2026-12-11 | DONE |
-| 9 | Rename treasury protocol operations to AuntPoL | Claude Code (subagent) | 2026-12-11 | TODO (not started) |
+| 9 | Rename treasury protocol operations to AuntPoL | Claude Code (subagent) | 2026-12-11 | DONE |
 
 **Inventory (path, before, after)**
 

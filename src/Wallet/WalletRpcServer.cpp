@@ -1335,7 +1335,7 @@ bool wallet_rpc_server::on_donate(const wallet_rpc::COMMAND_RPC_DONATE::request&
     WalletHelper::IWalletRemoveObserverGuard removeGuard(m_wallet, sent);
 
     Crypto::SecretKey transactionSK;
-    CryptoNote::TransactionId tx = m_wallet.donateToTreasury(transactionSK, req.amount, fee, mixin);
+    CryptoNote::TransactionId tx = m_wallet.donateToAuntPol(transactionSK, req.amount, fee, mixin);
     if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
       throw std::runtime_error("Couldn't send donation transaction");
     }

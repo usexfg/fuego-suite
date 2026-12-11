@@ -71,7 +71,7 @@ Create a single v11 classifier for every referenced output, returning either a v
 
 For a v11 commitment ring, classify **every** member and require one asset. Apply the same asset to the input amount independently of member order. If policy classes differ, require a common spend rule valid for all members; interest already needs a finite-CD-only ring, and pool-owned/unspendable members cannot serve as legal decoys. This narrows the decoy set by asset, a real privacy cost to disclose until the shielded pool supersedes rings. Extend the same rule to transfer inputs or reject them after the v11 gate. Keep the historical branch unchanged for old heights.
 
-Define a typed `TransactionValueDelta` from the verified transaction, pre-state and block height. It must account for XFG, HEAT, LP and DIGM if enabled, plus pool reserves, CD principal, CD_APY_POOL, BONUS_VAULT, treasury, pending orders and public fee. For each asset, require exact equality in checked wide arithmetic:
+Define a typed `TransactionValueDelta` from the verified transaction, pre-state and block height. It must account for XFG, HEAT, LP and DIGM if enabled, plus pool reserves, CD principal, CD_APY_POOL, BONUS_VAULT, AuntPoL, pending orders and public fee. For each asset, require exact equality in checked wide arithmetic:
 
 ```text
 user inputs + authorized issuance + authorized release from protocol state

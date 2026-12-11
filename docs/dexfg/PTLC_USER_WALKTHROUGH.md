@@ -136,7 +136,7 @@ Pick family in `src/SwapDaemon/fuego-add-swap-chain:1`: EVM → header-only `Eth
 
 ## 8. Fees (unchanged by PTLC)
 
-Swap fee 2% total (1% initiation + 1% claim) `CryptoNoteConfig.h:148` `SWAP_FEE_RATE_BPS=100` split `69 CD Yield / 11 Bonus Vault / 20 Treasury`. PTLC does not change fee. `HEAT_MINT_PREMIUM_BPS=0`. Hearth 1% taker fee separate.
+Swap fee 2% total (1% initiation + 1% claim) `CryptoNoteConfig.h:148` `SWAP_FEE_RATE_BPS=100` split `69 CD Yield / 11 Bonus Vault / 20 AuntPoL`. PTLC does not change fee. `HEAT_MINT_PREMIUM_BPS=0`. Hearth 1% taker fee separate.
 
 ---
 

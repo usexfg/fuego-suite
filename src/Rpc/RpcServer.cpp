@@ -245,7 +245,7 @@ std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction
   { "/get_fee_pool_info", { jsonMethod<COMMAND_RPC_GET_FEE_POOL_INFO>(&RpcServer::on_get_fee_pool_info), true } },
   { "/get_epoch_history", { jsonMethod<COMMAND_RPC_GET_EPOCH_HISTORY>(&RpcServer::on_get_epoch_history), true } },
   { "/estimate_cd_yield", { jsonMethod<COMMAND_RPC_ESTIMATE_CD_YIELD>(&RpcServer::on_estimate_cd_yield), true } },
-  { "/get_treasury_info", { jsonMethod<COMMAND_RPC_GET_TREASURY_INFO>(&RpcServer::on_get_treasury_info), true } },
+  { "/get_treasury_info", { jsonMethod<COMMAND_RPC_GET_AUNTPOL_INFO>(&RpcServer::on_get_auntpol_info), true } },
   { "/get_public_audit", { jsonMethod<COMMAND_RPC_GET_PUBLIC_AUDIT>(&RpcServer::on_get_public_audit), true } },
 
   // Wallet Auto-Rollover + Compound Interest
@@ -2857,9 +2857,9 @@ bool RpcServer::on_get_fee_pool_info(const COMMAND_RPC_GET_FEE_POOL_INFO::reques
     : CryptoNote::parameters::EPOCH_DURATION_BLOCKS;
   const uint64_t height = m_core.get_current_blockchain_height();
   res.fee_pool_balance = m_core.get_blockchain_storage().getFeePoolBalance();
-  res.treasury_balance = m_core.get_blockchain_storage().getTreasuryBalance();
+  res.treasury_balance = m_core.get_blockchain_storage().getAuntPolBalance();
   res.bonus_vault_balance = m_core.get_blockchain_storage().getBonusVaultBalance();
-  res.rollover_vault_balance = m_core.get_blockchain_storage().getTreasuryCounterXFG();
+  res.rollover_vault_balance = m_core.get_blockchain_storage().getAuntPolCounterXFG();
   res.current_epoch_swap_fees = m_core.get_blockchain_storage().getCurrentEpochAuntPolFees();
   res.total_cd_locked = m_core.get_blockchain_storage().getTotalCdLocked();
   res.current_epoch_number = (epochDuration > 0) ? (height / epochDuration) : 0;
@@ -2942,11 +2942,11 @@ bool RpcServer::on_estimate_cd_yield(const COMMAND_RPC_ESTIMATE_CD_YIELD::reques
   return true;
 }
 
-bool RpcServer::on_get_treasury_info(const COMMAND_RPC_GET_TREASURY_INFO::request& req,
-                                      COMMAND_RPC_GET_TREASURY_INFO::response& res) {
-  res.treasury_balance = m_core.get_blockchain_storage().getTreasuryBalance();
-  res.treasury_counter_xfg = m_core.get_blockchain_storage().getTreasuryCounterXFG();
-  res.treasury_heat_reserve = m_core.get_blockchain_storage().getTreasuryHeatReserve();
+bool RpcServer::on_get_auntpol_info(const COMMAND_RPC_GET_AUNTPOL_INFO::request& req,
+                                      COMMAND_RPC_GET_AUNTPOL_INFO::response& res) {
+  res.treasury_balance = m_core.get_blockchain_storage().getAuntPolBalance();
+  res.treasury_counter_xfg = m_core.get_blockchain_storage().getAuntPolCounterXFG();
+  res.treasury_heat_reserve = m_core.get_blockchain_storage().getAuntPolHeatReserve();
   res.swf_burned_xfg_pending_heat = m_core.get_blockchain_storage().getSwfBurnedXfgPendingHeat();
   res.bonus_vault_balance = m_core.get_blockchain_storage().getBonusVaultBalance();
   res.fee_pool_balance = m_core.get_blockchain_storage().getFeePoolBalance();
@@ -2985,9 +2985,9 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
       "and the vault UTXO balances that back them are separate values and are not "
       "summed; there is no combined XFG+HEAT treasury total.";
 
-  res.treasury_accounts.legacy_counter_xfg = atomic(snap.treasuryLegacyCounterXfg);
-  res.treasury_accounts.pending_xfg = atomic(snap.treasuryPendingXfg);
-  res.treasury_accounts.heat_reserve = atomic(snap.treasuryHeatReserve);
+  res.treasury_accounts.legacy_counter_xfg = atomic(snap.auntPolLegacyCounterXfg);
+  res.treasury_accounts.pending_xfg = atomic(snap.auntPolPendingXfg);
+  res.treasury_accounts.heat_reserve = atomic(snap.auntPolHeatReserve);
   res.treasury_accounts.bonus_vault_counter_heat = atomic(snap.bonusVaultCounterHeat);
   res.treasury_accounts.vault_general_xfg = atomic(snap.vaultGeneralXfg);
   res.treasury_accounts.vault_general_heat = atomic(snap.vaultGeneralHeat);
@@ -3108,8 +3108,8 @@ bool RpcServer::on_get_heat_metrics(const COMMAND_RPC_GET_HEAT_METRICS::request&
   res.total_burned_xfg = metrics.totalBurnedXfg;
   res.redemption_price_num = metrics.redemptionPriceNum;
   res.redemption_price_denom = metrics.redemptionPriceDenom;
-  res.treasury_balance = metrics.treasuryBalance;
-  res.treasury_counter_xfg = metrics.treasuryCounterXFG;
+  res.treasury_balance = metrics.auntPolBalance;
+  res.treasury_counter_xfg = metrics.auntPolCounterXFG;
   res.swf_burned_xfg_pending_heat = metrics.swfBurnedXfgPendingHeat;
   res.epoch_swap_fees = metrics.epochSwapFees;
   res.vault_heat_cd_fee_pool = metrics.vaultHeatCdFeePool;
@@ -3199,8 +3199,8 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
     on_amm_pool_info(COMMAND_RPC_AMM_POOL_INFO::request(), amm);
     res.amm = amm;
 
-    COMMAND_RPC_GET_TREASURY_INFO::response treasury;
-    on_get_treasury_info(COMMAND_RPC_GET_TREASURY_INFO::request(), treasury);
+    COMMAND_RPC_GET_AUNTPOL_INFO::response treasury;
+    on_get_auntpol_info(COMMAND_RPC_GET_AUNTPOL_INFO::request(), treasury);
     res.treasury = treasury;
 
     COMMAND_RPC_GET_FUEGO_PRICE::response price;

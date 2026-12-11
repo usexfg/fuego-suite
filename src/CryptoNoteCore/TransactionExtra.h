@@ -94,7 +94,7 @@
 #define TX_EXTRA_MARKET_BUY_AUTH            0xFC
 #define TX_EXTRA_MARKET_SELL_AUTH           0xFD
 #define TX_EXTRA_LIMIT_WITHDRAW             0xFE
-#define TX_EXTRA_TREASURY_FUND              0xFF
+#define TX_EXTRA_AUNTPOL_FUND              0xFF
 #define TX_EXTRA_NONCE_PAYMENT_ID           0x00
 
 namespace CryptoNote {
@@ -379,9 +379,9 @@ struct TransactionExtraLimitWithdraw {
 };
 
 // v12+: burns `amount` of `asset` (0 = XFG, 1 = HEAT) as a contribution to the
-// Treasury LP Manager (counter-funded LP provisioning). No output is created —
-// the amount is destroyed and credited to the treasury counter.
-struct TransactionExtraTreasuryFund {
+// AuntPoL LP Manager (counter-funded LP provisioning). No output is created —
+// the amount is destroyed and credited to the AuntPoL counter.
+struct TransactionExtraAuntPolFund {
   uint8_t  asset;
   uint64_t amount;
 };
@@ -573,7 +573,7 @@ bool addDepositSecretToExtra(std::vector<uint8_t>& tx_extra,
 bool getDepositSecretFromExtra(const std::vector<uint8_t>& tx_extra,
                                 TransactionExtraDepositSecret& out);
 
-typedef boost::variant<CryptoNote::TransactionExtraPadding, CryptoNote::TransactionExtraPublicKey, CryptoNote::TransactionExtraAdditionalPubKeys, CryptoNote::TransactionExtraJanusBase, CryptoNote::TransactionExtraNonce, CryptoNote::TransactionExtraMergeMiningTag, CryptoNote::tx_extra_message, CryptoNote::TransactionExtraTTL, CryptoNote::TransactionExtraMinerBasketVote, CryptoNote::TransactionExtraMinerParadioVote, CryptoNote::TransactionExtraAliasRegistration, CryptoNote::TransactionExtraAliasRelease, CryptoNote::TransactionExtraAliasTransfer, CryptoNote::TransactionExtraHeatCommitment, /* TransactionExtraSimpleCD REMOVED */ /* TransactionExtraColdCommitment REMOVED */ /* TransactionExtraColdMigration REMOVED */ /* TransactionExtraDepositReceipt REMOVED */ CryptoNote::TransactionExtraBurnReceipt, /* TransactionExtraLegacyBond REMOVED */ /* TransactionExtraLegacyBondClaim REMOVED */ CryptoNote::TransactionExtraCdBonusClaim, CryptoNote::TransactionExtraAmmSwap, CryptoNote::TransactionExtraAmmAddLiquidity, CryptoNote::TransactionExtraAmmRemoveLiquidity, CryptoNote::TransactionExtraAmmCompound, CryptoNote::TransactionExtraAmmClaim, CryptoNote::TransactionExtraHeatMintAuth, CryptoNote::TransactionExtraHeatSendAuth, CryptoNote::TransactionExtraAmmSwapAuth, CryptoNote::TransactionExtraLpAddAuth, CryptoNote::TransactionExtraLpRemoveAuth, CryptoNote::TransactionExtraOrderPlace, CryptoNote::TransactionExtraOrderCancel, CryptoNote::TransactionExtraMarketBuyAuth, CryptoNote::TransactionExtraMarketSellAuth, CryptoNote::TransactionExtraLimitDeposit, CryptoNote::TransactionExtraLimitWithdraw, CryptoNote::TransactionExtraTreasuryFund, CryptoNote::TransactionExtraCdCreationFee, CryptoNote::TransactionExtraRemintBurn, CryptoNote::TransactionExtraAuntPolFee> TransactionExtraField;
+typedef boost::variant<CryptoNote::TransactionExtraPadding, CryptoNote::TransactionExtraPublicKey, CryptoNote::TransactionExtraAdditionalPubKeys, CryptoNote::TransactionExtraJanusBase, CryptoNote::TransactionExtraNonce, CryptoNote::TransactionExtraMergeMiningTag, CryptoNote::tx_extra_message, CryptoNote::TransactionExtraTTL, CryptoNote::TransactionExtraMinerBasketVote, CryptoNote::TransactionExtraMinerParadioVote, CryptoNote::TransactionExtraAliasRegistration, CryptoNote::TransactionExtraAliasRelease, CryptoNote::TransactionExtraAliasTransfer, CryptoNote::TransactionExtraHeatCommitment, /* TransactionExtraSimpleCD REMOVED */ /* TransactionExtraColdCommitment REMOVED */ /* TransactionExtraColdMigration REMOVED */ /* TransactionExtraDepositReceipt REMOVED */ CryptoNote::TransactionExtraBurnReceipt, /* TransactionExtraLegacyBond REMOVED */ /* TransactionExtraLegacyBondClaim REMOVED */ CryptoNote::TransactionExtraCdBonusClaim, CryptoNote::TransactionExtraAmmSwap, CryptoNote::TransactionExtraAmmAddLiquidity, CryptoNote::TransactionExtraAmmRemoveLiquidity, CryptoNote::TransactionExtraAmmCompound, CryptoNote::TransactionExtraAmmClaim, CryptoNote::TransactionExtraHeatMintAuth, CryptoNote::TransactionExtraHeatSendAuth, CryptoNote::TransactionExtraAmmSwapAuth, CryptoNote::TransactionExtraLpAddAuth, CryptoNote::TransactionExtraLpRemoveAuth, CryptoNote::TransactionExtraOrderPlace, CryptoNote::TransactionExtraOrderCancel, CryptoNote::TransactionExtraMarketBuyAuth, CryptoNote::TransactionExtraMarketSellAuth, CryptoNote::TransactionExtraLimitDeposit, CryptoNote::TransactionExtraLimitWithdraw, CryptoNote::TransactionExtraAuntPolFund, CryptoNote::TransactionExtraCdCreationFee, CryptoNote::TransactionExtraRemintBurn, CryptoNote::TransactionExtraAuntPolFee> TransactionExtraField;
 
 template<typename T>
 bool findTransactionExtraFieldByType(const std::vector<TransactionExtraField>& tx_extra_fields, T& field) {
@@ -689,10 +689,10 @@ bool addLimitWithdrawToExtra(std::vector<uint8_t>& tx_extra,
                              const Crypto::PublicKey& viewPublicKey,
                              const Crypto::Hash& outputsHash,
                              const Crypto::Signature& proof);
-bool addTreasuryFundToExtra(std::vector<uint8_t>& tx_extra, uint8_t asset, uint64_t amount);
+bool addAuntPolFundToExtra(std::vector<uint8_t>& tx_extra, uint8_t asset, uint64_t amount);
 
 // True if the field is a HEAT/Hearth settlement tag -- one that changes pool,
-// treasury, orderbook or CD state. Declared here (defined in Blockchain.cpp) so
+// AuntPoL, orderbook or CD state. Declared here (defined in Blockchain.cpp) so
 // that `prevalidate_miner_transaction` and the tests share ONE list. It was
 // previously duplicated as a hand-maintained coinbase blacklist that had drifted
 // out of sync, which let the retired legacy LP tags through on the coinbase path.

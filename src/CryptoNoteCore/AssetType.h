@@ -36,7 +36,7 @@ struct AssetBalance {
 // and its outputs create. Sources are value the protocol pays into the
 // transaction with no input behind it (pool and escrow payouts, LP shares,
 // minted HEAT); sinks are value that leaves it with no output (pool and escrow
-// deposits, burns, treasury funding). Every source and sink comes from the
+// deposits, burns, AuntPoL funding). Every source and sink comes from the
 // transaction's declared settlement amounts (Blockchain::computeAssetFlows).
 struct AssetFlows {
     AssetBalance in;

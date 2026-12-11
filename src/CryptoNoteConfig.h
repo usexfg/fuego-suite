@@ -297,8 +297,8 @@ const uint64_t BANKING_FEE_BPS_DIVISOR = 10000; // basis point denominator
 // Atomic-swap fee split, by block major version (percent, divisor 100).
 //
 // v11 routes the whole fee to the two places that pay for the swap product:
-// CD yield and the Bonus Vault that floors it. The treasury leg is retired at
-// v11 — the treasury's Hearth LP position is funded by the mint premium and
+// CD yield and the Bonus Vault that floors it. The AuntPoL leg is retired at
+// v11 — the AuntPoL's Hearth LP position is funded by the mint premium and
 // the SWF instead — but the constant and its accumulator stay so pre-v11
 // blocks replay with the split they actually settled.
 const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11 =
@@ -306,14 +306,14 @@ const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11 =
 const uint64_t AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11 =
     11; // pre-v11: 11% of epoch swap fees → Bonus Vault (yield floor reserve)
 const uint64_t AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11 =
-    20; // pre-v11: 20% of epoch swap fees → Treasury Reserve
+    20; // pre-v11: 20% of epoch swap fees → AuntPoL Reserve
 
 const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_V11 =
     80; // v11+: 80% of epoch swap fees → CD Yield Pool
 const uint64_t AUNTPOL_FEE_BONUS_VAULT_PCT_V11 =
     20; // v11+: 20% of epoch swap fees → Bonus Vault (yield floor reserve)
 const uint64_t AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11 =
-    0; // v11+: treasury leg retired (kept so legacy counters still replay)
+    0; // v11+: AuntPoL leg retired (kept so legacy counters still replay)
 // Yield floor: in an epoch whose fee-derived rate falls below this, the
 // Bonus Vault tops each CD up to it. Flat — independent of term, since
 // base interest already compounds and so already rewards duration.
@@ -342,26 +342,26 @@ const double HEAT_PEG_USD =
 // HEAT mint burn split
 const uint64_t MINT_BURN_EF_PCT =
     50; // 50% of XFG burned → Eternal Flame (permanent deflation)
-const uint64_t MINT_BURN_TREASURY_PCT = 50; // 50% of XFG burned → Treasury
+const uint64_t MINT_BURN_SWF_PCT = 50; // 50% of XFG burned → SWF
 
-// Treasury sub-allocation (of treasury share from mint burn)
-const uint64_t TREASURY_LP_PCT =
-    60; // 60% of treasury → LP Reserve (CD yield floor + Hearth LP)
-const uint64_t TREASURY_RESERVE_PCT =
-    40; // 40% of treasury → Reserve Balance (CD yield floor backstop)
+// AuntPoL sub-allocation
+const uint64_t AUNTPOL_LP_PCT =
+    60; // 60% of AuntPoL → LP Reserve (CD yield floor + Hearth LP)
+const uint64_t AUNTPOL_RESERVE_PCT =
+    40; // 40% of AuntPoL → Reserve Balance (CD yield floor backstop)
 
-// Autonomous Treasury Vault
+// Autonomous AuntPoL Vault
 const uint64_t VAULT_EPOCH_SNAPSHOT_DEPTH = 100;
 
-// Treasury virtual counter intervals (in epochs)
-const uint32_t TREASURY_COUNTER_XFG_MINT_EPOCH_INTERVAL =
+// AuntPoL virtual counter intervals (in epochs)
+const uint32_t AUNTPOL_COUNTER_XFG_MINT_EPOCH_INTERVAL =
     8; // every 8th epoch: convert SWF burn credits → counter HEAT
 const uint64_t GENERAL_RESERVE_EPOCH_CONVERT_PCT =
     80; // 80% of GENERAL_RESERVE swap fee XFG converted at epoch boundary
 
 // Bootstrap repayment
 const uint64_t BOOTSTRAP_REPAY_PCT =
-    20; // 20% of treasury swap fee share → bootstrap repayment vault
+    20; // 20% of AuntPoL swap fee share → bootstrap repayment vault
 
 // REMOVED: legacy bond constants (0xCB/0xCC retired — no bond claims exist)
 
@@ -759,7 +759,7 @@ const uint32_t MAX_MARKET_ORDER_LEVELS = 5;
 const uint32_t MIN_DISTINCT_PARTIES = 2;
 const uint32_t DEFAULT_ORDER_EXPIRATION_BLOCKS = 12600; // ~1 week
 const uint32_t HEARTH_DEPTH_BAND_PCT = 10;
-// Mint premium funds treasury reserves.
+// Mint premium funds AuntPoL reserves.
 
 const uint8_t BLOCK_MINOR_VERSION_0 = 0;
 const uint8_t BLOCK_MINOR_VERSION_1 = 1;

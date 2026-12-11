@@ -74,7 +74,7 @@ struct EpochReport {
   uint64_t swapFeesCollected = 0;
   uint64_t totalCdLockedAtStart = 0;
   uint64_t feeRateFixedPoint = 0;
-  uint64_t treasuryBalance = 0;
+  uint64_t auntPolBalance = 0;
   uint64_t rolloverVaultBalance = 0;
   uint64_t totalBurnedXfg = 0;       // cumulative XFG burned for HⲶ∆T minting
   uint64_t totalEternalFlame = 0;    // cumulative XFG in Eternal Flame (50% of burn)
@@ -89,7 +89,7 @@ struct EpochReport {
     s(swapFeesCollected, "swap_fees_collected");
     s(totalCdLockedAtStart, "total_cd_locked_at_start");
     s(feeRateFixedPoint, "fee_rate_fixed_point");
-    s(treasuryBalance, "treasury_balance");
+    s(auntPolBalance, "treasury_balance");
     s(rolloverVaultBalance, "rollover_vault_balance");
     s(totalBurnedXfg, "total_burned_xfg");
     s(totalEternalFlame, "total_eternal_flame");

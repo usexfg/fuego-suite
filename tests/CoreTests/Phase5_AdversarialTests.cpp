@@ -213,11 +213,11 @@ int main() {
     // Simulate swap execution with correct pool state changes
     uint64_t newXfg = xfg, newHeat = heat;
     if (action.direction == RebalanceAction::SWAP_XFG_FOR_HEAT) {
-      // Treasury sends XFG to pool, receives HEAT
+      // AuntPoL sends XFG to pool, receives HEAT
       newXfg = xfg + action.inputAmount;   // XFG added to pool
       newHeat = heat - action.outputAmount; // HEAT removed from pool
     } else if (action.direction == RebalanceAction::SWAP_HEAT_FOR_XFG) {
-      // Treasury sends HEAT to pool, receives XFG
+      // AuntPoL sends HEAT to pool, receives XFG
       newXfg = xfg - action.outputAmount;  // XFG removed from pool
       newHeat = heat + action.inputAmount;  // HEAT added to pool
     }

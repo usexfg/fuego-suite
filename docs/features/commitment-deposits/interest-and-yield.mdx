@@ -15,7 +15,7 @@ HEAT CD interest comes from **protocol revenue**, not inflation.
 | **Atomic swap fee** (SwapXFG TUI / DeXFG tab) | **1% initiation + 1% claim = 2%** per swap (`SWAP_FEE_RATE_BPS`) | **80%** → CD yield (`SWAP_FEE_CD_SHARE_PCT_V11`) |
 | **Hearth swap fee** (on-chain Hearth DEX) | **1%** per trade (`HEARTH_FEE_BPS`) | 30% → CD accumulator at v11 (70% at v12); remainder is the maker rebate |
 
-Atomic swap remainder at v11+: **20%** Bonus Vault, **0%** Treasury. Pre-v11 blocks settled 69 CD / 11 Bonus / 20 Treasury and replay that split.
+Atomic swap remainder at v11+: **20%** Bonus Vault, **0%** AuntPoL. Pre-v11 blocks settled 69 CD / 11 Bonus / 20 AuntPoL and replay that split.
 
 More swap + Hearth volume → more yield. Quiet periods → lower yield. No fixed APY guarantee.
 
@@ -66,4 +66,4 @@ Interest is claimed on **withdraw** or **rollover**, not as a separate “claim 
 
 - “0.3% LP fee funds CDs” — wrong  
 - “100% of swap fees to CDs” — wrong (80% at v11, 69% pre-v11)  
-- “69/11/20 is the current split” — outdated; it is pre-v11 replay only. v11+ is 80/20 with no treasury leg.
+- “69/11/20 is the current split” — outdated; it is pre-v11 replay only. v11+ is 80/20 with no AuntPoL leg.

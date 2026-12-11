@@ -37,7 +37,7 @@ fuego-suite/
 - **Balanced LP deposits only** — single-sided deposits mint no shares (no dilution); shares are fair pro-rata at the pool ratio
 - Taker pays the 1% fee; the split is versioned (`hearthCdSharePct`): **v11 pays 30% CD / 70% maker**, **v12 flips to 70% CD / 30% maker**. The CD share is debited into the HEAT-denominated `cdHearthFeeAccumulator` → minted into `CD_APY_POOL` at the epoch boundary; the maker share is the rebate (auction makers, or LPs on pool fills); consumed XFG burned 50/50 (EF/SWF)
 - The gossiped in-band CLOB matcher, `MIN_DISTINCT_PARTIES`, and unbacked orders are **retired**
-- **Treasury LP Manager (AuntPoL)**: the protocol's own ratio-paired LP position. **v11:** the 1% mint premium funds both legs (withheld premium XFG = **XFG leg**, the HEAT it buys = **HEAT leg**); CDs, and with them the CD creation fee, start at v12. **v12+: one source per leg** — the CD creation fee is the **XFG leg**, the mint premium's HEAT is the **HEAT leg** and its XFG is burned. Plus HEAT donations. The two pair at the pool ratio; no SWF transfer and no cross-conversion. Compounds and drives bootstrap repayment (two-leg owned-reserves check)
+- **AuntPoL LP Manager (AuntPoL)**: the protocol's own ratio-paired LP position. **v11:** the 1% mint premium funds both legs (withheld premium XFG = **XFG leg**, the HEAT it buys = **HEAT leg**); CDs, and with them the CD creation fee, start at v12. **v12+: one source per leg** — the CD creation fee is the **XFG leg**, the mint premium's HEAT is the **HEAT leg** and its XFG is burned. Plus HEAT donations. The two pair at the pool ratio; no SWF transfer and no cross-conversion. Compounds and drives bootstrap repayment (two-leg owned-reserves check)
 
 ### HEAT Flatcoin (colored coin)
 - Not fiat based, peg targets purchasing power only; adjusts for inflation/CPI
@@ -76,8 +76,8 @@ Any genuinely new stream is fine — and should be considered — provided it cl
 that bar: real value received, with no HEAT claim already issued against it.
 
 NOT protocol earnings:
-- **Mint premium**: 1% of the declared burn (`HEAT_MINT_PREMIUM_BPS = 100`, v11+). It is a haircut **inside** the burn, not a surcharge: at v11 the withheld `premiumXfg` is the **AuntPoL XFG leg** (`m_treasuryLpPendingXfg`, not burned); from v12 it is burned (`mintPremiumFundsXfgLeg`). The `heat(premiumXfg)` it buys is the **AuntPoL HEAT leg** (`m_treasuryHeatReserve`). Not revenue — it is the protocol's own LP inventory.
-- **CD creation fee**: consensus-enforced, 0.25% (6-epoch CD) rising linearly to 1% (72-epoch CD) of the HEAT deposited, valued at the mint oracle price and paid in **XFG** (`cdCreationFeeXfg`). Declared in `TransactionExtraCdCreationFee` (must cover the computed fee); the whole declared amount is credited to the **AuntPoL XFG leg** (`m_treasuryLpPendingXfg`). The network fee is separate: only the XFG surplus beyond the declared CD fee goes to the miner. No dev tax: nothing goes to `FUEGO_DEV_FUND_ADDRESS`. NOT protocol revenue, NOT CD yield — protocol LP inventory.
+- **Mint premium**: 1% of the declared burn (`HEAT_MINT_PREMIUM_BPS = 100`, v11+). It is a haircut **inside** the burn, not a surcharge: at v11 the withheld `premiumXfg` is the **AuntPoL XFG leg** (`m_auntPolLpPendingXfg`, not burned); from v12 it is burned (`mintPremiumFundsXfgLeg`). The `heat(premiumXfg)` it buys is the **AuntPoL HEAT leg** (`m_auntPolHeatReserve`). Not revenue — it is the protocol's own LP inventory.
+- **CD creation fee**: consensus-enforced, 0.25% (6-epoch CD) rising linearly to 1% (72-epoch CD) of the HEAT deposited, valued at the mint oracle price and paid in **XFG** (`cdCreationFeeXfg`). Declared in `TransactionExtraCdCreationFee` (must cover the computed fee); the whole declared amount is credited to the **AuntPoL XFG leg** (`m_auntPolLpPendingXfg`). The network fee is separate: only the XFG surplus beyond the declared CD fee goes to the miner. No dev tax: nothing goes to `FUEGO_DEV_FUND_ADDRESS`. NOT protocol revenue, NOT CD yield — protocol LP inventory.
 
 - **Re-mint burn / dev donation** (`TX_EXTRA_REMINT_BURN`, v11+; wallet command and walletd method `dev_donate`; alias registrations use the same burn): its own burn type and counter (`m_remintBurnedXfg`), apart from HEAT, the SWF and the Eternal Flame. Any transaction may carry one; consensus withholds it from the miner. At each FCI quarter boundary (every 18 epochs) the coinbase must end with one output paying the not-yet-re-minted total to the dev fund (`remintDue`, checked with the dev view key; outside the block reward and emission; reversed on pop). `/heat_metrics`: `remint_burned_xfg`, `reminted_xfg`.
 - **Aliases open at v12** (owner decision 2026-11-27): v11 blocks and the pool refuse every alias tag (0xEA, 0xEC, 0xED) in `validateAliasOwners`, `aliasTagsApply` and `aliasTagsCannotApply`; wallets refuse to register before v12; blocks before v11 replay unchanged. Alias owners are `(0, ALIAS_MINOR_BASE + k)`, `ALIAS_MINOR_BASE = 0x80000000`, k from 0; payment subaddresses stay below the base (`choosePaymentSubaddressIndex`, walletd `create_subaddress`), so an owner is never handed to a payer.
@@ -89,7 +89,7 @@ NOT protocol earnings:
 3. Height-based expiry on `m_limitDeposits` (expired stay claimable, skip this block's fills)
 4. Call auction: user deposits + 0xF0 pool orders; user-vs-user fills move escrow/proceeds; pool fills move `reserve*`
 5. AMM backstop: unfilled user deposits vs constant-product curve at live spot, capped by `HEARTH_BACKSTOP_MAX_BPS`
-6. Write P_clear + depth stats to block header; Treasury LP Manager epoch work when the epoch closes
+6. Write P_clear + depth stats to block header; AuntPoL LP Manager epoch work when the epoch closes
 
 ### Cryptographic Primitives
 - Ring signatures: MLSAG with OSPEAD decoy selection
@@ -132,7 +132,7 @@ NOT protocol earnings:
 | Path | Auth | Purpose |
 |------|------|---------|
 | `/json_rpc` | varies | JSON-RPC methods (balance, transfers, etc.) |
-| `/heat_metrics` | open | HEAT supply, redemption price, treasury |
+| `/heat_metrics` | open | HEAT supply, redemption price, AuntPoL |
 | `/amm_quote` | open | Quote a swap amount |
 | `/amm_pool_info` | open | Pool reserves, spot price |
 

@@ -257,7 +257,7 @@ Create `HEARTH_MARKET_MAKER_GUIDE.md` with:
 | User market buy   | No extra fee   | Pool via spread   |
 | User market sell  | No extra fee   | Pool via spread   |
 | Out-of-band fills | No extra fee   | LP reserves via spread |
-| Mint premium      | Mint user      | Treasury          |
+| Mint premium      | Mint user      | AuntPoL          |
 
 The pool earns spread on every fill (|fillPrice - P_clear| × amount / COIN).
 This accumulates in `accumulatedLpFeesHeat`/`accumulatedLpFeesXfg`.

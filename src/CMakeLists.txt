@@ -13,8 +13,8 @@ file(GLOB_RECURSE Common Common/*)
 file(GLOB_RECURSE Crypto crypto/*)
 add_library(Crypto STATIC ${Crypto})
 file(GLOB_RECURSE CryptoNoteCore CryptoNoteCore/* CryptoNoteConfig.h DynamicRingSize.cpp OSPEADDecoySelection.cpp)
-file(GLOB_RECURSE Treasury Treasury/*)
-list(APPEND CryptoNoteCore ${Treasury})
+file(GLOB_RECURSE AuntPoL AuntPol/*)
+list(APPEND CryptoNoteCore ${AuntPoL})
 file(GLOB_RECURSE CryptoNoteProtocol CryptoNoteProtocol/*)
 file(GLOB_RECURSE Daemon Daemon/*)
 list(APPEND Daemon SwapDaemon/SwapHashLock.cpp)
@@ -757,9 +757,9 @@ target_link_libraries(test_orderbook_auction PRIVATE
 target_include_directories(test_orderbook_auction PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
 
-# Treasury/core consensus unit tests (F0-F3 invariants)
+# AuntPol/core consensus unit tests (F0-F3 invariants)
 add_executable(core_tests
-    ../tests/CoreTests/TreasuryCoreTests.cpp)
+    ../tests/CoreTests/AuntPolCoreTests.cpp)
 target_link_libraries(core_tests PRIVATE
     CryptoNoteCore Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 target_include_directories(core_tests PRIVATE

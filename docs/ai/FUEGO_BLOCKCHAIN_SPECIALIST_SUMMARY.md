@@ -24,7 +24,7 @@
   - Maps to Fuego's crypto primitives (Ed25519, Schnorr, Ring signatures, etc.)
 
 - **FeeDistributionAnalyzer**: Analyzes epoch-based fee distribution
-  - `analyze_epoch_distribution()`: 80% CD pool / 20% treasury split
+  - `analyze_epoch_distribution()`: 80% CD pool / 20% AuntPoL split
   - Based on `CommitmentIndex::recordEpochFeeRate()` logic
 
 - **FuegoBlockchainSpecialist**: Main integration class
@@ -80,7 +80,7 @@
 - **Zero-Knowledge Proofs**: ZK-SNARKs/STARKs support
 
 ### 5. Fee Distribution Mechanics
-- **80/20 Split**: 80% to CD pool, 20% to treasury
+- **80/20 Split**: 80% to CD pool, 20% to AuntPoL
 - **Epoch Processing**: 900-block epoch boundaries
 - **Proportional Distribution**: Based on CD locked amount
 

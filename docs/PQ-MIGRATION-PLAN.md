@@ -35,7 +35,7 @@ Swap system (secp256k1):
 
 Infrastructure:
 - P2p handshake signatures: `src/P2p/NetNode.cpp:1544` (Ed25519).
-- Treasury vault keys / checkpoints: `src/Treasury/VaultKeys.cpp`, checkpoint verification in `src/CryptoNoteCore/` — Ed25519.
+- AuntPoL vault keys / checkpoints: `src/AuntPol/VaultKeys.cpp`, checkpoint verification in `src/CryptoNoteCore/` — Ed25519.
 - Docs: `docs/aliases/group-aliases-plan.md:631` contains the false claim "quantum-resistant (based on discrete log)" — fix before any implementation work starts there.
 
 ## 4. Phase plan
@@ -72,7 +72,7 @@ What we can protect now without consensus changes: everything off-chain.
 - New transaction types in `src/CryptoNoteCore/`: pool transfer (shield), pool spend (unshield), pool-to-pool. Consensus rules for nullifier set, tree state, and STARK verification in the block validation path.
 - Fee/size accounting: STARK proof size and verify cost priced into fees; batching across the block.
 - Aggregation layer (agreed Oct 1): permissionless per-block recursive folding, added in Phase 4 only. Individual wallets keep generating their own spend proofs (witness never leaves the sender's device; miners/aggregators never see secrets). Anyone (miner, pool, node operator, third-party service) may fold the proofs of the txs they include into one recursive STARK at block-build time; full nodes verify the single aggregate at block validation. Do NOT fold in the mempool (tx churn makes pre-folded bundles stale). Keep the individual proofs in the block alongside the aggregate until the aggregation layer has soaked (fallback verification, debugging, DoS-resistance); drop them in a later upgrade.
-- Checkpoints/treasury: ML-DSA (or threshold ML-DSA) for checkpoint and vault keys; re-derive VaultKeys with PQ scheme.
+- Checkpoints/AuntPoL: ML-DSA (or threshold ML-DSA) for checkpoint and vault keys; re-derive VaultKeys with PQ scheme.
 - Swaps: HTLC (hash-based, PQ-safe) promoted to primary for cross-chain during transition; PTLC/adaptor privacy deferred pending lattice adaptor signatures or STARK-based swap proofs. Keep `kCrossCurveDleqAvailable = false`.
 - Activation: feature-flag on testnet, soak period (target: 3+ months), then mainnet via network-upgrade height. Migration window with a legacy-pool freeze/sunset height parameterized but not scheduled until CRQC forecasts firm up.
 - Deliverable: testnet end-to-end (wallet → pool → swap → unshield), upgrade RFC.

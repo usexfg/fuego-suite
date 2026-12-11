@@ -49,7 +49,7 @@ Internal on-chain price discovery for XFG/HEAT without a centralized exchange. H
                     │                     │                           │
                     │  ┌──────────────────▼────────────────────────┐  │
                     │  │ 6. Compute HEARTH pool rebalance swap      │  │
-                    │  │ 7. Treasury executes rebalance (pays fee)   │  │
+                    │  │ 7. AuntPoL executes rebalance (pays fee)   │  │
                     │  │ 8. Write P_clear to block header           │  │
                     │  └──────────────────────────────────────────┘  │
                     └───────────────────────┬────────────────────────┘
@@ -140,12 +140,12 @@ Protocol-managed liquidity band around the clearing price.
          (instant fill)      (instant fill)
 ```
 
-- Re-centers to `P_clear` every block via treasury rebalance swap
+- Re-centers to `P_clear` every block via AuntPoL rebalance swap
 - Market orders consume HEARTH depth first, then cascade into orderbook
 - Depth = `HEARTH_DEPTH_BAND_PCT` (e.g. 10%) of pool reserves on each side
 - Depth calculated as percentage of total pool — scales naturally with pool growth
 - LPs provide base capital, earn 0.3% swap fees on band trades
-- Treasury can participate as LP
+- AuntPoL can participate as LP
 
 ---
 
@@ -157,18 +157,18 @@ At block finalization, protocol computes the swap to bring pool ratio from post-
 R_drifted = xfg_reserve / heat_reserve (after this block's trades)
 
 if R_drifted < P_clear:
-    treasury swaps HEAT → XFG   (pushes ratio up)
+    AuntPoL swaps HEAT → XFG   (pushes ratio up)
     pool: xfg_out = xfg_reserve - k / (heat_reserve + heat_in * 0.997)
 if R_drifted > P_clear:
-    treasury swaps XFG → HEAT   (pushes ratio down)
+    AuntPoL swaps XFG → HEAT   (pushes ratio down)
     pool: heat_out = heat_reserve - k / (xfg_reserve + xfg_in * 0.997)
 ```
 
-Treasury pays standard 0.3% LP fee on rebalance swaps.
+AuntPoL pays standard 0.3% LP fee on rebalance swaps.
 
-**Funding**: Mint premium (2-3% on HEAT mint) accumulates in treasury, providing both XFG and HEAT. The treasury naturally accumulates both assets over alternating market cycles. Per-block rebalance volume is bounded by depth band (10% of pool), preventing single-block drain.
+**Funding**: Mint premium (2-3% on HEAT mint) accumulates in AuntPoL, providing both XFG and HEAT. The AuntPoL naturally accumulates both assets over alternating market cycles. Per-block rebalance volume is bounded by depth band (10% of pool), preventing single-block drain.
 
-**Separate from SWF**: The SWF (Sovereign Wealth Fund) receives 50% of minted XFG for cross-chain foreign peg defense. The rebalance fund is the treasury's on-chain swap account, funded by mint premium. These are distinct pools.
+**Separate from SWF**: The SWF (Sovereign Wealth Fund) receives 50% of minted XFG for cross-chain foreign peg defense. The rebalance fund is the AuntPoL's on-chain swap account, funded by mint premium. These are distinct pools.
 
 ---
 
@@ -298,7 +298,7 @@ This is a multi-unit uniform price auction. Users never fill at a price worse th
 
 - **Place**: Funds locked in `TX_OUT_ORDER` UTXO. Sender pre-authorizes any fill amount from 0 to full.
 - **Match**: At block finalization. Partial fill creates remainder UTXO. Full fill consumes entire order.
-- **Cancel**: Sender submits `ORDER_CANCEL` referencing order ID. At next block, remainder returned. Dust fee to Treasury → Marketing.
+- **Cancel**: Sender submits `ORDER_CANCEL` referencing order ID. At next block, remainder returned. Dust fee to AuntPoL → Marketing.
 - **Expire**: Auto-return at expiration block height. No fee.
 
 ---
@@ -308,7 +308,7 @@ This is a multi-unit uniform price auction. Users never fill at a price worse th
 | Type | Direction | Fee |
 |------|-----------|-----|
 | `ORDER_PLACE` | Create locked order UTXO | Standard tx fee |
-| `ORDER_CANCEL` | Return unfilled remainder to sender | Dust → Treasury/Marketing |
+| `ORDER_CANCEL` | Return unfilled remainder to sender | Dust → AuntPol/Marketing |
 | `BUY_XFG` (market) | Pay HEAT → receive XFG | 0.1-0.3% taker fee |
 | `SELL_XFG` (market) | Pay XFG → receive HEAT | 0.1-0.3% taker fee |
 
@@ -341,7 +341,7 @@ uint64_t hearth_pool_ratio;          // post-rebalance pool ratio
 ┌─────────────────┐    ┌─────────────────────┐    ┌──────────────────┐
 │  HEARTH Band    │    │    Orderbook        │    │  HEAT Mint       │
 │  0.3% → LPs     │    │  Maker: 0%          │    │  2-3% premium    │
-│                 │    │  Taker: 0.1-0.3%    │    │  → Treasury      │
+│                 │    │  Taker: 0.1-0.3%    │    │  → AuntPoL      │
 │                 │    │  → LPs + protocol   │    │  (rebalance fund) │
 └─────────────────┘    └─────────────────────┘    └──────────────────┘
                                                                      │
@@ -349,7 +349,7 @@ uint64_t hearth_pool_ratio;          // post-rebalance pool ratio
                                             ▼
                                    ┌──────────────────┐
                                    │  Cancel order     │
-                                   │  Dust → Treasury  │
+                                   │  Dust → AuntPoL  │
                                    │  → Marketing      │
                                    └──────────────────┘
 ```
@@ -389,7 +389,7 @@ uint64_t hearth_pool_ratio;          // post-rebalance pool ratio
                     └──────────────────────────┘
 ```
 
-**Mint premium**: 2-3% on top of the burn amount, paid to treasury. Funds the on-chain rebalance mechanism. Acts as a structural friction against mint-pump-mint arbitrage loops.
+**Mint premium**: 2-3% on top of the burn amount, paid to AuntPoL. Funds the on-chain rebalance mechanism. Acts as a structural friction against mint-pump-mint arbitrage loops.
 
 **Per-block mint cap**: Prevents large-scale single-block mint attacks. Set at a fixed HEAT amount per block (configurable). Combined with the 50% Eternal Flame burn, repeated mint-unmint cycles hemorrhage user XFG — structurally self-defeating.
 
@@ -534,17 +534,17 @@ Each partial fill creates one additional output for the seller to scan. Remainde
 |---|----------|-----------|
 | D1 | Hybrid orderbook + HEARTH | Orderbook = price authority; HEARTH = instant depth band |
 | D2 | Batch auction per 480s block | Fits block time; uniform clearing price resists MEV |
-| D3 | Protocol rebalance at block close | Treasury swaps own pool to re-center to P_clear |
+| D3 | Protocol rebalance at block close | AuntPoL swaps own pool to re-center to P_clear |
 | D4 | Partial fills via remainder UTXOs | Destroy old order UTXO, create new remainder at same price |
 | D5 | No PI controller | Hardcoded $1.58 peg; no dynamic error signal |
 | D6 | Per-block mint cap | Replaces PI rate-limit as volume throttle |
-| D7 | 2-3% mint premium | Funds rebalance treasury; structural friction against loops |
+| D7 | 2-3% mint premium | Funds rebalance AuntPoL; structural friction against loops |
 | D8 | 50% EF / 50% SWF on mint burn | EF = permanent deflation; SWF = cross-chain peg defense (separate from rebalance fund) |
-| D9 | Cancel fee → Treasury → Marketing | Dust cost prevents cancel spam |
+| D9 | Cancel fee → AuntPoL → Marketing | Dust cost prevents cancel spam |
 | D10 | 5 levels or 150% per-order guard | Whichever triggers first; bounds market order impact |
 | D11 | Min 2 distinct parties per clearing | Tripwire; real defense is 150% price guard |
 | D12 | UTXO-based orderbook storage | Blockchain IS orderbook state; wallet scanning discovers orders |
-| D13 | LPs earn band trade fees | Treasury can participate as LP |
+| D13 | LPs earn band trade fees | AuntPoL can participate as LP |
 | D14 | HEARTH-only bootstrap (144 blocks) | Pool ratio serves as P_clear until orderbook reaches min depth |
 | D15 | `trade` command as simple entry | Two-tier UX: simple (`trade`) and advanced (`place_order`) |
 | D16 | Pre-flight confirmation mandatory | Market orders show estimate + worst case before executing |

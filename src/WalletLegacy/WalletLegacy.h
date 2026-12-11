@@ -126,7 +126,7 @@ public:
   virtual TransactionId lpRemoveV10(uint64_t lpShares, uint64_t payoutXfg, uint64_t payoutHeat, uint64_t fee, uint64_t mixIn = 4) override;
   virtual TransactionId heatDepositV10(uint64_t amount, uint32_t termEpochs, uint64_t bankingFee, uint64_t fee, uint64_t mixIn = 4) override;
   virtual TransactionId withdrawDeposits(const std::vector<DepositId>& depositIds, uint64_t fee) override;
-  virtual TransactionId donateToTreasury(Crypto::SecretKey& transactionSK,
+  virtual TransactionId donateToAuntPol(Crypto::SecretKey& transactionSK,
                                          uint64_t amount,
                                          uint64_t fee,
                                          uint64_t mixIn) override;

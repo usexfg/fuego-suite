@@ -6,7 +6,7 @@
 //  - 50/50 EF/SWF split consistency (dust ≤ 1 atomic).
 //  - ammMintLpShares: no single-sided mints; balanced min-ratio.
 //  - ammGetSpotPrice: canonical HEAT/XFG × COIN scale.
-//  - TreasuryFund tx-extra tag: writer/reader roundtrip.
+//  - AuntPolFund tx-extra tag: writer/reader roundtrip.
 
 #include "CryptoNoteCore/Account.h"
 #include "CryptoNoteCore/BankingIndex.h"
@@ -18,7 +18,7 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/CommitmentIndex.h"
 #include "CryptoNoteCore/Currency.h"
-#include "Treasury/VaultUtxoSet.h"
+#include "AuntPol/VaultUtxoSet.h"
 #include "Common/Int128.h"
 #include "crypto/keccak.h"
 #include "crypto/crypto.h"
@@ -226,7 +226,7 @@ void testFiftyFiftySplitDust() {
   // ef + swf must equal total or total-1 (single odd atomic) — never more.
   for (uint64_t amount : {1ULL, 2ULL, 99ULL, 100ULL, 101ULL, 999999999ULL, 1000000001ULL}) {
     uint64_t ef = (amount * parameters::MINT_BURN_EF_PCT) / 100;
-    uint64_t swf = (amount * parameters::MINT_BURN_TREASURY_PCT) / 100;
+    uint64_t swf = (amount * parameters::MINT_BURN_SWF_PCT) / 100;
     TEST(ef + swf == amount || ef + swf + 1 == amount);
   }
 }
@@ -256,25 +256,25 @@ void testCanonicalSpotPriceScale() {
   TEST(ammGetSpotPrice(0, 1000 * parameters::COIN) == 0);
 }
 
-void testTreasuryFundTagRoundtrip() {
-  // Write a TreasuryFund extra via the writer and parse it back.
+void testAuntPolFundTagRoundtrip() {
+  // Write a AuntPolFund extra via the writer and parse it back.
   std::vector<uint8_t> extra;
-  TEST(addTreasuryFundToExtra(extra, 1, 123456789ULL));
+  TEST(addAuntPolFundToExtra(extra, 1, 123456789ULL));
   std::vector<TransactionExtraField> fields;
   TEST(parseTransactionExtra(extra, fields));
   TEST(fields.size() == 1);
-  TEST(fields[0].type() == typeid(TransactionExtraTreasuryFund));
-  const auto& fund = boost::get<TransactionExtraTreasuryFund>(fields[0]);
+  TEST(fields[0].type() == typeid(TransactionExtraAuntPolFund));
+  const auto& fund = boost::get<TransactionExtraAuntPolFund>(fields[0]);
   TEST(fund.asset == 1);
   TEST(fund.amount == 123456789ULL);
 
   // XFG variant.
   std::vector<uint8_t> extra2;
-  TEST(addTreasuryFundToExtra(extra2, 0, 42));
+  TEST(addAuntPolFundToExtra(extra2, 0, 42));
   std::vector<TransactionExtraField> fields2;
   TEST(parseTransactionExtra(extra2, fields2));
   TEST(fields2.size() == 1);
-  const auto& fund2 = boost::get<TransactionExtraTreasuryFund>(fields2[0]);
+  const auto& fund2 = boost::get<TransactionExtraAuntPolFund>(fields2[0]);
   TEST(fund2.asset == 0);
   TEST(fund2.amount == 42);
 }
@@ -937,9 +937,9 @@ void testValidateSettlementBasics() {
     return t.chain.validateSettlement(tx, 1, scratch, flows, fee, err);
   };
 
-  // A 50 XFG treasury donation is burned, not paid to the miner.
+  // A 50 XFG AuntPoL donation is burned, not paid to the miner.
   std::vector<uint8_t> fund;
-  addTreasuryFundToExtra(fund, 0, 50 * C);
+  addAuntPolFundToExtra(fund, 0, 50 * C);
   TEST(check(settlementTx({100 * C}, {keyOut(49 * C)}, fund)) && fee == 1 * C);
 
   // A plain transaction cannot turn XFG into HEAT.
@@ -960,8 +960,8 @@ void testValidateSettlementBasics() {
 
   // One settlement tag per transaction.
   std::vector<uint8_t> twoTags;
-  addTreasuryFundToExtra(twoTags, 0, 1 * C);
-  addTreasuryFundToExtra(twoTags, 0, 1 * C);
+  addAuntPolFundToExtra(twoTags, 0, 1 * C);
+  addAuntPolFundToExtra(twoTags, 0, 1 * C);
   TEST(!check(settlementTx({10 * C}, {keyOut(7 * C)}, twoTags)));
 
   // Before v11 the pool's fee is inputs minus outputs; outputs above inputs
@@ -1215,8 +1215,8 @@ public:
     return chain.m_currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
   }
   static void setAuntPolLegs(Blockchain& chain, uint64_t xfg, uint64_t heat) {
-    chain.m_treasuryLpPendingXfg = xfg;
-    chain.m_treasuryHeatReserve = heat;
+    chain.m_auntPolLpPendingXfg = xfg;
+    chain.m_auntPolHeatReserve = heat;
   }
   static bool runEpochWork(Blockchain& chain, const Block& b, uint32_t height, uint64_t auntPolFees = 0) {
     return chain.processBlockEpochWork(b, height, Crypto::Hash{}, auntPolFees);
@@ -1437,7 +1437,7 @@ public:
 };
 } // namespace CryptoNote
 
-// Regression: the v11+ Treasury LP Manager (AuntPoL) must run at the epoch
+// Regression: the v11+ AuntPoL LP Manager (AuntPoL) must run at the epoch
 // boundary. It was nested inside the pre-v11 GENERAL_RESERVE convert branch
 // (`majorVersion < V11 && pending > 0`), so from v11 on the premium legs
 // accumulated forever, no protocol LP shares were ever minted, and the
@@ -1471,8 +1471,8 @@ void testAuntPolPairsAtV11EpochBoundary() {
   TEST(pool.reserveXfg == xfgBefore + legXfg);
   TEST(pool.reserveHeat == heatBefore + pairedHeat);
   TEST(pool.totalLpShares == sharesBefore + shares);
-  TEST(t.chain.getTreasuryLpPendingXfg() == 0);
-  TEST(t.chain.getTreasuryHeatReserve() == legHeat - pairedHeat);
+  TEST(t.chain.getAuntPolLpPendingXfg() == 0);
+  TEST(t.chain.getAuntPolHeatReserve() == legHeat - pairedHeat);
   // Owned value is far below the two-leg seed obligation: not repaid yet.
   TEST(!t.chain.isBootstrapRepaid());
 }
@@ -1532,7 +1532,7 @@ void testCoinbaseRejectsEverySettlementTag() {
 
   // A tag the old blacklist DID list, to prove the derived check did not narrow it.
   std::vector<uint8_t> fund;
-  TEST(addTreasuryFundToExtra(fund, 0, 50 * parameters::COIN));
+  TEST(addAuntPolFundToExtra(fund, 0, 50 * parameters::COIN));
   TEST(!VaultCoreTestAccess::prevalidateCoinbase(t.chain, coinbaseWith(fund), 1));
 
   std::vector<uint8_t> mint;
@@ -2028,7 +2028,7 @@ void testAuntPolSkipsPushedPool() {
   TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, h));
   TEST(t.chain.getProtocolLpShares() == 0);
   TEST(pool.reserveXfg == xfgBefore && pool.reserveHeat == heatBefore);
-  TEST(t.chain.getTreasuryLpPendingXfg() == 80 * C);
+  TEST(t.chain.getAuntPolLpPendingXfg() == 80 * C);
 }
 
 // Audit 2026-11-11 H2: the backstop cap was 5× auction volume, so crossing
@@ -2819,11 +2819,11 @@ void testAuntPolCdCreationFeePushPop() {
   addCdCreationFeeToExtra(extra, 3 * C);
   auto block = VaultCoreTestAccess::blockWith(
       auntPolTx(4 * C, {commitmentOut(100 * C, 6 * epochBlocks)}, extra), 100, BLOCK_MAJOR_VERSION_12);
-  const uint64_t xfgLegBefore = t.chain.getTreasuryLpPendingXfg();
+  const uint64_t xfgLegBefore = t.chain.getAuntPolLpPendingXfg();
   TEST(VaultCoreTestAccess::pushTx(t.chain, block));
-  TEST(t.chain.getTreasuryLpPendingXfg() == xfgLegBefore + 3 * C);
+  TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore + 3 * C);
   VaultCoreTestAccess::popTx(t.chain, block);
-  TEST(t.chain.getTreasuryLpPendingXfg() == xfgLegBefore);
+  TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore);
 }
 
 // v11: the mint premium funds both legs (withheld XFG + the HEAT it buys) and
@@ -2842,23 +2842,23 @@ void testAuntPolMintPremiumPushPop() {
     auto block = VaultCoreTestAccess::blockWith(
         auntPolTx(101 * C, {commitmentOut(12 * C, parameters::HEAT_TERM)}, extra), 100, version);
 
-    const uint64_t xfgLegBefore = t.chain.getTreasuryLpPendingXfg();
-    const uint64_t heatLegBefore = t.chain.getTreasuryHeatReserve();
+    const uint64_t xfgLegBefore = t.chain.getAuntPolLpPendingXfg();
+    const uint64_t heatLegBefore = t.chain.getAuntPolHeatReserve();
     const uint64_t burnedBefore = t.chain.getTotalBurnedXfg();
     const uint64_t premiumHeat = static_cast<uint64_t>(((uint128_t)(1 * C) * price) / C);
     TEST(VaultCoreTestAccess::pushTx(t.chain, block));
     VaultCoreTestAccess::bankBlock(t.chain, block);
-    TEST(t.chain.getTreasuryHeatReserve() == heatLegBefore + premiumHeat);
+    TEST(t.chain.getAuntPolHeatReserve() == heatLegBefore + premiumHeat);
     if (version == BLOCK_MAJOR_VERSION_11) {
-      TEST(t.chain.getTreasuryLpPendingXfg() == xfgLegBefore + 1 * C);
+      TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore + 1 * C);
       TEST(t.chain.getTotalBurnedXfg() == burnedBefore + 99 * C);
     } else {
-      TEST(t.chain.getTreasuryLpPendingXfg() == xfgLegBefore);
+      TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore);
       TEST(t.chain.getTotalBurnedXfg() == burnedBefore + 100 * C);
     }
     VaultCoreTestAccess::popTx(t.chain, block);
-    TEST(t.chain.getTreasuryLpPendingXfg() == xfgLegBefore);
-    TEST(t.chain.getTreasuryHeatReserve() == heatLegBefore);
+    TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore);
+    TEST(t.chain.getAuntPolHeatReserve() == heatLegBefore);
   }
 }
 
@@ -2925,7 +2925,7 @@ void testAuntPolFeeTagRules() {
   TEST(!settle(10 * C, 7 * C, auntPolFeeExtra(UINT64_MAX, 1)));
   // It rides alongside another settlement tag without disturbing it.
   std::vector<uint8_t> withFund;
-  addTreasuryFundToExtra(withFund, 0, 3 * C);
+  addAuntPolFundToExtra(withFund, 0, 3 * C);
   const std::vector<uint8_t> tag = auntPolFeeExtra(2 * C, 3);
   withFund.insert(withFund.end(), tag.begin(), tag.end());
   TEST(settle(10 * C, 4 * C, withFund) && fee == 1 * C);
@@ -3102,7 +3102,7 @@ FundLedgers fundLedgers(const Blockchain& chain) {
 
 std::vector<uint8_t> fundExtra(uint8_t asset, uint64_t amount) {
   std::vector<uint8_t> extra;
-  addTreasuryFundToExtra(extra, asset, amount);
+  addAuntPolFundToExtra(extra, asset, amount);
   return extra;
 }
 
@@ -4145,7 +4145,7 @@ int main() {
   testFiftyFiftySplitDust();
   testNoSingleSidedLpMints();
   testCanonicalSpotPriceScale();
-  testTreasuryFundTagRoundtrip();
+  testAuntPolFundTagRoundtrip();
   testLimitWithdrawOwnershipProofRoundtrip();
   testCdBonusClaimTagRoundtrip();
   testVaultSpendNoSurplusBurn();
@@ -4201,6 +4201,6 @@ int main() {
   testAliasTagsRefusedInV11Settlement();
   testAliasTagsNotAppliedByV11Block();
   testAliasBurnsRemintedQuarterly();
-  fprintf(stderr, "=== Treasury/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
+  fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

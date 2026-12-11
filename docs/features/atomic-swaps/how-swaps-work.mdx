@@ -38,9 +38,9 @@ Charged **twice** per completed swap: **1% on initiation + 1% on claim = 2% tota
 |-------|--------|-------------|
 | CD yield | **80** | `SWAP_FEE_CD_SHARE_PCT_V11` |
 | Bonus Vault | **20** | `SWAP_FEE_BONUS_VAULT_PCT_V11` |
-| Treasury | **0** | `SWAP_FEE_TREASURY_SHARE_PCT_V11` (retired at v11) |
+| AuntPoL | **0** | `SWAP_FEE_AUNTPOL_SHARE_PCT_V11` (retired at v11) |
 
-The split is versioned. Blocks before v11 settled **69 CD / 11 Bonus Vault / 20 Treasury** and reorg replay keeps that split, so `SWAP_FEE_*_PRE_V11` still exists and pre-v11 blocks reverse correctly.
+The split is versioned. Blocks before v11 settled **69 CD / 11 Bonus Vault / 20 AuntPoL** and reorg replay keeps that split, so `SWAP_FEE_*_PRE_V11` still exists and pre-v11 blocks reverse correctly.
 
 Counterparty chains charge only their own network/miner fees on top.
 

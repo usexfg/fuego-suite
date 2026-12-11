@@ -13,7 +13,7 @@
 //
 // 6.2 (contract-wallet recipients / reentrancy) is covered by forge in
 // contracts/point-timelock/test/PointTimelock.t.sol; 2.1 (matured legacy
-// deposits still withdraw for principal) by tests/CoreTests/TreasuryCoreTests.cpp.
+// deposits still withdraw for principal) by tests/CoreTests/AuntPolCoreTests.cpp.
 
 #include <algorithm>
 #include <cstring>

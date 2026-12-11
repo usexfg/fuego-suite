@@ -1132,7 +1132,7 @@ TransactionId WalletLegacy::heatDepositV10(uint64_t amount, uint32_t termEpochs,
   return txId;
 }
 
-TransactionId WalletLegacy::donateToTreasury(Crypto::SecretKey& transactionSK,
+TransactionId WalletLegacy::donateToAuntPol(Crypto::SecretKey& transactionSK,
                                              uint64_t amount,
                                              uint64_t fee,
                                              uint64_t mixIn) {
@@ -1146,7 +1146,7 @@ TransactionId WalletLegacy::donateToTreasury(Crypto::SecretKey& transactionSK,
 
   {
     std::unique_lock<std::mutex> lock(m_cacheMutex);
-    request = m_sender->makeDonateToTreasuryRequest(txId, events, amount, fee, mixIn, transactionSK);
+    request = m_sender->makeDonateToAuntPolRequest(txId, events, amount, fee, mixIn, transactionSK);
 
     if (request != nullptr) {
       pushBalanceUpdatedEvents(events);

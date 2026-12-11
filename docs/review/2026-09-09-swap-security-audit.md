@@ -134,7 +134,7 @@ KEY_EXCHANGE / bound-key + signature model is well-constructed.
 | 4.2 | 🟠 | Unbounded ring decode before authentication — `decodeIndices`/`decodePubKeys` loop over an attacker hex string with only a `%8`/`%64` length check, no element cap; the `size()` cross-check is after both vectors are built. `msg.swapId` length-unbounded. Bounded by 20 MB Levin cap (amplification, not unbounded). Cap ring size + swapId before the loops. | OPEN |
 | 4.3 | 🟠 | Node-global (not per-IP) rate limiter is itself an amplifier — one bucket for all clients, applied to only two endpoints; the expensive sync endpoints have none. Needs per-peer buckets. | OPEN |
 | 4.4 | 🟡 | Bearer/token compare is `std::string ==` — not constant-time (`checkSwapControlAuth`, SwapDaemon `authorize()`). | OPEN |
-| 4.5 | 🟡 | Unauthenticated read endpoints disclose swap state, treasury/fee-pool balances, deposit analytics on a non-loopback bind unless behind `--restricted-rpc`. | OPEN |
+| 4.5 | 🟡 | Unauthenticated read endpoints disclose swap state, AuntPoL/fee-pool balances, deposit analytics on a non-loopback bind unless behind `--restricted-rpc`. | OPEN |
 | 4.6 | 🟡 | `processJsonRpcRequest` logs full request/response bodies at `TRACE`. | OPEN |
 | 4.7 | 🟡 | `deserializePeerMessage` relies on exception unwinding for missing/mistyped fields; `ADAPTOR_EXCHANGE.secpPubHex` stored as an unvalidated arbitrary-length string at parse time. | OPEN |
 | 4.8 | 🟡 | Working-tree per-swap synchronous external RPC in `handleListSwaps` is loopback-only for the standalone daemon, but `on_list_swaps` is also registered on the core daemon RPC — confirm the remote path before ranking the amplification. | OPEN |

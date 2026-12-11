@@ -523,9 +523,9 @@ namespace CryptoNote
               break;
             }
 
-            case TX_EXTRA_TREASURY_FUND:
+            case TX_EXTRA_AUNTPOL_FUND:
             {
-              TransactionExtraTreasuryFund fund;
+              TransactionExtraAuntPolFund fund;
               fund.asset = read<uint8_t>(iss);
               fund.amount = 0;
               for (int i = 0; i < 8; ++i)
@@ -783,9 +783,9 @@ namespace CryptoNote
                                      t.outputsHash, t.proof);
     }
 
-    bool operator()(const TransactionExtraTreasuryFund &t)
+    bool operator()(const TransactionExtraAuntPolFund &t)
     {
-      return addTreasuryFundToExtra(extra, t.asset, t.amount);
+      return addAuntPolFundToExtra(extra, t.asset, t.amount);
     }
 
     bool operator()(const TransactionExtraCdCreationFee &t)
@@ -2040,8 +2040,8 @@ namespace CryptoNote
     return true;
   }
 
-  bool addTreasuryFundToExtra(std::vector<uint8_t>& tx_extra, uint8_t asset, uint64_t amount) {
-    tx_extra.push_back(TX_EXTRA_TREASURY_FUND);
+  bool addAuntPolFundToExtra(std::vector<uint8_t>& tx_extra, uint8_t asset, uint64_t amount) {
+    tx_extra.push_back(TX_EXTRA_AUNTPOL_FUND);
     tx_extra.push_back(asset);
     for (int i = 0; i < 8; ++i) { tx_extra.push_back(static_cast<uint8_t>(amount & 0xFF)); amount >>= 8; }
     return true;

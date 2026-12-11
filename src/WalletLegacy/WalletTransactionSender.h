@@ -148,7 +148,7 @@ public:
                                                              std::deque<std::unique_ptr<WalletLegacyEvent>>& events,
                                                              const std::vector<DepositId>& depositIds,
                                                              uint64_t fee);
-  std::unique_ptr<WalletRequest> makeDonateToTreasuryRequest(
+  std::unique_ptr<WalletRequest> makeDonateToAuntPolRequest(
       TransactionId &transactionId,
       std::deque<std::unique_ptr<WalletLegacyEvent>> &events,
       uint64_t amount,

@@ -249,10 +249,10 @@ namespace CryptoNote {
       uint64_t remintedXfg = 0;    // of which re-minted to the dev fund at quarter boundaries
       uint64_t redemptionPriceNum = 1;  // pool XFG/HⲶ∆T ratio numerator, scaled by COIN
       uint64_t redemptionPriceDenom = 10000000;
-      uint64_t treasuryBalance = 0;
-      uint64_t treasuryHeatReserve = 0;  // HⲶ∆T minted from 20% swap fee share (for APY floor)
-      uint64_t treasuryLpPendingXfg = 0;    // unburned treasury XFG reserve / LP source
-      uint64_t treasuryCounterXFG = 0;       // treasury counter (alias / v12 rename; same source)
+      uint64_t auntPolBalance = 0;
+      uint64_t auntPolHeatReserve = 0;  // HⲶ∆T minted from 20% swap fee share (for APY floor)
+      uint64_t auntPolLpPendingXfg = 0;    // unburned AuntPoL XFG reserve / LP source
+      uint64_t auntPolCounterXFG = 0;       // AuntPoL counter (alias / v12 rename; same source)
       uint64_t swfHeatBalance = 0;        // SWF counter HEAT (off-chain DIGM collateral)
       uint64_t epochSwapFees = 0;
       uint64_t vaultHeatCdFeePool = 0;

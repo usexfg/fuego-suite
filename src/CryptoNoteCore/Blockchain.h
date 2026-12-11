@@ -42,9 +42,9 @@
 #include "AmmPool.h"
 #include "OrderbookTypes.h"
 #include "../Common/FixedPoint.h"
-#include "Treasury/VaultTypes.h"
-#include "Treasury/VaultUtxoSet.h"
-#include "Treasury/VaultPolicy.h"
+#include "AuntPol/VaultTypes.h"
+#include "AuntPol/VaultUtxoSet.h"
+#include "AuntPol/VaultPolicy.h"
 #include "IBlockchainStorageObserver.h"
 #include "ITransactionValidator.h"
 #include "SwappedVector.h"
@@ -247,19 +247,19 @@ namespace CryptoNote {
     std::string aliasReleaseRejection(const TransactionExtraAliasRelease& release, uint8_t blockMajorVersion) const;
     std::string aliasTransferRejection(const TransactionExtraAliasTransfer& transfer, uint8_t blockMajorVersion) const;
     uint64_t getCdYieldPool() const { return m_cdYieldPool; }
-    uint64_t getTreasuryLpYield() const { return m_treasuryLpYield; }
+    uint64_t getAuntPolLpYield() const { return m_auntPolLpYield; }
     uint64_t getBootstrapRepaymentVault() const { return m_bootstrapRepaymentVault; }
     bool isBootstrapRepaid() const { return m_bootstrapRepaid; }
 
-    // Treasury LP Manager: the protocol's own Hearth LP position, provisioned
-    // from the treasury fee share, compounding inside the reserves.
-    // Returns the Treasury-owned reserve value in BOTH legs (pro-rata by
+    // AuntPoL LP Manager: the protocol's own Hearth LP position, provisioned
+    // from the AuntPoL fee share, compounding inside the reserves.
+    // Returns the AuntPoL-owned reserve value in BOTH legs (pro-rata by
     // protocol LP shares) — XFG atomics and HEAT atomics, not converted.
-    struct TreasuryLpValue {
+    struct AuntPolLpValue {
       uint64_t xfg = 0;
       uint64_t heat = 0;
     };
-    TreasuryLpValue getTreasuryLpValue() const;
+    AuntPolLpValue getAuntPolLpValue() const;
 
     // One coherent read of every public-accounting counter and vault partition
     // from a single tip, taken under the blockchain state lock. Counters and
@@ -282,9 +282,9 @@ namespace CryptoNote {
       uint64_t swfCollateralPendingXfg = 0;
       uint64_t swfXfgPermanentlyRetiredTotal = 0;
 
-      uint64_t treasuryLegacyCounterXfg = 0;
-      uint64_t treasuryPendingXfg = 0;
-      uint64_t treasuryHeatReserve = 0;
+      uint64_t auntPolLegacyCounterXfg = 0;
+      uint64_t auntPolPendingXfg = 0;
+      uint64_t auntPolHeatReserve = 0;
       uint64_t bonusVaultCounterHeat = 0;
       uint64_t vaultGeneralXfg = 0;
       uint64_t vaultGeneralHeat = 0;
@@ -309,20 +309,20 @@ namespace CryptoNote {
     };
     PublicAuditSnapshot getPublicAuditSnapshot();
 
-    uint64_t getTreasuryBalance() const { return m_treasuryBalance; }
+    uint64_t getAuntPolBalance() const { return m_auntPolBalance; }
     const VaultUtxoSet& getVault() const { return m_vault; }
     uint64_t getSwfBalance() const { return m_swfBurnedXfgPendingHeat; }
     uint64_t getSwfBurnedXfgPendingHeat() const { return m_swfBurnedXfgPendingHeat; }
     uint64_t getPermanentlyBurnedXfg() const { return m_bankingIndex.getPermanentlyBurnedXfg(); }
-    uint64_t getTreasuryHeatReserve() const { return m_treasuryHeatReserve; }
-    uint64_t getTreasurySwapFeeXfg() const { return m_treasurySwapFeeXfg; }
-    uint64_t getTreasuryLpPendingXfg() const { return m_treasuryLpPendingXfg; }
+    uint64_t getAuntPolHeatReserve() const { return m_auntPolHeatReserve; }
+    uint64_t getAuntPolSwapFeeXfg() const { return m_auntPolSwapFeeXfg; }
+    uint64_t getAuntPolLpPendingXfg() const { return m_auntPolLpPendingXfg; }
     // Deprecated alias — keep for external consumers until RPC/docs migrated
-    uint64_t getTreasuryCounterXFG() const { return getTreasuryLpPendingXfg(); }
+    uint64_t getAuntPolCounterXFG() const { return getAuntPolLpPendingXfg(); }
     uint64_t getSwfHeatBalance() const { return m_swfHeatBalance; }
-    // getTreasuryXfgReserve() removed — m_treasuryXfgReserve is dead code (never incremented, only restored from snapshots)
+    // getAuntPolXfgReserve() removed — m_auntPolXfgReserve is dead code (never incremented, only restored from snapshots)
     uint64_t getProtocolLpShares() const { return m_protocolLpShares; }
-    bool withdrawTreasuryLp(uint64_t sharesToBurn);
+    bool withdrawAuntPolLp(uint64_t sharesToBurn);
     uint8_t getBlockMajorVersionForHeight(uint32_t height) const;
     uint8_t blockMajorVersion;
     bool addNewBlock(const Block& bl_, block_verification_context& bvc);
@@ -546,12 +546,12 @@ namespace CryptoNote {
       uint64_t heatCdFeePool;
       uint64_t cdYieldPool;
       uint64_t cdReserve;
-      uint64_t treasuryBalance;
-      uint64_t treasuryHeatReserve;
-      uint64_t treasuryXfgReserve;
-      uint64_t treasuryLpReserve;
+      uint64_t auntPolBalance;
+      uint64_t auntPolHeatReserve;
+      uint64_t auntPolXfgReserve;
+      uint64_t auntPolLpReserve;
       uint64_t protocolLpShares;
-      uint64_t treasuryLpYield;
+      uint64_t auntPolLpYield;
       uint64_t bootstrapRepaymentVault;
       uint64_t swfBurnedXfgPendingHeat;
       uint64_t twapAccumulatorLo;
@@ -562,8 +562,8 @@ namespace CryptoNote {
       uint64_t ammTotalLpShares;
       uint64_t vaultUtxoCount;
       uint64_t vaultSpentCount;
-      uint64_t treasurySwapFeeXfg;
-      uint64_t treasuryLpPendingXfg;
+      uint64_t auntPolSwapFeeXfg;
+      uint64_t auntPolLpPendingXfg;
       uint64_t swfHeatBalance;
       uint64_t feePoolBalance;
       uint64_t cdHearthFeeAccumulator;
@@ -576,12 +576,12 @@ namespace CryptoNote {
         s(heatSupply, "heat_supply"); s(heatOnDeposit, "heat_on_deposit");
         s(cdFeeHeatFromXfg, "cd_fee_heat_from_xfg");
         s(heatCdFeePool, "heat_cd_fee_pool"); s(cdYieldPool, "cd_yield_pool");
-        s(cdReserve, "cd_reserve"); s(treasuryBalance, "treasury_balance");
-        s(treasuryHeatReserve, "treasury_heat_reserve");
-        s(treasuryXfgReserve, "treasury_xfg_reserve");
-        s(treasuryLpReserve, "treasury_lp_reserve");
+        s(cdReserve, "cd_reserve"); s(auntPolBalance, "treasury_balance");
+        s(auntPolHeatReserve, "treasury_heat_reserve");
+        s(auntPolXfgReserve, "treasury_xfg_reserve");
+        s(auntPolLpReserve, "treasury_lp_reserve");
         s(protocolLpShares, "protocol_lp_shares");
-        s(treasuryLpYield, "treasury_lp_yield");
+        s(auntPolLpYield, "treasury_lp_yield");
         s(bootstrapRepaymentVault, "bootstrap_repayment_vault");
         s(swfBurnedXfgPendingHeat, "swf_burned_xfg_pending_heat");
         s(twapAccumulatorLo, "twap_accumulator_lo");
@@ -590,8 +590,8 @@ namespace CryptoNote {
         s(ammReserveXfg, "amm_reserve_xfg"); s(ammReserveHeat, "amm_reserve_heat");
         s(ammTotalLpShares, "amm_total_lp_shares");
         s(vaultUtxoCount, "vault_utxo_count"); s(vaultSpentCount, "vault_spent_count");
-        s(treasurySwapFeeXfg, "treasury_swap_fee_xfg");
-        s(treasuryLpPendingXfg, "treasury_lp_pending_xfg");
+        s(auntPolSwapFeeXfg, "treasury_swap_fee_xfg");
+        s(auntPolLpPendingXfg, "treasury_lp_pending_xfg");
         s(swfHeatBalance, "swf_heat_balance");
         s(feePoolBalance, "fee_pool_balance");
         s(cdHearthFeeAccumulator, "cd_hearth_fee_accumulator");
@@ -667,7 +667,7 @@ namespace CryptoNote {
     uint64_t m_cdReserve = 0;
     uint64_t m_heatCdFeePool = 0;
     uint64_t m_protocolLpShares = 0;
-    uint64_t m_treasuryLpYield = 0;
+    uint64_t m_auntPolLpYield = 0;
     bool     m_bootstrapRepaid = false;
     uint64_t m_bootstrapHeatOwed = 0;
     uint64_t m_bonusVaultPendingXfg = 0;  // XFG awaiting conversion (no pool rate at epoch)
@@ -694,7 +694,7 @@ namespace CryptoNote {
     };
     std::map<Crypto::Hash, VaultSpendRecord, HashLess> m_vaultSpentByTx;
 
-    // Mint-premium HEAT credited to the treasury reserve (AuntPoL HEAT leg) per
+    // Mint-premium HEAT credited to the AuntPoL reserve (AuntPoL HEAT leg) per
     // mint transaction, keyed by tx hash. Recorded at connect so popTransaction
     // can debit exactly what was credited: recomputing hearthOraclePriceBefore(height) during
     // a pop is not safe — the block's TWAP contribution is already gone.
@@ -804,7 +804,7 @@ namespace CryptoNote {
 
     // Per-block swap-fee contribution tracking — used by popBlock to undo epoch accumulator.
     std::deque<uint64_t> m_blockAuntPolFeeContributions;
-    std::deque<std::pair<uint64_t, uint64_t>> m_blockEpochDistributions;  // <treasuryShare, rolloverShare>
+    std::deque<std::pair<uint64_t, uint64_t>> m_blockEpochDistributions;  // <auntPolShare, rolloverShare>
     // Per-block TWAP contribution tracking — used by popBlock to undo non-boundary block TWAP accumulation.
     std::deque<uint128_t> m_blockTwapContributions;
     // Epoch state snapshots for popBlock reversal
@@ -855,17 +855,17 @@ namespace CryptoNote {
     // Cumulative fee pool accounting (lifetime totals, never reset)
     uint64_t m_totalAuntPolFeesCollected = 0;    // all swap fees ever entering the pool
     uint64_t m_totalCdInterestPaid = 0;       // total interest paid out to CD holders
-    uint64_t m_totalTreasuryAccrued = 0;
+    uint64_t m_totalAuntPolAccrued = 0;
     uint64_t m_totalRolloverAccrued = 0;       // deprecated, kept for serialization compat
-    uint64_t m_treasuryBalance = 0;
-    uint64_t m_treasuryHeatReserve = 0;          // HEAT minted from swap fee share (CD yield floor backstop)
-    uint64_t m_treasuryXfgReserve = 0;           // DEPRECATED: dead code, kept for serialization compat only
-    uint64_t m_treasuryLpReserve = 0;            // XFG reserved for Hearth LP provision
-    uint64_t m_treasurySwapFeeXfg = 0;          // Swap fee XFG pending burn (counted, not yet burned)
-    uint64_t m_treasuryLpPendingXfg = 0;          // AuntPoL XFG leg: mint premium + treasury fee share + XFG donations
+    uint64_t m_auntPolBalance = 0;
+    uint64_t m_auntPolHeatReserve = 0;          // HEAT minted from swap fee share (CD yield floor backstop)
+    uint64_t m_auntPolXfgReserve = 0;           // DEPRECATED: dead code, kept for serialization compat only
+    uint64_t m_auntPolLpReserve = 0;            // XFG reserved for Hearth LP provision
+    uint64_t m_auntPolSwapFeeXfg = 0;          // Swap fee XFG pending burn (counted, not yet burned)
+    uint64_t m_auntPolLpPendingXfg = 0;          // AuntPoL XFG leg: mint premium + AuntPoL fee share + XFG donations
     uint64_t m_swfHeatBalance = 0;              // SWF counter HEAT (off-chain protocol collateral, never UTXOs)
     uint64_t m_bonusVaultBalance = 0;       // 11% bonus vault (funds the lean-epoch yield floor)
-    // Autonomous Treasury Vault
+    // Autonomous AuntPoL Vault
     VaultUtxoSet m_vault;
     uint64_t m_vaultUtxoCounter = 0;
     // HEAT stablecoin state

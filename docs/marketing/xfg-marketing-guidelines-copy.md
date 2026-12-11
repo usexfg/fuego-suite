@@ -13,7 +13,7 @@
 
 **Product type:** Open-source blockchain protocol + native financial applications (AMM, CDs, atomic swaps, stablecoin/flatcoin)
 
-**Business model:** Extractively-aligned fee economy. Protocol fees (not emissions) fund yield and treasury. Atomic swaps charge **1%** on the XFG side, split **80% CD yield / 20% Bonus Vault** at v11+ (pre-v11 blocks replayed 69/11/20). Hearth charges **1%**, split **30% CD / 70% maker** at v11 and **70/30** at v12 (`CryptoNoteConfig.h`). No VC tokens, no premine extraction. Protocol revenue flows to users and builders, not investors.
+**Business model:** Extractively-aligned fee economy. Protocol fees (not emissions) fund yield and AuntPoL. Atomic swaps charge **1%** on the XFG side, split **80% CD yield / 20% Bonus Vault** at v11+ (pre-v11 blocks replayed 69/11/20). Hearth charges **1%**, split **30% CD / 70% maker** at v11 and **70/30** at v12 (`CryptoNoteConfig.h`). No VC tokens, no premine extraction. Protocol revenue flows to users and builders, not investors.
 
 ## Target Audience
 
@@ -106,7 +106,7 @@
 
 **Habit:** "I already know how to use MetaMask / Binance / Coinbase. Learning a new system is effort. The terminal is intimidating." — These are the habits of convenience, not sovereignty. Breaking them requires making the cost of staying VISIBLE.
 
-**Anxiety:** "What if nobody uses it and I'm stuck with illiquid assets? What if the protocol breaks? What if HEAT loses its peg?" — These are addressed by: (1) the one-way burn mechanism preventing death spirals, (2) open-source verifiable code, (3) PI controller with proven stability math, (4) multi-source CPI oracle, (5) the Treasury backstop.
+**Anxiety:** "What if nobody uses it and I'm stuck with illiquid assets? What if the protocol breaks? What if HEAT loses its peg?" — These are addressed by: (1) the one-way burn mechanism preventing death spirals, (2) open-source verifiable code, (3) PI controller with proven stability math, (4) multi-source CPI oracle, (5) the AuntPoL backstop.
 
 ## Customer Language
 

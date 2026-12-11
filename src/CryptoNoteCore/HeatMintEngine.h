@@ -23,7 +23,7 @@ public:
 
   // price: canonical scale — HEAT atomics per XFG atomic × COIN (v12+).
   // premiumHeat is the HEAT the mint premium buys at `price`: it is minted to
-  // the AuntPoL HEAT leg (treasury reserve), not to the minter, so the
+  // the AuntPoL HEAT leg (AuntPoL reserve), not to the minter, so the
   // minter's cap is expectedHeat - premiumHeat.
   bool validateMint(const Transaction& tx,
                     uint64_t fee,

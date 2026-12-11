@@ -119,7 +119,7 @@ Full serialization for both commitment types — `serializeVarintVector` for `ou
 
 ## Future Scope: Hearth LP Fee + Payouts
 
-The current swap fee (`SWAP_FEE_RATE_BPS = 100`, 1%) is split 80/20 between the CD yield pool and treasury. LP providers receive no direct swap fee incentive — their return is solely from impermanent-loss arbitrage.
+The current swap fee (`SWAP_FEE_RATE_BPS = 100`, 1%) is split 80/20 between the CD yield pool and AuntPoL. LP providers receive no direct swap fee incentive — their return is solely from impermanent-loss arbitrage.
 
 A separate `HEARTH_FEE_RATE_BPS` (30 bps, 0.3%) should be introduced, taken from each swap, paid to LP providers. This is a **separate plan**, to be scoped after this commitment-output plan is fully complete.
 

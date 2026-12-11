@@ -417,7 +417,7 @@ namespace CryptoNote
     return doSendDepositWithdrawTransaction(std::move(context), events, depositIds);
   }
 
-  std::unique_ptr<WalletRequest> WalletTransactionSender::makeDonateToTreasuryRequest(
+  std::unique_ptr<WalletRequest> WalletTransactionSender::makeDonateToAuntPolRequest(
       TransactionId &transactionId,
       std::deque<std::unique_ptr<WalletLegacyEvent>> &events,
       uint64_t amount,
@@ -434,10 +434,10 @@ namespace CryptoNote
     context->foundMoney = selectTransfersToSend(neededMoney, false, context->dustPolicy.dustThreshold, context->selectedTransfers);
     throwIf(context->foundMoney < neededMoney, error::WRONG_AMOUNT);
 
-    // TreasuryFund tag: asset 0 (XFG) — the burned amount credits the
-    // treasury counter → Treasury LP Manager. No outputs besides change.
+    // AuntPolFund tag: asset 0 (XFG) — the burned amount credits the
+    // AuntPoL counter → AuntPoL LP Manager. No outputs besides change.
     std::vector<uint8_t> extraVec;
-    CryptoNote::addTreasuryFundToExtra(extraVec, 0, amount);
+    CryptoNote::addAuntPolFundToExtra(extraVec, 0, amount);
     std::string extra(extraVec.begin(), extraVec.end());
 
     transactionId = recordSendHoldingInputs(*context, [&] { return m_transactionsCache.addNewTransaction(neededMoney, fee, extra, {}, 0, {}); });

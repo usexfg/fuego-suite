@@ -970,7 +970,7 @@ void serialize(CryptoNote::ISerializer& s) {
   // v11+ Hearth limit order commands
   struct COMMAND_RPC_DONATE {
     struct request {
-      uint64_t amount;      // XFG atomics to burn to the treasury
+      uint64_t amount;      // XFG atomics to burn to the AuntPoL
       uint64_t fee;
       uint64_t mixin;
 

@@ -104,7 +104,7 @@ Enables balance proof without revealing input masks.
 | 2 | **Verification cost** | BP+ verify is ~10x slower than plaintext check | Pippenger multi-scalar multiplication (~500 LOC port from Monero) |
 | 3 | **CD interest calculation** | Can't read amount for interest math | Wallet-side calculation; or reveal amount for CD inputs only |
 | 4 | **Pool math** | AMM operations need amounts | Use commitment homomorphic properties; or reveal for pool txs |
-| 5 | **Treasury tracking** | Can't sum amounts on-chain | Reveal amount for treasury-specific tx types |
+| 5 | **AuntPoL tracking** | Can't sum amounts on-chain | Reveal amount for AuntPoL-specific tx types |
 | 6 | **Audit/tracing** | Regulators can't verify balances | View keys (optional disclosure) |
 | 7 | **Dust attacks** | Small hidden amounts used for tagging | Range proof minimum value; or reject very small amounts |
 | 8 | **Decoy selection** | Can't filter by amount for decoy pool | OSPEAD (already in codebase) works without amounts |

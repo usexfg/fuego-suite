@@ -187,7 +187,7 @@ public:
   virtual TransactionId marketSellV13(uint64_t xfgToSell, uint64_t minHeatReceive, uint64_t fee, uint64_t mixIn = 0) = 0;
 
   virtual TransactionId withdrawDeposits(const std::vector<DepositId>& depositIds, uint64_t fee) = 0;
-  virtual TransactionId donateToTreasury(Crypto::SecretKey& transactionSK,
+  virtual TransactionId donateToAuntPol(Crypto::SecretKey& transactionSK,
                                          uint64_t amount,
                                          uint64_t fee,
                                          uint64_t mixIn) = 0;

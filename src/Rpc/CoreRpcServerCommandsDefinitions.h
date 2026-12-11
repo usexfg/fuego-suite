@@ -2174,7 +2174,7 @@ struct COMMAND_RPC_ESTIMATE_CD_YIELD {
 };
 
 /** @brief Treasury balance snapshot */
-struct COMMAND_RPC_GET_TREASURY_INFO {
+struct COMMAND_RPC_GET_AUNTPOL_INFO {
   typedef EMPTY_STRUCT request;
 
   struct response {
@@ -2871,7 +2871,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     uint64_t height = 0;
     COMMAND_RPC_GET_HEAT_METRICS::response heat;
     COMMAND_RPC_AMM_POOL_INFO::response amm;
-    COMMAND_RPC_GET_TREASURY_INFO::response treasury;
+    COMMAND_RPC_GET_AUNTPOL_INFO::response treasury;
     COMMAND_RPC_GET_FUEGO_PRICE::response price;
     std::string note;
 

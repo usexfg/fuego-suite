@@ -1,8 +1,8 @@
-# Autonomous Treasury Vault — Dev Guide
+# Autonomous AuntPoL Vault — Dev Guide
 
 ## Objective
 
-Replace all virtual treasury accounting counters with real UTXOs owned by a deterministic vault keypair. The vault executes exactly four predetermined operations — nothing else. Every node enforces this via consensus.
+Replace all virtual AuntPoL accounting counters with real UTXOs owned by a deterministic vault keypair. The vault executes exactly four predetermined operations — nothing else. Every node enforces this via consensus.
 
 ## Architecture
 
@@ -12,7 +12,7 @@ Replace all virtual treasury accounting counters with real UTXOs owned by a dete
                                      │
                                      ▼
               ┌──────────────────────────────────────────┐
-              │            TREASURY VAULT                 │
+              │            AUNTPOL VAULT                 │
               │  (one keypair, deterministic from genesis) │
               │                                          │
               │  ┌────────────────────────────────────┐  │
@@ -59,8 +59,8 @@ Any other vault UTXO spend is **rejected by every node**.
 
 | File | Purpose |
 |------|---------|
-| `src/Treasury/VaultTypes.h` | `VaultPartition` enum, `VaultOutput` struct, partition helpers |
-| `src/Treasury/VaultKeys.h` | `deriveVaultKeys(genesisHash)` → `{viewKey, spendKey, spendPub}` |
+| `src/AuntPol/VaultTypes.h` | `VaultPartition` enum, `VaultOutput` struct, partition helpers |
+| `src/AuntPol/VaultKeys.h` | `deriveVaultKeys(genesisHash)` → `{viewKey, spendKey, spendPub}` |
 
 **VaultPartition enum:**
 ```cpp
@@ -90,8 +90,8 @@ struct VaultOutput {
 
 | File | Purpose |
 |------|---------|
-| `src/Treasury/VaultUtxoSet.h` | UTXO tracking by partition, balance queries, spend marking, serialization |
-| `src/Treasury/VaultUtxoSet.cpp` | Implementation |
+| `src/AuntPol/VaultUtxoSet.h` | UTXO tracking by partition, balance queries, spend marking, serialization |
+| `src/AuntPol/VaultUtxoSet.cpp` | Implementation |
 
 **Key methods:**
 ```cpp
@@ -113,8 +113,8 @@ Uses `parallel_flat_hash_map<uint64_t, VaultOutput>` — same pattern as existin
 
 | File | Purpose |
 |------|---------|
-| `src/Treasury/VaultPolicy.h` | `classifySpend(tx)` → `VaultPartition`, `isPermitted(tx, partition)` → `bool` |
-| `src/Treasury/VaultPolicy.cpp` | Implementation |
+| `src/AuntPol/VaultPolicy.h` | `classifySpend(tx)` → `VaultPartition`, `isPermitted(tx, partition)` → `bool` |
+| `src/AuntPol/VaultPolicy.cpp` | Implementation |
 
 ```cpp
 class VaultPolicy {
@@ -138,15 +138,15 @@ All counter arithmetic replaced with vault UTXO creation:
 
 ```cpp
 // OLD (counter):
-m_treasuryHeatReserve += treasuryHeat;
-m_treasuryBalance += treasuryFeeShare;
+m_auntPolHeatReserve += auntPolHeat;
+m_auntPolBalance += auntPolFeeShare;
 
 // NEW (UTXO):
-m_vaultUtxos.addUtxo(globalIndex, treasuryHeat, AssetType::HEAT, VaultPartition::GENERAL_RESERVE, txHash);
-m_vaultUtxos.addUtxo(globalIndex, treasuryFeeShare, AssetType::XFG, VaultPartition::GENERAL_RESERVE, txHash);
+m_vaultUtxos.addUtxo(globalIndex, auntPolHeat, AssetType::HEAT, VaultPartition::GENERAL_RESERVE, txHash);
+m_vaultUtxos.addUtxo(globalIndex, auntPolFeeShare, AssetType::XFG, VaultPartition::GENERAL_RESERVE, txHash);
 ```
 
-Each treasury allocation creates a real `TransactionOutputUnified` with `key = vaultViewKey-derived output key`. The SwapDaemon sends swap fees as a real transaction to the vault address at epoch boundary (RPC-based, not counter increment).
+Each AuntPoL allocation creates a real `TransactionOutputUnified` with `key = vaultViewKey-derived output key`. The SwapDaemon sends swap fees as a real transaction to the vault address at epoch boundary (RPC-based, not counter increment).
 
 ### Phase 5: CD Redemption — Spend Vault UTXOs
 
@@ -195,14 +195,14 @@ The 2% APY floor injection transfers HEAT from `GENERAL_RESERVE` to `CD_FEE_POOL
 
 ```cpp
 // OLD:
-m_treasuryHeatReserve -= heatInjection;
+m_auntPolHeatReserve -= heatInjection;
 m_heatCdFeePool += heatInjection;
 
 // NEW: re-tag vault UTXOs from GENERAL_RESERVE to CD_FEE_POOL
 vault.transferPartition(VaultPartition::GENERAL_RESERVE, VaultPartition::CD_FEE_POOL, heatInjection);
 ```
 
-### Phase 7: Treasury LP — Vault-Owned LP Shares
+### Phase 7: AuntPoL LP — Vault-Owned LP Shares
 
 **Modify:** `src/CryptoNoteCore/Blockchain.cpp` LP add/remove/claim (~line 4471-4494, 4276-4283)
 
@@ -218,11 +218,11 @@ UTXO-based vault state uses epoch snapshots for reversal. Each block push record
 
 **Modify:** `src/CryptoNoteCore/Blockchain.cpp` save/load (~line 200-230)
 
-`VaultUtxoSet` serializes to/from the blockchain storage. All existing treasury counters are removed from serialization — replaced by `m_vaultUtxos.serialize(s)`.
+`VaultUtxoSet` serializes to/from the blockchain storage. All existing AuntPoL counters are removed from serialization — replaced by `m_vaultUtxos.serialize(s)`.
 
 ### Phase 10: RPC
 
-**Modify:** `src/Rpc/RpcServer.cpp` treasury/AMM endpoints
+**Modify:** `src/Rpc/RpcServer.cpp` AuntPoL/AMM endpoints
 
 `/get_treasury_info` returns real UTXO-backed balances per partition. `/get_fee_pool_info` reads from `vault.partitionBalance(CD_FEE_POOL)`.
 
@@ -237,12 +237,12 @@ const uint64_t VAULT_EPOCH_SNAPSHOT_DEPTH = 100;
 
 | File | Action | Phase |
 |------|--------|-------|
-| `src/Treasury/VaultTypes.h` | Create | 1 |
-| `src/Treasury/VaultKeys.h` | Create | 1 |
-| `src/Treasury/VaultUtxoSet.h` | Create | 2 |
-| `src/Treasury/VaultUtxoSet.cpp` | Create | 2 |
-| `src/Treasury/VaultPolicy.h` | Create | 3 |
-| `src/Treasury/VaultPolicy.cpp` | Create | 3 |
+| `src/AuntPol/VaultTypes.h` | Create | 1 |
+| `src/AuntPol/VaultKeys.h` | Create | 1 |
+| `src/AuntPol/VaultUtxoSet.h` | Create | 2 |
+| `src/AuntPol/VaultUtxoSet.cpp` | Create | 2 |
+| `src/AuntPol/VaultPolicy.h` | Create | 3 |
+| `src/AuntPol/VaultPolicy.cpp` | Create | 3 |
 | `src/CryptoNoteCore/Blockchain.h` | Modify | 4 |
 | `src/CryptoNoteCore/Blockchain.cpp` | Modify | 4-8 |
 | `src/CryptoNoteCore/Currency.cpp` | Modify | 5 |

@@ -22,7 +22,7 @@ You also do **not** earn the atomic-swap fee stream (2% = 1% + 1% per swap) unle
 
 - **Balanced only.** A single-sided deposit (XFG alone or HEAT alone) mints no shares — the pool requires ratio-paired deposits at the current pool ratio. No dilution.
 - Shares are minted pro-rata (`min(amountA×T/reserveA, amountB×T/reserveB)`) — fair shares at the pool ratio.
-- The **Treasury LP Manager** follows the same rule: both of its legs come from the 1% mint premium — the withheld premium XFG is the XFG leg and the HEAT it buys is the HEAT leg (plus donations). It pairs them at the pool ratio and deposits only when both legs can be paired; the excess carries to the next epoch.
+- The **AuntPoL LP Manager** follows the same rule: both of its legs come from the 1% mint premium — the withheld premium XFG is the XFG leg and the HEAT it buys is the HEAT leg (plus donations). It pairs them at the pool ratio and deposits only when both legs can be paired; the excess carries to the next epoch.
 
 ## Practical notes
 

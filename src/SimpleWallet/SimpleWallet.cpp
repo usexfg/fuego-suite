@@ -522,6 +522,7 @@ std::string simple_wallet::get_commands_str() {
     {"place_order", "Place limit order on Hearth"},
     {"cancel_order", "Cancel limit order by transaction hash"},
     {"dev_donate", "Dev donation: burn XFG into the dev donation counter (re-minted to the dev fund each quarter; no output to any dev wallet)"},
+    {"auntpol_fee", "Pay XFG to AuntPoL as protocol fee revenue (consensus-counted; AuntPoL has no keys)"},
     {"stop_order", "Stop a limit order filling; withdraw it afterwards with cancel_order"},
     {"orderbook", "Show Hearth CLOB orderbook"},
     {"show_orders", "Show your open limit orders on Hearth"}
@@ -619,6 +620,7 @@ simple_wallet::simple_wallet(System::Dispatcher& dispatcher, const CryptoNote::C
   // @ Alias system commands
   m_consoleHandler.setHandler("register_alias", boost::bind(&simple_wallet::register_alias, this, boost::arg<1>()), "register_alias <alias> - Register an @ alias (8 chars [a-z0-9&], costs 1 XFG). Auto-derives a fresh subaddress; master is never used on-chain.");
   m_consoleHandler.setHandler("dev_donate", boost::bind(&simple_wallet::dev_donate, this, boost::arg<1>()), "dev_donate <amount> - Burn XFG into the dev donation counter (v11+); re-minted to the dev fund each quarter in one coinbase output");
+  m_consoleHandler.setHandler("auntpol_fee", boost::bind(&simple_wallet::auntpol_fee, this, boost::arg<1>()), "auntpol_fee <amount> [binding] - Pay XFG to AuntPoL (v11+); binding is 32-byte hex, random when omitted");
   m_consoleHandler.setHandler("lookup_alias", boost::bind(&simple_wallet::lookup_alias, this, boost::arg<1>()), "lookup_alias <alias_or_address> - Look up an @ alias by name or wallet address");
   m_consoleHandler.setHandler("list_aliases", boost::bind(&simple_wallet::list_aliases, this, boost::arg<1>()), "list_aliases - List all registered @ aliases on the network");
   m_consoleHandler.setHandler("gen_new_sub", boost::bind(&simple_wallet::gen_new_sub, this, boost::arg<1>()), "gen_new_sub [major] [minor] - Generate a sub-address at index (major, minor). Omit args for auto-increment (0, N).");
@@ -3437,6 +3439,54 @@ bool simple_wallet::dev_donate(const std::vector<std::string> &args) {
   CryptoNote::WalletLegacyTransaction txInfo;
   m_wallet->getTransaction(tx, txInfo);
   success_msg_writer() << "Donated " << m_currency.formatAmount(amount) << " XFG to the dev fund (re-minted at the next quarter boundary), tx "
+                       << Common::podToHex(txInfo.hash);
+  return true;
+}
+
+bool simple_wallet::auntpol_fee(const std::vector<std::string> &args) {
+  uint64_t amount = 0;
+  if (args.empty() || args.size() > 2 || !m_currency.parseAmount(args[0], amount) || amount == 0) {
+    fail_msg_writer() << "Usage: auntpol_fee <amount> [binding]";
+    return false;
+  }
+  Crypto::Hash binding;
+  if (args.size() == 2) {
+    if (!Common::podFromHex(args[1], binding)) {
+      fail_msg_writer() << "binding must be 64 hex characters";
+      return false;
+    }
+  } else {
+    binding = Crypto::rand<Crypto::Hash>();
+  }
+  if (nextBlockMajorVersion() < CryptoNote::BLOCK_MAJOR_VERSION_11) {
+    fail_msg_writer() << "AuntPoL fees activate at block " << m_currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1;
+    return false;
+  }
+  CryptoNote::WalletSendPlan payment = CryptoNote::planAuntPolFee(m_currency, m_wallet->getAddress(), amount, binding);
+  if (m_wallet->actualBalance() < payment.fee + m_currency.minimumFee()) {
+    fail_msg_writer() << "Insufficient balance: need " << m_currency.formatAmount(payment.fee + m_currency.minimumFee()) << " XFG";
+    return false;
+  }
+
+  CryptoNote::WalletHelper::SendCompleteResultObserver sent;
+  WalletHelper::IWalletRemoveObserverGuard removeGuard(*m_wallet, sent);
+  std::vector<CryptoNote::TransactionMessage> messages;
+  Crypto::SecretKey transactionSK;
+  CryptoNote::TransactionId tx = m_wallet->sendTransaction(transactionSK, payment.transfers, payment.fee, payment.extra,
+                                                           CryptoNote::parameters::MIN_TX_MIXIN_SIZE, 0, messages, 0);
+  if (tx == WALLET_INVALID_TRANSACTION_ID) {
+    fail_msg_writer() << "AuntPoL fee transaction failed";
+    return false;
+  }
+  std::error_code sendError = sent.wait(tx);
+  removeGuard.removeObserver();
+  if (sendError) {
+    fail_msg_writer() << "Failed to send AuntPoL fee: " << sendError.message();
+    return false;
+  }
+  CryptoNote::WalletLegacyTransaction txInfo;
+  m_wallet->getTransaction(tx, txInfo);
+  success_msg_writer() << "Paid " << m_currency.formatAmount(amount) << " XFG to AuntPoL, tx "
                        << Common::podToHex(txInfo.hash);
   return true;
 }

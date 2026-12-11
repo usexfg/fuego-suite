@@ -98,6 +98,7 @@ PaymentServiceJsonRpcServer::PaymentServiceJsonRpcServer(System::Dispatcher& sys
   handlers.emplace("get_limit_orders", jsonHandler<GetLimitOrders::Request, GetLimitOrders::Response>(std::bind(&PaymentServiceJsonRpcServer::handleGetLimitOrders, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("register_alias", jsonHandler<RegisterAlias::Request, RegisterAlias::Response>(std::bind(&PaymentServiceJsonRpcServer::handleRegisterAlias, this, std::placeholders::_1, std::placeholders::_2)));
   handlers.emplace("dev_donate", jsonHandler<DevDonate::Request, DevDonate::Response>(std::bind(&PaymentServiceJsonRpcServer::handleDevDonate, this, std::placeholders::_1, std::placeholders::_2)));
+  handlers.emplace("pay_auntpol_fee", jsonHandler<PayAuntPolFee::Request, PayAuntPolFee::Response>(std::bind(&PaymentServiceJsonRpcServer::handlePayAuntPolFee, this, std::placeholders::_1, std::placeholders::_2)));
 }
 
 void PaymentServiceJsonRpcServer::processJsonRpcRequest(const Common::JsonValue& req, Common::JsonValue& resp) {
@@ -445,6 +446,15 @@ std::error_code PaymentServiceJsonRpcServer::handleGetLimitOrders(const GetLimit
 std::error_code PaymentServiceJsonRpcServer::handleDevDonate(const DevDonate::Request& request, DevDonate::Response& response)
 {
   auto ec = service.devDonate(request.amount, response.tx_hash);
+  if (!ec) {
+    response.status = "OK";
+  }
+  return ec;
+}
+
+std::error_code PaymentServiceJsonRpcServer::handlePayAuntPolFee(const PayAuntPolFee::Request& request, PayAuntPolFee::Response& response)
+{
+  auto ec = service.payAuntPolFee(request.amount, request.binding, response.tx_hash);
   if (!ec) {
     response.status = "OK";
   }

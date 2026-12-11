@@ -93,6 +93,7 @@ namespace CryptoNote
     bool isAliasOwnerAddress(const std::string& address);
     std::string addressKeysHex(const std::string& address) const;
     bool dev_donate(const std::vector<std::string> &args);
+    bool auntpol_fee(const std::vector<std::string> &args);
     uint8_t nextBlockMajorVersion() const;
     bool lookup_alias(const std::vector<std::string> &args);
     bool list_aliases(const std::vector<std::string> &args);

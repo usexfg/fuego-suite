@@ -125,6 +125,10 @@ public:
   // counter, re-minted to the dev fund each quarter in one coinbase output.
   // The only output is the network minimum back to this wallet.
   std::error_code devDonate(uint64_t amount, Crypto::Hash& txHashOut);
+  // Pays `amount` XFG to AuntPoL as protocol fee revenue (TX_EXTRA_AUNTPOL_FEE,
+  // v11+), carried in the fee under `binding`. The only output is the network
+  // minimum back to this wallet.
+  std::error_code payAuntPolFee(uint64_t amount, const Crypto::Hash& binding, Crypto::Hash& txHashOut);
 
   // Look up the alias registered for a given wallet address.
   // Delegates to m_node via /get_alias_by_address (INode::getAliasByAddress if available,

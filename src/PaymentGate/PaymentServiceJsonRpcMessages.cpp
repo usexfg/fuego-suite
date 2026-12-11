@@ -761,6 +761,20 @@ void DevDonate::Response::serialize(CryptoNote::ISerializer &serializer)
   serializer(status, "status");
 }
 
+void PayAuntPolFee::Request::serialize(CryptoNote::ISerializer &serializer)
+{
+  if (!serializer(amount, "amount")) {
+    throw RequestSerializationError();
+  }
+  serializer(binding, "binding");
+}
+
+void PayAuntPolFee::Response::serialize(CryptoNote::ISerializer &serializer)
+{
+  serializer(tx_hash, "tx_hash");
+  serializer(status, "status");
+}
+
 void RegisterAlias::Request::serialize(CryptoNote::ISerializer &serializer)
 {
   serializer(alias, "alias");

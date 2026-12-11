@@ -408,6 +408,25 @@ struct DevDonate
   };
 };
 
+struct PayAuntPolFee
+{
+  struct Request
+  {
+    uint64_t amount = 0;       // XFG atomic units paid to AuntPoL
+    std::string binding;       // 32-byte hex; random when empty
+
+    void serialize(CryptoNote::ISerializer &serializer);
+  };
+
+  struct Response
+  {
+    std::string tx_hash;
+    std::string status;
+
+    void serialize(CryptoNote::ISerializer &serializer);
+  };
+};
+
 struct RegisterAlias
 {
   struct Request

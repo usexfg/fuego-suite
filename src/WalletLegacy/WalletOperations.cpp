@@ -142,6 +142,20 @@ WalletSendPlan planDevDonation(const Currency& currency, const std::string& ownA
   return plan;
 }
 
+WalletSendPlan planAuntPolFee(const Currency& currency, const std::string& ownAddress, uint64_t amount,
+                              const Crypto::Hash& binding) {
+  if (amount == 0 || amount > parameters::MONEY_SUPPLY) {
+    throw std::invalid_argument("AuntPoL fee must be positive and within the money supply");
+  }
+  std::vector<uint8_t> extra;
+  addAuntPolFeeToExtra(extra, amount, binding);
+  WalletSendPlan plan;
+  plan.fee = currency.minimumFee() + amount;
+  plan.transfers.push_back(transferTo(ownAddress, currency.minimumFee()));
+  plan.extra.assign(extra.begin(), extra.end());
+  return plan;
+}
+
 bool hasPendingAliasRegistration(IWalletLegacy& wallet) {
   for (TransactionId id = 0; id < wallet.getTransactionCount(); ++id) {
     WalletLegacyTransaction transaction;

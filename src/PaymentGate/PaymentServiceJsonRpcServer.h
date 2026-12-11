@@ -119,6 +119,7 @@ private:
   std::error_code handleGetLimitOrders(const GetLimitOrders::Request& request, GetLimitOrders::Response& response);
   std::error_code handleRegisterAlias(const RegisterAlias::Request& request, RegisterAlias::Response& response);
   std::error_code handleDevDonate(const DevDonate::Request& request, DevDonate::Response& response);
+  std::error_code handlePayAuntPolFee(const PayAuntPolFee::Request& request, PayAuntPolFee::Response& response);
 
 };
 

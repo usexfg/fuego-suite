@@ -58,6 +58,14 @@ WalletSendPlan planAliasRegistration(const Currency& currency, const std::string
 // next FCI quarter boundary. The transaction pays the minimum fee to the donor.
 WalletSendPlan planDevDonation(const Currency& currency, const std::string& ownAddress, uint64_t amount);
 
+// An AuntPoL fee payment (v11+): `amount` rides in the fee under a
+// TransactionExtraAuntPolFee tag, which consensus withholds from the miner and
+// counts into the epoch fee counter. The transaction pays the minimum fee to
+// its owner. Throws std::invalid_argument for an amount of zero or above the
+// money supply.
+WalletSendPlan planAuntPolFee(const Currency& currency, const std::string& ownAddress, uint64_t amount,
+                              const Crypto::Hash& binding);
+
 // The wallet's own transactions as limitOrdersDueForWithdraw reads them: which
 // orders were placed, stopped or withdrawn, and whether those withdraws settled.
 std::vector<WalletOrderTransaction> walletOrderHistory(IWalletLegacy& wallet);

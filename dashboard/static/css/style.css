@@ -121,6 +121,7 @@
   /* ── The one true scale ─────────────────────────────────────────────────
      4px base unit. Nothing in markup may name a pixel value. */
   --gap: 4px;
+  --gap-micro: 2px;
   --hair: 1px;
   --space-xs: 3px;
   --space-sm: 6px;
@@ -227,7 +228,7 @@
   --ok: #2f9e63; --ok-tint: rgba(47, 158, 99, 0.10);
   --warn: #b8932f; --warn-tint: rgba(184, 147, 47, 0.10);
   --bad: #d9503f; --bad-tint: rgba(196, 69, 61, 0.10);
-  --rate: #bfa470;
+  --rate: var(--accent);
 
   --radius-card: 8px; --radius-ctl: 6px; --radius-pill: 8px;
   --h-input: 26px; --h-cta: 32px; --h-row: 21px;
@@ -652,8 +653,8 @@ html, body {
 }
 .theme-seg {
   display: flex;
-  padding: 2px;
-  gap: 2px;
+  padding: var(--gap-micro);
+  gap: var(--gap-micro);
   background: var(--surface-inset);
   border: var(--hair) solid var(--hairline);
   border-radius: var(--radius-pill);
@@ -817,7 +818,7 @@ html, body {
 .metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--gap-micro);
   padding: var(--space-md);
   background: var(--surface-panel);
 }
@@ -882,7 +883,7 @@ html, body {
 .telemetry-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--gap-micro);
   padding: var(--space-md);
   background: var(--surface-panel);
   min-width: 0;
@@ -1134,7 +1135,7 @@ html, body {
   right: var(--space-md);
   z-index: var(--z-hud);
   max-width: 62%;
-  padding: 2px var(--space-sm);
+  padding: var(--gap-micro) var(--space-sm);
   font-family: var(--font-mono);
   font-size: var(--fs-label);
   line-height: 1.4;
@@ -1418,7 +1419,7 @@ select.form-input { cursor: pointer; }
 .rf-grid > div {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--gap-micro);
   padding: var(--space-sm) var(--space-md);
   background: var(--surface-inset);
 }

@@ -1,3 +1,23 @@
+## [2026-12-11] UI consistency: dashboard token cleanup
+
+**Started**: 2026-12-11
+**Agent**: Claude Sonnet 4.6
+**Status**: DONE
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 29 | Add `--gap-micro: 2px` token to `:root` in style.css and hearthtest.css; replace all raw `gap: 2px` and `padding: 2px` occurrences with `var(--gap-micro)` | agent | 2026-12-11 | DONE |
+| 30 | Fix maison `--rate` hardcoded duplicate: `--rate: #bfa470` → `--rate: var(--accent)` (same fix in hearthtest.css) | agent | 2026-12-11 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| Build compiles | CSS/HTML only — no compile step; token references verified by grep |
+| Tests pass | N/A |
+| All tasks done | Yes |
+
+
 ## get_network_summary: single-pull aggregate stats RPC + explorer single-call refresh
 
 **Started**: 2026-12-04

@@ -3583,6 +3583,15 @@ bool CryptoNote::Blockchain::checkCommitmentTransferInput(
       return false;
     }
 
+    // Pool-term unspendability guard: pool-owned outputs cannot be spent
+    if (ref.term == parameters::DEPOSIT_TERM_POOL_XFG ||
+        ref.term == parameters::DEPOSIT_TERM_POOL_HEAT) {
+      logger(INFO) << "CommitmentTransfer: ring member at index " << absIdx
+                   << " is pool-owned (term 0x" << std::hex << ref.term
+                   << std::dec << ") — rejected";
+      return false;
+    }
+
     if (pmax_related_block_height) {
       uint32_t blockHeight = ref.transactionIndex.block;
       if (*pmax_related_block_height < blockHeight) {

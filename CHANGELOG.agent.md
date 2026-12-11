@@ -1,3 +1,30 @@
+## CommitmentTransfer refuses pool escrow markers (guardian F-1)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: `Blockchain.cpp` (`checkCommitmentTransferInput`), `AuntPolCoreTests.cpp`
+
+A pool escrow marker (term `DEPOSIT_TERM_POOL_XFG` / `DEPOSIT_TERM_POOL_HEAT`) is keyed by `computePoolCommitKey()`, a scalar anyone can recompute from a public seed. `checkCommitmentSpendInput` refused a pool-term ring member; `checkCommitmentTransferInput` did not, so a `TransactionInputCommitmentTransfer` signed with the public scalar passed `checkTransactionInputs` and released the escrow into a plain XFG output.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Regression test `testPoolMarkerIsNoRingMemberForTransferOrSpend`: POOL_XFG and POOL_HEAT markers rejected by `checkCommitmentTransferInput`, by `checkCommitmentSpendInput` and by `checkTransactionInputs` (v2 tx, CommitmentTransfer input, plain XFG output); owner-bound SWAP_RECEIVE_XFG ring still passes through both paths | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | Pool-term guard in `checkCommitmentTransferInput`, same refusal as the spend path | Claude Code (subagent) | 2026-12-11 | DONE |
+| 3 | Diffed the per-member checks of the spend and transfer paths: asset-class ring, `isUnspendableAfterHeatwave` (pre-v11 HEAT burn, DIGM, coinbase-minted), time-lock maturity, slashed all exist in both. The pool guard was the only gap | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | Read-only check of release 1.10.13: `CommitmentTransfer` and the pool terms exist, the spend path has the pool guard (`Blockchain.cpp:2448`), the transfer path has none | Claude Code (subagent) | 2026-12-11 | DONE |
+
+Mutation check: with the new test and without the guard, `core_tests` ends `Passed: 1997 / 2001`; the four failures are the transfer and the `checkTransactionInputs` assertions for each pool term. With the guard: `Passed: 2001 / 2001`. Baseline before the test: 1991 / 1991.
+
+Not proven: no live-chain or multi-block run; the test seeds the commitment index directly and calls the production check functions. Whether the settlement layer would also have refused the unguarded spend was not examined. The 1.10.13 exposure comes from reading the tagged source, not from running it.
+
+| Gate | Result | Evidence | Signed |
+|------|--------|----------|--------|
+| Build compiles | PASS | full `ninja -j4` in `build` | Claude Code (subagent), 2026-12-11 |
+| Tests pass | PASS | `core_tests` Passed: 2001 / 2001; ctest 80 / 83, failures `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (unrelated, as in baseline) | Claude Code (subagent), 2026-12-11 |
+| All tasks done | PASS | tasks 1-4 | Claude Code (subagent), 2026-12-11 |
+
+---
 ## 0xFF AuntPoL fund carries HEAT only from v11 (owner decision, option a)
 
 **Started**: 2026-12-11

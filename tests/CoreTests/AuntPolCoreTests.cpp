@@ -1430,6 +1430,11 @@ public:
                                    uint8_t blockMajorVersion) {
     return chain.checkCommitmentSpendInput(input, prefixHash, signatures, nullptr, blockMajorVersion);
   }
+  static bool commitmentTransferValid(Blockchain& chain, const TransactionInputCommitmentTransfer& input,
+                                      const Crypto::Hash& prefixHash, const std::vector<Crypto::Signature>& signatures,
+                                      uint8_t blockMajorVersion) {
+    return chain.checkCommitmentTransferInput(input, prefixHash, signatures, nullptr, blockMajorVersion);
+  }
   static void markLastRingMemberSlashed(Blockchain& chain, uint64_t amount) {
     chain.m_indexManager.commitmentOutputs()[amount].back().isSlashed = true;
   }
@@ -2306,6 +2311,99 @@ void testMarkerTermRingsAfterHeatwave() {
   TEST(!spendsAlone(parameters::DIGM_TERM, 23 * parameters::COIN, BLOCK_MAJOR_VERSION_11));
   TEST(!spendsAlone(parameters::DEPOSIT_TERM_LP, 24 * parameters::COIN, BLOCK_MAJOR_VERSION_10));
   TEST(!spendsAlone(10, 25 * parameters::COIN, BLOCK_MAJOR_VERSION_11));
+}
+
+Crypto::SecretKey publicPoolCommitScalar() {
+  static const char SEED[] = "fuego.hearth.pool.commit.key.v1";
+  Crypto::Hash seedHash;
+  Crypto::cn_fast_hash(SEED, sizeof(SEED) - 1, seedHash);
+  Crypto::SecretKey scalar;
+  Crypto::hash_to_scalar(&seedHash, sizeof(seedHash), scalar);
+  return scalar;
+}
+
+// A pool escrow marker is keyed by a scalar anyone can recompute from a public
+// seed. CommitmentSpend refused it as a ring member; CommitmentTransfer did not,
+// so any party could sign for the marker and release the pool's escrow.
+void testPoolMarkerIsNoRingMemberForTransferOrSpend() {
+  TestChain t("pool_marker_ring", true);
+  TEST(t.ok);
+  const uint32_t firstHeatwaveHeight = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
+  const Crypto::SecretKey poolScalar = publicPoolCommitScalar();
+  const Crypto::PublicKey poolKey = computePoolCommitKey();
+  Crypto::PublicKey derivedPoolKey;
+  Crypto::secret_key_to_public_key(poolScalar, derivedPoolKey);
+  TEST(derivedPoolKey == poolKey);
+
+  struct SignedRing {
+    std::vector<uint32_t> relativeIndexes;
+    Crypto::KeyImage keyImage;
+    std::vector<Crypto::Signature> signatures;
+    Crypto::Hash prefixHash;
+  };
+  auto addRingAndSign = [&](uint64_t amount, uint32_t term, const Crypto::PublicKey& signerKey,
+                            const Crypto::SecretKey& signerScalar) {
+    const KeyPair decoy = generateKeyPair();
+    const std::vector<Crypto::PublicKey> keys = {decoy.publicKey, signerKey};
+    for (const auto& key : keys) {
+      VaultCoreTestAccess::addCommitmentRingMember(t.chain, amount, term, firstHeatwaveHeight, key);
+    }
+    SignedRing ring{};
+    ring.relativeIndexes = {0, 1};
+    ring.prefixHash.data[0] = 0x5A;
+    Crypto::generate_key_image(signerKey, signerScalar, ring.keyImage);
+    const std::vector<const Crypto::PublicKey*> keyPointers = {&keys[0], &keys[1]};
+    ring.signatures.resize(keys.size());
+    Crypto::generate_ring_signature(ring.prefixHash, ring.keyImage, keyPointers, signerScalar, 1, ring.signatures.data());
+    return ring;
+  };
+  auto transferInput = [](uint64_t amount, const SignedRing& ring) {
+    TransactionInputCommitmentTransfer input{};
+    input.amount = amount;
+    input.outputIndexes = ring.relativeIndexes;
+    input.keyImage = ring.keyImage;
+    input.newTerm = 5;
+    return input;
+  };
+  auto spendInput = [](uint64_t amount, const SignedRing& ring) {
+    TransactionInputCommitmentSpend input{};
+    input.amount = amount;
+    input.outputIndexes = ring.relativeIndexes;
+    input.keyImage = ring.keyImage;
+    return input;
+  };
+
+  const uint64_t ownedAmount = 31 * parameters::COIN;
+  const KeyPair owner = generateKeyPair();
+  const SignedRing owned = addRingAndSign(ownedAmount, parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG, owner.publicKey, owner.secretKey);
+  TEST(VaultCoreTestAccess::commitmentTransferValid(t.chain, transferInput(ownedAmount, owned), owned.prefixHash,
+                                                    owned.signatures, BLOCK_MAJOR_VERSION_11));
+  TEST(VaultCoreTestAccess::commitmentSpendValid(t.chain, spendInput(ownedAmount, owned), owned.prefixHash,
+                                                 owned.signatures, BLOCK_MAJOR_VERSION_11));
+
+  uint64_t amount = 32 * parameters::COIN;
+  for (uint32_t poolTerm : {parameters::DEPOSIT_TERM_POOL_XFG, parameters::DEPOSIT_TERM_POOL_HEAT}) {
+    const SignedRing pool = addRingAndSign(amount, poolTerm, poolKey, poolScalar);
+    TEST(!VaultCoreTestAccess::commitmentTransferValid(t.chain, transferInput(amount, pool), pool.prefixHash,
+                                                       pool.signatures, BLOCK_MAJOR_VERSION_11));
+    TEST(!VaultCoreTestAccess::commitmentSpendValid(t.chain, spendInput(amount, pool), pool.prefixHash,
+                                                    pool.signatures, BLOCK_MAJOR_VERSION_11));
+
+    Transaction tx{};
+    tx.version = TRANSACTION_VERSION_2;
+    tx.inputs.push_back(transferInput(amount, pool));
+    KeyOutput payout;
+    payout.key = generateKeyPair().publicKey;
+    tx.outputs.push_back(TransactionOutput{amount - parameters::MINIMUM_FEE_V2, payout});
+    const Crypto::Hash prefixHash = getObjectHash(*static_cast<const TransactionPrefix*>(&tx));
+    const Crypto::PublicKey decoyKey = VaultCoreTestAccess::commitmentRingMembers(t.chain, amount).front().commitKey;
+    const std::vector<Crypto::PublicKey> keys = {decoyKey, poolKey};
+    const std::vector<const Crypto::PublicKey*> keyPointers = {&keys[0], &keys[1]};
+    tx.signatures.emplace_back(keys.size());
+    Crypto::generate_ring_signature(prefixHash, pool.keyImage, keyPointers, poolScalar, 1, tx.signatures[0].data());
+    TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, tx, BLOCK_MAJOR_VERSION_11));
+    amount += parameters::COIN;
+  }
 }
 
 // The node hands out only members a ring may hold: never a pool reserve, a
@@ -4969,6 +5067,7 @@ int main() {
   testRebuildCacheForgetsUnreplayedDeposits();
   testHeatRingsAfterHeatwave();
   testMarkerTermRingsAfterHeatwave();
+  testPoolMarkerIsNoRingMemberForTransferOrSpend();
   testLpRemovePaysTheDeclaredAmounts();
   testOutputCheckUsesTheNetworkTermRange();
   testMarketSellAuthRoundTrips();

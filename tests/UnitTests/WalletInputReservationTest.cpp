@@ -26,6 +26,7 @@
 #include "Serialization/BinaryOutputStreamSerializer.h"
 #include "NullNode.h"
 #include "Transfers/TransfersContainer.h"
+#include "WalletLegacy/WalletLegacy.h"
 #include "WalletLegacy/WalletLegacyEvent.h"
 #include "WalletLegacy/WalletSendTransactionContext.h"
 #include "WalletLegacy/WalletTransactionSender.h"
@@ -434,4 +435,21 @@ TEST_F(WalletInputReservation, LegacyDepositWithdrawExpiresFromItsSendTimeAfterR
   }
   EXPECT_EQ(WalletLegacyTransactionState::Deleted, loaded.getTransaction(withdraw).state);
   EXPECT_EQ(WALLET_LEGACY_INVALID_TRANSACTION_ID, loaded.getDeposit(depositId).spendingTransactionId);
+}
+
+TEST(WalletAuntPolDonation, XfgDonationIsRefusedAndPointsAtTheAuntPolFee) {
+  Logging::ConsoleLogger logger(Logging::ERROR);
+  Currency currency = CurrencyBuilder(logger).currency();
+  NullNode node;
+  WalletLegacy wallet(currency, node, logger);
+  wallet.initAndGenerate("pass");
+  Crypto::SecretKey transactionSK;
+  try {
+    wallet.donateToAuntPol(transactionSK, kSendAmount, currency.minimumFee(), 0);
+    FAIL() << "an XFG donation was accepted";
+  } catch (const std::runtime_error& refusal) {
+    EXPECT_NE(std::string::npos, std::string(refusal.what()).find("pay_auntpol_fee"));
+    EXPECT_NE(std::string::npos, std::string(refusal.what()).find("auntpol_fee"));
+  }
+  wallet.shutdown();
 }

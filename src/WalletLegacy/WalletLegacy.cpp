@@ -25,6 +25,7 @@
 #include <numeric>
 #include <random>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <numeric>
@@ -1132,35 +1133,9 @@ TransactionId WalletLegacy::heatDepositV10(uint64_t amount, uint32_t termEpochs,
   return txId;
 }
 
-TransactionId WalletLegacy::donateToAuntPol(Crypto::SecretKey& transactionSK,
-                                             uint64_t amount,
-                                             uint64_t fee,
-                                             uint64_t mixIn) {
+TransactionId WalletLegacy::donateToAuntPol(Crypto::SecretKey&, uint64_t, uint64_t, uint64_t) {
   throwIfNotInitialised();
-
-  TransactionId txId = 0;
-  std::unique_ptr<WalletRequest> request;
-  std::deque<std::unique_ptr<WalletLegacyEvent>> events;
-
-  fee = m_currency.minimumFee();
-
-  {
-    std::unique_lock<std::mutex> lock(m_cacheMutex);
-    request = m_sender->makeDonateToAuntPolRequest(txId, events, amount, fee, mixIn, transactionSK);
-
-    if (request != nullptr) {
-      pushBalanceUpdatedEvents(events);
-    }
-  }
-
-  notifyClients(events);
-
-  if (request != nullptr) {
-    m_asyncContextCounter.addAsyncContext();
-    request->perform(m_node, std::bind(&WalletLegacy::sendTransactionCallback, this, std::placeholders::_1, std::placeholders::_2));
-  }
-
-  return txId;
+  throw std::runtime_error("XFG donations to AuntPoL are refused from v11; pay XFG with the AuntPoL fee (walletd pay_auntpol_fee, SimpleWallet auntpol_fee)");
 }
 
 TransactionId WalletLegacy::withdrawDeposits(const std::vector<DepositId>& depositIds, uint64_t fee) {

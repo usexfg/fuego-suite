@@ -417,34 +417,6 @@ namespace CryptoNote
     return doSendDepositWithdrawTransaction(std::move(context), events, depositIds);
   }
 
-  std::unique_ptr<WalletRequest> WalletTransactionSender::makeDonateToAuntPolRequest(
-      TransactionId &transactionId,
-      std::deque<std::unique_ptr<WalletLegacyEvent>> &events,
-      uint64_t amount,
-      uint64_t fee,
-      uint64_t mixIn,
-      Crypto::SecretKey &transactionSK)
-  {
-    std::shared_ptr<SendTransactionContext> context = std::make_shared<SendTransactionContext>();
-    context->dustPolicy.dustThreshold = m_currency.defaultDustThreshold();
-    context->mixIn = mixIn == 0 ? m_currency.maxMixin() : mixIn;
-    context->dynamicRingSize = m_currency.isTestnet();
-
-    uint64_t neededMoney = getSumWithOverflowCheck(amount, fee);
-    context->foundMoney = selectTransfersToSend(neededMoney, false, context->dustPolicy.dustThreshold, context->selectedTransfers);
-    throwIf(context->foundMoney < neededMoney, error::WRONG_AMOUNT);
-
-    // AuntPolFund tag: asset 0 (XFG) — the burned amount credits the
-    // AuntPoLHearth counter → AuntPoLHearth. No outputs besides change.
-    std::vector<uint8_t> extraVec;
-    CryptoNote::addAuntPolFundToExtra(extraVec, 0, amount);
-    std::string extra(extraVec.begin(), extraVec.end());
-
-    transactionId = recordSendHoldingInputs(*context, [&] { return m_transactionsCache.addNewTransaction(neededMoney, fee, extra, {}, 0, {}); });
-
-    return makeGetRandomOutsRequest(std::move(context), false, transactionSK);
-  }
-
   // REMOVED: makeWithdrawLegacyBondRequest — no bond claims exist (0xCB/0xCC retired).
 
   std::shared_ptr<WalletRequest> WalletTransactionSender::makeSendFusionRequest(TransactionId &transactionId, std::deque<std::unique_ptr<WalletLegacyEvent>> &events,

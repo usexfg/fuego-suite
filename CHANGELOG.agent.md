@@ -83,6 +83,33 @@ AuntPoL stays the manager that routes fees to endpoints (PWR, Eternal Flame, CD 
 
 ---
 
+## Guardian round 2 fixes for bc2a6ca5..719a12d3 (H-1, M-1, C-1, M-2, M-3, cache test)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commits, not pushed)
+**Scope**: `src/CryptoNoteCore/Blockchain.cpp`, `src/CryptoNoteCore/Blockchain.h`, `tests/CoreTests/AuntPolCoreTests.cpp`, `.gitignore`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | H-1: `tui/tui` (10.9 MB binary) and `Testing/Temporary/CTestCostData.txt` removed from the unpushed range `26b4f462..HEAD` with `git filter-branch --index-filter`; both files stay on disk, untracked, and are listed in `.gitignore`. `git diff <old HEAD> <new HEAD>` shows only `.gitignore` and the two removals; `git log --stat 26b4f462..HEAD` names neither file | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | M-1 and C-1 (one cause): `pushTransaction` applies Hearth, LP, swap, fund, limit-order and cancel tags only when `heatwaveStateTagsApply(majorVersion)` (v11+), but `popTransaction` reversed them at every version, so a v10 block carrying any of those tags (the pool refuses them; a block may not, since `HEATWAVE_TAG_CUTOFF_HEIGHT == UPGRADE_HEIGHT_V11`) was reversed on pop and never applied on push. Push and pop now share that predicate and read the extra with `parseTransactionExtraAt` at the block version. The unreachable pre-v11 swap reversal in `popTransaction` is removed. Push below v11 is unchanged. Test `testV10BlockTagsAreNeitherAppliedNorReversed` (swap both directions, LP add and remove, fund both assets, limit deposit, order cancel, limit withdraw, and a fund hidden by 0x1D) | Claude Code (subagent) | 2026-12-11 | DONE |
+| 3 | M-2: the epoch snapshot a boundary block records is dropped when the block is rejected (`Tools::ScopeExit`, cancelled once the block is accepted), so a stale entry no longer shadows the next block at that height or the earlier boundary's restore. Test `testRejectedEpochBoundaryBlockLeavesNoSnapshot` drives real `addNewBlock` with mined blocks | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | M-3: the AuntPoL fee buy is bounded by `hearthBuyOraclePriceBefore`, the higher of the 8-block and epoch medians (`oracleMediansBefore` shared with `hearthOraclePriceBefore`, which keeps the lower). Mints, fee conversions and the AuntPoLHearth pairing keep the lower. Test `testAuntPolFeeBuyOracleIgnoresHeldDownSpot` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 5 | LOW: `testAuntPolFeePopAndCache` stores the cache with a non-zero `m_auntPolFeeCarryXfg`, reopens the chain and checks the carry | Claude Code (subagent) | 2026-12-11 | DONE |
+
+Mutations (Blockchain.cpp, rebuilt, core_tests run, restored; baseline with the new tests `Passed: 1779 / 1779`): pop gate removed 1730/1749 (every v10 tag fails, named per tag on stderr; run before the M-2 and cache tests were added); buy oracle back to the lower median 1746/1749; snapshot discard removed 1776/1778; snapshot discard kept but `cancel()` removed (accepted block loses its snapshot) fails `snapshotsBefore + 1`; `m_auntPolFeeCarryXfg` dropped from the cache serializer 1778/1779.
+
+Not proven: the versioned parse in `popTransaction` is not separately observable (the version gate already hides every v10 tag; the parse matches push for symmetry and is identical from v11); the pool still reads tags with the plain parser, deliberately (it refuses a superset of what the block loop refuses); `declaredRemintBurn`, `declaredCdCreationFee` and `validateSettlement` read with the plain parser, equal to the versioned one from v11 where they run; no test drives a v10 block through `pushBlock` with real PoW; the old pre-v11 swap branch in `pushTransaction` is dead code (inside the v11 gate) and is left in place.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | `ninja -j4` exit 0 |
+| Tests pass | core_tests `Passed: 1698 / 1698` before, `Passed: 1779 / 1779` after; ctest 80/83, the same three failures as before (test_price_status, test_sol_e2e, test_xmr_live_e2e) |
+| All tasks done | rows 1 to 5 DONE | Claude Code (subagent) 2026-12-11 |
+
+---
+
 ## AuntPoL fee XFG buys HEAT on the Hearth curve at epoch close (v11+)
 
 **Started**: 2026-12-11

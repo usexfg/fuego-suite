@@ -187,6 +187,12 @@ namespace CryptoNote {
     // the last epoch, below `height` (0 below two blocks): the price HEAT mints
     // at, and the rate fee shares are valued at, in block `height`.
     uint64_t hearthOraclePriceBefore(uint32_t height) const;
+    uint64_t hearthBuyOraclePriceBefore(uint32_t height) const;
+    struct OracleMedians {
+      uint64_t shortWindow;
+      uint64_t epochWindow;
+    };
+    OracleMedians oracleMediansBefore(uint32_t height) const;
 
     struct OrderbookLevel {
       uint64_t price;

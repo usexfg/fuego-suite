@@ -1315,6 +1315,20 @@ public:
     return bytes;
   }
   static void resetToStartup(Blockchain& chain) { chain.rebuildCache(); }
+  static size_t epochSnapshotCount(const Blockchain& chain) { return chain.m_epochSnapshots.size(); }
+  static uint32_t newestEpochSnapshotHeight(const Blockchain& chain) { return chain.m_epochSnapshots.back().first; }
+  static void setAmmReserves(Blockchain& chain, uint64_t xfg, uint64_t heat) {
+    chain.m_ammPool.reserveXfg = xfg;
+    chain.m_ammPool.reserveHeat = heat;
+  }
+  static uint64_t buyOraclePriceBefore(const Blockchain& chain, uint32_t height) {
+    return chain.hearthBuyOraclePriceBefore(height);
+  }
+  static void expireDeposit(Blockchain& chain, const Crypto::Hash& orderId) {
+    chain.m_limitDeposits.at(orderId).expired = true;
+    chain.indexLimitOrder(orderId);
+  }
+  static void setAuntPolFeeCarry(Blockchain& chain, uint64_t carry) { chain.m_auntPolFeeCarryXfg = carry; }
   static uint32_t callAuctionStart(const Blockchain& chain) { return chain.callAuctionStartHeight(); }
   static void setHeatOnDeposit(Blockchain& chain, uint64_t heat) { chain.m_heatOnDeposit = heat; }
   static void emptyAmmPool(Blockchain& chain) { chain.m_ammPool = AmmPoolState{}; }
@@ -3678,12 +3692,14 @@ void testAuntPolFeePopAndCache() {
     t.keepDirectory = true;
     dir = t.dir;
     VaultCoreTestAccess::setEpochAuntPolFees(t.chain, 7 * C);
+    VaultCoreTestAccess::setAuntPolFeeCarry(t.chain, 3 * C);
     TEST(t.chain.storeCache());
   }
   {
     ReopenedChain reopened(dir);
     TEST(reopened.ok);
     TEST(reopened.chain.getCurrentEpochAuntPolFees() == 7 * C);
+    TEST(reopened.chain.getAuntPolFeeCarryXfg() == 3 * C);
   }
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
@@ -4531,6 +4547,142 @@ void testLimitOrdersDueForWithdraw() {
   TEST(limitOrdersDueForWithdraw(history, 99).size() == 1);
 }
 
+namespace {
+
+std::vector<uint64_t> heatwaveLedgerDigest(const Blockchain& chain) {
+  const AmmPoolState pool = chain.getAmmPool();
+  std::vector<uint64_t> digest{pool.reserveXfg, pool.reserveHeat, pool.totalLpShares, pool.cdHearthFeeAccumulator,
+                               pool.pendingXfg, pool.pendingHeat, chain.getPwrBurnedXfgPendingHeat(),
+                               chain.getAuntPolHearthHeatReserve(), chain.getAuntPolHearthPendingXfg(),
+                               chain.getRemintBurnedXfg(), chain.getHeatSupply()};
+  for (const auto& entry : chain.getLimitDeposits()) {
+    const auto& deposit = entry.second;
+    digest.insert(digest.end(), {deposit.amount, deposit.depositedAmount, deposit.expired ? 1u : 0u,
+                                 deposit.withdrawn ? 1u : 0u, deposit.withdrawnAmount});
+  }
+  return digest;
+}
+
+Crypto::Hash orderIdOf(uint8_t seed) {
+  Crypto::Hash id{};
+  id.data[0] = seed;
+  return id;
+}
+
+} // namespace
+
+// Hearth, AuntPoLHearth, PWR and limit-order tags change state from v11 only.
+// A v10 block may still carry one (only the pool refuses it), so pushing it
+// must apply nothing and popping it must reverse nothing: a node that pops the
+// block and one that never saw it hold the same ledgers. A tag hidden from the
+// block loop by the versioned parse ([0xFF fund, 0x1D]) is read the same way
+// on the pop.
+void testV10BlockTagsAreNeitherAppliedNorReversed() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("v10_tags_pop");
+  TEST(t.ok);
+  uint32_t height = 100;
+  auto pushV11 = [&](const std::vector<uint8_t>& extra) {
+    auto block = VaultCoreTestAccess::blockWith(auntPolTx(100 * C, {keyOut(C)}, extra), height++, BLOCK_MAJOR_VERSION_11);
+    return VaultCoreTestAccess::pushTx(t.chain, block);
+  };
+  TEST(pushV11(fundExtra(0, 20 * C)));
+  TEST(pushV11(fundExtra(1, 5 * C)));
+  const Crypto::Hash liveSell = orderIdOf(1), expiredBuy = orderIdOf(2), withdrawnBuy = orderIdOf(3);
+  VaultCoreTestAccess::addLimitDeposit(t.chain, liveSell, 1, 3 * C, 1000, 100);
+  VaultCoreTestAccess::addLimitDeposit(t.chain, expiredBuy, 0, 2 * C, 1000, 100);
+  VaultCoreTestAccess::expireDeposit(t.chain, expiredBuy);
+  VaultCoreTestAccess::addLimitDeposit(t.chain, withdrawnBuy, 0, 2 * C, 1000, 100);
+  VaultCoreTestAccess::markWithdrawn(t.chain, withdrawnBuy, 101);
+  const std::vector<uint64_t> before = heatwaveLedgerDigest(t.chain);
+  const AmmPoolState pool = t.chain.getAmmPool();
+
+  std::vector<std::pair<const char*, std::vector<uint8_t>>> tagged;
+  auto tag = [&](const char* name, bool built, const std::vector<uint8_t>& extra) {
+    TEST(built);
+    tagged.emplace_back(name, extra);
+  };
+  std::vector<uint8_t> extra;
+  tag("swap xfg in", addAmmSwapAuthToExtra(extra, 0, pool.reserveXfg - 1, 5 * C, 0), extra);
+  extra.clear();
+  tag("swap heat in", addAmmSwapAuthToExtra(extra, 1, pool.reserveHeat / 2, 5 * C, 0), extra);
+  extra.clear();
+  tag("lp add", addLpAddAuthToExtra(extra, 10 * C, 1 * C, 7), extra);
+  extra.clear();
+  tag("lp remove", addLpRemoveAuthToExtra(extra, 5, 1, 1), extra);
+  tag("fund xfg", true, fundExtra(0, 8 * C));
+  tag("fund heat", true, fundExtra(1, 2 * C));
+  extra.clear();
+  tag("limit deposit", addLimitDepositToExtra(extra, 1, 3 * C, 1000, 0, liveSell, liveSell), extra);
+  extra.clear();
+  tag("order cancel", addOrderCancelToExtra(extra, expiredBuy, Crypto::PublicKey{}, Crypto::PublicKey{}, Crypto::Signature{}), extra);
+  extra.clear();
+  tag("limit withdraw", addLimitWithdrawToExtra(extra, withdrawnBuy, Crypto::PublicKey{}, Crypto::PublicKey{},
+                                                Crypto::Hash{}, Crypto::Signature{}), extra);
+  extra = fundExtra(0, 8 * C);
+  Crypto::Hash binding{};
+  tag("fund hidden by 0x1D", addAuntPolFeeToExtra(extra, 1 * C, binding), extra);
+  TEST(!carriesHeatwaveTagAt(auntPolTx(100 * C, {keyOut(C)}, extra), BLOCK_MAJOR_VERSION_10));
+
+  for (const auto& entry : tagged) {
+    auto block = VaultCoreTestAccess::blockWith(auntPolTx(100 * C, {keyOut(C)}, entry.second), height++, BLOCK_MAJOR_VERSION_10);
+    TEST(VaultCoreTestAccess::pushTx(t.chain, block));
+    if (heatwaveLedgerDigest(t.chain) != before) fprintf(stderr, "v10 push changed state: %s\n", entry.first);
+    TEST(heatwaveLedgerDigest(t.chain) == before);
+    VaultCoreTestAccess::popTx(t.chain, block);
+    if (heatwaveLedgerDigest(t.chain) != before) fprintf(stderr, "v10 pop changed state: %s\n", entry.first);
+    TEST(heatwaveLedgerDigest(t.chain) == before);
+  }
+}
+
+// The AuntPoL fee buy is bounded by the higher of the 8-block and epoch
+// medians. Holding spot down for the last blocks of the epoch lowers the
+// lower of the two; the buy must not follow it down.
+void testAuntPolFeeBuyOracleIgnoresHeldDownSpot() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("auntpol_fee_buy_held_down", true);
+  TEST(t.ok);
+  const uint32_t close = afterBootstrapEpochHeight(t.chain);
+  const AmmPoolState seeded = t.chain.getAmmPool();
+  const uint64_t honestSpot = ammGetSpotPrice(seeded.reserveXfg, seeded.reserveHeat);
+  const uint32_t heldDownBlocks = 4;
+  VaultCoreTestAccess::setAmmReserves(t.chain, seeded.reserveXfg, seeded.reserveHeat / 10 * 9);
+  const AmmPoolState heldDown = t.chain.getAmmPool();
+  const uint64_t heldDownSpot = ammGetSpotPrice(heldDown.reserveXfg, heldDown.reserveHeat);
+  TEST(heldDownSpot < honestSpot - honestSpot / 20);
+  VaultCoreTestAccess::recordSpots(t.chain, 0, close - heldDownBlocks, honestSpot);
+  VaultCoreTestAccess::recordSpots(t.chain, close - heldDownBlocks, heldDownBlocks, heldDownSpot);
+  TEST(VaultCoreTestAccess::oraclePriceBefore(t.chain, close) == heldDownSpot);
+  TEST(VaultCoreTestAccess::buyOraclePriceBefore(t.chain, close) == honestSpot);
+
+  const FeeBuyLedgers before = feeBuyLedgers(t.chain);
+  TEST(closeEpochWithFees(t.chain, close, 1000 * C));
+  const FeeBuyLedgers after = feeBuyLedgers(t.chain);
+  TEST(boughtNothing(before, after));
+  TEST(after.carry == 1000 * C);
+}
+
+// A block rejected after the epoch snapshot was taken leaves no snapshot. A
+// stale one would shadow the next block at that height, and a later pop of the
+// previous boundary would find the wrong newest entry and skip its restore.
+void testRejectedEpochBoundaryBlockLeavesNoSnapshot() {
+  TestChain t("rejected_boundary_snapshot", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t boundary = 2 * static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  TEST(mineUpTo(t, miner, boundary));
+  const size_t snapshotsBefore = VaultCoreTestAccess::epochSnapshotCount(t.chain);
+
+  const uint64_t unbackedFee = 1;
+  TEST(!mineAndConnect(t, nextBlockTemplate(t, miner, true, unbackedFee)));
+  TEST(t.chain.getCurrentBlockchainHeight() == boundary);
+  TEST(VaultCoreTestAccess::epochSnapshotCount(t.chain) == snapshotsBefore);
+
+  TEST(mineAndConnect(t, nextBlockTemplate(t, miner, true)));
+  TEST(VaultCoreTestAccess::epochSnapshotCount(t.chain) == snapshotsBefore + 1);
+  TEST(VaultCoreTestAccess::newestEpochSnapshotHeight(t.chain) == boundary);
+}
+
 int main() {
   testCdInterestCompounding();
   testLegacyDepositWithdrawsForPrincipal();
@@ -4635,6 +4787,9 @@ int main() {
   testAliasTagsRefusedInV11Settlement();
   testAliasTagsNotAppliedByV11Block();
   testAliasBurnsRemintedQuarterly();
+  testV10BlockTagsAreNeitherAppliedNorReversed();
+  testAuntPolFeeBuyOracleIgnoresHeldDownSpot();
+  testRejectedEpochBoundaryBlockLeavesNoSnapshot();
   fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

@@ -29,6 +29,7 @@
 #include <boost/foreach.hpp>
 #include "../Common/MathUtils.h"
 #include "../Common/int-util.h"
+#include "../Common/ScopeExit.h"
 #include "../Common/ShuffleGenerator.h"
 #include "../Common/StdInputStream.h"
 #include "../Common/StdOutputStream.h"
@@ -285,6 +286,13 @@ uint64_t declaredRemintBurn(const CryptoNote::Transaction& tx) {
     if (f.type() == typeid(TransactionExtraRemintBurn)) return boost::get<TransactionExtraRemintBurn>(f).amountXfg;
   }
   return 0;
+}
+
+// Hearth, AuntPoLHearth, PWR and limit-order tags change state from v11 on.
+// pushTransaction and popTransaction both ask this, so a tag in an earlier
+// block is neither applied nor reversed.
+bool heatwaveStateTagsApply(uint8_t blockMajorVersion) {
+  return blockMajorVersion >= BLOCK_MAJOR_VERSION_11;
 }
 
 struct FundXfgSplit {
@@ -4050,15 +4058,22 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
   // Epoch-boundary snapshot: captured BEFORE this block's transactions, orderbook
   // fills, and epoch processing, so popBlock can restore exact pre-block state
-  // (per-tx/fill fee reversals run against it correctly).
+  // (per-tx/fill fee reversals run against it correctly). A rejected block
+  // takes its snapshot with it: a stale one would be mistaken for the next
+  // block's at this height and shadow the earlier boundary's restore.
+  bool recordsEpochSnapshot = false;
   {
     uint64_t epochDuration = m_currency.isTestnet()
         ? CryptoNote::parameters::TESTNET_EPOCH_DURATION_BLOCKS
         : CryptoNote::parameters::EPOCH_DURATION_BLOCKS;
-    if (height > 0 && height % epochDuration == 0) {
+    recordsEpochSnapshot = height > 0 && height % epochDuration == 0;
+    if (recordsEpochSnapshot) {
       recordEpochSnapshot(height);
     }
   }
+  Tools::ScopeExit discardSnapshotOfRejectedBlock([this, recordsEpochSnapshot] {
+    if (recordsEpochSnapshot) m_epochSnapshots.pop_back();
+  });
 
   size_t coinbase_blob_size = getObjectBinarySize(blockData.baseTransaction);
   size_t cumulative_block_size = coinbase_blob_size;
@@ -4537,6 +4552,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     << ", " << block_processing_time << "(" << target_calculating_time << "/" << longhash_calculating_time << ")ms";
 
   bvc.m_added_to_main_chain = true;
+  discardSnapshotOfRejectedBlock.cancel();
 
   m_upgradeDetectorV2.blockPushed();
   m_upgradeDetectorV3.blockPushed();
@@ -4641,16 +4657,30 @@ uint64_t lowerMedian(std::vector<uint64_t> prices) {
 // 8 let a few blocks of pushed price set what a mint pays; raising a median of
 // an epoch means holding the pool off-market for half of it.
 uint64_t CryptoNote::Blockchain::hearthOraclePriceBefore(uint32_t height) const {
+  const OracleMedians medians = oracleMediansBefore(height);
+  return std::min(medians.shortWindow, medians.epochWindow);
+}
+
+// The price the AuntPoL fee buy is bounded by: the higher of the two medians.
+// Holding spot down for a few blocks lowers the short median and so the lower
+// of the two, which would widen what the protocol spends; the higher one does
+// not follow that push.
+uint64_t CryptoNote::Blockchain::hearthBuyOraclePriceBefore(uint32_t height) const {
+  const OracleMedians medians = oracleMediansBefore(height);
+  return std::max(medians.shortWindow, medians.epochWindow);
+}
+
+CryptoNote::Blockchain::OracleMedians CryptoNote::Blockchain::oracleMediansBefore(uint32_t height) const {
   const uint64_t longWindow = m_currency.isTestnet()
       ? parameters::TESTNET_EPOCH_DURATION_BLOCKS : parameters::EPOCH_DURATION_BLOCKS;
   std::vector<uint64_t> recent;
   for (auto it = m_blockSpotHistory.rbegin(); it != m_blockSpotHistory.rend() && recent.size() < longWindow; ++it) {
     if (it->first < height) recent.push_back(it->second);
   }
-  if (recent.size() < 2) return 0;
+  if (recent.size() < 2) return {0, 0};
   const size_t shortCount = std::min<size_t>(recent.size(), parameters::HEARTH_ORACLE_SHORT_WINDOW);
   const uint64_t shortMedian = lowerMedian(std::vector<uint64_t>(recent.begin(), recent.begin() + shortCount));
-  return std::min(shortMedian, lowerMedian(std::move(recent)));
+  return {shortMedian, lowerMedian(std::move(recent))};
 }
 
 std::vector<CryptoNote::Blockchain::OrderbookLevel> CryptoNote::Blockchain::getOrderbookBidCurve(uint32_t maxLevels) const {
@@ -5646,7 +5676,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     // v11+: the fees are spent on the Hearth curve below, not burn-minted.
     uint64_t cdHeatBought = 0;
     if (block.majorVersion >= BLOCK_MAJOR_VERSION_11 &&
-        !buyHeatWithAuntPolFees(epochSwapFees, epochRate, newHeight, blockHash, block.majorVersion, cdHeatBought)) {
+        !buyHeatWithAuntPolFees(epochSwapFees, hearthBuyOraclePriceBefore(newHeight), newHeight, blockHash, block.majorVersion, cdHeatBought)) {
       return false;
     }
     const uint64_t burnMintedFees = (block.majorVersion >= BLOCK_MAJOR_VERSION_11) ? 0 : epochSwapFees;
@@ -7053,9 +7083,9 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   m_paymentIdIndex.add(transaction.tx);
 
   // AMM state mutation — swap settlement + LP operations
-  if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_11) {
+  if (heatwaveStateTagsApply(block.bl.majorVersion)) {
     std::vector<TransactionExtraField> tx_extra_fields;
-    if (parseTransactionExtra(transaction.tx.extra, tx_extra_fields)) {
+    if (parseTransactionExtraAt(transaction.tx.extra, tx_extra_fields, block.bl.majorVersion)) {
       // AMM swap settlement: update pool reserves and collect flat fee
       for (const auto& field : tx_extra_fields) {
         if (field.type() == typeid(TransactionExtraAmmSwapAuth)) {
@@ -7630,32 +7660,13 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
 
   // Reverse AMM state mutations — swap settlement + LP operations
   std::vector<TransactionExtraField> tx_extra_fields;
-  if (parseTransactionExtra(transaction.extra, tx_extra_fields)) {
+  if (heatwaveStateTagsApply(majorVersion) &&
+      parseTransactionExtraAt(transaction.extra, tx_extra_fields, majorVersion)) {
     for (auto it = tx_extra_fields.rbegin(); it != tx_extra_fields.rend(); ++it) {
       const auto& field = *it;
       if (field.type() == typeid(TransactionExtraAmmSwapAuth)) {
         const auto& auth = boost::get<TransactionExtraAmmSwapAuth>(field);
-        if (majorVersion < BLOCK_MAJOR_VERSION_11) {
-          // Legacy pre-v11 reversal from declared amounts — bit-identical to baseline.
-          if (auth.direction == 0) {
-            if (m_ammPool.reserveXfg >= auth.inputAmount) m_ammPool.reserveXfg -= auth.inputAmount;
-            if (m_ammPool.reserveHeat <= UINT64_MAX - auth.outputAmount) m_ammPool.reserveHeat += auth.outputAmount;
-          } else {
-            if (m_ammPool.reserveHeat >= auth.inputAmount) m_ammPool.reserveHeat -= auth.inputAmount;
-            if (m_ammPool.reserveXfg <= UINT64_MAX - auth.outputAmount) m_ammPool.reserveXfg += auth.outputAmount;
-          }
-          uint64_t totalFee = (auth.outputAmount * parameters::HEARTH_FEE_BPS) / parameters::HEARTH_FEE_DIVISOR;
-          uint64_t cdFee = totalFee / 2;
-          uint64_t lpFee = totalFee - cdFee;
-          if (m_ammPool.cdHearthFeeAccumulator >= cdFee) m_ammPool.cdHearthFeeAccumulator -= cdFee;
-          if (auth.direction == 0) {
-            if (m_ammPool.reserveHeat >= lpFee) m_ammPool.reserveHeat -= lpFee;
-          } else {
-            if (m_ammPool.reserveXfg >= lpFee) m_ammPool.reserveXfg -= lpFee;
-          }
-          break;
-        }
-        // V11+: exact inverse of the settlement in pushTransaction — the same
+        // Exact inverse of the settlement in pushTransaction — the same
         // TWAP (blocks below this one), so the same CD share.
         const bool xfgIn = auth.direction == 0;
         const SwapCdShare cd = swapCdShare(auth.direction, auth.outputAmount,

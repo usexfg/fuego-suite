@@ -4058,7 +4058,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
   // Epoch-boundary snapshot: captured BEFORE this block's transactions, orderbook
   // fills, and epoch processing, so popBlock can restore exact pre-block state
-  // (per-tx/fill fee reversals run against it correctly). A rejected block
+  // (per-tx/fill fee reversals run against it correctly). A block rejected before it enters m_blocks
   // takes its snapshot with it: a stale one would be mistaken for the next
   // block's at this height and shadow the earlier boundary's restore.
   bool recordsEpochSnapshot = false;
@@ -4518,6 +4518,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
   try {
     pushBlock(block);
+    discardSnapshotOfRejectedBlock.cancel();
     pushToBankingIndex(block, interestSummary);
 
     accumulateTwap(block.bl, block.height);
@@ -4552,7 +4553,6 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     << ", " << block_processing_time << "(" << target_calculating_time << "/" << longhash_calculating_time << ")ms";
 
   bvc.m_added_to_main_chain = true;
-  discardSnapshotOfRejectedBlock.cancel();
 
   m_upgradeDetectorV2.blockPushed();
   m_upgradeDetectorV3.blockPushed();

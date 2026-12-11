@@ -1374,6 +1374,8 @@ public:
     tip.transactions.push_back(entry);
     chain.m_blocks.pop_back();
     chain.m_blocks.push_back(tip);
+    chain.m_bankingIndex.popBlock();
+    chain.pushToBankingIndex(tip, 0);
     auto& usages = chain.m_indexManager.multisigOutputs()[amount];
     usages.push_back({TxIndex{tipIndex, static_cast<uint16_t>(tip.transactions.size() - 1)}, 0, false});
     return static_cast<uint32_t>(usages.size() - 1);
@@ -4273,6 +4275,7 @@ LegacyMultisigDeposit createLegacyDepositBeforeV11(TestChain& t, uint32_t term, 
   TEST(t.chain.getBlockMajorVersionForHeight(t.chain.getCurrentBlockchainHeight()) < BLOCK_MAJOR_VERSION_11);
   deposit.outputIndex = VaultCoreTestAccess::indexMultisigOutputInTip(
       t.chain, legacyMultisigTx(deposit.owner, deposit.amount, term), deposit.amount);
+  TEST(t.chain.fullDepositAmount() == (term > 0 ? deposit.amount : 0));
   return deposit;
 }
 
@@ -4383,6 +4386,7 @@ void testLegacyMultisigWithdrawsAtV11AndV12(bool termDeposit, uint32_t spendHeig
   TEST(mineBlockCarrying(t, toKey, fee));
   TEST(VaultCoreTestAccess::multisigOutputSpent(t.chain, deposit.amount, deposit.outputIndex));
   TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, toKey, spendVersion));
+  TEST(t.chain.fullDepositAmount() == 0);
 }
 
 void testLegacyMultisigDepositsStayWithdrawable() {

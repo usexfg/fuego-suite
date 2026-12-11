@@ -8446,3 +8446,32 @@ Not proven: live 1.10.x network behaviour; mainnet v10 block history replay agai
 | Mutation check | PARTIAL, M1 caught; M2 caught by the differential only; M3 reverted |
 | Guardian review | NOT DONE |
 | Signed | Claude Code (subagent), 2026-12-11 |
+
+## Banking index assertion in core_tests under the sanitizer job (CI run 48758236128)
+
+**Agent**: Claude Code (subagent)
+**Start date**: 2026-12-11
+**Problem**: Job "Sanitizers (ASan+UBSan)" aborted core_tests with `BankingIndex.cpp:85: pushBlock: Assertion 'amount + lastAmount >= 0' failed`. Failing case: `testLegacyMultisigWithdrawsAtV11AndV12(termDeposit=true, spendHeight=32, v11, "legacy_term_v11")`, reached from `testLegacyMultisigDepositsStayWithdrawable`; `pushBlock(amount=-80000000)` at height 32.
+**Root cause**: test harness, not consensus. `VaultCoreTestAccess::indexMultisigOutputInTip` plants a legacy term deposit into the tip block and the multisig output index but never into `m_bankingIndex`, so the later withdrawal block pushed `-depositMinAmount` onto a running total of 0. The consensus accounting (`Blockchain::pushToBankingIndex`: `deposit += out.amount` for term outputs, `deposit -= multisign.amount` for term inputs) is identical to released 1.10.13 and counts a real deposit when its block connects.
+**Consensus impact**: none. No `src/` change.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Reproduce in Debug with the CI sanitizer flags; locate the case with gdb | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | Check `master` b3273b13 (test absent there) and the introducing commit 7d4af673 | Claude Code (subagent) | 2026-12-11 | DONE |
+| 3 | Helper re-banks the tip through `m_bankingIndex.popBlock()` plus production `pushToBankingIndex` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | Regression checks: `fullDepositAmount()` equals the deposit right after planting (term deposits only) and 0 after the withdrawal block | Claude Code (subagent) | 2026-12-11 | DONE |
+
+Mutation checks:
+- M1: remove the two re-banking lines from the helper: the new check FAILs at `AuntPolCoreTests.cpp:4276` before the assert aborts (exit 134). Caught.
+- M2: replace `deposit -= multisign.amount` with `deposit -= 0` in `Blockchain.cpp`: both term-deposit cases FAIL at the final `fullDepositAmount() == 0` check, `Passed: 1971 / 1973`, no assert involved. Caught. Reverted.
+
+Not proven: a Release (NDEBUG) run of the whole suite; that no other test plants state without banking it (only this helper does so for deposits); mainnet replay.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE, Debug + ASan/UBSan, `CryptoNoteCore core_tests test_orderbook` |
+| Tests pass | DONE, core_tests `Passed: 1973 / 1973` (exit 0, was exit 134), test_orderbook `Passed: 44 / 44` |
+| Mutation check | DONE, M1 and M2 caught |
+| Guardian review | NOT DONE |
+| Signed | Claude Code (subagent), 2026-12-11 |

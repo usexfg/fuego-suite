@@ -3517,6 +3517,19 @@ void testNewMultisigOutputsRefusedFromV11() {
   TEST(VaultCoreTestAccess::txOutputsValid(t.chain, plain, v11Height + 1, BLOCK_MAJOR_VERSION_11));
 }
 
+bool templateCarries(TestChain& t, const Crypto::Hash& txHash) {
+  Block block;
+  block.majorVersion = t.chain.getBlockMajorVersionForHeight(t.chain.getCurrentBlockchainHeight());
+  size_t totalSize = 0;
+  uint64_t fee = 0;
+  uint32_t height = t.chain.getCurrentBlockchainHeight();
+  if (!t.pool.fill_block_template(block, t.currency.blockGrantedFullRewardZone(), t.currency.maxBlockCumulativeSize(height), 0,
+                                  totalSize, fee, height)) {
+    return false;
+  }
+  return std::find(block.transactionHashes.begin(), block.transactionHashes.end(), txHash) != block.transactionHashes.end();
+}
+
 void testPoolAndBlocksTakeNoNewMultisigOutputAtV11() {
   const uint32_t v11Height = parameters::TESTNET_UPGRADE_HEIGHT_V11;
   const uint32_t depositHeight = 15;
@@ -3548,6 +3561,7 @@ void testPoolAndBlocksTakeNoNewMultisigOutputAtV11() {
 
   const uint32_t heightBefore = atV11.chain.getCurrentBlockchainHeight();
   TEST(poolAccepts(atV11, sameRollover, true));
+  TEST(!templateCarries(atV11, getObjectHash(sameRollover)));
   TEST(!mineBlockCarrying(atV11, sameRollover, fee));
   TEST(atV11.chain.getCurrentBlockchainHeight() == heightBefore);
   TEST(!VaultCoreTestAccess::multisigOutputSpent(atV11.chain, deposit.amount, deposit.outputIndex));

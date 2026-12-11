@@ -677,6 +677,11 @@ namespace CryptoNote
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer meets the subaddress extra rules and will not be included in the block template";
         continue;
       }
+      if (!m_validator.outputsValidForBlock(txd.tx, height, bl.majorVersion))
+      {
+        logger(DEBUGGING) << "Transaction " << txd.id << " no longer meets the output rules and will not be included in the block template";
+        continue;
+      }
       if (!validateAliasOwners(txd.tx, bl.majorVersion, m_currency, nullptr))
       {
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer meets the alias owner rule and will not be included in the block template";

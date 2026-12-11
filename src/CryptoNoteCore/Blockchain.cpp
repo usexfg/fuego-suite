@@ -8968,6 +8968,10 @@ void CryptoNote::Blockchain::unrecordRemint(uint32_t height) {
   m_remintByHeight.erase(it);
 }
 
+bool CryptoNote::Blockchain::outputsValidForBlock(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion) {
+  return check_tx_outputs(tx, height, blockMajorVersion);
+}
+
 uint64_t CryptoNote::Blockchain::blockMintCapHeat() {
   std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
   return hearthMintCapHeat(m_ammPool.reserveHeat);

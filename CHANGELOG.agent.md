@@ -1,24 +1,25 @@
 ## No new MultisignatureOutput from v11; legacy multisig deposits stay withdrawable
 
 **Started**: 2026-12-11
-**Agent**: Claude Code (Sonnet subagent)
+**Agent**: Claude Code (subagent)
 **Status**: DONE (local commit, not pushed)
 **Scope**: `src/CryptoNoteConfig.h`, `src/CryptoNoteCore/Blockchain.cpp`, `src/SimpleWallet/SimpleWallet.{cpp,h}`, `tests/CoreTests/TreasuryCoreTests.cpp`
 
 Owner decision: from block major version v11 (mainnet height > 1,111,111, testnet v11 at 30) a block or pool transaction carrying any `MultisignatureOutput` (term 0, a deposit term or `HEAT_TERM`) is invalid. `multisigOutputsAllowed(majorVersion)` in `CryptoNoteConfig.h` names the rule; `Blockchain::check_tx_outputs` applies it with the major version it already resolves (the block's own version, or `getBlockMajorVersionForHeight(height)` when 0). Blocks before v11 validate as before. `MultisignatureInput` validation is untouched, so legacy deposits created before v11 withdraw at v11, v12 and later.
 
-Pool path: `Blockchain::checkTransactionInputs(tx, maxUsedBlock)` (used by `tx_memory_pool::add_tx`) calls `check_tx_outputs(tx, getCurrentBlockchainHeight(), getBlockMajorVersionForHeight(getCurrentBlockchainHeight()))`, the next block's version, so the pool refuses from the height where the next block is v11. No separate gate was needed.
+Pool path: `Blockchain::checkTransactionInputs(tx, maxUsedBlock)` (used by `tx_memory_pool::add_tx`) calls `check_tx_outputs(tx, getCurrentBlockchainHeight(), getBlockMajorVersionForHeight(getCurrentBlockchainHeight()))`, the next block's version, so the pool refuses from the height where the next block is v11. That alone was not enough: `fill_block_template` re-checked inputs only, so a tx admitted at v10, or through keptByBlock (a peer's block), stayed eligible for v11 templates and the node mined blocks it then rejected (guardian HIGH-1). Templates now skip any tx failing `check_tx_outputs` at the template's height and version (`ITransactionValidator::outputsValidForBlock`).
 
 Withdrawal trace (nothing in master rejects a legacy withdrawal at v11/v12): `validateInput(MultisignatureInput)` checks amount index, used flag, unlock time, signature count, term equality, maturity `block + term <= current height` and signatures, with no version test. `Currency::getTransactionInputAmount` values the input at principal (interest is 0 by design). `classifyInputAsset` maps it to XFG. `check_inputs_types_supported` only needs tx version 2. The pool and block tests below exercise the full path at v11 and v12.
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | Version-gated refusal of MultisignatureOutput in `check_tx_outputs`; named predicate `multisigOutputsAllowed`; confirm pool path uses next block version | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
-| 2 | Trace legacy withdrawal (MultisignatureInput) through validation, settlement, pool, wallets; fix anything that rejects it | Claude Code (Sonnet subagent) | 2026-12-11 | DONE (nothing rejected it; no fix needed) |
-| 3 | Remove only provably unreachable multisig creation/migration code (inventory below) | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
-| 4 | Tests in `core_tests`: gate per version, pool and block refusal at v11, legacy term and term-0 withdrawals at v11 and v12; mutation-proven | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
-| 5 | Build in `build/` (Ninja, Release, tests on), run `core_tests` and `ctest` | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
-| 6 | CHANGELOG entry | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
+| 1 | Version-gated refusal of MultisignatureOutput in `check_tx_outputs`; named predicate `multisigOutputsAllowed`; confirm pool path uses next block version | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | Trace legacy withdrawal (MultisignatureInput) through validation, settlement, pool, wallets; fix anything that rejects it | Claude Code (subagent) | 2026-12-11 | DONE (nothing rejected it; no fix needed) |
+| 3 | Remove only provably unreachable multisig creation/migration code (inventory below) | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | Tests in `core_tests`: gate per version, pool and block refusal at v11, legacy term and term-0 withdrawals at v11 and v12; mutation-proven | Claude Code (subagent) | 2026-12-11 | DONE |
+| 5 | Build in `build/` (Ninja, Release, tests on), run `core_tests` and `ctest` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 6 | CHANGELOG entry | Claude Code (subagent) | 2026-12-11 | DONE |
+| 7 | Guardian review (`guardian/multisig-v11-review.md`): HIGH-1 fixed (template re-checks outputs; regression `!templateCarries` after a keptByBlock admit at v11). Mutation: re-check disabled -> `Passed: 1476 / 1477` (that line fails); restored -> `1477 / 1477`. Gate mutation re-run by the reviewer: `1462 / 1476` | Claude Code | 2026-12-11 | DONE |
 
 **Dead-code inventory**
 
@@ -38,11 +39,11 @@ Kept:
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | `cd build && ninja -j4` (484 steps, exit 0, includes `core_tests`, SimpleWallet, fuegod) | Claude Code (Sonnet subagent) 2026-12-11 |
-| Tests pass | `./src/test_daemons/core_tests` -> `Passed: 1476 / 1476`. `ctest -j4`: 80/83 pass; `test_price_status` (live DefiLlama/CoinGecko HTTP), `test_sol_e2e` (needs CLI args) and `test_xmr_live_e2e` (live node) fail, none touch changed code | Claude Code (Sonnet subagent) 2026-12-11 |
-| Mutation: gate removed (`if (false && ...)`) | 1460 / 1473: fails on `txOutputsValid` v11/v12 and on pool/block lines of the v11 test | Claude Code (Sonnet subagent) 2026-12-11 |
-| Mutation: `validateInput` refuses at v11+ | 1458 / 1476: withdrawal lines fail for term and term-0 deposits at v11 and v12 | Claude Code (Sonnet subagent) 2026-12-11 |
-| All tasks done | DONE | Claude Code (Sonnet subagent) 2026-12-11 |
+| Build compiles | `cd build && ninja -j4` (484 steps, exit 0, includes `core_tests`, SimpleWallet, fuegod) | Claude Code (subagent) 2026-12-11 |
+| Tests pass | `./src/test_daemons/core_tests` -> `Passed: 1477 / 1477` (after row 7). `ctest -j4`: 80/83 pass; `test_price_status` (live DefiLlama/CoinGecko HTTP), `test_sol_e2e` (needs CLI args) and `test_xmr_live_e2e` (live node) fail, none touch changed code | Claude Code (subagent) 2026-12-11 |
+| Mutation: gate removed (`if (false && ...)`) | 1462 / 1476 (guardian re-run after the second deposit was added): fails on `txOutputsValid` v11/v12 and on pool/block lines of the v11 test | Claude Code (subagent) 2026-12-11 |
+| Mutation: `validateInput` refuses at v11+ | 1458 / 1476: withdrawal lines fail for term and term-0 deposits at v11 and v12 | Claude Code (subagent) 2026-12-11 |
+| All tasks done | DONE | Claude Code (subagent) 2026-12-11 |
 
 ---
 

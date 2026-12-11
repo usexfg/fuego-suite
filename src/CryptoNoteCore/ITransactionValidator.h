@@ -58,6 +58,9 @@ namespace CryptoNote {
     // True when the chain is loaded at v11 or later and an alias tag of tx can
     // no longer apply to it (its alias or owner went to a confirmed claim).
     virtual bool aliasTagsCannotApply(const CryptoNote::Transaction& tx) { return false; }
+    // Output rules of the block being built: a tx admitted under an earlier
+    // version, or through keptByBlock, can fail them at the template height.
+    virtual bool outputsValidForBlock(const CryptoNote::Transaction& tx, uint32_t height, uint8_t blockMajorVersion) { return true; }
   };
 
 }

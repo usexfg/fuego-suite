@@ -202,7 +202,7 @@ void VaultUtxoSet::serialize(ISerializer& s) {
             // {XFG=0, HEAT=1, LP=2}, so an LP vault UTXO (assetRaw == 2) was
             // rejected by `> HEAT`. Worse, this bare `return` left serialize()
             // part-way through the vo_count records, so every field after
-            // treasury_vault (vault_utxo_counter, heat_supply, amm_pool,
+            // auntpol_vault (vault_utxo_counter, heat_supply, amm_pool,
             // epoch_snapshots, vault_spent_by_tx) was read from the wrong
             // offset. Dormant only because no caller passes LP today; it would
             // silently corrupt the whole cache the moment one did.

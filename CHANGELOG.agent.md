@@ -1,3 +1,48 @@
+## Remove "treasury" and the last "swf" names; RPC renames (task B3)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: RPC field names and route, block-cache labels, comments and strings in `src`, `tests`, `tui`, `mcp`, `dashboard`, `scripts/milaesandra-dashboard.py`; `README.md`, `DEPOSIT_ARCHITECTURE.md`, current docs; new `docs/releasenotes/RPC_RENAMES_V11.md`
+
+Block-cache labels: the cache is written by `BinaryOutputStreamSerializer` and read by `BinaryInputStreamSerializer`; `beginObject` and every value writer and reader take the name and discard it (`src/Serialization/BinaryOutputStreamSerializer.cpp:32`, `:47` and the rest). `storeToJson` and `storeToBinaryKeyValue` are used only for RPC and HTTP bodies, never on cache structs. No label reaches the cache bytes, so all labels were renamed (`treasury_*` -> `auntpol_*` / `auntpol_hearth_*`, `swf_*` -> `pwr_*`, `*_swap_fees*` -> `*_auntpol_fees*`). The archive version stays at 26. Wire bytes of transactions and blocks are unchanged.
+
+**RPC renames** (also in `docs/releasenotes/RPC_RENAMES_V11.md`)
+
+| Endpoint | Old | New |
+|----------|-----|-----|
+| route | `/get_treasury_info` | `/get_auntpol_info` |
+| `/get_fee_pool_info` | `treasury_balance`, `current_epoch_swap_fees` | `auntpol_balance`, `current_epoch_auntpol_fees` |
+| `/get_epoch_history` | `swap_fees_collected` | `auntpol_fees_collected` |
+| `/get_auntpol_info` | `treasury_balance`, `treasury_counter_xfg`, `treasury_heat_reserve`, `swf_burned_xfg_pending_heat` | `auntpol_balance`, `auntpol_hearth_counter_xfg`, `auntpol_hearth_heat_reserve`, `pwr_burned_xfg_pending_heat` |
+| `/heat_metrics` | `treasury_balance`, `treasury_counter_xfg`, `swf_burned_xfg_pending_heat`, `epoch_swap_fees`, `vault_heat_swf` | `auntpol_balance`, `auntpol_hearth_counter_xfg`, `pwr_burned_xfg_pending_heat`, `epoch_auntpol_fees`, `vault_heat_pwr` |
+| `/amm_pool_info` | `epoch_swap_fees` | `epoch_auntpol_fees` |
+| public audit balances | `swf_xfg_permanently_retired_total`, `treasury_accounts`, `swf_accounts`, `vault_swf_xfg`, `vault_swf_heat` | `pwr_xfg_permanently_retired_total`, `auntpol_accounts`, `pwr_accounts`, `vault_pwr_xfg`, `vault_pwr_heat` |
+| network summary | `treasury` | `auntpol` |
+
+In-repo clients updated: `tui/main.go` (`auntpol_balance`, `epoch_auntpol_fees`; `go build ./...` passes), `scripts/milaesandra-dashboard.py`, `mcp/fuego-mcp-server/src/context.ts` (documentation string), `dashboard/static/js/hearth.js` (comment), `docs/api-reference/fee-pool.mdx`. The Fuego wallet GUI and explorers outside this repository are not checked.
+
+**Remaining hits** (`git grep -n -i treasury`, `git grep -n -i -w swf`), each kept on purpose
+- `tests/CoreTests/AuntPolCoreTests.cpp:3273,3276` and `docs/developer/VAULT_DEV_GUIDE.md:40,235`: the string `xfgo_treasury_vault_v1` is hashed to reproduce the removed vault key image; changing it changes the key.
+- `scripts/fuego_monte_carlo.py`, `scripts/sim_xfg_below_v2.py`, `scripts/sim_attack_v1.py`, `scripts/montecarlos/*`: simulation models of earlier designs, local variable names.
+- `docs/plans`, `docs/implementation`, `docs/deprecated_features`, `docs/CD-apy`, `docs/digm`, `docs/superpowers`, `docs/AFKswapXFG`, `docs/SECURITY_AUDIT_FINDINGS.md`, `docs/heat/plan-heat-fee-mechanism.md`, `docs/heat/MODE4_IMPLEMENTATION_PLAN.md`, `sim/`: plan, design-history and audit records.
+- `CHANGELOG.agent.md` dated entries: they record what shipped.
+- Binary files (`tui/fuego_suite_tview`, `tui-testnet/main`, `swapxfg/xfg-swapd`, a font, a PNG) matched by byte content; not source.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| B3 | Labels, RPC fields and route, clients, docs, release-note draft | Claude Code (subagent) | 2026-12-11 | DONE |
+
+| Check | Before (1704bbdd) | After |
+|-------|-------------------|-------|
+| `./src/test_daemons/core_tests` | `Passed: 1698 / 1698` | `Passed: 1698 / 1698` |
+| `ctest -j4` | 96% (80/83); same three failures | identical |
+| `python3 tests/docs/test_docs_fee_routing_alignment.py` | OK | OK |
+
+Not proven: `tests/UnitTests/PublicAuditSnapshotTest.cpp` is not built (commented out in `tests/CMakeLists.txt`); its names were updated by hand and not compiled.
+
+---
+
 ## Rename the AuntPoL LP manager to AuntPoLHearth (pure rename, task B2)
 
 **Started**: 2026-12-11

@@ -61,7 +61,7 @@
 - **Epoch-based Calculation**: Aligns with Fuego's 900-block epochs (5 days)
 - **APY Estimation**: 
   ```python
-  APY = (0.8 × epoch_swap_fees × 73) / total_cd_locked × 100%
+  APY = (0.8 × epoch_auntpol_fees × 73) / total_cd_locked × 100%
   ```
 
 ### 2. Atomic Swap Analysis

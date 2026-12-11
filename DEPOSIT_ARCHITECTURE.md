@@ -5,14 +5,14 @@
 > **Always refer to this document when modifying deposit-related code to avoid reintroducing
 > deprecated patterns.**
 
-> **v11 fee routing (current).** Atomic swap fees split **80% CD / 20% Bonus Vault / 0% Treasury**
+> **v11 fee routing (current).** Atomic swap fees split **80% CD / 20% Bonus Vault / 0% AuntPoL**
 > (`SWAP_FEE_*_V11`). Blocks before v11 settled **69/11/20** and reorg replay keeps that split
 > (`SWAP_FEE_*_PRE_V11`), so the old numbers below survive only where they describe pre-v11 replay.
 > The Hearth 1% taker fee splits **30% CD / 70% maker at v11**, flipping to **70/30 at v12**
-> (`HEARTH_CD_SHARE_PCT_V11` / `_V12`). The treasury's Hearth LP position (AuntPoL) is funded by
+> (`HEARTH_CD_SHARE_PCT_V11` / `_V12`). AuntPoLHearth, the protocol's Hearth LP position, is funded by
 > the **1% mint premium** (`HEAT_MINT_PREMIUM_BPS = 100`) and the **CD creation fee**. At v11 the
-> withheld premium XFG is the **XFG leg** (`m_treasuryLpPendingXfg`, not burned) and the HEAT it
-> buys is the **HEAT leg** (`m_treasuryHeatReserve`); from v12 the premium XFG is burned and the
+> withheld premium XFG is the **XFG leg** (`m_auntPolHearthPendingXfg`, not burned) and the HEAT it
+> buys is the **HEAT leg** (`m_auntPolHearthHeatReserve`); from v12 the premium XFG is burned and the
 > CD creation fee alone funds the XFG leg. (AuntPoL — a quiet nod to the Peaky Blinders matriarch who keeps the books.) No PWR transfer is involved. The **CD creation fee** is
 > consensus-enforced: 0.25% (6 epochs) to 1% (72 epochs) of the HEAT deposited, valued at the
 > mint oracle price, paid in **XFG**, withheld from the miner and credited to the XFG leg.
@@ -170,8 +170,8 @@ mintHeatV10(xfgBurned, heatMinted, fee, mixin, txHash)
     • Checks TWAP rate is within bounds
     • Derives the v11 premium by consensus: premiumXfg = xfgBurned × HEAT_MINT_PREMIUM_BPS / 10000
     • Tracks the net burn (declared burn minus premium) → 50% EF, 50% PWR
-    • Credits premium XFG to the AuntPoLHearth XFG leg (m_treasuryLpPendingXfg)
-    • Credits premium HEAT to the AuntPoLHearth HEAT leg (m_treasuryHeatReserve)
+    • Credits premium XFG to the AuntPoLHearth XFG leg (m_auntPolHearthPendingXfg)
+    • Credits premium HEAT to the AuntPoLHearth HEAT leg (m_auntPolHearthHeatReserve)
 ```
 
 **Mint premium (v11+)** — a haircut inside the burn, not a surcharge:
@@ -182,20 +182,20 @@ premiumXfg       = xfgBurned × 100 / 10000
 premiumHeat      = heat(premiumXfg)
 userCap          = expectedHeat − premiumHeat
 m_heatSupply    += expectedHeat             (total is unchanged)
-m_treasuryLpPendingXfg += premiumXfg        (AuntPoLHearth XFG leg; not burned)
-m_treasuryHeatReserve  += premiumHeat       (AuntPoLHearth HEAT leg)
+m_auntPolHearthPendingXfg += premiumXfg        (AuntPoLHearth XFG leg; not burned)
+m_auntPolHearthHeatReserve  += premiumHeat       (AuntPoLHearth HEAT leg)
 bankedBurn       = xfgBurned − premiumXfg   (EF/PWR tallies see only this)
 ```
 
 Only the net burn — the declared burn minus the premium — is split 50/50 EF/PWR.
-The premium XFG is treasury inventory: it is withheld from the minter but never
+The premium XFG is AuntPoL inventory: it is withheld from the minter but never
 burned, so it funds the XFG leg instead of the EF or PWR. The premium therefore
 decides both who receives part of the HEAT and which XFG funds the LP.
 
-**EF/Treasury 50/50 Split** (from `Blockchain.cpp`):
+**EF/PWR 50/50 Split** (from `Blockchain.cpp`):
 ```cpp
 uint64_t efShare = (convertAmount * MINT_BURN_EF_PCT) / 100;      // 50% → Eternal Flame
-uint64_t pwrShare = (convertAmount * MINT_BURN_TREASURY_PCT) / 100; // 50% → PWR
+uint64_t pwrShare = (convertAmount * MINT_BURN_PWR_PCT) / 100; // 50% → PWR
 m_bankingIndex.addForeverDeposit(efShare, newHeight);
 const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
 ```
@@ -291,9 +291,9 @@ MAY NEVER FUND CD YIELD OR ANY INTEREST:
 NOT protocol earnings:
 ├── Mint premium:    1% of the declared burn (HEAT_MINT_PREMIUM_BPS = 100, v11+).
 │                    A haircut INSIDE the burn, not a surcharge. v11: the withheld
-│                    premium XFG is the AuntPoLHearth XFG leg (m_treasuryLpPendingXfg,
+│                    premium XFG is the AuntPoLHearth XFG leg (m_auntPolHearthPendingXfg,
 │                    not burned); v12+: it is burned. The HEAT it buys is the HEAT
-│                    leg (m_treasuryHeatReserve). Protocol LP inventory, not revenue.
+│                    leg (m_auntPolHearthHeatReserve). Protocol LP inventory, not revenue.
 └── CD creation fee: 0.25% (6 epochs) → 1% (72 epochs) of the HEAT deposited,
                      valued at the mint oracle price, paid in XFG, withheld from
                      the miner and credited to the AuntPoLHearth XFG leg. Consensus-

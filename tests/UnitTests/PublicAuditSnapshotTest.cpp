@@ -137,20 +137,20 @@ TEST(PublicAuditRpc, EveryMonetaryFieldIsADecimalString) {
 
   static_assert(std::is_same<decltype(res::xfg_removed_from_circulation_total), std::string>::value, "");
   static_assert(std::is_same<decltype(res::eternal_flame_burn_total_xfg), std::string>::value, "");
-  static_assert(std::is_same<decltype(res::swf_xfg_permanently_retired_total), std::string>::value, "");
-  static_assert(std::is_same<decltype(res::treasury_accounts), Bal::treasury>::value, "");
+  static_assert(std::is_same<decltype(res::pwr_xfg_permanently_retired_total), std::string>::value, "");
+  static_assert(std::is_same<decltype(res::auntpol_accounts), Bal::auntpol>::value, "");
   static_assert(std::is_same<decltype(res::cd_yield_accounting), Bal::cd_yield>::value, "");
   static_assert(std::is_same<decltype(res::hearth_pool), Bal::hearth>::value, "");
-  static_assert(std::is_same<decltype(res::swf_accounts), Bal::swf>::value, "");
+  static_assert(std::is_same<decltype(res::pwr_accounts), Bal::pwr>::value, "");
 
-  static_assert(std::is_same<decltype(Bal::treasury::legacy_counter_xfg), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::treasury::pending_xfg), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::treasury::heat_reserve), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::treasury::bonus_vault_counter_heat), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::treasury::vault_general_xfg), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::treasury::vault_general_heat), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::treasury::vault_lp_reserve_xfg), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::treasury::vault_lp_reserve_heat), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::legacy_counter_xfg), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::pending_xfg), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::heat_reserve), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::bonus_vault_counter_heat), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::vault_general_xfg), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::vault_general_heat), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::vault_lp_reserve_xfg), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::auntpol::vault_lp_reserve_heat), std::string>::value, "");
 
   static_assert(std::is_same<decltype(Bal::cd_yield::pending_xfg), std::string>::value, "");
   static_assert(std::is_same<decltype(Bal::cd_yield::claims_counter_heat), std::string>::value, "");
@@ -164,10 +164,10 @@ TEST(PublicAuditRpc, EveryMonetaryFieldIsADecimalString) {
   static_assert(std::is_same<decltype(Bal::hearth::protocol_lp_value_xfg), std::string>::value, "");
   static_assert(std::is_same<decltype(Bal::hearth::protocol_lp_value_heat), std::string>::value, "");
 
-  static_assert(std::is_same<decltype(Bal::swf::collateral_pending_xfg), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::swf::heat_counter), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::swf::vault_swf_xfg), std::string>::value, "");
-  static_assert(std::is_same<decltype(Bal::swf::vault_swf_heat), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::pwr::collateral_pending_xfg), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::pwr::heat_counter), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::pwr::vault_pwr_xfg), std::string>::value, "");
+  static_assert(std::is_same<decltype(Bal::pwr::vault_pwr_heat), std::string>::value, "");
 }
 
 TEST(PublicAuditRpc, AmountsAboveTwoToTheFiftyThreeSurviveTheStringBoundary) {

@@ -1678,7 +1678,7 @@ void testRejectedBlockUnwindsVaultSpend() {
 
 // An LP-denominated vault UTXO must survive a cache round-trip. The deserializer
 // bounded the asset field against HEAT, so LP (2) was rejected, and the bare
-// `return` left serialize() mid-stream so every field after treasury_vault was read
+// `return` left serialize() mid-stream so every field after auntpol_vault was read
 // from the wrong offset.
 void testVaultUtxoSetLpSurvivesSerialize() {
   VaultUtxoSet vault;

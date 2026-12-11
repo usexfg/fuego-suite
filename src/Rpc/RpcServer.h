@@ -144,7 +144,7 @@ private:
   bool on_get_release_proof(const COMMAND_RPC_GET_RELEASE_PROOF::request& req, COMMAND_RPC_GET_RELEASE_PROOF::response& res);
   bool on_check_commitment_exists(const COMMAND_RPC_CHECK_COMMITMENT_EXISTS::request& req, COMMAND_RPC_CHECK_COMMITMENT_EXISTS::response& res);
 
-  // Fee pool analytics + treasury
+  // Fee pool analytics + AuntPoL
   bool on_get_fee_pool_info(const COMMAND_RPC_GET_FEE_POOL_INFO::request& req, COMMAND_RPC_GET_FEE_POOL_INFO::response& res);
   bool on_get_heat_metrics(const COMMAND_RPC_GET_HEAT_METRICS::request& req, COMMAND_RPC_GET_HEAT_METRICS::response& res);
   bool on_amm_quote(const COMMAND_RPC_AMM_QUOTE::request& req, COMMAND_RPC_AMM_QUOTE::response& res);

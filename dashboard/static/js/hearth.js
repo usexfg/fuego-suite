@@ -402,7 +402,7 @@ const Hearth = (() => {
   }
 
   async function refreshMetrics() {
-    // Single pull: the daemon aggregates HEAT metrics + AMM pool + price + treasury
+    // Single pull: the daemon aggregates HEAT metrics + AMM pool + price + AuntPoL
     // into one /network_summary response instead of three parallel calls.
     try {
       const data = await App.daemonPost('/network_summary');

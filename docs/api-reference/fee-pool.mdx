@@ -26,7 +26,7 @@ Current CD-oriented fee pool state.
 ```json
 {
   "fee_pool_balance": 5000000000,
-  "current_epoch_swap_fees": 125000000,
+  "current_epoch_auntpol_fees": 125000000,
   "total_cd_locked": 100000000000,
   "current_epoch_number": 42,
   "status": "OK"
@@ -36,7 +36,7 @@ Current CD-oriented fee pool state.
 | Field | Description |
 |-------|-------------|
 | `fee_pool_balance` | CD interest pool balance (atomic) |
-| `current_epoch_swap_fees` | Fees accrued this epoch (atomic) |
+| `current_epoch_auntpol_fees` | Fees accrued this epoch (atomic) |
 | `total_cd_locked` | Aggregate HEAT CD principal accounting field (atomic) |
 | `current_epoch_number` | Epoch index |
 
@@ -66,6 +66,6 @@ Returns recent epochs with swap fee totals and CD-locked snapshots.
 
 ---
 
-## GET /get_treasury_info
+## GET /get_auntpol_info
 
-AuntPoL balance (receives **20%** of atomic swap fees). Read-only operationally for most wallets.
+AuntPoL account snapshot: the AuntPoLHearth XFG and HEAT legs, the PWR collateral counter and the legacy balance. Atomic swap fees do not credit it from v11 (80% CD yield, 20% Bonus Vault).

@@ -2064,20 +2064,20 @@ struct COMMAND_RPC_GET_FEE_POOL_INFO {
 
   struct response {
     uint64_t fee_pool_balance;          // 69% CD yield pool
-    uint64_t treasury_balance;          // 20% treasury reserve
+    uint64_t auntpol_balance;          // 20% AuntPoL reserve
     uint64_t bonus_vault_balance;       // Bonus Vault: minimum CD yield in lean epochs
     uint64_t rollover_vault_balance;    // deprecated, kept for compat
-    uint64_t current_epoch_swap_fees;
+    uint64_t current_epoch_auntpol_fees;
     uint64_t total_cd_locked;
     uint64_t current_epoch_number;
     std::string status;
 
     void serialize(ISerializer& s) {
       KV_MEMBER(fee_pool_balance)
-      KV_MEMBER(treasury_balance)
+      KV_MEMBER(auntpol_balance)
       KV_MEMBER(bonus_vault_balance)
       KV_MEMBER(rollover_vault_balance)
-      KV_MEMBER(current_epoch_swap_fees)
+      KV_MEMBER(current_epoch_auntpol_fees)
       KV_MEMBER(total_cd_locked)
       KV_MEMBER(current_epoch_number)
       KV_MEMBER(status)
@@ -2097,7 +2097,7 @@ struct COMMAND_RPC_GET_EPOCH_HISTORY {
 
   struct epoch_summary {
     uint64_t epoch_number;
-    uint64_t swap_fees_collected;
+    uint64_t auntpol_fees_collected;
     uint64_t total_cd_locked_at_start;
     uint64_t fee_rate_fixed_point;
     uint64_t total_fees_distributed;
@@ -2105,7 +2105,7 @@ struct COMMAND_RPC_GET_EPOCH_HISTORY {
 
     void serialize(ISerializer& s) {
       KV_MEMBER(epoch_number)
-      KV_MEMBER(swap_fees_collected)
+      KV_MEMBER(auntpol_fees_collected)
       KV_MEMBER(total_cd_locked_at_start)
       KV_MEMBER(fee_rate_fixed_point)
       KV_MEMBER(total_fees_distributed)
@@ -2173,25 +2173,25 @@ struct COMMAND_RPC_ESTIMATE_CD_YIELD {
   };
 };
 
-/** @brief Treasury balance snapshot */
+/** @brief AuntPoL balance snapshot */
 struct COMMAND_RPC_GET_AUNTPOL_INFO {
   typedef EMPTY_STRUCT request;
 
   struct response {
-    uint64_t treasury_balance;      // legacy counter (deprecated, ~0)
-    uint64_t treasury_counter_xfg;  // unconverted treasury fee share (LP pairing source)
-    uint64_t treasury_heat_reserve; // HEAT leg for Treasury LP Manager
-    uint64_t swf_burned_xfg_pending_heat; // already-burned XFG held only by PWR
+    uint64_t auntpol_balance;      // legacy counter (deprecated, ~0)
+    uint64_t auntpol_hearth_counter_xfg;  // unconverted AuntPoL fee share (LP pairing source)
+    uint64_t auntpol_hearth_heat_reserve; // HEAT leg for AuntPoLHearth
+    uint64_t pwr_burned_xfg_pending_heat; // already-burned XFG held only by PWR
     uint64_t bonus_vault_balance;   // Bonus Vault: minimum CD yield in lean epochs (v12+)
     uint64_t fee_pool_balance;      // HEAT backing CD interest claims
     uint64_t total_burned_xfg;      // overall burn tally
     std::string status;
 
     void serialize(ISerializer& s) {
-      KV_MEMBER(treasury_balance)
-      KV_MEMBER(treasury_counter_xfg)
-      KV_MEMBER(treasury_heat_reserve)
-      KV_MEMBER(swf_burned_xfg_pending_heat)
+      KV_MEMBER(auntpol_balance)
+      KV_MEMBER(auntpol_hearth_counter_xfg)
+      KV_MEMBER(auntpol_hearth_heat_reserve)
+      KV_MEMBER(pwr_burned_xfg_pending_heat)
       KV_MEMBER(bonus_vault_balance)
       KV_MEMBER(fee_pool_balance)
       KV_MEMBER(total_burned_xfg)
@@ -2616,14 +2616,14 @@ struct COMMAND_RPC_GET_HEAT_METRICS {
     uint64_t redemption_price_denom;
     uint64_t redemption_rate_num;
     uint64_t redemption_rate_denom;
-    uint64_t treasury_balance;
-    uint64_t treasury_counter_xfg;
-    uint64_t swf_burned_xfg_pending_heat;
-    uint64_t epoch_swap_fees;
+    uint64_t auntpol_balance;
+    uint64_t auntpol_hearth_counter_xfg;
+    uint64_t pwr_burned_xfg_pending_heat;
+    uint64_t epoch_auntpol_fees;
     uint64_t vault_heat_cd_fee_pool;
     uint64_t vault_heat_lp_reserve;
     uint64_t vault_heat_general;
-    uint64_t vault_heat_swf;
+    uint64_t vault_heat_pwr;
     uint64_t vault_xfg_cd_fee_pool;
     uint64_t vault_xfg_lp_reserve;
     uint64_t vault_xfg_general;
@@ -2640,14 +2640,14 @@ struct COMMAND_RPC_GET_HEAT_METRICS {
       KV_MEMBER(redemption_price_denom)
       KV_MEMBER(redemption_rate_num)
       KV_MEMBER(redemption_rate_denom)
-      KV_MEMBER(treasury_balance)
-      KV_MEMBER(treasury_counter_xfg)
-      KV_MEMBER(swf_burned_xfg_pending_heat)
-      KV_MEMBER(epoch_swap_fees)
+      KV_MEMBER(auntpol_balance)
+      KV_MEMBER(auntpol_hearth_counter_xfg)
+      KV_MEMBER(pwr_burned_xfg_pending_heat)
+      KV_MEMBER(epoch_auntpol_fees)
       KV_MEMBER(vault_heat_cd_fee_pool)
       KV_MEMBER(vault_heat_lp_reserve)
       KV_MEMBER(vault_heat_general)
-      KV_MEMBER(vault_heat_swf)
+      KV_MEMBER(vault_heat_pwr)
       KV_MEMBER(vault_xfg_cd_fee_pool)
       KV_MEMBER(vault_xfg_lp_reserve)
       KV_MEMBER(vault_xfg_general)
@@ -2659,10 +2659,10 @@ struct COMMAND_RPC_GET_HEAT_METRICS {
 struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
   typedef EMPTY_STRUCT request;
 
-  struct treasury {
+  struct auntpol {
     std::string legacy_counter_xfg;        // deprecated counter, not live holdings
-    std::string pending_xfg;               // unconverted treasury fee share (LP pairing source)
-    std::string heat_reserve;              // HEAT leg of the treasury LP position
+    std::string pending_xfg;               // unconverted AuntPoL fee share (LP pairing source)
+    std::string heat_reserve;              // HEAT leg of the AuntPoLHearth position
     std::string bonus_vault_counter_heat;  // 11% bonus vault counter
     std::string vault_general_xfg;         // GENERAL_RESERVE partition UTXOs
     std::string vault_general_heat;
@@ -2713,17 +2713,17 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
     }
   };
 
-  struct swf {
+  struct pwr {
     std::string collateral_pending_xfg;  // left circulation, still in total supply
     std::string heat_counter;            // PWR HEAT collateral counter, not UTXOs
-    std::string vault_swf_xfg;           // PWR partition UTXOs
-    std::string vault_swf_heat;
+    std::string vault_pwr_xfg;           // PWR partition UTXOs
+    std::string vault_pwr_heat;
 
     void serialize(ISerializer &s) {
       KV_MEMBER(collateral_pending_xfg)
       KV_MEMBER(heat_counter)
-      KV_MEMBER(vault_swf_xfg)
-      KV_MEMBER(vault_swf_heat)
+      KV_MEMBER(vault_pwr_xfg)
+      KV_MEMBER(vault_pwr_heat)
     }
   };
 
@@ -2733,15 +2733,15 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
 
     std::string xfg_removed_from_circulation_total;
     std::string eternal_flame_burn_total_xfg;
-    std::string swf_xfg_permanently_retired_total;
+    std::string pwr_xfg_permanently_retired_total;
 
     std::string note_xfg_removed_from_circulation;
     std::string note_reconciliation;
 
-    treasury  treasury_accounts;
+    auntpol  auntpol_accounts;
     cd_yield  cd_yield_accounting;
     hearth    hearth_pool;
-    swf       swf_accounts;
+    pwr       pwr_accounts;
     std::string status;
 
     void serialize(ISerializer &s) {
@@ -2749,13 +2749,13 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
       KV_MEMBER(snapshot_block_hash)
       KV_MEMBER(xfg_removed_from_circulation_total)
       KV_MEMBER(eternal_flame_burn_total_xfg)
-      KV_MEMBER(swf_xfg_permanently_retired_total)
+      KV_MEMBER(pwr_xfg_permanently_retired_total)
       KV_MEMBER(note_xfg_removed_from_circulation)
       KV_MEMBER(note_reconciliation)
-      KV_MEMBER(treasury_accounts)
+      KV_MEMBER(auntpol_accounts)
       KV_MEMBER(cd_yield_accounting)
       KV_MEMBER(hearth_pool)
-      KV_MEMBER(swf_accounts)
+      KV_MEMBER(pwr_accounts)
       KV_MEMBER(status)
     }
   };
@@ -2799,7 +2799,7 @@ struct COMMAND_RPC_AMM_POOL_INFO {
     uint64_t reserve_heat = 0;
     uint64_t total_lp_shares = 0;
     uint64_t spot_price = 0;
-    uint64_t epoch_swap_fees = 0;
+    uint64_t epoch_auntpol_fees = 0;
     uint64_t hearth_twap = 0;
     uint64_t height = 0;
     // Taker-fee split in force at `height`: the CD share of the 1% Hearth fee
@@ -2812,7 +2812,7 @@ struct COMMAND_RPC_AMM_POOL_INFO {
       KV_MEMBER(reserve_heat)
       KV_MEMBER(total_lp_shares)
       KV_MEMBER(spot_price)
-      KV_MEMBER(epoch_swap_fees)
+      KV_MEMBER(epoch_auntpol_fees)
       KV_MEMBER(hearth_twap)
       KV_MEMBER(height)
       KV_MEMBER(hearth_cd_share_pct)
@@ -2855,12 +2855,12 @@ struct COMMAND_RPC_GET_FUEGO_PRICE {
   };
 };
 
-/** @brief Aggregate single-pull snapshot: HEAT metrics, AMM pool, price and treasury.
+/** @brief Aggregate single-pull snapshot: HEAT metrics, AMM pool, price and AuntPoL.
  *
- *  Combines the standalone HEAT / AMM / price / treasury sub-responses into one payload
+ *  Combines the standalone HEAT / AMM / price / AuntPoL sub-responses into one payload
  *  so dashboards, explorers, bots and agent-facing apps can answer a whole operations
  *  summary (HEAT supply, burn/mint volume, redemption rate, pool spot and swap fees,
- *  XFG/HEAT price, HEARTHSTONE USD peg, treasury/fee pool) from a single RPC call
+ *  XFG/HEAT price, HEARTHSTONE USD peg, AuntPoL/fee pool) from a single RPC call
  *  against a remote node, instead of one call per endpoint.
  */
 struct COMMAND_RPC_GET_NETWORK_SUMMARY {
@@ -2871,7 +2871,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     uint64_t height = 0;
     COMMAND_RPC_GET_HEAT_METRICS::response heat;
     COMMAND_RPC_AMM_POOL_INFO::response amm;
-    COMMAND_RPC_GET_AUNTPOL_INFO::response treasury;
+    COMMAND_RPC_GET_AUNTPOL_INFO::response auntpol;
     COMMAND_RPC_GET_FUEGO_PRICE::response price;
     std::string note;
 
@@ -2880,7 +2880,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
       KV_MEMBER(height)
       KV_MEMBER(heat)
       KV_MEMBER(amm)
-      KV_MEMBER(treasury)
+      KV_MEMBER(auntpol)
       KV_MEMBER(price)
       KV_MEMBER(note)
     }

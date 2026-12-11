@@ -182,7 +182,7 @@ Navigate with arrow keys or j/k, select with Enter, quit with q or Ctrl+C.
 | Mint ΗΞΔŦ | `mint_heat <xfg_amount>` | Burn XFG to create ΗΞΔŦ at Hearth price |
 | Swap | `swap <dir> <in> <out> <min>` | Swap XFG↔ΗΞΔŦ on Hearth at bid/ask spread |
 | MM Pool Info | `pool_info` | Show exchange depth, MM pool orders, spread |
-| ΗΞΔŦ Metrics | `heat_info` | Show ΗΞΔŦ supply, redemption price, treasury, CD yield |
+| ΗΞΔŦ Metrics | `heat_info` | Show ΗΞΔŦ supply, redemption price, AuntPoL, CD yield |
 | ΗΞΔŦ Balance | `balance` | Shows ΗΞΔŦ balance alongside XFG |
 
 **Daemon RPC endpoints**: `/heat_metrics`, `/amm_quote`, `/amm_pool_info`
@@ -204,8 +204,8 @@ There are exactly **two** protocol earnings streams
 | 2 | **Atomic swap fee** — cross-chain swaps (SwapXFG TUI or DeXFG tab in Fuego-Wallet GUI) | **1% + 1% = 2%** per swap (`SWAP_FEE_RATE_BPS = 100` initiation + claim) | **80% CD Yield / 20% Bonus Vault** at v11+ (pre-v11 replay: 69/11/20); paid to AuntPoL via `TX_EXTRA_AUNTPOL_FEE`, counted by consensus; swapd does not yet pay it (swap redesign pending) |
 
 NOT protocol earnings:
-- **Mint premium** — 1% of the declared burn (`HEAT_MINT_PREMIUM_BPS = 100`, v11+). A haircut **inside** the burn, not a surcharge: the withheld `premiumXfg` is the **AuntPoLHearth XFG leg** (`m_treasuryLpPendingXfg`, not burned) and the `heat(premiumXfg)` it buys is the **AuntPoLHearth HEAT leg**. Protocol LP inventory, not revenue.
-- **CD creation fee** — 0.1% of the HEAT being deposited, charged in **XFG** to `FUEGO_DEV_FUND_ADDRESS`. Never part of CD yield, never a treasury reserve credit.
+- **Mint premium** — 1% of the declared burn (`HEAT_MINT_PREMIUM_BPS = 100`, v11+). A haircut **inside** the burn, not a surcharge: the withheld `premiumXfg` is the **AuntPoLHearth XFG leg** (`m_auntPolHearthPendingXfg`, not burned) and the `heat(premiumXfg)` it buys is the **AuntPoLHearth HEAT leg**. Protocol LP inventory, not revenue.
+- **CD creation fee** — 0.1% of the HEAT being deposited, charged in **XFG** to `FUEGO_DEV_FUND_ADDRESS`. Never part of CD yield, never an AuntPoLHearth reserve credit.
 
 ### Certificates of Deposit (CD) — V12 activation
 
@@ -219,7 +219,7 @@ Epoch (900 blocks on mainnet, 10 on testnet) term-locked ΗΞΔŦ deposits earni
 
 ### Atomic Swaps (swapxfg)
 
-Cross-chain XFG atomic swaps via COMIT protocol with DLEQ adaptor signatures. Fee routing bridges SwapDaemon into on-chain CD yield and treasury.
+Cross-chain XFG atomic swaps via COMIT protocol with DLEQ adaptor signatures. Fee routing bridges SwapDaemon into on-chain CD yield and AuntPoL.
 
 ### Documentation
 

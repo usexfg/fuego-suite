@@ -86,14 +86,14 @@ struct EpochReport {
     s(epochEndBlock, "epoch_end_block");
     s(generatedAtBlock, "generated_at_block");
     s(totalFeesDistributed, "total_fees_distributed");
-    s(swapFeesCollected, "swap_fees_collected");
+    s(swapFeesCollected, "auntpol_fees_collected");
     s(totalCdLockedAtStart, "total_cd_locked_at_start");
     s(feeRateFixedPoint, "fee_rate_fixed_point");
-    s(auntPolBalance, "treasury_balance");
+    s(auntPolBalance, "auntpol_balance");
     s(rolloverVaultBalance, "rollover_vault_balance");
     s(totalBurnedXfg, "total_burned_xfg");
     s(totalEternalFlame, "total_eternal_flame");
-    s(pwrBurnedXfgPendingHeat, "swf_balance");
+    s(pwrBurnedXfgPendingHeat, "pwr_balance");
   }
 };
 

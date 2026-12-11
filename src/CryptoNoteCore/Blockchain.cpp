@@ -511,24 +511,24 @@ public:
 
       logger(INFO) << operation << "fee pool state";
       s(m_bs.m_feePoolBalance, "fee_pool_balance");
-      s(m_bs.m_currentEpochAuntPolFees, "current_epoch_swap_fees");
+      s(m_bs.m_currentEpochAuntPolFees, "current_epoch_auntpol_fees");
       s(m_bs.m_totalCdLocked, "total_cd_locked");
-      s(m_bs.m_auntPolBalance, "treasury_balance");
-      s(m_bs.m_auntPolHearthHeatReserve, "treasury_heat_reserve");
-      s(m_bs.m_auntPolHearthXfgReserve, "treasury_xfg_reserve");
-      s(m_bs.m_auntPolHearthReserve, "treasury_lp_reserve");
-      s(m_bs.m_auntPolSwapFeeXfg, "treasury_swap_fee_xfg");
-      s(m_bs.m_auntPolHearthPendingXfg, "treasury_counter_xfg");
-       s(m_bs.m_pwrBurnedXfgPendingHeat, "swf_balance");
-       s(m_bs.m_pwrHeatBalance, "swf_heat_balance");
+      s(m_bs.m_auntPolBalance, "auntpol_balance");
+      s(m_bs.m_auntPolHearthHeatReserve, "auntpol_hearth_heat_reserve");
+      s(m_bs.m_auntPolHearthXfgReserve, "auntpol_hearth_xfg_reserve");
+      s(m_bs.m_auntPolHearthReserve, "auntpol_hearth_reserve");
+      s(m_bs.m_auntPolSwapFeeXfg, "auntpol_swap_fee_xfg");
+      s(m_bs.m_auntPolHearthPendingXfg, "auntpol_hearth_counter_xfg");
+       s(m_bs.m_pwrBurnedXfgPendingHeat, "pwr_balance");
+       s(m_bs.m_pwrHeatBalance, "pwr_heat_balance");
       s(m_bs.m_bonusVaultBalance, "rollover_vault_balance");
       s(m_bs.m_bonusVaultPendingXfg, "bonus_vault_pending_xfg");
       s(m_bs.m_auntPolFeeCarryXfg, "auntpol_fee_carry_xfg");
-      s(m_bs.m_totalAuntPolFeesCollected, "total_swap_fees_collected");
+      s(m_bs.m_totalAuntPolFeesCollected, "total_auntpol_fees_collected");
       s(m_bs.m_totalCdInterestPaid, "total_cd_interest_paid");
-      s(m_bs.m_totalAuntPolAccrued, "total_treasury_accrued");
+      s(m_bs.m_totalAuntPolAccrued, "total_auntpol_accrued");
       s(m_bs.m_totalRolloverAccrued, "total_rollover_accrued");
-      s(m_bs.m_vault, "treasury_vault");
+      s(m_bs.m_vault, "auntpol_vault");
       s(m_bs.m_vaultUtxoCounter, "vault_utxo_counter");
 
       logger(INFO) << operation << "HEAT/AMM/PI state";
@@ -565,7 +565,7 @@ public:
       s(m_bs.m_cdReserve, "cd_reserve");
       s(m_bs.m_heatCdFeePool, "heat_cd_fee_pool");
       s(m_bs.m_protocolLpShares, "protocol_lp_shares");
-      s(m_bs.m_auntPolHearthYield, "treasury_lp_yield");
+      s(m_bs.m_auntPolHearthYield, "auntpol_hearth_yield");
       s(m_bs.m_bootstrapRepaid, "bootstrap_repaid");
       s(m_bs.m_bootstrapXfgOwed, "bootstrap_xfg_owed");
       s(m_bs.m_bootstrapHeatOwed, "bootstrap_heat_owed");

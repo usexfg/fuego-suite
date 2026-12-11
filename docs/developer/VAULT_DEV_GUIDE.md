@@ -227,7 +227,7 @@ UTXO-based vault state uses epoch snapshots for reversal. Each block push record
 
 **Modify:** `src/Rpc/RpcServer.cpp` AuntPoL/AMM endpoints
 
-`/get_treasury_info` returns real UTXO-backed balances per partition. `/get_fee_pool_info` reads from `vault.partitionBalance(CD_FEE_POOL)`.
+`/get_auntpol_info` returns real UTXO-backed balances per partition. `/get_fee_pool_info` reads from `vault.partitionBalance(CD_FEE_POOL)`.
 
 ## Constants (add to `CryptoNoteConfig.h`)
 

@@ -3,7 +3,7 @@
 Milæsandra Dashboard — Interactive Testnet Status Display
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Queries testnetd RPC endpoints and displays live protocol status:
-HEAT supply, Hearth AMM, CD yield, Treasury, PI controller, activation state.
+HEAT supply, Hearth AMM, CD yield, AuntPoL, PI controller, activation state.
 """
 
 import urllib.request, json, time, os, sys
@@ -52,8 +52,8 @@ while True:
     rp_num   = heat.get("redemption_price_num", 0)
     rp_den   = heat.get("redemption_price_denom", 1)
     rp       = rp_num / max(rp_den, 1)
-    treas    = heat.get("treasury_balance", 0) / COIN
-    epoch_fees = heat.get("epoch_swap_fees", 0) / COIN
+    treas    = heat.get("auntpol_balance", 0) / COIN
+    epoch_fees = heat.get("epoch_auntpol_fees", 0) / COIN
 
     rsv_xfg  = amm.get("reserve_xfg", 0) / COIN
     rsv_heat = amm.get("reserve_heat", 0) / COIN
@@ -87,14 +87,14 @@ while True:
     print(bold(cyan("║")) + f"  LP Shares:    {fmt(lp_share).rjust(30)}".ljust(61) + bold(cyan("║")))
     print(bold(cyan("║")) + f"  LP Fees:      {fmt(lp_fees).rjust(30)}".ljust(61) + bold(cyan("║")))
     print(bold(cyan("╠══════════════════════════════════════════════════════════════╣")))
-    print(bold(cyan("║")) + bold("  Treasury & CD Yield").ljust(60) + bold(cyan("║")))
-    print(bold(cyan("║")) + f"  Treasury:     {fmt(treas).rjust(30)} XFG".ljust(61) + bold(cyan("║")))
+    print(bold(cyan("║")) + bold("  AuntPoL & CD Yield").ljust(60) + bold(cyan("║")))
+    print(bold(cyan("║")) + f"  AuntPoL:     {fmt(treas).rjust(30)} XFG".ljust(61) + bold(cyan("║")))
     print(bold(cyan("║")) + f"  CD Yield Pool:{fmt(epoch_fees).rjust(30)} XFG/epoch".ljust(61) + bold(cyan("║")))
-    print(bold(cyan("║")) + f"  Coverage:     {cov:.0f}% (treasury can buy {cov:.0f}% of supply)".ljust(61) + bold(cyan("║")))
+    print(bold(cyan("║")) + f"  Coverage:     {cov:.0f}% (AuntPoL can buy {cov:.0f}% of supply)".ljust(61) + bold(cyan("║")))
     print(bold(cyan("╠══════════════════════════════════════════════════════════════╣")))
     print(bold(cyan("║")) + bold("  CD Yield Decision:") + "".ljust(43) + bold(cyan("║")))
     if pool_ratio > 2.0:
-        print(bold(cyan("║")) + f"  {yellow('ROUTING: 40% → Treasury (pool > 2:1)')}".ljust(61) + bold(cyan("║")))
+        print(bold(cyan("║")) + f"  {yellow('ROUTING: 40% → AuntPoL (pool > 2:1)')}".ljust(61) + bold(cyan("║")))
     if pool_ratio > 4.0:
         print(bold(cyan("║")) + f"  {red('MINT MODE: Skipping pool (pool > 4:1)')}".ljust(61) + bold(cyan("║")))
     else:

@@ -1623,7 +1623,7 @@ func (m model) viewDaemonDetails() string {
 			{"Burned XFG", valueStyle.Render(fmt.Sprintf("%.2f", float64(valueInt(m.daemonData, "burned_xfg"))/float64(CurrentConfig.CoinUnits)))},
 			{"Redemp. Price", valueStyle.Render(fmt.Sprintf("%d/%d", valueInt(m.daemonData, "redemption_price_num"), valueInt(m.daemonData, "redemption_price_denom")))},
 			{"Redemp. Rate", valueStyle.Render(fmt.Sprintf("%d/%d", valueInt(m.daemonData, "redemption_rate_num"), valueInt(m.daemonData, "redemption_rate_denom")))},
-			{"Treasury", valueStyle.Render(fmt.Sprintf("%.2f XFG", float64(valueInt(m.daemonData, "treasury_balance"))/float64(CurrentConfig.CoinUnits)))},
+			{"AuntPoL", valueStyle.Render(fmt.Sprintf("%.2f XFG", float64(valueInt(m.daemonData, "auntpol_balance"))/float64(CurrentConfig.CoinUnits)))},
 		}
 	case "/getethereal":
 		rows = [][2]string{
@@ -1637,7 +1637,7 @@ func (m model) viewDaemonDetails() string {
 			{"LP Shares", valueStyle.Render(fmt.Sprintf("%d", valueInt(m.daemonData, "total_lp_shares")))},
 			{"Spot Price", valueStyle.Render(fmt.Sprintf("%d", valueInt(m.daemonData, "spot_price")))},
 			{"LP Fees", valueStyle.Render(fmt.Sprintf("%.2f XFG", float64(valueInt(m.daemonData, "accumulated_lp_fees"))/float64(CurrentConfig.CoinUnits)))},
-			{"Epoch Fees", valueStyle.Render(fmt.Sprintf("%.2f XFG", float64(valueInt(m.daemonData, "epoch_swap_fees"))/float64(CurrentConfig.CoinUnits)))},
+			{"Epoch Fees", valueStyle.Render(fmt.Sprintf("%.2f XFG", float64(valueInt(m.daemonData, "epoch_auntpol_fees"))/float64(CurrentConfig.CoinUnits)))},
 		}
 	default:
 		for k, v := range m.daemonData {

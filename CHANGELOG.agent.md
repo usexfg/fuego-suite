@@ -1,3 +1,41 @@
+## 0xFF treasury fund XFG splits 50/50 between the Eternal Flame and the SWF (v11+)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: `src/CryptoNoteCore/Blockchain.cpp`, `tests/CoreTests/TreasuryCoreTests.cpp`
+
+`splitFundXfg(amount)`: Eternal Flame gets `amount / 2` (rounded down), the SWF gets `amount - amount / 2`, so the odd atom goes to the SWF and nothing is lost. The whole amount still counts in the total burn tally. Pop subtracts the SWF half; the banking index drops the Eternal Flame and tally entries by height. Tags are credited only inside the `>= v11` branch of `pushTransaction`/`popTransaction`, and pre-v11 blocks refuse the tag, so pre-v11 replay is unchanged.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 10a | Inventory v11+ treasury credit paths | Claude Code (subagent) | 2026-12-11 | DONE |
+| 10b | Split, pop reversal, rebuild equality | Claude Code (subagent) | 2026-12-11 | DONE |
+| 10c | Tests and mutation proofs | Claude Code (subagent) | 2026-12-11 | DONE |
+| 9 | Rename treasury protocol operations to AuntPoL | Claude Code (subagent) | 2026-12-11 | TODO (not started) |
+
+**Inventory (path, before, after)**
+
+| Path | Before | After |
+|------|--------|-------|
+| 0xFF XFG fund | 100% to `m_swfBurnedXfgPendingHeat`, full amount to burn tally | floor half to Eternal Flame (`addForeverDeposit`), rest to SWF, full amount to burn tally |
+| 0xFF HEAT fund (asset 1) | `m_treasuryHeatReserve` (AuntPoL HEAT-leg inventory, no keyholder) | unchanged |
+| swap-fee XFG leg (`AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11`) | 0 at v11 | unchanged; pre-v11 20% kept for replay |
+| `treasuryCounterXFG` (RPC) | alias of `m_treasuryLpPendingXfg`, AuntPoL XFG leg | unchanged |
+| mint premium, CD creation fee | AuntPoL LP legs | unchanged (excluded) |
+| Hearth fee, bonus-vault and CD-yield XFG conversions | 50/50 EF/SWF, floor each | unchanged, not split again. Pre-existing: an odd atom reaches neither ledger while the tally counts it |
+| AuntPoL fee tag 0x1D, dev re-mint | CD yield / bonus vault; dev fund | unchanged |
+
+Open item: swapd pays no protocol fee at all; payment belongs to the swap redesign and is not built here.
+
+**Mutations** (Blockchain.cpp, restored and diffed afterwards): EF half removed 1562/1568; odd atom to EF 1562/1568; pop subtracts the whole amount 1565/1568; EF deposit skipped 1565/1568. Restored: `Passed: 1568 / 1568`.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Tests pass | `./src/test_daemons/core_tests` -> `Passed: 1568 / 1568`; ctest not re-run for this change | Claude Code (subagent) 2026-12-11 |
+
+---
+
 ## AuntPoL fee transaction tag (0x1D); vault keys, /addswapfee and swapd treasury output removed
 
 **Started**: 2026-12-11

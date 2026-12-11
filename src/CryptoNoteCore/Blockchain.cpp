@@ -278,6 +278,18 @@ uint64_t declaredRemintBurn(const CryptoNote::Transaction& tx) {
   return 0;
 }
 
+struct FundXfgSplit {
+  uint64_t eternalFlame;
+  uint64_t swf;
+};
+
+// Half of a 0xFF XFG fund goes to the Eternal Flame (rounded down) and the
+// rest, odd atom included, to the SWF. Tags are only credited from v11 on.
+FundXfgSplit splitFundXfg(uint64_t amount) {
+  const uint64_t eternalFlame = amount / 2;
+  return {eternalFlame, amount - eternalFlame};
+}
+
 uint64_t declaredAuntPolFee(const CryptoNote::Transaction& tx) {
   using namespace CryptoNote;
   std::vector<TransactionExtraField> fields;
@@ -7139,15 +7151,20 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
         } else if (field.type() == typeid(TransactionExtraTreasuryFund)) {
           const auto& fund = boost::get<TransactionExtraTreasuryFund>(field);
           if (fund.asset == 0) {
-            if (m_swfBurnedXfgPendingHeat > UINT64_MAX - fund.amount) {
+            const FundXfgSplit split = splitFundXfg(fund.amount);
+            if (m_swfBurnedXfgPendingHeat > UINT64_MAX - split.swf) {
               logger(ERROR, BRIGHT_RED) << "SWF burned-XFG pending balance overflow";
               return false;
             }
             // TreasuryFund XFG is already destroyed by the transaction. Keep
             // its future HEAT entitlement solely in the SWF ledger; it must
             // never enter the unburned treasury reserve or LP pairing path.
-            m_swfBurnedXfgPendingHeat += fund.amount;
+            m_swfBurnedXfgPendingHeat += split.swf;
             m_bankingIndex.addTotalBurn(fund.amount, block.height);
+            if (split.eternalFlame > 0) {
+              m_bankingIndex.addForeverDeposit(split.eternalFlame, block.height);
+              const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
+            }
           } else {
             if (m_treasuryHeatReserve > UINT64_MAX - fund.amount) {
               logger(ERROR, BRIGHT_RED) << "Treasury HEAT reserve overflow";
@@ -7600,7 +7617,8 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       } else if (field.type() == typeid(TransactionExtraTreasuryFund)) {
         const auto& fund = boost::get<TransactionExtraTreasuryFund>(field);
         if (fund.asset == 0) {
-           if (m_swfBurnedXfgPendingHeat >= fund.amount) m_swfBurnedXfgPendingHeat -= fund.amount;
+           const uint64_t swfHalf = splitFundXfg(fund.amount).swf;
+           if (m_swfBurnedXfgPendingHeat >= swfHalf) m_swfBurnedXfgPendingHeat -= swfHalf;
         } else {
           if (m_treasuryHeatReserve >= fund.amount) m_treasuryHeatReserve -= fund.amount;
         }
@@ -8723,8 +8741,9 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     }
   } else if (kind == typeid(TransactionExtraTreasuryFund)) {
     const auto& f = boost::get<TransactionExtraTreasuryFund>(*tag);
+    const uint64_t credited = f.asset == 0 ? splitFundXfg(f.amount).swf : f.amount;
     const uint64_t ledger = f.asset == 0 ? m_swfBurnedXfgPendingHeat : m_treasuryHeatReserve;
-    if (ledger > UINT64_MAX - f.amount) {
+    if (ledger > UINT64_MAX - credited) {
       error = "treasury fund: ledger overflow";
       return false;
     }

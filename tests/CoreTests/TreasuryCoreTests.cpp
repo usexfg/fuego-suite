@@ -3090,6 +3090,111 @@ void testFormerVaultKeyImageIsOrdinary() {
 
 namespace {
 
+struct FundLedgers {
+  uint64_t swf;
+  uint64_t eternalFlame;
+  uint64_t totalBurned;
+};
+
+FundLedgers fundLedgers(const Blockchain& chain) {
+  return {chain.getSwfBurnedXfgPendingHeat(), chain.getBurnedXfgAmount(), chain.getTotalBurnedXfg()};
+}
+
+std::vector<uint8_t> fundExtra(uint8_t asset, uint64_t amount) {
+  std::vector<uint8_t> extra;
+  addTreasuryFundToExtra(extra, asset, amount);
+  return extra;
+}
+
+} // namespace
+
+// From v11 a 0xFF XFG fund splits between the Eternal Flame (rounded down) and
+// the SWF (the rest, odd atom included). Blocks before v11 credit no tag at all.
+void testFundXfgSplitsEternalFlameAndSwf() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("fund_xfg_split");
+  TEST(t.ok);
+
+  for (const uint64_t amount : {8 * C, 7 * C + 1, uint64_t{1}}) {
+    const FundLedgers before = fundLedgers(t.chain);
+    Transaction tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, amount));
+    auto block = VaultCoreTestAccess::blockWith(tx, 100, BLOCK_MAJOR_VERSION_11);
+    TEST(VaultCoreTestAccess::pushTx(t.chain, block));
+    const FundLedgers after = fundLedgers(t.chain);
+    TEST(after.eternalFlame - before.eternalFlame == amount / 2);
+    TEST(after.swf - before.swf == amount - amount / 2);
+    TEST(after.totalBurned - before.totalBurned == amount);
+    VaultCoreTestAccess::popTx(t.chain, block);
+    TEST(t.chain.getSwfBurnedXfgPendingHeat() == before.swf);
+  }
+
+  const FundLedgers beforeV10 = fundLedgers(t.chain);
+  Transaction legacy = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, 7 * C + 1));
+  auto v10Block = VaultCoreTestAccess::blockWith(legacy, 100, BLOCK_MAJOR_VERSION_10);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, v10Block));
+  TEST(t.chain.getSwfBurnedXfgPendingHeat() == beforeV10.swf);
+  TEST(t.chain.getBurnedXfgAmount() == beforeV10.eternalFlame);
+  TEST(t.chain.getTotalBurnedXfg() == beforeV10.totalBurned);
+  VaultCoreTestAccess::popTx(t.chain, v10Block);
+  TEST(t.chain.getSwfBurnedXfgPendingHeat() == beforeV10.swf);
+
+  // HEAT sent with the tag credits the protocol HEAT reserve and touches no XFG ledger.
+  const FundLedgers beforeHeat = fundLedgers(t.chain);
+  Transaction heatFund = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(1, 5 * C));
+  auto heatBlock = VaultCoreTestAccess::blockWith(heatFund, 100, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, heatBlock));
+  TEST(t.chain.getSwfBurnedXfgPendingHeat() == beforeHeat.swf);
+  TEST(t.chain.getBurnedXfgAmount() == beforeHeat.eternalFlame);
+  TEST(t.chain.getTotalBurnedXfg() == beforeHeat.totalBurned);
+  VaultCoreTestAccess::popTx(t.chain, heatBlock);
+
+  // The settlement check refuses a fund whose SWF half would overflow the ledger.
+  AssetFlows flows;
+  uint64_t fee = 0;
+  std::string err;
+  Blockchain::SettlementScratch scratch;
+  TEST(t.chain.validateSettlement(settlementTx({10 * C}, {keyOut(1 * C)}, fundExtra(0, 8 * C)), 1, scratch, flows, fee, err));
+}
+
+void testFundXfgSplitPopAndRebuild() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("fund_xfg_split_block");
+  TEST(t.ok);
+  const FundLedgers genesis = fundLedgers(t.chain);
+  const uint64_t amount = 7 * C + 1;
+
+  auto block = VaultCoreTestAccess::emptyBlock();
+  block.bl.majorVersion = BLOCK_MAJOR_VERSION_11;
+  block.bl.timestamp = 7;
+  block.height = t.chain.getCurrentBlockchainHeight();
+  block.transactions.resize(2);
+  block.transactions[1].tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, amount));
+  block.bl.transactionHashes = {getObjectHash(block.transactions[1].tx)};
+  block.bl.baseTransaction.inputs.push_back(BaseInput{block.height});
+  block.bl.parentBlock.transactionCount = 1;
+  appendMergeMiningTagToExtra(block.bl.parentBlock.baseTransaction.extra, TransactionExtraMergeMiningTag{0, Crypto::Hash{}});
+
+  TEST(VaultCoreTestAccess::connectBlock(t.chain, block));
+  const FundLedgers connected = fundLedgers(t.chain);
+  TEST(connected.eternalFlame - genesis.eternalFlame == amount / 2);
+  TEST(connected.swf - genesis.swf == amount - amount / 2);
+  TEST(connected.totalBurned - genesis.totalBurned == amount);
+
+  VaultCoreTestAccess::resetToStartup(t.chain);
+  const FundLedgers rebuilt = fundLedgers(t.chain);
+  TEST(rebuilt.eternalFlame == connected.eternalFlame);
+  TEST(rebuilt.swf == connected.swf);
+  TEST(rebuilt.totalBurned == connected.totalBurned);
+
+  VaultCoreTestAccess::disconnectBlock(t.chain);
+  const FundLedgers popped = fundLedgers(t.chain);
+  TEST(popped.eternalFlame == genesis.eternalFlame);
+  TEST(popped.swf == genesis.swf);
+  TEST(popped.totalBurned == genesis.totalBurned);
+}
+
+namespace {
+
 struct ReopenedChain {
   Logging::LoggerGroup log;
   Currency currency;
@@ -4087,6 +4192,8 @@ int main() {
   testAuntPolFeeIsNotMinerFee();
   testAuntPolFeeEpochCounter();
   testAuntPolFeePopAndCache();
+  testFundXfgSplitsEternalFlameAndSwf();
+  testFundXfgSplitPopAndRebuild();
   testFormerVaultKeyImageIsOrdinary();
   testAliasBurnTotalPushPop();
   testOrderbookBootstrapEndsAtTheNetworksHeight();

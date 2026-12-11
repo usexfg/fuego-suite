@@ -393,7 +393,7 @@ struct TransactionExtraCdCreationFee {
   uint64_t amountXfg;
 };
 
-// XFG destroyed into its own counter, apart from HEAT, the SWF and the Eternal
+// XFG destroyed into its own counter, apart from HEAT, the PWR and the Eternal
 // Flame, and re-minted to the dev fund once a quarter in one coinbase output.
 // Any transaction may carry one; an alias registration must, to pay its fee.
 struct TransactionExtraRemintBurn {

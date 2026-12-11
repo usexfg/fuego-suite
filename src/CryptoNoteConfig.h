@@ -299,7 +299,7 @@ const uint64_t BANKING_FEE_BPS_DIVISOR = 10000; // basis point denominator
 // v11 routes the whole fee to the two places that pay for the swap product:
 // CD yield and the Bonus Vault that floors it. The AuntPoL leg is retired at
 // v11 — the AuntPoL's Hearth LP position is funded by the mint premium and
-// the SWF instead — but the constant and its accumulator stay so pre-v11
+// the PWR instead — but the constant and its accumulator stay so pre-v11
 // blocks replay with the split they actually settled.
 const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11 =
     69; // pre-v11: 69% of epoch swap fees → CD Yield Pool
@@ -342,7 +342,7 @@ const double HEAT_PEG_USD =
 // HEAT mint burn split
 const uint64_t MINT_BURN_EF_PCT =
     50; // 50% of XFG burned → Eternal Flame (permanent deflation)
-const uint64_t MINT_BURN_SWF_PCT = 50; // 50% of XFG burned → SWF
+const uint64_t MINT_BURN_PWR_PCT = 50; // 50% of XFG burned → PWR
 
 // AuntPoL sub-allocation
 const uint64_t AUNTPOL_LP_PCT =
@@ -355,7 +355,7 @@ const uint64_t VAULT_EPOCH_SNAPSHOT_DEPTH = 100;
 
 // AuntPoL virtual counter intervals (in epochs)
 const uint32_t AUNTPOL_COUNTER_XFG_MINT_EPOCH_INTERVAL =
-    8; // every 8th epoch: convert SWF burn credits → counter HEAT
+    8; // every 8th epoch: convert PWR burn credits → counter HEAT
 const uint64_t GENERAL_RESERVE_EPOCH_CONVERT_PCT =
     80; // 80% of GENERAL_RESERVE swap fee XFG converted at epoch boundary
 
@@ -407,7 +407,7 @@ const uint64_t HEAT_MINT_MIN_HEAT = 1000000; // 0.1 HEAT minimum mint
 // minted to the AuntPoL HEAT leg. Total HEAT created still equals
 // heat(xfgBurned): the minter's outputs plus the premium HEAT. The premium
 // HEAT and the premium XFG pair at the launch ratio, so the position is
-// self-funding and needs no SWF transfer.
+// self-funding and needs no PWR transfer.
 const uint64_t HEAT_MINT_PREMIUM_BPS =
     100; // 1.0% of the burn → AuntPoL XFG + HEAT legs (v11+)
 

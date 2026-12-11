@@ -26,7 +26,7 @@ const char* vaultPartitionName(VaultPartition p) {
         case VaultPartition::CD_APY_POOL:     return "CD_APY_POOL";
         case VaultPartition::LP_RESERVE:      return "LP_RESERVE";
         case VaultPartition::GENERAL_RESERVE: return "GENERAL_RESERVE";
-        case VaultPartition::SWF:             return "SWF";
+        case VaultPartition::PWR:             return "PWR";
         case VaultPartition::BONUS_VAULT:     return "BONUS_VAULT";
         default: return "UNKNOWN";
     }
@@ -90,7 +90,7 @@ VaultBalance VaultUtxoSet::allBalances() const {
                 case VaultPartition::CD_APY_POOL:     b.heatCdFeePool = saturatingAdd(b.heatCdFeePool, vo.amount); break;
                 case VaultPartition::LP_RESERVE:      b.heatLpReserve = saturatingAdd(b.heatLpReserve, vo.amount); break;
                 case VaultPartition::GENERAL_RESERVE: b.heatGeneral = saturatingAdd(b.heatGeneral, vo.amount); break;
-                case VaultPartition::SWF:             b.heatSwf = saturatingAdd(b.heatSwf, vo.amount); break;
+                case VaultPartition::PWR:             b.heatPwr = saturatingAdd(b.heatPwr, vo.amount); break;
                 case VaultPartition::BONUS_VAULT:     b.heatBonusVault = saturatingAdd(b.heatBonusVault, vo.amount); break;
                 default: break;
             }

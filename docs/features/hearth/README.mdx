@@ -65,7 +65,7 @@ The unusual parts worth calling out:
 
 - The taker side (the rationed side) pays 1% of its fills' price value.
 - The split is versioned (`hearthCdSharePct`): **v11 pays 30% CD / 70% maker** — the pool and the book are new, so the fee buys depth — and **v12 flips to 70% CD / 30% maker** once the market is liquid. Consensus passes the block's own version so reorg replay recomputes the split that block settled.
-- The CD share accrues to `cdHearthFeeAccumulator` (HEAT-denominated) and is minted into the CD yield vault (`CD_APY_POOL`) at the epoch boundary; the consumed XFG is burned 50/50 (Eternal Flame / SWF).
+- The CD share accrues to `cdHearthFeeAccumulator` (HEAT-denominated) and is minted into the CD yield vault (`CD_APY_POOL`) at the epoch boundary; the consumed XFG is burned 50/50 (Eternal Flame / PWR).
 - The maker share is the maker rebate: distributed to the maker side pro-rata by fill value, with cumulative floors so conservation is exact.
 - Exact volume ties have no taker: no fee, no rebate (pure exchange).
 - On backstop/AMM fills the pool is the maker: the maker share stays in LP reserves, the CD share goes to CD yield.
@@ -92,7 +92,7 @@ The unusual parts worth calling out:
 | Mint premium | 1% of every HEAT mint's burn (`HEAT_MINT_PREMIUM_BPS`) → withheld premium XFG to the AuntPoL XFG leg (`m_auntPolLpPendingXfg`) and the HEAT it buys to the HEAT leg (`m_auntPolHeatReserve`) |
 | AuntPoL LP Manager | Premium XFG (XFG leg) + premium HEAT (HEAT leg, plus donations) → ratio-paired LP position; compounds; repays bootstrap |
 | CD creation fee | 0.25% (6 epochs) to 1% (72 epochs) of the deposit, paid in XFG → AuntPoL XFG leg (v12+) |
-| Burns | Every XFG→HEAT conversion burns consumed XFG 50% EF / 50% SWF; all burns tally in `total_burned_xfg` |
+| Burns | Every XFG→HEAT conversion burns consumed XFG 50% EF / 50% PWR; all burns tally in `total_burned_xfg` |
 
 ## 5. Key constants (v11)
 

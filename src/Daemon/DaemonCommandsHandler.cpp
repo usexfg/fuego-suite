@@ -336,10 +336,10 @@ bool DaemonCommandsHandler::status(const std::vector<std::string>& args) {
   uint64_t heatLockedInCDs = heatMetrics.heatCdFeePool;
   uint64_t circulatingHeat = (totalHeatSupply > heatLockedInCDs) ? (totalHeatSupply - heatLockedInCDs) : 0;
   uint64_t totalEternalFlame = totalCoinsEthereal * CryptoNote::parameters::MINT_BURN_EF_PCT / 100;
-  uint64_t swfBalance = heatMetrics.swfBurnedXfgPendingHeat;
+  uint64_t pwrBalance = heatMetrics.pwrBurnedXfgPendingHeat;
   uint64_t permanentlyBurned = heatMetrics.permanentlyBurnedXfg;
-  // circulating: total emitted minus all burned (EF + SWF pending + permanent) — SWF pending removed from circulating but not total supply
-  // effective max / total supply: moneySupply - permanent (permanent = SWF converted to HEAT)
+  // circulating: total emitted minus all burned (EF + PWR pending + permanent) — PWR pending removed from circulating but not total supply
+  // effective max / total supply: moneySupply - permanent (permanent = PWR converted to HEAT)
   uint64_t actualTotalSupply = (totalCoinsInNetwork > totalCoinsEthereal) ? (totalCoinsInNetwork - totalCoinsEthereal) : 0;
   uint64_t effectiveMaxSupply = (m_core.currency().moneySupply() > permanentlyBurned) ? (m_core.currency().moneySupply() - permanentlyBurned) : 0;
   uint64_t actualCircSupply = (actualTotalSupply > totalCoinsOnDeposits) ? (actualTotalSupply - totalCoinsOnDeposits) : 0;
@@ -360,8 +360,8 @@ std::cout << "XFG in Legacy Deposits : " << (totalCoinsOnDeposits >= 1000000 ? c
 std::cout << "Total HΞ∆T Locked in CDs : " << (heatLockedInCDs >= 1000000 ? currency.formatAmount(heatLockedInCDs) : "0.0") << " HΞ∆T (" << (totalHeatSupply > 0 ? currency.formatAmount(calculatePercent(currency, heatLockedInCDs, totalHeatSupply)) : "0.0") << "%)" << std::endl;
 std::cout << "Circulating HΞ∆T : " << currency.formatAmount(circulatingHeat) << " HΞ∆T (" << (totalHeatSupply > 0 ? currency.formatAmount(calculatePercent(currency, circulatingHeat, totalHeatSupply)) : "0.0") << "%)" << std::endl;
   std::cout << "AuntPoL HΞ∆T Reserve : " << (heatMetrics.auntPolHeatReserve >= 1000000 ? currency.formatAmount(heatMetrics.auntPolHeatReserve) : "0.0") << " HΞ∆T" << std::endl;
-  std::cout << "SWF Balance (XFG) : " << currency.formatAmount(swfBalance) << " " << (m_core.currency().isTestnet() ? "TEST" : "XFG") << std::endl;
- // std::cout << "SWF balance held in HΞ∆T : " << currency.formatAmount(permanentlyBurned) << " " << (m_core.currency().isTestnet() ? "TEST" : "XFG") << std::endl;  //  permanently removed should add to burn total when converted. this needs to be heat balance
+  std::cout << "PWR Balance (XFG) : " << currency.formatAmount(pwrBalance) << " " << (m_core.currency().isTestnet() ? "TEST" : "XFG") << std::endl;
+ // std::cout << "PWR balance held in HΞ∆T : " << currency.formatAmount(permanentlyBurned) << " " << (m_core.currency().isTestnet() ? "TEST" : "XFG") << std::endl;  //  permanently removed should add to burn total when converted. this needs to be heat balance
   std::cout << "Current XFG Total Supply: " << currency.formatAmount(actualTotalSupply) << " " << (m_core.currency().isTestnet() ? "TEST" : "XFG") << " (effective max: " << currency.formatAmount(effectiveMaxSupply) << ")" << std::endl;
 std::cout << "**************************************************"<< std::endl;
   return true;

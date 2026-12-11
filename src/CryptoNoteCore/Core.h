@@ -242,9 +242,9 @@ namespace CryptoNote {
       uint64_t digmSupply = 0;
       uint64_t burnedXfg = 0;
       uint64_t totalBurnedXfg = 0;   // overall burn tally (100% of every XFG destroyed)
-      uint64_t permanentlyBurnedXfg = 0; // SWF XFG permanently retired when converted to HEAT (removed from total supply)
+      uint64_t permanentlyBurnedXfg = 0; // PWR XFG permanently retired when converted to HEAT (removed from total supply)
       uint64_t heatCdFeePool = 0;     // HⲶ∆T in CD fee pool (accrued, not yet distributed)
-      uint64_t swfBurnedXfgPendingHeat = 0; // already-burned XFG awaiting SWF HEAT conversion (removed from circulating, not total supply)
+      uint64_t pwrBurnedXfgPendingHeat = 0; // already-burned XFG awaiting PWR HEAT conversion (removed from circulating, not total supply)
       uint64_t remintBurnedXfg = 0;      // XFG destroyed by re-mint burns (TX_EXTRA_REMINT_BURN) from v11
       uint64_t remintedXfg = 0;    // of which re-minted to the dev fund at quarter boundaries
       uint64_t redemptionPriceNum = 1;  // pool XFG/HⲶ∆T ratio numerator, scaled by COIN
@@ -253,12 +253,12 @@ namespace CryptoNote {
       uint64_t auntPolHeatReserve = 0;  // HⲶ∆T minted from 20% swap fee share (for APY floor)
       uint64_t auntPolLpPendingXfg = 0;    // unburned AuntPoL XFG reserve / LP source
       uint64_t auntPolCounterXFG = 0;       // AuntPoL counter (alias / v12 rename; same source)
-      uint64_t swfHeatBalance = 0;        // SWF counter HEAT (off-chain DIGM collateral)
+      uint64_t pwrHeatBalance = 0;        // PWR counter HEAT (off-chain DIGM collateral)
       uint64_t epochSwapFees = 0;
       uint64_t vaultHeatCdFeePool = 0;
       uint64_t vaultHeatLpReserve = 0;
       uint64_t vaultHeatGeneral = 0;
-      uint64_t vaultHeatSwf = 0;
+      uint64_t vaultHeatPwr = 0;
       uint64_t vaultXfgCdFeePool = 0;
       uint64_t vaultXfgLpReserve = 0;
       uint64_t vaultXfgGeneral = 0;

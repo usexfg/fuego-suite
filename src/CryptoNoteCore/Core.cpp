@@ -1660,7 +1660,7 @@ core::HeatMetrics core::getHeatMetrics() const {
   m.totalBurnedXfg = m_blockchain.getTotalBurnedXfg();
   m.permanentlyBurnedXfg = m_blockchain.getPermanentlyBurnedXfg();
   m.heatCdFeePool = m_blockchain.getHeatCdFeePool();
-  m.swfBurnedXfgPendingHeat = m_blockchain.getSwfBurnedXfgPendingHeat();
+  m.pwrBurnedXfgPendingHeat = m_blockchain.getPwrBurnedXfgPendingHeat();
   m.remintBurnedXfg = m_blockchain.getRemintBurnedXfg();
   m.remintedXfg = m_blockchain.getRemintedXfg();
   const auto& pool = m_blockchain.getAmmPool();
@@ -1677,14 +1677,14 @@ core::HeatMetrics core::getHeatMetrics() const {
   m.auntPolHeatReserve = m_blockchain.getAuntPolHeatReserve();
   m.auntPolLpPendingXfg = m_blockchain.getAuntPolLpPendingXfg();
   m.auntPolCounterXFG = m.auntPolLpPendingXfg;  // v12 alias — same source, both fields for compat
-  m.swfHeatBalance = m_blockchain.getSwfHeatBalance();
+  m.pwrHeatBalance = m_blockchain.getPwrHeatBalance();
   m.epochSwapFees = m_blockchain.getCurrentEpochAuntPolFees();
   {
     VaultBalance vb = m_blockchain.getVault().allBalances();
     m.vaultHeatCdFeePool = vb.heatCdFeePool;
     m.vaultHeatLpReserve = vb.heatLpReserve;
     m.vaultHeatGeneral    = vb.heatGeneral;
-    m.vaultHeatSwf        = vb.heatSwf;
+    m.vaultHeatPwr        = vb.heatPwr;
     m.vaultXfgCdFeePool  = vb.xfgCdFeePool;
     m.vaultXfgLpReserve   = vb.xfgLpReserve;
     m.vaultXfgGeneral     = vb.xfgGeneral;

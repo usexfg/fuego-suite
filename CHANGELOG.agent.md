@@ -1,3 +1,23 @@
+## Rename SWF to PWR (Private Wealth Reserves) (pure rename, task B1)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: identifiers, constants, log and CLI text, comments in `src`, `tests`; `AGENTS.md`, `DEPOSIT_ARCHITECTURE.md`, `docs/features/hearth`, `docs/developer/VAULT_DEV_GUIDE.md`, `docs/orderbook`, the unreleased v11 release notes and `docs/changelog.mdx`
+
+`m_swfBurnedXfgPendingHeat` -> `m_pwrBurnedXfgPendingHeat`, `getSwf*` -> `getPwr*`, `MINT_BURN_SWF_PCT` -> `MINT_BURN_PWR_PCT`, `VaultPartition::SWF` -> `PWR` (value 3 unchanged), `heatSwf`, `vaultSwf*`, `swfShare` and the rest follow. Wire bytes are unchanged. The block-cache binary serializer ignores labels (`BinaryOutputStreamSerializer::beginObject` and each value writer take the name and discard it; the cache uses no JSON or KV serializer), so labels are renamed with task B3. RPC response field names are renamed with task B3 too. Left unrenamed on purpose: dated historical CHANGELOG entries, deprecated/plan/implementation docs, `docs/CD-apy`, `docs/digm` notes and the Monte Carlo scripts (they record earlier designs).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| B1 | SWF -> PWR in code, tests and current docs | Claude Code (subagent) | 2026-12-11 | DONE |
+
+| Check | Before (40ad43a6) | After |
+|-------|-------------------|-------|
+| `./src/test_daemons/core_tests` | `Passed: 1698 / 1698` | `Passed: 1698 / 1698` |
+| `ctest -j4` | 96% (80/83); `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` fail | identical |
+
+---
+
 ## AuntPoL fee XFG buys HEAT on the Hearth curve at epoch close (v11+)
 
 **Started**: 2026-12-11

@@ -14,7 +14,7 @@ paid  = gross × (10000 − 100) / 10000   // taker receives the fee-adjusted ou
 fee   = gross − paid                     // v11: 30% → CD yield, 70% → maker rebate
 ```
 
-The CD share is debited from the pool reserves into the HEAT-denominated `cdHearthFeeAccumulator` and minted into the CD yield vault (`CD_APY_POOL`) at the epoch boundary. The maker share is the rebate and goes to the auction maker (or stays with LPs when the pool is the counterparty). The consumed XFG side of conversions is burned 50/50 (Eternal Flame / SWF).
+The CD share is debited from the pool reserves into the HEAT-denominated `cdHearthFeeAccumulator` and minted into the CD yield vault (`CD_APY_POOL`) at the epoch boundary. The maker share is the rebate and goes to the auction maker (or stays with LPs when the pool is the counterparty). The consumed XFG side of conversions is burned 50/50 (Eternal Flame / PWR).
 
 ## What LPs should expect
 

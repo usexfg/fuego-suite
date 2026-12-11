@@ -2947,7 +2947,7 @@ bool RpcServer::on_get_auntpol_info(const COMMAND_RPC_GET_AUNTPOL_INFO::request&
   res.treasury_balance = m_core.get_blockchain_storage().getAuntPolBalance();
   res.treasury_counter_xfg = m_core.get_blockchain_storage().getAuntPolCounterXFG();
   res.treasury_heat_reserve = m_core.get_blockchain_storage().getAuntPolHeatReserve();
-  res.swf_burned_xfg_pending_heat = m_core.get_blockchain_storage().getSwfBurnedXfgPendingHeat();
+  res.swf_burned_xfg_pending_heat = m_core.get_blockchain_storage().getPwrBurnedXfgPendingHeat();
   res.bonus_vault_balance = m_core.get_blockchain_storage().getBonusVaultBalance();
   res.fee_pool_balance = m_core.get_blockchain_storage().getFeePoolBalance();
   res.total_burned_xfg = m_core.get_blockchain_storage().getTotalBurnedXfg();
@@ -2969,18 +2969,18 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
 
   res.xfg_removed_from_circulation_total = atomic(snap.xfgRemovedFromCirculation);
   res.eternal_flame_burn_total_xfg = atomic(snap.eternalFlameBurnTotal);
-  res.swf_xfg_permanently_retired_total = atomic(snap.swfXfgPermanentlyRetiredTotal);
+  res.swf_xfg_permanently_retired_total = atomic(snap.pwrXfgPermanentlyRetiredTotal);
 
   res.note_xfg_removed_from_circulation =
       "Total XFG removed from circulation: every XFG atom that has left spendable "
       "circulation, including Eternal Flame burns, fee conversions, and XFG held as "
-      "pending SWF collateral. It is not a total-supply reduction and not a total "
+      "pending PWR collateral. It is not a total-supply reduction and not a total "
       "destruction figure. The permanently retired amount is reported separately as "
       "swf_xfg_permanently_retired_total.";
   res.note_reconciliation =
       "The lifecycle amounts are not guaranteed to reconcile with "
       "xfg_removed_from_circulation_total: the startup burn rescan rebuilds the "
-      "aggregate and the Eternal Flame share but not the SWF pending-collateral or "
+      "aggregate and the Eternal Flame share but not the PWR pending-collateral or "
       "permanent-retirement counters. Treat them as independently sourced. Counters "
       "and the vault UTXO balances that back them are separate values and are not "
       "summed; there is no combined XFG+HEAT treasury total.";
@@ -3006,10 +3006,10 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
   res.hearth_pool.protocol_lp_value_xfg = atomic(snap.protocolLpValueXfg);
   res.hearth_pool.protocol_lp_value_heat = atomic(snap.protocolLpValueHeat);
 
-  res.swf_accounts.collateral_pending_xfg = atomic(snap.swfCollateralPendingXfg);
-  res.swf_accounts.heat_counter = atomic(snap.swfHeatCounter);
-  res.swf_accounts.vault_swf_xfg = atomic(snap.vaultSwfXfg);
-  res.swf_accounts.vault_swf_heat = atomic(snap.vaultSwfHeat);
+  res.swf_accounts.collateral_pending_xfg = atomic(snap.pwrCollateralPendingXfg);
+  res.swf_accounts.heat_counter = atomic(snap.pwrHeatCounter);
+  res.swf_accounts.vault_swf_xfg = atomic(snap.vaultPwrXfg);
+  res.swf_accounts.vault_swf_heat = atomic(snap.vaultPwrHeat);
 
   res.status = CORE_RPC_STATUS_OK;
   return true;
@@ -3110,12 +3110,12 @@ bool RpcServer::on_get_heat_metrics(const COMMAND_RPC_GET_HEAT_METRICS::request&
   res.redemption_price_denom = metrics.redemptionPriceDenom;
   res.treasury_balance = metrics.auntPolBalance;
   res.treasury_counter_xfg = metrics.auntPolCounterXFG;
-  res.swf_burned_xfg_pending_heat = metrics.swfBurnedXfgPendingHeat;
+  res.swf_burned_xfg_pending_heat = metrics.pwrBurnedXfgPendingHeat;
   res.epoch_swap_fees = metrics.epochSwapFees;
   res.vault_heat_cd_fee_pool = metrics.vaultHeatCdFeePool;
   res.vault_heat_lp_reserve  = metrics.vaultHeatLpReserve;
   res.vault_heat_general     = metrics.vaultHeatGeneral;
-  res.vault_heat_swf         = metrics.vaultHeatSwf;
+  res.vault_heat_swf         = metrics.vaultHeatPwr;
   res.vault_xfg_cd_fee_pool  = metrics.vaultXfgCdFeePool;
   res.vault_xfg_lp_reserve   = metrics.vaultXfgLpReserve;
   res.vault_xfg_general      = metrics.vaultXfgGeneral;

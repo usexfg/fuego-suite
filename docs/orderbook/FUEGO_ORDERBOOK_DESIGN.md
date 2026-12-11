@@ -168,7 +168,7 @@ AuntPoL pays standard 0.3% LP fee on rebalance swaps.
 
 **Funding**: Mint premium (2-3% on HEAT mint) accumulates in AuntPoL, providing both XFG and HEAT. The AuntPoL naturally accumulates both assets over alternating market cycles. Per-block rebalance volume is bounded by depth band (10% of pool), preventing single-block drain.
 
-**Separate from SWF**: The SWF (Sovereign Wealth Fund) receives 50% of minted XFG for cross-chain foreign peg defense. The rebalance fund is the AuntPoL's on-chain swap account, funded by mint premium. These are distinct pools.
+**Separate from PWR**: The PWR (Private Wealth Reserves) receives 50% of minted XFG for cross-chain foreign peg defense. The rebalance fund is the AuntPoL's on-chain swap account, funded by mint premium. These are distinct pools.
 
 ---
 
@@ -369,7 +369,7 @@ uint64_t hearth_pool_ratio;          // post-rebalance pool ratio
                                  │
                     ┌────────────▼─────────────┐
                     │  50% intercepted          │
-                    │  → Sovereign Wealth Fund  │
+                    │  → Private Wealth Reserves  │
                     │  (cross-chain foreign     │
                     │   peg defense)            │
                     └──────────────────────────┘
@@ -539,7 +539,7 @@ Each partial fill creates one additional output for the seller to scan. Remainde
 | D5 | No PI controller | Hardcoded $1.58 peg; no dynamic error signal |
 | D6 | Per-block mint cap | Replaces PI rate-limit as volume throttle |
 | D7 | 2-3% mint premium | Funds rebalance AuntPoL; structural friction against loops |
-| D8 | 50% EF / 50% SWF on mint burn | EF = permanent deflation; SWF = cross-chain peg defense (separate from rebalance fund) |
+| D8 | 50% EF / 50% PWR on mint burn | EF = permanent deflation; PWR = cross-chain peg defense (separate from rebalance fund) |
 | D9 | Cancel fee → AuntPoL → Marketing | Dust cost prevents cancel spam |
 | D10 | 5 levels or 150% per-order guard | Whichever triggers first; bounds market order impact |
 | D11 | Min 2 distinct parties per clearing | Tripwire; real defense is 150% price guard |
@@ -550,7 +550,7 @@ Each partial fill creates one additional output for the seller to scan. Remainde
 | D16 | Pre-flight confirmation mandatory | Market orders show estimate + worst case before executing |
 | D17 | Limit orders fill only if P_clear favorable | Multi-unit uniform price auction semantics |
 | D18 | MAX_ORDERS_PER_BLOCK = 1000 | Upper bound on block processing; configurable |
-| D19 | SWF separate from rebalance fund | SWF = cross-chain; rebalance fund = on-chain, mint-premium-funded |
+| D19 | PWR separate from rebalance fund | PWR = cross-chain; rebalance fund = on-chain, mint-premium-funded |
 
 ---
 

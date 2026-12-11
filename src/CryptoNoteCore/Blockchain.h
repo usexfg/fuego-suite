@@ -273,15 +273,15 @@ namespace CryptoNote {
     // covers XFG that left circulation, which is not the same set as XFG
     // destroyed or retired from total supply, and the lifecycle fields below
     // are not guaranteed to reconcile with it (the startup burn rescan rebuilds
-    // the aggregate and the Eternal Flame share but not the SWF components).
+    // the aggregate and the Eternal Flame share but not the PWR components).
     struct PublicAuditSnapshot {
       uint32_t snapshotHeight = 0;
       Crypto::Hash snapshotBlockHash;
 
       uint64_t xfgRemovedFromCirculation = 0;
       uint64_t eternalFlameBurnTotal = 0;
-      uint64_t swfCollateralPendingXfg = 0;
-      uint64_t swfXfgPermanentlyRetiredTotal = 0;
+      uint64_t pwrCollateralPendingXfg = 0;
+      uint64_t pwrXfgPermanentlyRetiredTotal = 0;
 
       uint64_t auntPolLegacyCounterXfg = 0;
       uint64_t auntPolPendingXfg = 0;
@@ -304,23 +304,23 @@ namespace CryptoNote {
       uint64_t protocolLpValueXfg = 0;
       uint64_t protocolLpValueHeat = 0;
 
-      uint64_t swfHeatCounter = 0;
-      uint64_t vaultSwfXfg = 0;
-      uint64_t vaultSwfHeat = 0;
+      uint64_t pwrHeatCounter = 0;
+      uint64_t vaultPwrXfg = 0;
+      uint64_t vaultPwrHeat = 0;
     };
     PublicAuditSnapshot getPublicAuditSnapshot();
 
     uint64_t getAuntPolBalance() const { return m_auntPolBalance; }
     const VaultUtxoSet& getVault() const { return m_vault; }
-    uint64_t getSwfBalance() const { return m_swfBurnedXfgPendingHeat; }
-    uint64_t getSwfBurnedXfgPendingHeat() const { return m_swfBurnedXfgPendingHeat; }
+    uint64_t getPwrBalance() const { return m_pwrBurnedXfgPendingHeat; }
+    uint64_t getPwrBurnedXfgPendingHeat() const { return m_pwrBurnedXfgPendingHeat; }
     uint64_t getPermanentlyBurnedXfg() const { return m_bankingIndex.getPermanentlyBurnedXfg(); }
     uint64_t getAuntPolHeatReserve() const { return m_auntPolHeatReserve; }
     uint64_t getAuntPolSwapFeeXfg() const { return m_auntPolSwapFeeXfg; }
     uint64_t getAuntPolLpPendingXfg() const { return m_auntPolLpPendingXfg; }
     // Deprecated alias — keep for external consumers until RPC/docs migrated
     uint64_t getAuntPolCounterXFG() const { return getAuntPolLpPendingXfg(); }
-    uint64_t getSwfHeatBalance() const { return m_swfHeatBalance; }
+    uint64_t getPwrHeatBalance() const { return m_pwrHeatBalance; }
     // getAuntPolXfgReserve() removed — m_auntPolXfgReserve is dead code (never incremented, only restored from snapshots)
     uint64_t getProtocolLpShares() const { return m_protocolLpShares; }
     bool withdrawAuntPolLp(uint64_t sharesToBurn);
@@ -554,7 +554,7 @@ namespace CryptoNote {
       uint64_t protocolLpShares;
       uint64_t auntPolLpYield;
       uint64_t bootstrapRepaymentVault;
-      uint64_t swfBurnedXfgPendingHeat;
+      uint64_t pwrBurnedXfgPendingHeat;
       uint64_t twapAccumulatorLo;
       uint64_t twapAccumulatorHi;
       uint64_t twapBlockCount;
@@ -565,7 +565,7 @@ namespace CryptoNote {
       uint64_t vaultSpentCount;
       uint64_t auntPolSwapFeeXfg;
       uint64_t auntPolLpPendingXfg;
-      uint64_t swfHeatBalance;
+      uint64_t pwrHeatBalance;
       uint64_t feePoolBalance;
       uint64_t cdHearthFeeAccumulator;
       uint64_t cdFeeHeatFromXfg = 0;
@@ -587,7 +587,7 @@ namespace CryptoNote {
         s(protocolLpShares, "protocol_lp_shares");
         s(auntPolLpYield, "treasury_lp_yield");
         s(bootstrapRepaymentVault, "bootstrap_repayment_vault");
-        s(swfBurnedXfgPendingHeat, "swf_burned_xfg_pending_heat");
+        s(pwrBurnedXfgPendingHeat, "swf_burned_xfg_pending_heat");
         s(twapAccumulatorLo, "twap_accumulator_lo");
         s(twapAccumulatorHi, "twap_accumulator_hi");
         s(twapBlockCount, "twap_block_count");
@@ -596,7 +596,7 @@ namespace CryptoNote {
         s(vaultUtxoCount, "vault_utxo_count"); s(vaultSpentCount, "vault_spent_count");
         s(auntPolSwapFeeXfg, "treasury_swap_fee_xfg");
         s(auntPolLpPendingXfg, "treasury_lp_pending_xfg");
-        s(swfHeatBalance, "swf_heat_balance");
+        s(pwrHeatBalance, "swf_heat_balance");
         s(feePoolBalance, "fee_pool_balance");
         s(cdHearthFeeAccumulator, "cd_hearth_fee_accumulator");
         s(bootstrapRepaid, "bootstrap_repaid");
@@ -627,7 +627,7 @@ namespace CryptoNote {
     // accumulator; the rest was HEAT taken from reserves or escrow.
     uint64_t m_cdFeeHeatFromXfg = 0;
     // XFG destroyed by TransactionExtraRemintBurn from v11: its own counter,
-    // apart from HEAT, the SWF and the Eternal Flame (never re-emitted to
+    // apart from HEAT, the PWR and the Eternal Flame (never re-emitted to
     // miners). Re-minted to the dev fund once a quarter in one coinbase output,
     // so no burning transaction pays the dev wallet.
     uint64_t m_remintBurnedXfg = 0;
@@ -681,7 +681,7 @@ namespace CryptoNote {
     uint64_t m_auntPolFeeCarryXfg = 0;    // 0x1D fee XFG not yet spent on HEAT at an epoch close (v11+)
     uint64_t m_bootstrapXfgOwed = 0;
     uint64_t m_bootstrapRepaymentVault = 0;
-    uint64_t m_swfBurnedXfgPendingHeat = 0; // SWF-owned XFG already burned, pending HEAT conversion
+    uint64_t m_pwrBurnedXfgPendingHeat = 0; // PWR-owned XFG already burned, pending HEAT conversion
     IndexManager m_indexManager;
     // LP share tracking: maps global commitment output index → LP shares held
     parallel_flat_hash_map<uint64_t, uint64_t> m_lpCommitmentShares;
@@ -871,7 +871,7 @@ namespace CryptoNote {
     uint64_t m_auntPolLpReserve = 0;            // XFG reserved for Hearth LP provision
     uint64_t m_auntPolSwapFeeXfg = 0;          // Swap fee XFG pending burn (counted, not yet burned)
     uint64_t m_auntPolLpPendingXfg = 0;          // AuntPoL XFG leg: mint premium + AuntPoL fee share + XFG donations
-    uint64_t m_swfHeatBalance = 0;              // SWF counter HEAT (off-chain protocol collateral, never UTXOs)
+    uint64_t m_pwrHeatBalance = 0;              // PWR counter HEAT (off-chain protocol collateral, never UTXOs)
     uint64_t m_bonusVaultBalance = 0;       // 11% bonus vault (funds the lean-epoch yield floor)
     // Autonomous AuntPoL Vault
     VaultUtxoSet m_vault;

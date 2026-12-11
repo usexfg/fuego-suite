@@ -25,7 +25,7 @@ Replace all virtual AuntPoL accounting counters with real UTXOs owned by a deter
               │  ├────────────────┼───────────────────┤  │
               │  │ GENERAL_RESERVE│ XFG + HEAT UTXOs  │  │  → bootstrap repay, transfers
               │  ├────────────────┼───────────────────┤  │
-              │  │ SWF            │ HEAT UTXOs        │  │  → sovereign wealth fund
+              │  │ PWR            │ HEAT UTXOs        │  │  → private wealth reserves
               │  └────────────────────────────────────┘  │
               │                                          │
               │  Consensus gate: 4 ops only              │
@@ -71,7 +71,7 @@ enum class VaultPartition : uint8_t {
     CD_FEE_POOL     = 0,
     LP_RESERVE      = 1,
     GENERAL_RESERVE = 2,
-    SWF             = 3,
+    PWR             = 3,
 };
 ```
 
@@ -131,7 +131,7 @@ class VaultPolicy {
 - `CD_FEE_POOL` → only if output goes to a CD holder claiming interest (checked via commitment spend validation)
 - `LP_RESERVE` → only if tx has `TX_EXTRA_AMM_ADD_LIQ` or `TX_EXTRA_AMM_REM_LIQ`
 - `GENERAL_RESERVE` → only if tx has `TX_EXTRA_HEAT_MINT_AUTH` (XFG burned, HEAT minted to vault) or is a partition transfer
-- `SWF` → reserved for future cross-chain liquidity operations; currently locked
+- `PWR` → reserved for future cross-chain liquidity operations; currently locked
 
 ### Phase 4: Epoch Boundary — Replace Counters with UTXOs
 
@@ -286,11 +286,11 @@ Test: honest nodes reject compromised node's theft block
 
 ### DIGM Redemption for HEAT
 
-SWF counter HEAT (`m_swfHeatBalance`) is counter-only — never UTXOs. When DIGM holders redeem for HEAT:
+PWR counter HEAT (`m_pwrHeatBalance`) is counter-only — never UTXOs. When DIGM holders redeem for HEAT:
 
 1. Burn DIGM tokens via burn-to-mint gate
 2. Mint new HEAT at pool rate
-3. Decrement `m_swfHeatBalance` by the redeemed amount
+3. Decrement `m_pwrHeatBalance` by the redeemed amount
 4. Send minted HEAT to the redeemer
 
-This avoids creating SWF vault UTXOs while still backing DIGM with SWF reserves. The counter acts as an internal accounting offset — DIGM redemption mints fresh HEAT and reduces the SWF obligation accordingly.
+This avoids creating PWR vault UTXOs while still backing DIGM with PWR reserves. The counter acts as an internal accounting offset — DIGM redemption mints fresh HEAT and reduces the PWR obligation accordingly.

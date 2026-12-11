@@ -61,7 +61,7 @@ bool VaultPolicy::isPermitted(
         case VaultPartition::GENERAL_RESERVE:
             return hasMintAuth;
 
-        case VaultPartition::SWF:
+        case VaultPartition::PWR:
             return false;
 
         case VaultPartition::BONUS_VAULT:

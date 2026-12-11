@@ -2181,7 +2181,7 @@ struct COMMAND_RPC_GET_AUNTPOL_INFO {
     uint64_t treasury_balance;      // legacy counter (deprecated, ~0)
     uint64_t treasury_counter_xfg;  // unconverted treasury fee share (LP pairing source)
     uint64_t treasury_heat_reserve; // HEAT leg for Treasury LP Manager
-    uint64_t swf_burned_xfg_pending_heat; // already-burned XFG held only by SWF
+    uint64_t swf_burned_xfg_pending_heat; // already-burned XFG held only by PWR
     uint64_t bonus_vault_balance;   // Bonus Vault: minimum CD yield in lean epochs (v12+)
     uint64_t fee_pool_balance;      // HEAT backing CD interest claims
     uint64_t total_burned_xfg;      // overall burn tally
@@ -2715,8 +2715,8 @@ struct COMMAND_RPC_PUBLIC_AUDIT_BALANCES {
 
   struct swf {
     std::string collateral_pending_xfg;  // left circulation, still in total supply
-    std::string heat_counter;            // SWF HEAT collateral counter, not UTXOs
-    std::string vault_swf_xfg;           // SWF partition UTXOs
+    std::string heat_counter;            // PWR HEAT collateral counter, not UTXOs
+    std::string vault_swf_xfg;           // PWR partition UTXOs
     std::string vault_swf_heat;
 
     void serialize(ISerializer &s) {

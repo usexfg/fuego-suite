@@ -226,12 +226,12 @@ const uint8_t ALIAS_TRANSFER_OPERATION = 0x01;
 // amount (historical), or from v11 a HEAT mint's declared burn, which
 // validateSettlement holds to the XFG the transaction destroys. Every burn is
 // routed alike — all of it to the burn tally, MINT_BURN_EF_PCT to the Eternal
-// Flame (which the block reward re-emits), MINT_BURN_SWF_PCT to the SWF.
+// Flame (which the block reward re-emits), MINT_BURN_PWR_PCT to the PWR.
 //
 // The v11 mint premium is not a burn. It is withheld from the minter inside
 // the declared burn and credited to the AuntPoL XFG leg, paired with the HEAT
 // it mints for the HEAT leg. Only the remainder is destroyed, so only the
-// remainder may feed the burn tallies, the Eternal Flame, or the SWF.
+// remainder may feed the burn tallies, the Eternal Flame, or the PWR.
 uint64_t bankedBurn(const CryptoNote::TransactionExtraField& f, uint8_t blockMajorVersion) {
   using namespace CryptoNote;
   if (f.type() == typeid(TransactionExtraHeatCommitment)) {
@@ -289,11 +289,11 @@ uint64_t declaredRemintBurn(const CryptoNote::Transaction& tx) {
 
 struct FundXfgSplit {
   uint64_t eternalFlame;
-  uint64_t swf;
+  uint64_t pwr;
 };
 
 // Half of a 0xFF XFG fund goes to the Eternal Flame (rounded down) and the
-// rest, odd atom included, to the SWF. Tags are only credited from v11 on.
+// rest, odd atom included, to the PWR. Tags are only credited from v11 on.
 FundXfgSplit splitFundXfg(uint64_t amount) {
   const uint64_t eternalFlame = amount / 2;
   return {eternalFlame, amount - eternalFlame};
@@ -519,8 +519,8 @@ public:
       s(m_bs.m_auntPolLpReserve, "treasury_lp_reserve");
       s(m_bs.m_auntPolSwapFeeXfg, "treasury_swap_fee_xfg");
       s(m_bs.m_auntPolLpPendingXfg, "treasury_counter_xfg");
-       s(m_bs.m_swfBurnedXfgPendingHeat, "swf_balance");
-       s(m_bs.m_swfHeatBalance, "swf_heat_balance");
+       s(m_bs.m_pwrBurnedXfgPendingHeat, "swf_balance");
+       s(m_bs.m_pwrHeatBalance, "swf_heat_balance");
       s(m_bs.m_bonusVaultBalance, "rollover_vault_balance");
       s(m_bs.m_bonusVaultPendingXfg, "bonus_vault_pending_xfg");
       s(m_bs.m_auntPolFeeCarryXfg, "auntpol_fee_carry_xfg");
@@ -1442,8 +1442,8 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_bonusVaultBalance = 0;
     m_bonusVaultPendingXfg = 0;
     m_auntPolFeeCarryXfg = 0;
-    m_swfBurnedXfgPendingHeat = 0;
-    m_swfHeatBalance = 0;
+    m_pwrBurnedXfgPendingHeat = 0;
+    m_pwrHeatBalance = 0;
     m_auntPolHeatReserve = 0;
     m_auntPolXfgReserve = 0;
     m_auntPolLpReserve = 0;
@@ -5259,12 +5259,12 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
                 ((uint128_t)burned * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100);
             // Overall burn tally: 100% of the burn.
             m_bankingIndex.addTotalBurn(burned, block.height);
-            uint64_t swfShare = static_cast<uint64_t>(
-                ((uint128_t)burned * CryptoNote::parameters::MINT_BURN_SWF_PCT) / 100);
-            if (m_swfBurnedXfgPendingHeat <= UINT64_MAX - swfShare) {
-              m_swfBurnedXfgPendingHeat += swfShare;
+            uint64_t pwrShare = static_cast<uint64_t>(
+                ((uint128_t)burned * CryptoNote::parameters::MINT_BURN_PWR_PCT) / 100);
+            if (m_pwrBurnedXfgPendingHeat <= UINT64_MAX - pwrShare) {
+              m_pwrBurnedXfgPendingHeat += pwrShare;
             } else {
-              logger(ERROR, BRIGHT_RED) << "SWF balance overflow in HEAT burn routing";
+              logger(ERROR, BRIGHT_RED) << "PWR balance overflow in HEAT burn routing";
             }
             logger(DEBUGGING) << "Detected XFG burn in block " << block.height << ": " << burned << " XFG";
           }
@@ -5520,7 +5520,7 @@ void CryptoNote::Blockchain::recordEpochSnapshot(uint32_t height) {
   preEpoch.auntPolLpReserve = m_auntPolLpReserve;
   preEpoch.auntPolSwapFeeXfg = m_auntPolSwapFeeXfg;
   preEpoch.auntPolLpPendingXfg = m_auntPolLpPendingXfg;
-  preEpoch.swfHeatBalance = m_swfHeatBalance;
+  preEpoch.pwrHeatBalance = m_pwrHeatBalance;
   preEpoch.protocolLpShares = m_protocolLpShares;
   preEpoch.auntPolLpYield = m_auntPolLpYield;
   preEpoch.bootstrapRepaymentVault = m_bootstrapRepaymentVault;
@@ -5530,7 +5530,7 @@ void CryptoNote::Blockchain::recordEpochSnapshot(uint32_t height) {
   preEpoch.epochAuntPolFees = m_currentEpochAuntPolFees;
   preEpoch.totalAuntPolFeesCollected = m_totalAuntPolFeesCollected;
   preEpoch.auntPolFeeCarryXfg = m_auntPolFeeCarryXfg;
-  preEpoch.swfBurnedXfgPendingHeat = m_swfBurnedXfgPendingHeat;
+  preEpoch.pwrBurnedXfgPendingHeat = m_pwrBurnedXfgPendingHeat;
   preEpoch.twapAccumulatorLo = (uint64_t)(m_twapAccumulator & 0xFFFFFFFFFFFFFFFFULL);
   preEpoch.twapAccumulatorHi = (uint64_t)(m_twapAccumulator >> 64);
   preEpoch.twapBlockCount = m_twapBlockCount;
@@ -5659,7 +5659,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
 
     // Route bonus vault share. v11+: the vault pays HEAT-denominated CD loyalty
     // bonuses, so the XFG share converts to HEAT at the pool rate and the
-    // consumed XFG is burned 50/50 (EF/SWF) like every other fee conversion.
+    // consumed XFG is burned 50/50 (EF/PWR) like every other fee conversion.
     // Pre-v12: raw XFG counter (legacy behavior).
     if (bonusVaultShare > 0) {
       if (block.majorVersion >= BLOCK_MAJOR_VERSION_11) {
@@ -5680,18 +5680,18 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           m_bonusVaultBalance += bonusHeat;
           epochBonusHeatTotal += bonusHeat;
           uint64_t efShare = (bonusVaultShare * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100;
-          uint64_t swfShare = (bonusVaultShare * CryptoNote::parameters::MINT_BURN_SWF_PCT) / 100;
+          uint64_t pwrShare = (bonusVaultShare * CryptoNote::parameters::MINT_BURN_PWR_PCT) / 100;
           m_bankingIndex.addForeverDeposit(efShare, newHeight);
           m_bankingIndex.addTotalBurn(bonusVaultShare, newHeight);
           const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
-          if (m_swfBurnedXfgPendingHeat > UINT64_MAX - swfShare) {
-            logger(ERROR, BRIGHT_RED) << "SWF balance overflow detected";
+          if (m_pwrBurnedXfgPendingHeat > UINT64_MAX - pwrShare) {
+            logger(ERROR, BRIGHT_RED) << "PWR balance overflow detected";
             return false;
           }
-          m_swfBurnedXfgPendingHeat += swfShare;
+          m_pwrBurnedXfgPendingHeat += pwrShare;
           logger(INFO) << "Bonus vault +" << bonusHeat << " HEAT (converted from "
                        << bonusVaultShare << " XFG | " << efShare << " → EF | "
-                       << swfShare << " → SWF) (epoch " << epochNumber << ")";
+                       << pwrShare << " → PWR) (epoch " << epochNumber << ")";
         } else if (m_bonusVaultPendingXfg > UINT64_MAX - bonusVaultShare) {
           logger(ERROR, BRIGHT_RED) << "Bonus vault pending XFG overflow detected";
           return false;
@@ -5714,18 +5714,18 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
               m_bonusVaultBalance += deferredHeat;
               epochBonusHeatTotal += deferredHeat;
               uint64_t efShare = (m_bonusVaultPendingXfg * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100;
-              uint64_t swfShare = (m_bonusVaultPendingXfg * CryptoNote::parameters::MINT_BURN_SWF_PCT) / 100;
+              uint64_t pwrShare = (m_bonusVaultPendingXfg * CryptoNote::parameters::MINT_BURN_PWR_PCT) / 100;
               m_bankingIndex.addForeverDeposit(efShare, newHeight);
               m_bankingIndex.addTotalBurn(m_bonusVaultPendingXfg, newHeight);
               const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
-              if (m_swfBurnedXfgPendingHeat > UINT64_MAX - swfShare) {
-                logger(ERROR, BRIGHT_RED) << "SWF balance overflow detected";
+              if (m_pwrBurnedXfgPendingHeat > UINT64_MAX - pwrShare) {
+                logger(ERROR, BRIGHT_RED) << "PWR balance overflow detected";
                 return false;
               }
-              m_swfBurnedXfgPendingHeat += swfShare;
+              m_pwrBurnedXfgPendingHeat += pwrShare;
               m_bonusVaultPendingXfg = 0;
               logger(INFO) << "Bonus vault deferred conversion: +" << deferredHeat
-                           << " HEAT from " << (efShare + swfShare) << " XFG burned";
+                           << " HEAT from " << (efShare + pwrShare) << " XFG burned";
             }
           }
         }
@@ -5861,22 +5861,22 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           uint64_t vI = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
           m_vault.addUtxo(vI, heatConverted, AssetType::HEAT,
                           VaultPartition::CD_APY_POOL, blockHash);
-          // Burn the consumed XFG: 50% → EF, 50% → SWF
+          // Burn the consumed XFG: 50% → EF, 50% → PWR
           uint64_t efShare = (convertAmount * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100;
-          uint64_t swfShare = (convertAmount * CryptoNote::parameters::MINT_BURN_SWF_PCT) / 100;
+          uint64_t pwrShare = (convertAmount * CryptoNote::parameters::MINT_BURN_PWR_PCT) / 100;
           m_bankingIndex.addForeverDeposit(efShare, newHeight);
           m_bankingIndex.addTotalBurn(convertAmount, newHeight);
           const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
-          if (m_swfBurnedXfgPendingHeat > UINT64_MAX - swfShare) {
-            logger(ERROR, BRIGHT_RED) << "SWF balance overflow detected";
+          if (m_pwrBurnedXfgPendingHeat > UINT64_MAX - pwrShare) {
+            logger(ERROR, BRIGHT_RED) << "PWR balance overflow detected";
             return false;
           }
-          m_swfBurnedXfgPendingHeat += swfShare;
+          m_pwrBurnedXfgPendingHeat += pwrShare;
           m_auntPolLpPendingXfg -= convertAmount;
           logger(INFO) << "GENERAL_RESERVE → HEAT CD_APY_POOL (epoch " << epochNumber << "): "
                        << m_currency.formatAmount(heatConverted) << " HEAT minted | "
                        << m_currency.formatAmount(efShare) << " XFG → EF | "
-                       << m_currency.formatAmount(swfShare) << " XFG → SWF";
+                       << m_currency.formatAmount(pwrShare) << " XFG → PWR";
         }
       }
     }
@@ -5895,7 +5895,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       // v11: the mint premium funds both legs — its withheld XFG in
       // m_auntPolLpPendingXfg, the HEAT it buys in m_auntPolHeatReserve.
       // v12+: the CD creation fee funds the XFG leg and the premium only the
-      // HEAT leg. The SWF is never spent to pair AuntPoL.
+      // HEAT leg. The PWR is never spent to pair AuntPoL.
       const uint64_t availXfg = m_auntPolLpPendingXfg;
       const uint64_t availHeat = m_auntPolHeatReserve;
       uint64_t depositXfg = 0;
@@ -5970,13 +5970,13 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       }
     }
 
-    // SWF collateral conversion: every 8 epochs, convert 50% of XFG → HEAT (counter only, no burn).
-    // Converted HEAT stays in SWF as off-chain protocol collateral.
-    // TODO(Phase 2): re-enable when collateral demand justifies it — keep SWF in XFG until then.
+    // PWR collateral conversion: every 8 epochs, convert 50% of XFG → HEAT (counter only, no burn).
+    // Converted HEAT stays in PWR as off-chain protocol collateral.
+    // TODO(Phase 2): re-enable when collateral demand justifies it — keep PWR in XFG until then.
     // When re-enabled, converted XFG is permanently retired from total supply (m_permanentlyBurned).
     if (false && epochNumber > 0 && epochNumber % CryptoNote::parameters::AUNTPOL_COUNTER_XFG_MINT_EPOCH_INTERVAL == 0) {
-      if (m_swfBurnedXfgPendingHeat > 0) {
-        uint64_t xfgToConvert = m_swfBurnedXfgPendingHeat / 2;
+      if (m_pwrBurnedXfgPendingHeat > 0) {
+        uint64_t xfgToConvert = m_pwrBurnedXfgPendingHeat / 2;
         uint64_t heatConverted = xfgToConvert;
         if (!m_ammPool.isEmpty() && m_ammPool.reserveHeat > 0 && m_ammPool.reserveXfg > 0) {
           if (block.majorVersion >= BLOCK_MAJOR_VERSION_11) {
@@ -5995,16 +5995,16 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           }
         }
         if (heatConverted > 0) {
-          if (m_swfHeatBalance > UINT64_MAX - heatConverted) {
-            logger(ERROR, BRIGHT_RED) << "SWF HEAT balance overflow detected";
+          if (m_pwrHeatBalance > UINT64_MAX - heatConverted) {
+            logger(ERROR, BRIGHT_RED) << "PWR HEAT balance overflow detected";
             return false;
           }
-          m_swfHeatBalance += heatConverted;
-          m_swfBurnedXfgPendingHeat -= xfgToConvert;
-          // Permanent retirement: SWF XFG removed from total supply when converted to HEAT.
+          m_pwrHeatBalance += heatConverted;
+          m_pwrBurnedXfgPendingHeat -= xfgToConvert;
+          // Permanent retirement: PWR XFG removed from total supply when converted to HEAT.
           // Not used in baseReward (ethereal only) — display/cap only.
           m_bankingIndex.addPermanentBurn(xfgToConvert, newHeight);
-          logger(INFO) << "SWF collateral conversion (epoch " << epochNumber << "): "
+          logger(INFO) << "PWR collateral conversion (epoch " << epochNumber << "): "
                        << m_currency.formatAmount(xfgToConvert) << " XFG → "
                        << m_currency.formatAmount(heatConverted) << " HEAT (counter, permanently retired)";
         }
@@ -6062,25 +6062,25 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
         // transactions settle, so the live spot let a swap in the closing block
         // set the rate that prices this mint. With no oracle price yet, defer to
         // the next epoch — never mint 1:1 across units. The consumed XFG is
-        // burned 50/50 (EF/SWF) like every other fee conversion.
+        // burned 50/50 (EF/PWR) like every other fee conversion.
         {
           const uint64_t poolRate = epochRate;
           if (poolRate > 0) {
             heatMinted = static_cast<uint64_t>(
                 ((uint128_t)m_cdYieldPool * poolRate) / parameters::COIN);
             uint64_t efShare = (m_cdYieldPool * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100;
-            uint64_t swfShare = (m_cdYieldPool * CryptoNote::parameters::MINT_BURN_SWF_PCT) / 100;
+            uint64_t pwrShare = (m_cdYieldPool * CryptoNote::parameters::MINT_BURN_PWR_PCT) / 100;
             m_bankingIndex.addForeverDeposit(efShare, newHeight);
             m_bankingIndex.addTotalBurn(m_cdYieldPool, newHeight);
             const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
-             if (m_swfBurnedXfgPendingHeat > UINT64_MAX - swfShare) {
-              logger(ERROR, BRIGHT_RED) << "SWF balance overflow detected";
+             if (m_pwrBurnedXfgPendingHeat > UINT64_MAX - pwrShare) {
+              logger(ERROR, BRIGHT_RED) << "PWR balance overflow detected";
               return false;
             }
-             m_swfBurnedXfgPendingHeat += swfShare;
+             m_pwrBurnedXfgPendingHeat += pwrShare;
             logger(INFO) << "CD yield conversion: " << m_currency.formatAmount(m_cdYieldPool)
                          << " XFG burned (" << m_currency.formatAmount(efShare) << " → EF | "
-                         << m_currency.formatAmount(swfShare) << " → SWF) → "
+                         << m_currency.formatAmount(pwrShare) << " → PWR) → "
                          << m_currency.formatAmount(heatMinted) << " HEAT";
             m_cdYieldPool = 0;
           }
@@ -6162,7 +6162,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     report.rolloverVaultBalance = 0;
     report.totalBurnedXfg = m_bankingIndex.getBurnedXfgAmount();
     report.totalEternalFlame = m_bankingIndex.getBurnedXfgAmount() * CryptoNote::parameters::MINT_BURN_EF_PCT / 100;
-    report.swfBurnedXfgPendingHeat = m_swfBurnedXfgPendingHeat;
+    report.pwrBurnedXfgPendingHeat = m_pwrBurnedXfgPendingHeat;
     m_commitmentIndex.storeEpochReport(report);
     logger(INFO) << "=== Epoch " << epochNumber << " Report ==="
                  << " blocks=" << epochStart << "-" << epochEnd
@@ -6179,7 +6179,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
                  << " feeRate=" << epochFeeRate
                  << " burnedXfg=" << m_bankingIndex.getBurnedXfgAmount()
                  << " eternalFlame=" << m_bankingIndex.getBurnedXfgAmount() * CryptoNote::parameters::MINT_BURN_EF_PCT / 100
-                  << " swfBurnedXfgPendingHeat=" << m_swfBurnedXfgPendingHeat;
+                  << " pwrBurnedXfgPendingHeat=" << m_pwrBurnedXfgPendingHeat;
   } else {
     // Non-epoch-boundary block: record any swap fees accumulated during this block push.
     uint64_t blockContribution = m_currentEpochAuntPolFees - epochFeesBefore;
@@ -6490,19 +6490,19 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     logger(DEBUGGING) << "Removed " << commitmentsRemoved << " commitments during block rollback at height " << poppedHeight;
   }
 
-  // Undo the SWF shares pushToBankingIndex credited for this block's burns.
+  // Undo the PWR shares pushToBankingIndex credited for this block's burns.
   // The banking index drops the block's tally and Eternal Flame entries
-  // itself; nothing undid the SWF share, so every reorg across a burn left it
+  // itself; nothing undid the PWR share, so every reorg across a burn left it
   // credited. (Epoch-boundary blocks also restore it from their snapshot.)
   for (const auto& blockTx : m_blocks.back().transactions) {
     std::vector<TransactionExtraField> fields;
     if (!parseTransactionExtraAt(blockTx.tx.extra, fields, m_blocks.back().bl.majorVersion)) continue;
     for (const auto& f : fields) {
       const uint64_t burned = bankedBurn(f, m_blocks.back().bl.majorVersion);
-      const uint64_t swfShare = static_cast<uint64_t>(
-          ((uint128_t)burned * parameters::MINT_BURN_SWF_PCT) / 100);
-      m_swfBurnedXfgPendingHeat = m_swfBurnedXfgPendingHeat >= swfShare
-          ? m_swfBurnedXfgPendingHeat - swfShare : 0;
+      const uint64_t pwrShare = static_cast<uint64_t>(
+          ((uint128_t)burned * parameters::MINT_BURN_PWR_PCT) / 100);
+      m_pwrBurnedXfgPendingHeat = m_pwrBurnedXfgPendingHeat >= pwrShare
+          ? m_pwrBurnedXfgPendingHeat - pwrShare : 0;
     }
   }
 
@@ -6566,7 +6566,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     m_auntPolLpReserve = snap.auntPolLpReserve;
     m_auntPolSwapFeeXfg = snap.auntPolSwapFeeXfg;
     m_auntPolLpPendingXfg = snap.auntPolLpPendingXfg;
-    m_swfHeatBalance = snap.swfHeatBalance;
+    m_pwrHeatBalance = snap.pwrHeatBalance;
     m_protocolLpShares = snap.protocolLpShares;
     m_auntPolLpYield = snap.auntPolLpYield;
     m_bootstrapRepaymentVault = snap.bootstrapRepaymentVault;
@@ -6576,7 +6576,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     m_currentEpochAuntPolFees = snap.epochAuntPolFees;
     m_totalAuntPolFeesCollected = snap.totalAuntPolFeesCollected;
     m_auntPolFeeCarryXfg = snap.auntPolFeeCarryXfg;
-     m_swfBurnedXfgPendingHeat = snap.swfBurnedXfgPendingHeat;
+     m_pwrBurnedXfgPendingHeat = snap.pwrBurnedXfgPendingHeat;
     m_twapAccumulator = ((uint128_t)snap.twapAccumulatorHi << 64) | snap.twapAccumulatorLo;
     m_twapBlockCount = snap.twapBlockCount;
     m_ammPool.reserveXfg = snap.ammReserveXfg;
@@ -7248,14 +7248,14 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
           const auto& fund = boost::get<TransactionExtraAuntPolFund>(field);
           if (fund.asset == 0) {
             const FundXfgSplit split = splitFundXfg(fund.amount);
-            if (m_swfBurnedXfgPendingHeat > UINT64_MAX - split.swf) {
-              logger(ERROR, BRIGHT_RED) << "SWF burned-XFG pending balance overflow";
+            if (m_pwrBurnedXfgPendingHeat > UINT64_MAX - split.pwr) {
+              logger(ERROR, BRIGHT_RED) << "PWR burned-XFG pending balance overflow";
               return false;
             }
             // AuntPolFund XFG is already destroyed by the transaction. Keep
-            // its future HEAT entitlement solely in the SWF ledger; it must
+            // its future HEAT entitlement solely in the PWR ledger; it must
             // never enter the unburned AuntPoL reserve or LP pairing path.
-            m_swfBurnedXfgPendingHeat += split.swf;
+            m_pwrBurnedXfgPendingHeat += split.pwr;
           } else {
             if (m_auntPolHeatReserve > UINT64_MAX - fund.amount) {
               logger(ERROR, BRIGHT_RED) << "AuntPoL HEAT reserve overflow";
@@ -7708,8 +7708,8 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       } else if (field.type() == typeid(TransactionExtraAuntPolFund)) {
         const auto& fund = boost::get<TransactionExtraAuntPolFund>(field);
         if (fund.asset == 0) {
-           const uint64_t swfHalf = splitFundXfg(fund.amount).swf;
-           if (m_swfBurnedXfgPendingHeat >= swfHalf) m_swfBurnedXfgPendingHeat -= swfHalf;
+           const uint64_t pwrHalf = splitFundXfg(fund.amount).pwr;
+           if (m_pwrBurnedXfgPendingHeat >= pwrHalf) m_pwrBurnedXfgPendingHeat -= pwrHalf;
         } else {
           if (m_auntPolHeatReserve >= fund.amount) m_auntPolHeatReserve -= fund.amount;
         }
@@ -8248,8 +8248,8 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
 
   snap.xfgRemovedFromCirculation = m_bankingIndex.getTotalBurnedXfg();
   snap.eternalFlameBurnTotal = m_bankingIndex.getBurnedXfgAmount();
-  snap.swfCollateralPendingXfg = m_swfBurnedXfgPendingHeat;
-  snap.swfXfgPermanentlyRetiredTotal = m_bankingIndex.getPermanentlyBurnedXfg();
+  snap.pwrCollateralPendingXfg = m_pwrBurnedXfgPendingHeat;
+  snap.pwrXfgPermanentlyRetiredTotal = m_bankingIndex.getPermanentlyBurnedXfg();
 
   snap.auntPolLegacyCounterXfg = m_auntPolBalance;
   snap.auntPolPendingXfg = m_auntPolLpPendingXfg;
@@ -8273,9 +8273,9 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
   snap.protocolLpValueXfg = lp.xfg;
   snap.protocolLpValueHeat = lp.heat;
 
-  snap.swfHeatCounter = m_swfHeatBalance;
-  snap.vaultSwfXfg = m_vault.partitionBalance(VaultPartition::SWF, AssetType::XFG);
-  snap.vaultSwfHeat = m_vault.partitionBalance(VaultPartition::SWF, AssetType::HEAT);
+  snap.pwrHeatCounter = m_pwrHeatBalance;
+  snap.vaultPwrXfg = m_vault.partitionBalance(VaultPartition::PWR, AssetType::XFG);
+  snap.vaultPwrHeat = m_vault.partitionBalance(VaultPartition::PWR, AssetType::HEAT);
 
   return snap;
 }
@@ -8832,8 +8832,8 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     }
   } else if (kind == typeid(TransactionExtraAuntPolFund)) {
     const auto& f = boost::get<TransactionExtraAuntPolFund>(*tag);
-    const uint64_t credited = f.asset == 0 ? splitFundXfg(f.amount).swf : f.amount;
-    const uint64_t ledger = f.asset == 0 ? m_swfBurnedXfgPendingHeat : m_auntPolHeatReserve;
+    const uint64_t credited = f.asset == 0 ? splitFundXfg(f.amount).pwr : f.amount;
+    const uint64_t ledger = f.asset == 0 ? m_pwrBurnedXfgPendingHeat : m_auntPolHeatReserve;
     if (ledger > UINT64_MAX - credited) {
       error = "AuntPoL fund: ledger overflow";
       return false;

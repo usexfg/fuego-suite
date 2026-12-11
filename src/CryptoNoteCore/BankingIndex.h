@@ -57,8 +57,8 @@ public:
   BurnedAmount getTotalBurnedXfgAtHeight(DepositHeight height) const;
   void addTotalBurn(BurnedAmount amount, DepositHeight height);
 
-  // Permanent burn: SWF XFG permanently retired from total supply when
-  // converted to HEAT (SWF->HEAT on demand). Removed from circulating
+  // Permanent burn: PWR XFG permanently retired from total supply when
+  // converted to HEAT (PWR->HEAT on demand). Removed from circulating
   // immediately at burn, but removed from total supply only at conversion.
   // Not used in baseReward — baseReward uses ethereal only.
   BurnedAmount getPermanentlyBurnedXfg() const;

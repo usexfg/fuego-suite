@@ -13,7 +13,7 @@
 > the **1% mint premium** (`HEAT_MINT_PREMIUM_BPS = 100`) and the **CD creation fee**. At v11 the
 > withheld premium XFG is the **XFG leg** (`m_treasuryLpPendingXfg`, not burned) and the HEAT it
 > buys is the **HEAT leg** (`m_treasuryHeatReserve`); from v12 the premium XFG is burned and the
-> CD creation fee alone funds the XFG leg. (AuntPoL — a quiet nod to the Peaky Blinders matriarch who keeps the books.) No SWF transfer is involved. The **CD creation fee** is
+> CD creation fee alone funds the XFG leg. (AuntPoL — a quiet nod to the Peaky Blinders matriarch who keeps the books.) No PWR transfer is involved. The **CD creation fee** is
 > consensus-enforced: 0.25% (6 epochs) to 1% (72 epochs) of the HEAT deposited, valued at the
 > mint oracle price, paid in **XFG**, withheld from the miner and credited to the XFG leg.
 
@@ -169,7 +169,7 @@ mintHeatV10(xfgBurned, heatMinted, fee, mixin, txHash)
     • Checks heatMinted matches the user cap (full-burn HEAT minus the premium HEAT)
     • Checks TWAP rate is within bounds
     • Derives the v11 premium by consensus: premiumXfg = xfgBurned × HEAT_MINT_PREMIUM_BPS / 10000
-    • Tracks the net burn (declared burn minus premium) → 50% EF, 50% SWF
+    • Tracks the net burn (declared burn minus premium) → 50% EF, 50% PWR
     • Credits premium XFG to the AuntPoL XFG leg (m_treasuryLpPendingXfg)
     • Credits premium HEAT to the AuntPoL HEAT leg (m_treasuryHeatReserve)
 ```
@@ -184,18 +184,18 @@ userCap          = expectedHeat − premiumHeat
 m_heatSupply    += expectedHeat             (total is unchanged)
 m_treasuryLpPendingXfg += premiumXfg        (AuntPoL XFG leg; not burned)
 m_treasuryHeatReserve  += premiumHeat       (AuntPoL HEAT leg)
-bankedBurn       = xfgBurned − premiumXfg   (EF/SWF tallies see only this)
+bankedBurn       = xfgBurned − premiumXfg   (EF/PWR tallies see only this)
 ```
 
-Only the net burn — the declared burn minus the premium — is split 50/50 EF/SWF.
+Only the net burn — the declared burn minus the premium — is split 50/50 EF/PWR.
 The premium XFG is treasury inventory: it is withheld from the minter but never
-burned, so it funds the XFG leg instead of the EF or SWF. The premium therefore
+burned, so it funds the XFG leg instead of the EF or PWR. The premium therefore
 decides both who receives part of the HEAT and which XFG funds the LP.
 
 **EF/Treasury 50/50 Split** (from `Blockchain.cpp`):
 ```cpp
 uint64_t efShare = (convertAmount * MINT_BURN_EF_PCT) / 100;      // 50% → Eternal Flame
-uint64_t swfShare = (convertAmount * MINT_BURN_TREASURY_PCT) / 100; // 50% → SWF
+uint64_t pwrShare = (convertAmount * MINT_BURN_TREASURY_PCT) / 100; // 50% → PWR
 m_bankingIndex.addForeverDeposit(efShare, newHeight);
 const_cast<Currency&>(m_currency).syncEternalFlame(m_bankingIndex.getBurnedXfgAmount());
 ```
@@ -283,7 +283,7 @@ Protocol Earnings (implemented today):
 MAY NEVER FUND CD YIELD OR ANY INTEREST:
 ├── Burn-derived value: a mint burn is already fully claimed by the HEAT issued
 │                    against it. Paying yield from it (bankedBurn, the Eternal
-│                    Flame share, the SWF burn tally) issues a second claim on
+│                    Flame share, the PWR burn tally) issues a second claim on
 │                    collateral that is already spent.
 ├── CD creation fee: a dev-fund payment, not revenue.
 └── Inflation:       yield is fees earned, never newly minted unbacked HEAT.

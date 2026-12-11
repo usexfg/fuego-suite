@@ -260,7 +260,7 @@ TEST(HeatMintEngine, V11AuthUnchangedBeforeV11) {
 // withheld premium XFG (it is never burned, so the burn tallies only see the
 // remainder); the HEAT half is what that XFG buys at the mint TWAP. Because
 // both halves are derived from the same premiumXfg, the position is
-// self-funding: no SWF transfer, and the two legs pair at the mint price.
+// self-funding: no PWR transfer, and the two legs pair at the mint price.
 
 TEST(HeatMintEngine, PremiumXfgIsOnePercentOfBurn) {
   EXPECT_EQ(heatMintPremiumXfg(10000, V11), 100u);
@@ -271,7 +271,7 @@ TEST(HeatMintEngine, PremiumXfgIsOnePercentOfBurn) {
 
 TEST(HeatMintEngine, PremiumXfgPlusBankedBurnIsDeclaredBurn) {
   // bankedBurn() is the declared burn minus the premium. The two must add back
-  // to the declared burn exactly, or the EF/SWF tallies drift from the XFG the
+  // to the declared burn exactly, or the EF/PWR tallies drift from the XFG the
   // transaction actually destroys.
   for (uint64_t xfg : {1u, 99u, 100u, 12345u, 1000000u, 123456789u}) {
     const uint64_t premium = heatMintPremiumXfg(xfg, V11);

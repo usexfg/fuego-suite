@@ -3,7 +3,7 @@
 // Consensus-adjacent unit tests for the F0–F3 fixes:
 //  - BankingIndex: EF bucket vs overall burn tally, per-height entries,
 //    popBlock reversal, serialization roundtrip.
-//  - 50/50 EF/SWF split consistency (dust ≤ 1 atomic).
+//  - 50/50 EF/PWR split consistency (dust ≤ 1 atomic).
 //  - ammMintLpShares: no single-sided mints; balanced min-ratio.
 //  - ammGetSpotPrice: canonical HEAT/XFG × COIN scale.
 //  - AuntPolFund tx-extra tag: writer/reader roundtrip.
@@ -223,11 +223,11 @@ void testBankingIndexSerializationRoundtrip() {
 }
 
 void testFiftyFiftySplitDust() {
-  // ef + swf must equal total or total-1 (single odd atomic) — never more.
+  // ef + pwr must equal total or total-1 (single odd atomic) — never more.
   for (uint64_t amount : {1ULL, 2ULL, 99ULL, 100ULL, 101ULL, 999999999ULL, 1000000001ULL}) {
     uint64_t ef = (amount * parameters::MINT_BURN_EF_PCT) / 100;
-    uint64_t swf = (amount * parameters::MINT_BURN_SWF_PCT) / 100;
-    TEST(ef + swf == amount || ef + swf + 1 == amount);
+    uint64_t pwr = (amount * parameters::MINT_BURN_PWR_PCT) / 100;
+    TEST(ef + pwr == amount || ef + pwr + 1 == amount);
   }
 }
 
@@ -2760,7 +2760,7 @@ uint32_t firstAliasHeight(const TestChain& t) {
 }
 
 // Owner decision 2026-11-12: the re-mint burn (TX_EXTRA_REMINT_BURN) is its
-// own burn type with its own counter, apart from HEAT, the SWF and the Eternal
+// own burn type with its own counter, apart from HEAT, the PWR and the Eternal
 // Flame. Any transaction may burn; an alias registration pays its fee with one,
 // so no alias transaction carries an output to the dev wallet and the counter
 // does not count aliases. Reserved aliases pay none.
@@ -3033,7 +3033,7 @@ struct FeeBuyLedgers {
   uint64_t heatSupply;
   uint64_t eternalFlame;
   uint64_t totalBurned;
-  uint64_t swf;
+  uint64_t pwr;
 };
 
 FeeBuyLedgers feeBuyLedgers(const Blockchain& chain) {
@@ -3045,7 +3045,7 @@ FeeBuyLedgers feeBuyLedgers(const Blockchain& chain) {
           chain.getHeatSupply(),
           chain.getBurnedXfgAmount(),
           chain.getTotalBurnedXfg(),
-          chain.getSwfBurnedXfgPendingHeat()};
+          chain.getPwrBurnedXfgPendingHeat()};
 }
 
 // The first epoch boundary after the call auction starts.
@@ -3125,7 +3125,7 @@ void testAuntPolFeeEpochCounter() {
   TEST(after.heatSupply == before.heatSupply);
   TEST(after.eternalFlame == before.eternalFlame);
   TEST(after.totalBurned == before.totalBurned);
-  TEST(after.swf == before.swf);
+  TEST(after.pwr == before.pwr);
   TEST(VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain) - collectedBefore == closing);
   TEST(t.chain.getCurrentEpochAuntPolFees() == 2 * C);
 }
@@ -3316,13 +3316,13 @@ void testFormerVaultKeyImageIsOrdinary() {
 namespace {
 
 struct FundLedgers {
-  uint64_t swf;
+  uint64_t pwr;
   uint64_t eternalFlame;
   uint64_t totalBurned;
 };
 
 FundLedgers fundLedgers(const Blockchain& chain) {
-  return {chain.getSwfBurnedXfgPendingHeat(), chain.getBurnedXfgAmount(), chain.getTotalBurnedXfg()};
+  return {chain.getPwrBurnedXfgPendingHeat(), chain.getBurnedXfgAmount(), chain.getTotalBurnedXfg()};
 }
 
 std::vector<uint8_t> fundExtra(uint8_t asset, uint64_t amount) {
@@ -3334,8 +3334,8 @@ std::vector<uint8_t> fundExtra(uint8_t asset, uint64_t amount) {
 } // namespace
 
 // From v11 a 0xFF XFG fund splits between the Eternal Flame (rounded down) and
-// the SWF (the rest, odd atom included). Blocks before v11 credit no tag at all.
-void testFundXfgSplitsEternalFlameAndSwf() {
+// the PWR (the rest, odd atom included). Blocks before v11 credit no tag at all.
+void testFundXfgSplitsEternalFlameAndPwr() {
   const uint64_t C = parameters::COIN;
   TestChain t("fund_xfg_split");
   TEST(t.ok);
@@ -3346,7 +3346,7 @@ void testFundXfgSplitsEternalFlameAndSwf() {
     auto block = VaultCoreTestAccess::blockWith(tx, 100, BLOCK_MAJOR_VERSION_11);
     TEST(VaultCoreTestAccess::pushTx(t.chain, block));
     const FundLedgers after = fundLedgers(t.chain);
-    TEST(after.swf - before.swf == amount - amount / 2);
+    TEST(after.pwr - before.pwr == amount - amount / 2);
     // A connected transaction credits no burn: a block rejected after its
     // transactions connect unwinds with popTransaction alone.
     TEST(after.eternalFlame == before.eternalFlame);
@@ -3354,7 +3354,7 @@ void testFundXfgSplitsEternalFlameAndSwf() {
     TEST(t.chain.getBurnedXfgAtHeight(100) == before.eternalFlame);
     VaultCoreTestAccess::popTx(t.chain, block);
     const FundLedgers unwound = fundLedgers(t.chain);
-    TEST(unwound.swf == before.swf);
+    TEST(unwound.pwr == before.pwr);
     TEST(unwound.eternalFlame == before.eternalFlame);
     TEST(unwound.totalBurned == before.totalBurned);
   }
@@ -3363,23 +3363,23 @@ void testFundXfgSplitsEternalFlameAndSwf() {
   Transaction legacy = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, 7 * C + 1));
   auto v10Block = VaultCoreTestAccess::blockWith(legacy, 100, BLOCK_MAJOR_VERSION_10);
   TEST(VaultCoreTestAccess::pushTx(t.chain, v10Block));
-  TEST(t.chain.getSwfBurnedXfgPendingHeat() == beforeV10.swf);
+  TEST(t.chain.getPwrBurnedXfgPendingHeat() == beforeV10.pwr);
   TEST(t.chain.getBurnedXfgAmount() == beforeV10.eternalFlame);
   TEST(t.chain.getTotalBurnedXfg() == beforeV10.totalBurned);
   VaultCoreTestAccess::popTx(t.chain, v10Block);
-  TEST(t.chain.getSwfBurnedXfgPendingHeat() == beforeV10.swf);
+  TEST(t.chain.getPwrBurnedXfgPendingHeat() == beforeV10.pwr);
 
   // HEAT sent with the tag credits the protocol HEAT reserve and touches no XFG ledger.
   const FundLedgers beforeHeat = fundLedgers(t.chain);
   Transaction heatFund = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(1, 5 * C));
   auto heatBlock = VaultCoreTestAccess::blockWith(heatFund, 100, BLOCK_MAJOR_VERSION_11);
   TEST(VaultCoreTestAccess::pushTx(t.chain, heatBlock));
-  TEST(t.chain.getSwfBurnedXfgPendingHeat() == beforeHeat.swf);
+  TEST(t.chain.getPwrBurnedXfgPendingHeat() == beforeHeat.pwr);
   TEST(t.chain.getBurnedXfgAmount() == beforeHeat.eternalFlame);
   TEST(t.chain.getTotalBurnedXfg() == beforeHeat.totalBurned);
   VaultCoreTestAccess::popTx(t.chain, heatBlock);
 
-  // The settlement check refuses a fund whose SWF half would overflow the ledger.
+  // The settlement check refuses a fund whose PWR half would overflow the ledger.
   AssetFlows flows;
   uint64_t fee = 0;
   std::string err;
@@ -3408,19 +3408,19 @@ void testFundXfgSplitPopAndRebuild() {
   TEST(VaultCoreTestAccess::connectBlock(t.chain, block));
   const FundLedgers connected = fundLedgers(t.chain);
   TEST(connected.eternalFlame - genesis.eternalFlame == amount / 2);
-  TEST(connected.swf - genesis.swf == amount - amount / 2);
+  TEST(connected.pwr - genesis.pwr == amount - amount / 2);
   TEST(connected.totalBurned - genesis.totalBurned == amount);
 
   VaultCoreTestAccess::resetToStartup(t.chain);
   const FundLedgers rebuilt = fundLedgers(t.chain);
   TEST(rebuilt.eternalFlame == connected.eternalFlame);
-  TEST(rebuilt.swf == connected.swf);
+  TEST(rebuilt.pwr == connected.pwr);
   TEST(rebuilt.totalBurned == connected.totalBurned);
 
   VaultCoreTestAccess::disconnectBlock(t.chain);
   const FundLedgers popped = fundLedgers(t.chain);
   TEST(popped.eternalFlame == genesis.eternalFlame);
-  TEST(popped.swf == genesis.swf);
+  TEST(popped.pwr == genesis.pwr);
   TEST(popped.totalBurned == genesis.totalBurned);
 }
 
@@ -3441,7 +3441,7 @@ void testRejectedFundBlockLeavesNoEternalFlame() {
   TEST(t.chain.getBurnedXfgAmount() == before.eternalFlame);
   TEST(t.chain.getTotalBurnedXfg() == before.totalBurned);
   TEST(t.chain.getBurnedXfgAtHeight(h) == atHeightBefore);
-  TEST(t.chain.getSwfBurnedXfgPendingHeat() == before.swf);
+  TEST(t.chain.getPwrBurnedXfgPendingHeat() == before.pwr);
 }
 
 namespace {
@@ -4623,7 +4623,7 @@ int main() {
   testAuntPolFeeBuyCarries();
   testAuntPolFeeBuyBoundaryPopAndRebuild();
   testAuntPolFeePopAndCache();
-  testFundXfgSplitsEternalFlameAndSwf();
+  testFundXfgSplitsEternalFlameAndPwr();
   testFundXfgSplitPopAndRebuild();
   testRejectedFundBlockLeavesNoEternalFlame();
   testAuntPolFeeBoundaryPopAfterRestart();

@@ -71,8 +71,8 @@ TEST(PublicAuditSnapshot, EveryFieldMatchesItsNamedSource) {
 
   EXPECT_EQ(snap.xfgRemovedFromCirculation, chain.getTotalBurnedXfg());
   EXPECT_EQ(snap.eternalFlameBurnTotal, chain.getBurnedXfgAmount());
-  EXPECT_EQ(snap.swfCollateralPendingXfg, chain.getSwfBurnedXfgPendingHeat());
-  EXPECT_EQ(snap.swfXfgPermanentlyRetiredTotal, chain.getPermanentlyBurnedXfg());
+  EXPECT_EQ(snap.pwrCollateralPendingXfg, chain.getPwrBurnedXfgPendingHeat());
+  EXPECT_EQ(snap.pwrXfgPermanentlyRetiredTotal, chain.getPermanentlyBurnedXfg());
 
   EXPECT_EQ(snap.auntPolLegacyCounterXfg, chain.getAuntPolBalance());
   EXPECT_EQ(snap.auntPolPendingXfg, chain.getAuntPolLpPendingXfg());
@@ -84,8 +84,8 @@ TEST(PublicAuditSnapshot, EveryFieldMatchesItsNamedSource) {
   EXPECT_EQ(snap.vaultGeneralHeat, vault.partitionBalance(VaultPartition::GENERAL_RESERVE, AssetType::HEAT));
   EXPECT_EQ(snap.vaultLpReserveXfg, vault.partitionBalance(VaultPartition::LP_RESERVE, AssetType::XFG));
   EXPECT_EQ(snap.vaultLpReserveHeat, vault.partitionBalance(VaultPartition::LP_RESERVE, AssetType::HEAT));
-  EXPECT_EQ(snap.vaultSwfXfg, vault.partitionBalance(VaultPartition::SWF, AssetType::XFG));
-  EXPECT_EQ(snap.vaultSwfHeat, vault.partitionBalance(VaultPartition::SWF, AssetType::HEAT));
+  EXPECT_EQ(snap.vaultPwrXfg, vault.partitionBalance(VaultPartition::PWR, AssetType::XFG));
+  EXPECT_EQ(snap.vaultPwrHeat, vault.partitionBalance(VaultPartition::PWR, AssetType::HEAT));
   EXPECT_EQ(snap.cdApyPoolVaultHeat, vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT));
 
   EXPECT_EQ(snap.cdYieldPendingXfg, chain.getCdYieldPool());
@@ -102,13 +102,13 @@ TEST(PublicAuditSnapshot, EveryFieldMatchesItsNamedSource) {
   EXPECT_EQ(snap.protocolLpValueXfg, lp.xfg);
   EXPECT_EQ(snap.protocolLpValueHeat, lp.heat);
 
-  EXPECT_EQ(snap.swfHeatCounter, chain.getSwfHeatBalance());
+  EXPECT_EQ(snap.pwrHeatCounter, chain.getPwrHeatBalance());
 }
 
 // Genesis is not a useful value test: it proves the mapping, not that a
 // populated chain produces distinct numbers per category. The separation the
 // response depends on is that the aggregate is NOT the sum of its components,
-// because pending SWF collateral left circulation but is not retired.
+// because pending PWR collateral left circulation but is not retired.
 TEST(PublicAuditSnapshot, AggregateIsNotTheSumOfItsLifecycleComponents) {
   BankingIndex idx;
   idx.pushBlock(0, 0);
@@ -124,7 +124,7 @@ TEST(PublicAuditSnapshot, AggregateIsNotTheSumOfItsLifecycleComponents) {
   EXPECT_EQ(aggregate, 3000);
   EXPECT_EQ(idx.getBurnedXfgAmount(), 1500);
   EXPECT_EQ(idx.getPermanentlyBurnedXfg(), 700);
-  // 200 XFG is pending SWF collateral: in the aggregate, in neither component.
+  // 200 XFG is pending PWR collateral: in the aggregate, in neither component.
   EXPECT_EQ(aggregate - idx.getBurnedXfgAmount() - idx.getPermanentlyBurnedXfg(), 800);
 }
 
@@ -212,13 +212,13 @@ TEST(PublicAuditSnapshot, RollbackRestoresTheReportedValues) {
   idx.addPermanentBurn(4000, 1);
   const uint64_t claimsCounter = idx.getTotalBurnedXfg() - 6000;  // HEAT, as consensus mints it
   vault.spendUtxos(VaultPartition::CD_APY_POOL, AssetType::HEAT, 1500);
-  vault.addUtxo(3, 700, AssetType::XFG, VaultPartition::SWF, txHash);
+  vault.addUtxo(3, 700, AssetType::XFG, VaultPartition::PWR, txHash);
 
   EXPECT_EQ(idx.getTotalBurnedXfg(), beforeAggregate + 12000);
   EXPECT_EQ(idx.getBurnedXfgAmount(), beforeEf + 6000);
   EXPECT_EQ(idx.getPermanentlyBurnedXfg(), beforeRetired + 4000);
   EXPECT_EQ(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT), beforeApyPool - 1500);
-  EXPECT_EQ(vault.partitionBalance(VaultPartition::SWF, AssetType::XFG), 700);
+  EXPECT_EQ(vault.partitionBalance(VaultPartition::PWR, AssetType::XFG), 700);
   EXPECT_EQ(std::min(claimsCounter, beforeApyPool - 1500), claimsCounter);
 
   // Block pops: drop its outputs, restore the inputs it consumed, then reverse
@@ -232,5 +232,5 @@ TEST(PublicAuditSnapshot, RollbackRestoresTheReportedValues) {
   EXPECT_EQ(idx.getPermanentlyBurnedXfg(), beforeRetired);
   EXPECT_EQ(vault.partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT), beforeApyPool);
   EXPECT_EQ(vault.partitionBalance(VaultPartition::LP_RESERVE, AssetType::XFG), beforeLpReserve);
-  EXPECT_EQ(vault.partitionBalance(VaultPartition::SWF, AssetType::XFG), 0);
+  EXPECT_EQ(vault.partitionBalance(VaultPartition::PWR, AssetType::XFG), 0);
 }

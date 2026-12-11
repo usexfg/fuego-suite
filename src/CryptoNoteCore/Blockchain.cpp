@@ -4058,8 +4058,8 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
   // Epoch-boundary snapshot: captured BEFORE this block's transactions, orderbook
   // fills, and epoch processing, so popBlock can restore exact pre-block state
-  // (per-tx/fill fee reversals run against it correctly). A block rejected before it enters m_blocks
-  // takes its snapshot with it: a stale one would be mistaken for the next
+  // (per-tx/fill fee reversals run against it correctly). A block rejected before it enters
+  // m_blocks takes its snapshot with it: a stale one would be mistaken for the next
   // block's at this height and shadow the earlier boundary's restore.
   bool recordsEpochSnapshot = false;
   {
@@ -4071,8 +4071,10 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
       recordEpochSnapshot(height);
     }
   }
-  Tools::ScopeExit discardSnapshotOfRejectedBlock([this, recordsEpochSnapshot] {
-    if (recordsEpochSnapshot) m_epochSnapshots.pop_back();
+  const size_t chainLengthBeforeBlock = m_blocks.size();
+  Tools::ScopeExit discardSnapshotOfRejectedBlock([this, recordsEpochSnapshot, chainLengthBeforeBlock] {
+    const bool blockEnteredChain = m_blocks.size() > chainLengthBeforeBlock;
+    if (recordsEpochSnapshot && !blockEnteredChain) m_epochSnapshots.pop_back();
   });
 
   size_t coinbase_blob_size = getObjectBinarySize(blockData.baseTransaction);
@@ -4518,7 +4520,6 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
   try {
     pushBlock(block);
-    discardSnapshotOfRejectedBlock.cancel();
     pushToBankingIndex(block, interestSummary);
 
     accumulateTwap(block.bl, block.height);

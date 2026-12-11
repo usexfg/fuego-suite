@@ -1523,10 +1523,6 @@ uint64_t core::getBurnedXfgAtHeight(size_t height) const {
   return m_blockchain.getBurnedXfgAtHeight(height);
 }
 
-void core::addSwapFee(uint64_t amount) {
-  m_blockchain.addSwapFee(amount);
-}
-
 void core::setXfgMarketValue(uint64_t val) {
   // PI controller removed — XFG price is unrestrained via Hearth AMM.
   // Callers (SwapDaemon oracle, testnet sim) still invoke this but the value is ignored.
@@ -1682,7 +1678,7 @@ core::HeatMetrics core::getHeatMetrics() const {
   m.treasuryLpPendingXfg = m_blockchain.getTreasuryLpPendingXfg();
   m.treasuryCounterXFG = m.treasuryLpPendingXfg;  // v12 alias — same source, both fields for compat
   m.swfHeatBalance = m_blockchain.getSwfHeatBalance();
-  m.epochSwapFees = m_blockchain.getCurrentEpochSwapFees();
+  m.epochSwapFees = m_blockchain.getCurrentEpochAuntPolFees();
   {
     VaultBalance vb = m_blockchain.getVault().allBalances();
     m.vaultHeatCdFeePool = vb.heatCdFeePool;
@@ -1729,7 +1725,7 @@ core::AmmPoolInfo core::getAmmPoolInfo() const {
   info.reserveXfg = pool.reserveXfg;
   info.reserveHeat = pool.reserveHeat;
   info.totalLpShares = pool.totalLpShares;
-  info.epochSwapFees = m_blockchain.getCurrentEpochSwapFees();
+  info.epochSwapFees = m_blockchain.getCurrentEpochAuntPolFees();
   info.spotPrice = m_blockchain.getHearthSpotPrice();
   return info;
 }

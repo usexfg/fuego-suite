@@ -13,31 +13,6 @@
 
 namespace CryptoNote {
 
-VaultPartition VaultPolicy::classifySpend(
-    const Transaction& tx,
-    const VaultUtxoSet& utxoSet) {
-
-    for (const auto& input : tx.inputs) {
-        const Crypto::KeyImage* ki = nullptr;
-        if (input.type() == typeid(KeyInput)) {
-            ki = &boost::get<KeyInput>(input).keyImage;
-        } else if (input.type() == typeid(TransactionInputUnified)) {
-            ki = &boost::get<TransactionInputUnified>(input).keyImage;
-        } else if (input.type() == typeid(TransactionInputCommitmentSpend)) {
-            ki = &boost::get<TransactionInputCommitmentSpend>(input).keyImage;
-        }
-
-        if (ki && utxoSet.isVaultKeyImage(*ki)) {
-            uint64_t idx = utxoSet.getOutputIndexForKeyImage(*ki);
-            if (idx > 0) {
-                return utxoSet.getPartition(idx);
-            }
-        }
-    }
-
-    return VaultPartition::GENERAL_RESERVE;
-}
-
 bool VaultPolicy::isPermitted(
     const Transaction& tx,
     VaultPartition source,

@@ -107,8 +107,6 @@ public:
       FuegoRpcClient& rpc,
       const SwapParams& params,
       const Crypto::PublicKey& destinationKey,  // one-time output key for recipient
-      uint64_t protocolFee,                      // protocol fee sent to treasury (0 = no treasury output)
-      const Crypto::PublicKey& treasuryKey,      // treasury output key (ignored if protocolFee == 0)
       uint64_t fee,                              // network fee
       bool janusFiller,                          // F8 0x09 filler, agreed in Round 1
       CryptoNote::Transaction& tx,
@@ -181,8 +179,6 @@ public:
 
   struct CooperativeSpendTerms {
     Crypto::PublicKey destinationKey;
-    uint64_t treasuryFee = 0;
-    Crypto::PublicKey treasuryKey;
   };
 
   // Rebuilds the agreed tx from the persisted ring and 0x09 decision, writes
@@ -223,8 +219,6 @@ public:
   // MuSig2 presig session can commit to this exact prefix at presig time.
   static bool buildDeterministicClaimTx(const SwapParams& params,
                                         const Crypto::PublicKey& destinationKey,
-                                        uint64_t protocolFee,
-                                        const Crypto::PublicKey& treasuryKey,
                                         CryptoNote::Transaction& tx,
                                         Crypto::Hash& prefixHash);
 

@@ -282,9 +282,6 @@ static void exchangeRoundOne(SwapParams& alice, SwapParams& bob) {
 static SwapTxBuilder::CooperativeSpendTerms claimTerms(const SwapParams& alice) {
   SwapTxBuilder::CooperativeSpendTerms terms;
   terms.destinationKey = alice.ourSwapPubKey;
-  terms.treasuryFee = ESCROW_AMOUNT / 50;
-  Crypto::SecretKey unused;
-  Crypto::generate_keys(terms.treasuryKey, unused);
   return terms;
 }
 

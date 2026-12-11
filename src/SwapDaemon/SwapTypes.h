@@ -292,8 +292,6 @@ struct SwapParams {
   // until Fuego confirms it. Broadcast alone is not swap completion.
   std::string escrowClaimTxHex;
   std::string escrowClaimTxId;
-  bool escrow_claim_fee_report_attempted = false;
-  bool escrow_refund_fee_report_attempted = false;
   uint32_t requiredConfirmations = 6;  // SPV confirmations required (default 6 for BCH)
 
   // Counterparty-specific
@@ -302,11 +300,6 @@ struct SwapParams {
   std::string peerEndpoint;     // swap counterparty's network address
 
   std::string chainState;
-
-  // Protocol fee: initiation 1% + claim 1% = 2% total for claims, 1% initiation for refunds.
-  // Set by SwapDaemon before calling buildUnsignedEscrowSpend.
-  uint64_t protocolFee = 0;                // protocol fee in atomic units (0 = no fee)
-  Crypto::PublicKey treasuryPubKey;        // treasury output key (from vault derivation)
 
   // ── Collaborative ring signature peer state (persisted for restart resilience)
   // These are populated by handlePeerMessage() when the peer sends Ring Round 1/2

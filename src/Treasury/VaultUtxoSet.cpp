@@ -9,8 +9,8 @@
 
 #include "VaultUtxoSet.h"
 #include "Serialization/ISerializer.h"
-#include "crypto/crypto.h"
 #include <algorithm>
+#include <stdexcept>
 
 namespace CryptoNote {
 
@@ -40,24 +40,15 @@ void VaultUtxoSet::addUtxo(uint64_t globalIndex,
                             uint64_t amount,
                             AssetType asset,
                             VaultPartition partition,
-                            const Crypto::Hash& txHash,
-                            const Crypto::PublicKey& outputKey) {
+                            const Crypto::Hash& txHash) {
     VaultOutput vo;
     vo.globalOutputIndex = globalIndex;
     vo.amount = amount;
     vo.asset = asset;
     vo.partition = partition;
     vo.txHash = txHash;
-    vo.outputKey = outputKey;
     vo.spent = false;
     m_utxos[globalIndex] = vo;
-
-    // CRIT-01 fix: compute and register key image when spend key is available
-    if (m_spendKeySet) {
-        Crypto::KeyImage ki;
-        Crypto::generate_key_image(outputKey, m_spendKey, ki);
-        registerKeyImage(ki, globalIndex);
-    }
 }
 
 void VaultUtxoSet::markSpent(uint64_t globalIndex) {
@@ -129,35 +120,6 @@ const VaultOutput* VaultUtxoSet::getOutput(uint64_t globalIndex) const {
     return nullptr;
 }
 
-bool VaultUtxoSet::isVaultKeyImage(const Crypto::KeyImage& ki) const {
-    return m_keyImages.find(ki) != m_keyImages.end();
-}
-
-uint64_t VaultUtxoSet::getOutputIndexForKeyImage(const Crypto::KeyImage& ki) const {
-    auto it = m_keyImages.find(ki);
-    return (it != m_keyImages.end()) ? it->second : 0;
-}
-
-void VaultUtxoSet::registerKeyImage(const Crypto::KeyImage& ki, uint64_t globalIndex) {
-    m_keyImages[ki] = globalIndex;
-}
-
-void VaultUtxoSet::setSpendKey(const Crypto::SecretKey& spendKey) {
-    m_spendKey = spendKey;
-    m_spendKeySet = true;
-    rebuildKeyImageIndex();
-}
-
-void VaultUtxoSet::rebuildKeyImageIndex() {
-    if (!m_spendKeySet) return;
-    m_keyImages.clear();
-    for (const auto& [idx, vo] : m_utxos) {
-        Crypto::KeyImage ki;
-        Crypto::generate_key_image(vo.outputKey, m_spendKey, ki);
-        m_keyImages[ki] = idx;
-    }
-}
-
 std::vector<VaultOutput> VaultUtxoSet::selectUtxos(
     VaultPartition partition,
     AssetType asset,
@@ -220,7 +182,6 @@ void VaultUtxoSet::serialize(ISerializer& s) {
 
     if (isInput) {
         m_utxos.clear();
-        m_keyImages.clear();
         m_spentCount = 0;
     }
 
@@ -256,7 +217,6 @@ void VaultUtxoSet::serialize(ISerializer& s) {
             }
             vo.partition = static_cast<VaultPartition>(partRaw);
             s.binary(vo.txHash.data, sizeof(vo.txHash.data), "vo_txhash");
-            s.binary(vo.outputKey.data, sizeof(vo.outputKey.data), "vo_outkey");
             s(vo.spent, "vo_spent");
 
             if (m_utxos.find(vo.globalOutputIndex) != m_utxos.end()) {
@@ -283,7 +243,6 @@ void VaultUtxoSet::serialize(ISerializer& s) {
             uint8_t partRaw = static_cast<uint8_t>(vo.partition);
             s(partRaw, "vo_partition");
             s.binary(vo.txHash.data, sizeof(vo.txHash.data), "vo_txhash");
-            s.binary(vo.outputKey.data, sizeof(vo.outputKey.data), "vo_outkey");
             s(vo.spent, "vo_spent");
         }
     }
@@ -297,16 +256,10 @@ void VaultUtxoSet::serialize(ISerializer& s) {
         if (vo.spent) m_spentCount++;
       }
     }
-
-    // CRIT-01 fix: rebuild key image index after deserialization
-    if (isInput) {
-        rebuildKeyImageIndex();
-    }
 }
 
 void VaultUtxoSet::clear() {
     m_utxos.clear();
-    m_keyImages.clear();
     m_spentCount = 0;
 }
 
@@ -323,15 +276,6 @@ void VaultUtxoSet::removeAboveIndex(uint64_t minIndex) {
             if (it->second.spent && m_spentCount > 0) m_spentCount--;
             m_utxos.erase(it);
         }
-    }
-
-    // Rebuild rather than erase one key image per removed UTXO: every vault
-    // output names m_vaultKeys.viewPub, so every vault UTXO shares one synthetic
-    // key image. Erasing it while older UTXOs remain emptied the capability set
-    // and disarmed the R2-1 reject in pushTransaction for the rest of the
-    // process. Rebuilding keeps exactly the key images the remaining UTXOs own.
-    if (m_spendKeySet) {
-        rebuildKeyImageIndex();
     }
 }
 

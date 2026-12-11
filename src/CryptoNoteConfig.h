@@ -301,18 +301,18 @@ const uint64_t BANKING_FEE_BPS_DIVISOR = 10000; // basis point denominator
 // v11 — the treasury's Hearth LP position is funded by the mint premium and
 // the SWF instead — but the constant and its accumulator stay so pre-v11
 // blocks replay with the split they actually settled.
-const uint64_t SWAP_FEE_CD_SHARE_PCT_PRE_V11 =
+const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11 =
     69; // pre-v11: 69% of epoch swap fees → CD Yield Pool
-const uint64_t SWAP_FEE_BONUS_VAULT_PCT_PRE_V11 =
+const uint64_t AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11 =
     11; // pre-v11: 11% of epoch swap fees → Bonus Vault (yield floor reserve)
-const uint64_t SWAP_FEE_TREASURY_SHARE_PCT_PRE_V11 =
+const uint64_t AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11 =
     20; // pre-v11: 20% of epoch swap fees → Treasury Reserve
 
-const uint64_t SWAP_FEE_CD_SHARE_PCT_V11 =
+const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_V11 =
     80; // v11+: 80% of epoch swap fees → CD Yield Pool
-const uint64_t SWAP_FEE_BONUS_VAULT_PCT_V11 =
+const uint64_t AUNTPOL_FEE_BONUS_VAULT_PCT_V11 =
     20; // v11+: 20% of epoch swap fees → Bonus Vault (yield floor reserve)
-const uint64_t SWAP_FEE_TREASURY_SHARE_PCT_V11 =
+const uint64_t AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11 =
     0; // v11+: treasury leg retired (kept so legacy counters still replay)
 // Yield floor: in an epoch whose fee-derived rate falls below this, the
 // Bonus Vault tops each CD up to it. Flat — independent of term, since
@@ -351,7 +351,6 @@ const uint64_t TREASURY_RESERVE_PCT =
     40; // 40% of treasury → Reserve Balance (CD yield floor backstop)
 
 // Autonomous Treasury Vault
-const char VAULT_KEY_SEED[] = "xfgo_treasury_vault_v1";
 const uint64_t VAULT_EPOCH_SNAPSHOT_DEPTH = 100;
 
 // Treasury virtual counter intervals (in epochs)
@@ -735,20 +734,20 @@ inline uint64_t heatMintPremiumXfg(uint64_t xfgBurned,
 // Atomic-swap fee split for a block major version. Same rule as the Hearth
 // helpers: the caller passes the version of the block being settled, never a
 // default, so a reorg replays the split that block actually settled.
-inline uint64_t swapFeeCdSharePct(uint8_t blockMajorVersion) {
+inline uint64_t auntPolFeeCdSharePct(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_11
-             ? parameters::SWAP_FEE_CD_SHARE_PCT_V11
-             : parameters::SWAP_FEE_CD_SHARE_PCT_PRE_V11;
+             ? parameters::AUNTPOL_FEE_CD_SHARE_PCT_V11
+             : parameters::AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11;
 }
-inline uint64_t swapFeeBonusVaultPct(uint8_t blockMajorVersion) {
+inline uint64_t auntPolFeeBonusVaultPct(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_11
-             ? parameters::SWAP_FEE_BONUS_VAULT_PCT_V11
-             : parameters::SWAP_FEE_BONUS_VAULT_PCT_PRE_V11;
+             ? parameters::AUNTPOL_FEE_BONUS_VAULT_PCT_V11
+             : parameters::AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11;
 }
-inline uint64_t swapFeeTreasurySharePct(uint8_t blockMajorVersion) {
+inline uint64_t auntPolFeeXfgLegSharePct(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_11
-             ? parameters::SWAP_FEE_TREASURY_SHARE_PCT_V11
-             : parameters::SWAP_FEE_TREASURY_SHARE_PCT_PRE_V11;
+             ? parameters::AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11
+             : parameters::AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11;
 }
 
 // Orderbook (v11+)

@@ -361,8 +361,6 @@ static bool test_serialization_roundtrip() {
   params.escrowRefundBroadcast = true;
   params.escrowClaimTxHex = "signed-claim";
   params.escrowClaimTxId = "claim-id";
-  params.escrow_claim_fee_report_attempted = true;
-  params.escrow_refund_fee_report_attempted = true;
   // Value-init zeros secret pods so needEnc is false without a key; still set
   // a key so tests match production (enc key always present when persisting).
   SwapStateMachine sm(params);
@@ -399,9 +397,7 @@ static bool test_serialization_roundtrip() {
       restored.params().ctrRefundTxId != "refund-tx" ||
       !restored.params().escrowRefundBroadcast ||
       restored.params().escrowClaimTxHex != "signed-claim" ||
-      restored.params().escrowClaimTxId != "claim-id" ||
-      !restored.params().escrow_claim_fee_report_attempted ||
-      !restored.params().escrow_refund_fee_report_attempted) {
+      restored.params().escrowClaimTxId != "claim-id") {
     std::cout << "FAIL: refund and claim leg status lost on deserialize\n";
     return false;
   }

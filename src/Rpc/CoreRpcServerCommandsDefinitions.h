@@ -2887,20 +2887,4 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
   };
 };
 
-struct COMMAND_RPC_ADD_SWAP_FEE {
-  struct request {
-    uint64_t amount;
-    void serialize(ISerializer &s) {
-      KV_MEMBER(amount)
-    }
-  };
-
-  struct response {
-    std::string status;
-    void serialize(ISerializer &s) {
-      KV_MEMBER(status)
-    }
-  };
-};
-
 }

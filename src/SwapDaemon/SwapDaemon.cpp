@@ -20,7 +20,6 @@
 #include "SwapPtlcLock.h"
 #include "SwapTimelock.h"
 #include "SwapTxBuilder.h"
-#include "../Treasury/VaultKeys.h"
 #include "SwapPeerProtocol.h"
 #include "Utxo/UtxoHtlcFullNode.h"
 #include "Common/StringTools.h"
@@ -990,38 +989,6 @@ bool SwapDaemon::hasConfirmedCounterpartyClaim(const SwapParams& params,
          (!params.useSpvVerification || status.spvVerified);
 }
 
-bool SwapDaemon::reportSwapFeeOnce(SwapStateMachine& sm, bool claim) {
-  const std::string swap_id = sm.params().swapId;
-  for (int attempt = 0; attempt < 5; ++attempt) {
-    auto& params = sm.params();
-    bool& report_attempted = claim
-        ? params.escrow_claim_fee_report_attempted
-        : params.escrow_refund_fee_report_attempted;
-    if (report_attempted) return true;
-    const uint64_t one_percent =
-        (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-        CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-    const uint64_t nominal_fee = claim ? 2 * one_percent : one_percent;
-    // The deterministic claim and direct refund spend the network fee out of
-    // the protocol fee. Only the treasury output is available for distribution.
-    const uint64_t fee = nominal_fee > SwapTxBuilder::MIN_FEE
-        ? nominal_fee - SwapTxBuilder::MIN_FEE : 0;
-    report_attempted = true;
-    if (m_db.saveSwap(sm)) {
-      // /addswapfee has no idempotency key. A failed or interrupted call is
-      // ambiguous, so never retry it automatically and risk double accrual.
-      if (fee > 0 && !m_rpc.addSwapFee(fee))
-        m_logger(Logging::ERROR) << "  Swap fee report outcome unresolved for "
-                                  << swap_id << "; reconcile accounting manually";
-      return true;
-    }
-    SwapStateMachine latest;
-    if (!m_db.loadSwap(swap_id, latest)) return false;
-    sm = std::move(latest);
-  }
-  return false;
-}
-
 bool SwapDaemon::preparePeerIdentity(SwapParams& params) {
   static const Crypto::PublicKey ZERO{};
   if (std::memcmp(&params.peerSwapPubKey, &ZERO, sizeof(ZERO)) == 0) return true;
@@ -1045,7 +1012,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
   // proves it can cover THIS escrow plus its fees. Checked before anything is
   // persisted or broadcast. Refreshed because the amount is only known here.
   {
-    // Same fee constant the rest of the daemon uses (reportSwapFeeOnce). Nothing else
+    // Same fee constant the rest of the daemon uses. Nothing else
     // in this file selects a testnet variant, so this does not invent one either.
     const uint64_t bps = CryptoNote::parameters::SWAP_FEE_RATE_BPS;
     // The multiply needs its own guard. xfgAmount * 100 overflows above ~1.8e17 atomic,
@@ -1078,7 +1045,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
       (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
       CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
   if (initiation_fee <= SwapTxBuilder::MIN_FEE) {
-    m_logger(Logging::ERROR) << "XFG amount is too small to fund the refund treasury output";
+    m_logger(Logging::ERROR) << "XFG amount is too small to cover the network fee and the AuntPoL fee";
     return false;
   }
   if (!canStartNewSwap(params.pair, params.role, nullptr, true)) {
@@ -2495,18 +2462,6 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
   SwapParams& params = sm.params();
   const std::string swapId = params.swapId;
 
-  // Protocol fee: 1% initiation + 1% claim = 2% of escrow amount → treasury
-  Crypto::PublicKey treasuryKey;
-  if (!getTreasuryPubKey(treasuryKey)) {
-    m_logger(Logging::ERROR) << "  Cannot derive treasury key for protocol fee";
-    return false;
-  }
-  params.protocolFee = (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS)
-                     / CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;  // 1% initiation
-  params.protocolFee += (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS)
-                      / CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;  // 1% claim
-  params.treasuryPubKey = treasuryKey;
-
   m_logger(Logging::INFO) << "  " << logContext << ". Building adapted escrow spend tx...";
 
   // Broadcast acceptance is not inclusion. Keep the active swap and retry
@@ -2518,7 +2473,6 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
     if (!params.escrowClaimTxId.empty() &&
         m_rpc.getTransactionConfirmations(params.escrowClaimTxId, confirmations) &&
         confirmations >= 6) {
-      if (!reportSwapFeeOnce(sm, true)) return false;
       if (!sm.transition(SwapState::ADAPTOR_XFG_SPENT) || !m_db.saveSwap(sm))
         return false;
       m_logger(Logging::INFO) << "  Escrow claim confirmed. Swap " << swapId << " completed.";
@@ -2624,10 +2578,7 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
   }
 
   CooperativeEscrowSpend claim;
-  if (!cooperativeClaim(params, claim)) {
-    m_logger(Logging::ERROR) << "  Cannot derive treasury key for the cooperative claim";
-    return false;
-  }
+  cooperativeClaim(params, claim);
   switch (advanceCooperativeEscrowSpend(sm, claim)) {
     case CooperativeProgress::Failed:
       return false;
@@ -3125,8 +3076,12 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
                               current == SwapState::ADAPTOR_PRESIGS_READY) &&
                              currentHeight >= params.xfgTimeoutHeight;
     CooperativeEscrowSpend spend;
-    const bool termsReady = claimState ? cooperativeClaim(params, spend)
-                                       : refundState && cooperativeRefund(params, spend);
+    if (claimState) {
+      cooperativeClaim(params, spend);
+    } else if (refundState) {
+      cooperativeRefund(params, spend);
+    }
+    const bool termsReady = claimState || refundState;
     if (termsReady && escrowSpendRoute(params) == EscrowRoute::Cooperative &&
         advanceCooperativeEscrowSpend(sm, spend) == CooperativeProgress::Broadcast) {
       return recordCooperativeBroadcast(sm, spend, currentHeight);
@@ -3357,10 +3312,7 @@ bool SwapDaemon::refund(const std::string& swapId) {
 
     m_logger(Logging::INFO) << "Timeout elapsed. Running the cooperative refund rounds...";
     CooperativeEscrowSpend refundSpend;
-    if (!cooperativeRefund(params, refundSpend)) {
-      m_logger(Logging::ERROR) << "Cannot derive treasury key for refund";
-      return false;
-    }
+    cooperativeRefund(params, refundSpend);
     switch (advanceCooperativeEscrowSpend(sm, refundSpend)) {
       case CooperativeProgress::Failed:
         return false;
@@ -3407,7 +3359,6 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
       if (!params.escrowRefundTxId.empty() &&
           m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) &&
           confirmations >= 6) {
-        if (!reportSwapFeeOnce(sm, false)) return false;
         if (!sm.transition(SwapState::ADAPTOR_REFUNDED, currentHeight) ||
             !m_db.saveSwap(sm)) return false;
         m_logger(Logging::INFO) << "  XFG escrow refund confirmed; swap refunded";
@@ -3553,18 +3504,9 @@ bool isZeroSignature(const Crypto::Signature& sig) {
 Crypto::Hash SwapDaemon::claimSessionMessage(SwapParams& params) {
   const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
       ? params.peerSwapPubKey : params.ourSwapPubKey;
-  // 1% initiation + 1% claim (mirrors finalizeEscrowSpend).
-  const uint64_t protocolFee =
-      2 * (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-          CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-  Crypto::PublicKey treasuryKey;
-  if (!getTreasuryPubKey(treasuryKey)) {
-    return Crypto::Hash{};
-  }
   CryptoNote::Transaction tx;
   Crypto::Hash prefix;
   if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                protocolFee, treasuryKey,
                                                 tx, prefix)) {
     return Crypto::Hash{};
   }
@@ -3574,17 +3516,9 @@ Crypto::Hash SwapDaemon::claimSessionMessage(SwapParams& params) {
 Crypto::Hash SwapDaemon::deterministicClaimTxHash(SwapParams& params) {
   const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
       ? params.peerSwapPubKey : params.ourSwapPubKey;
-  const uint64_t protocolFee =
-      2 * (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-          CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-  Crypto::PublicKey treasuryKey;
-  if (!getTreasuryPubKey(treasuryKey)) {
-    return Crypto::Hash{};
-  }
   CryptoNote::Transaction tx;
   Crypto::Hash prefix;
   if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                protocolFee, treasuryKey,
                                                 tx, prefix)) {
     return Crypto::Hash{};
   }
@@ -3667,8 +3601,6 @@ bool SwapDaemon::broadcastEscrowClaimDirect(SwapStateMachine& sm) {
     CryptoNote::Transaction tx;
     Crypto::Hash prefixHash;
     if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                  params.protocolFee,
-                                                  params.treasuryPubKey,
                                                   tx, prefixHash)) {
       m_logger(Logging::ERROR) << "  Failed to build deterministic claim tx";
       return false;
@@ -3712,15 +3644,8 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     return false;
   }
 
-  const uint64_t refundFee =
-      (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-
   if (params.escrowRefundTxHex.empty()) {
-    Crypto::PublicKey treasuryKey{};
-    if (params.xfgAmount < refundFee ||
-        refundFee <= SwapTxBuilder::MIN_FEE ||
-        !getTreasuryPubKey(treasuryKey)) return false;
+    if (params.xfgAmount <= SwapTxBuilder::MIN_FEE) return false;
     CryptoNote::Transaction tx;
     tx.version = CryptoNote::TRANSACTION_VERSION_2;
     tx.unlockTime = 0;
@@ -3739,20 +3664,9 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     CryptoNote::KeyOutput ko;
     ko.key = params.ourSwapPubKey;
     CryptoNote::TransactionOutput out;
-    out.amount = params.xfgAmount - refundFee;
+    out.amount = params.xfgAmount - SwapTxBuilder::MIN_FEE;
     out.target = ko;
     tx.outputs.push_back(out);
-
-    const uint64_t treasuryAmount =
-        refundFee > SwapTxBuilder::MIN_FEE ? refundFee - SwapTxBuilder::MIN_FEE : 0;
-    if (treasuryAmount > 0) {
-      CryptoNote::KeyOutput treasuryOut;
-      treasuryOut.key = treasuryKey;
-      CryptoNote::TransactionOutput treasuryOutput;
-      treasuryOutput.amount = treasuryAmount;
-      treasuryOutput.target = treasuryOut;
-      tx.outputs.push_back(treasuryOutput);
-    }
 
     Crypto::Hash prefixHash;
     if (!CryptoNote::getObjectHash(
@@ -3766,11 +3680,9 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     Crypto::Hash txHash;
     if (txHex.empty() || !CryptoNote::getObjectHash(tx, txHash)) return false;
     const std::string txId = Common::podToHex(txHash);
-    if (!saveSwapMerged(sm, [txHex, txId, treasuryKey, refundFee](SwapStateMachine& latest) {
+    if (!saveSwapMerged(sm, [txHex, txId](SwapStateMachine& latest) {
           latest.params().escrowRefundTxHex = txHex;
           latest.params().escrowRefundTxId = txId;
-          latest.params().treasuryPubKey = treasuryKey;
-          latest.params().protocolFee = refundFee;
         })) {
       m_logger(Logging::ERROR) << "  Could not persist signed XFG refund before broadcast";
       return false;
@@ -3816,22 +3728,16 @@ SwapDaemon::EscrowRoute SwapDaemon::escrowSpendRoute(const SwapParams& params) {
   return EscrowRoute::Unresolved;
 }
 
-bool SwapDaemon::cooperativeClaim(const SwapParams& params, CooperativeEscrowSpend& spend) {
+void SwapDaemon::cooperativeClaim(const SwapParams& params, CooperativeEscrowSpend& spend) {
   spend.txType = "spend";
   spend.leader = SwapRole::ALICE;
   spend.terms.destinationKey = (params.role == SwapRole::BOB) ? params.peerSwapPubKey : params.ourSwapPubKey;
-  spend.terms.treasuryFee = 2 * ((params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-                                 CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR);
-  return getTreasuryPubKey(spend.terms.treasuryKey);
 }
 
-bool SwapDaemon::cooperativeRefund(const SwapParams& params, CooperativeEscrowSpend& spend) {
+void SwapDaemon::cooperativeRefund(const SwapParams& params, CooperativeEscrowSpend& spend) {
   spend.txType = "refund";
   spend.leader = SwapRole::BOB;
   spend.terms.destinationKey = (params.role == SwapRole::BOB) ? params.ourSwapPubKey : params.peerSwapPubKey;
-  spend.terms.treasuryFee = (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-                            CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-  return getTreasuryPubKey(spend.terms.treasuryKey);
 }
 
 SwapDaemon::CooperativeProgress SwapDaemon::advanceCooperativeEscrowSpend(
@@ -3879,8 +3785,8 @@ bool SwapDaemon::sendLeaderRoundOne(SwapStateMachine& sm, const CooperativeEscro
   CryptoNote::Transaction tx;
   Crypto::Hash prefixHash;
   CollaborativeRingState ring;
-  if (!SwapTxBuilder::buildUnsignedEscrowSpend(m_rpc, working, spend.terms.destinationKey, spend.terms.treasuryFee,
-                                               spend.terms.treasuryKey, SwapTxBuilder::MIN_FEE, janusFiller,
+  if (!SwapTxBuilder::buildUnsignedEscrowSpend(m_rpc, working, spend.terms.destinationKey,
+                                               SwapTxBuilder::MIN_FEE, janusFiller,
                                                tx, prefixHash, ring)) {
     m_logger(Logging::ERROR) << "  Failed to build the " << spend.txType << " tx (decoys or params)";
     return false;
@@ -3996,21 +3902,6 @@ bool SwapDaemon::broadcastCooperativeEscrowSpend(const SwapParams& params, const
   }
   m_logger(Logging::INFO) << "  " << spend.txType << " tx " << txId << " broadcast";
 
-  // The leader alone records the protocol fee, so a tx both parties send is counted once.
-  if (params.role != spend.leader || spend.terms.treasuryFee == 0) {
-    return true;
-  }
-  bool accounted = false;
-  for (int attempt = 0; attempt < 3 && !accounted; ++attempt) {
-    accounted = m_rpc.addSwapFee(spend.terms.treasuryFee);
-  }
-  if (accounted) {
-    m_logger(Logging::INFO) << "  Swap protocol fee (" << spend.txType << "): " << spend.terms.treasuryFee
-                            << " → treasury vault";
-  } else {
-    m_logger(Logging::ERROR) << "  addSwapFee failed after retries for " << spend.txType
-                             << " — fee paid on chain but not accounted";
-  }
   return true;
 }
 
@@ -5203,42 +5094,5 @@ bool SwapDaemon::startStatusServer(uint16_t port) {
   }
   return true;
 }
-
-bool SwapDaemon::getTreasuryPubKey(Crypto::PublicKey& key) {
-  if (m_treasuryPubKeyCached) {
-    key = m_treasuryPubKey;
-    return true;
-  }
-
-  std::string genesisHashHex;
-  if (!m_rpc.getCurrencyId(genesisHashHex)) {
-    m_logger(Logging::ERROR) << "Failed to get currency ID for treasury key derivation";
-    return false;
-  }
-
-  // Parse genesis hash bytes from hex
-  if (genesisHashHex.size() != 64) {
-    m_logger(Logging::ERROR) << "Invalid genesis hash length: " << genesisHashHex.size();
-    return false;
-  }
-
-  Crypto::Hash genesisHash;
-  std::vector<uint8_t> hashBytes = Common::fromHex(genesisHashHex);
-  if (hashBytes.size() != sizeof(Crypto::Hash)) {
-    m_logger(Logging::ERROR) << "Failed to parse genesis hash hex";
-    return false;
-  }
-  std::memcpy(&genesisHash, hashBytes.data(), sizeof(Crypto::Hash));
-
-  // Derive vault keys: spendKey = SHA256(genesisHash), viewKey = SHA256(spendKey)
-  auto vaultKeys = CryptoNote::deriveVaultKeys(genesisHash);
-  key = vaultKeys.spendPub;
-  m_treasuryPubKey = key;
-  m_treasuryPubKeyCached = true;
-
-  m_logger(Logging::INFO) << "Treasury vault key derived from genesis hash";
-  return true;
-}
-
 
 } // namespace XfgSwap

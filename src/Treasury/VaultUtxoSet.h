@@ -19,42 +19,13 @@ namespace CryptoNote {
 
 class ISerializer;
 
-struct VaultKeyImageEntry {
-    Crypto::KeyImage keyImage;
-    uint64_t globalIndex;
-};
-
-struct KeyImageHash {
-    size_t operator()(const Crypto::KeyImage& ki) const {
-        size_t h = 0;
-        for (int i = 0; i < 32; i += 8) {
-            h ^= static_cast<size_t>(ki.data[i])   << 56;
-            h ^= static_cast<size_t>(ki.data[i+1]) << 48;
-            h ^= static_cast<size_t>(ki.data[i+2]) << 40;
-            h ^= static_cast<size_t>(ki.data[i+3]) << 32;
-            h ^= static_cast<size_t>(ki.data[i+4]) << 24;
-            h ^= static_cast<size_t>(ki.data[i+5]) << 16;
-            h ^= static_cast<size_t>(ki.data[i+6]) << 8;
-            h ^= static_cast<size_t>(ki.data[i+7]);
-        }
-        return h;
-    }
-};
-
-struct KeyImageEq {
-    bool operator()(const Crypto::KeyImage& a, const Crypto::KeyImage& b) const {
-        return memcmp(a.data, b.data, sizeof(a.data)) == 0;
-    }
-};
-
 class VaultUtxoSet {
 public:
     void addUtxo(uint64_t globalIndex,
                  uint64_t amount,
                  AssetType asset,
                  VaultPartition partition,
-                 const Crypto::Hash& txHash,
-                 const Crypto::PublicKey& outputKey);
+                 const Crypto::Hash& txHash);
 
     void markSpent(uint64_t globalIndex);
 
@@ -66,14 +37,6 @@ public:
     bool isVaultOutput(uint64_t globalIndex) const;
     VaultPartition getPartition(uint64_t globalIndex) const;
     const VaultOutput* getOutput(uint64_t globalIndex) const;
-
-    bool     isVaultKeyImage(const Crypto::KeyImage& ki) const;
-    uint64_t getOutputIndexForKeyImage(const Crypto::KeyImage& ki) const;
-
-    void registerKeyImage(const Crypto::KeyImage& ki, uint64_t globalIndex);
-
-    void setSpendKey(const Crypto::SecretKey& spendKey);
-    void rebuildKeyImageIndex();
 
     std::vector<VaultOutput> selectUtxos(
         VaultPartition partition,
@@ -105,9 +68,6 @@ public:
 
 private:
     std::unordered_map<uint64_t, VaultOutput> m_utxos;
-    std::unordered_map<Crypto::KeyImage, uint64_t, KeyImageHash, KeyImageEq> m_keyImages;
-    Crypto::SecretKey m_spendKey;
-    bool m_spendKeySet = false;
     uint64_t m_spentCount = 0;
 };
 

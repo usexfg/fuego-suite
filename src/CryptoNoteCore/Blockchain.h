@@ -43,7 +43,6 @@
 #include "OrderbookTypes.h"
 #include "../Common/FixedPoint.h"
 #include "Treasury/VaultTypes.h"
-#include "Treasury/VaultKeys.h"
 #include "Treasury/VaultUtxoSet.h"
 #include "Treasury/VaultPolicy.h"
 #include "IBlockchainStorageObserver.h"
@@ -148,7 +147,7 @@ namespace CryptoNote {
     uint64_t getBonusVaultUtxoBalance() const {
       return m_vault.partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT);
     }
-    uint64_t getCurrentEpochSwapFees() const { return m_currentEpochSwapFees; }
+    uint64_t getCurrentEpochAuntPolFees() const { return m_currentEpochAuntPolFees; }
     uint64_t getTotalCdLocked() const { return m_totalCdLocked; }
     uint64_t getHeatSupply() const { return m_heatSupply; }
     uint64_t getRemintBurnedXfg() const { return m_remintBurnedXfg; }
@@ -310,7 +309,6 @@ namespace CryptoNote {
     };
     PublicAuditSnapshot getPublicAuditSnapshot();
 
-    void addSwapFee(uint64_t amount);
     uint64_t getTreasuryBalance() const { return m_treasuryBalance; }
     const VaultUtxoSet& getVault() const { return m_vault; }
     uint64_t getSwfBalance() const { return m_swfBurnedXfgPendingHeat; }
@@ -801,11 +799,11 @@ namespace CryptoNote {
 
     // Fee pool: accumulates swap fees, distributed as interest to CD holders.
     uint64_t m_feePoolBalance = 0;        // total XFG available for CD interest payouts (69% of swap fees)
-    uint64_t m_currentEpochSwapFees = 0;  // fees accumulated in current epoch (reset each epoch boundary)
+    uint64_t m_currentEpochAuntPolFees = 0;  // fees accumulated in current epoch (reset each epoch boundary)
     uint64_t m_totalCdLocked = 0;         // total XFG locked in CDs (for epoch rate calculation)
 
     // Per-block swap-fee contribution tracking — used by popBlock to undo epoch accumulator.
-    std::deque<uint64_t> m_blockSwapFeeContributions;
+    std::deque<uint64_t> m_blockAuntPolFeeContributions;
     std::deque<std::pair<uint64_t, uint64_t>> m_blockEpochDistributions;  // <treasuryShare, rolloverShare>
     // Per-block TWAP contribution tracking — used by popBlock to undo non-boundary block TWAP accumulation.
     std::deque<uint128_t> m_blockTwapContributions;
@@ -855,7 +853,7 @@ namespace CryptoNote {
     std::deque<std::pair<uint32_t, OrderbookRollbackSnapshot>> m_orderbookSnapshots;
 
     // Cumulative fee pool accounting (lifetime totals, never reset)
-    uint64_t m_totalSwapFeesCollected = 0;    // all swap fees ever entering the pool
+    uint64_t m_totalAuntPolFeesCollected = 0;    // all swap fees ever entering the pool
     uint64_t m_totalCdInterestPaid = 0;       // total interest paid out to CD holders
     uint64_t m_totalTreasuryAccrued = 0;
     uint64_t m_totalRolloverAccrued = 0;       // deprecated, kept for serialization compat
@@ -869,7 +867,6 @@ namespace CryptoNote {
     uint64_t m_bonusVaultBalance = 0;       // 11% bonus vault (funds the lean-epoch yield floor)
     // Autonomous Treasury Vault
     VaultUtxoSet m_vault;
-    VaultKeypair m_vaultKeys;
     uint64_t m_vaultUtxoCounter = 0;
     // HEAT stablecoin state
     UpgradeDetector m_upgradeDetectorV2;
@@ -954,7 +951,8 @@ namespace CryptoNote {
     void processOrderbookForBlock(Block& block, const std::vector<Transaction>& transactions, uint32_t height);
     void rebuildOrderbookFromUtxoSet(uint32_t height);
     bool pushTransaction(BlockEntry &block, const Crypto::Hash &transactionHash, TxIndex transactionIndex);
-    bool processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash);
+    uint64_t auntPolFeesInBlock(const BlockEntry& block) const;
+    bool processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash, uint64_t auntPolFees);
     void processFciBlock(const Block& block, uint32_t height, uint32_t epochBlocks);
     void rebuildFciState(uint32_t blockCount);
     void rollbackFciBlock(uint32_t poppedHeight);

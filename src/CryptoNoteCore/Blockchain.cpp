@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 24  // v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 25  // v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -171,6 +171,7 @@ bool isHeatwaveTag(const TransactionExtraField& f) {
          f.type() == typeid(TransactionExtraTreasuryFund) ||
          f.type() == typeid(TransactionExtraCdCreationFee) ||
          f.type() == typeid(TransactionExtraRemintBurn) ||
+         f.type() == typeid(TransactionExtraAuntPolFee) ||
          f.type() == typeid(TransactionExtraCdBonusClaim);
 }
 
@@ -273,6 +274,16 @@ uint64_t declaredRemintBurn(const CryptoNote::Transaction& tx) {
   if (!parseTransactionExtra(tx.extra, fields)) return 0;
   for (const auto& f : fields) {
     if (f.type() == typeid(TransactionExtraRemintBurn)) return boost::get<TransactionExtraRemintBurn>(f).amountXfg;
+  }
+  return 0;
+}
+
+uint64_t declaredAuntPolFee(const CryptoNote::Transaction& tx) {
+  using namespace CryptoNote;
+  std::vector<TransactionExtraField> fields;
+  if (!parseTransactionExtra(tx.extra, fields)) return 0;
+  for (const auto& f : fields) {
+    if (f.type() == typeid(TransactionExtraAuntPolFee)) return boost::get<TransactionExtraAuntPolFee>(f).amount;
   }
   return 0;
 }
@@ -470,7 +481,7 @@ public:
 
       logger(INFO) << operation << "fee pool state";
       s(m_bs.m_feePoolBalance, "fee_pool_balance");
-      s(m_bs.m_currentEpochSwapFees, "current_epoch_swap_fees");
+      s(m_bs.m_currentEpochAuntPolFees, "current_epoch_swap_fees");
       s(m_bs.m_totalCdLocked, "total_cd_locked");
       s(m_bs.m_treasuryBalance, "treasury_balance");
       s(m_bs.m_treasuryHeatReserve, "treasury_heat_reserve");
@@ -482,7 +493,7 @@ public:
        s(m_bs.m_swfHeatBalance, "swf_heat_balance");
       s(m_bs.m_bonusVaultBalance, "rollover_vault_balance");
       s(m_bs.m_bonusVaultPendingXfg, "bonus_vault_pending_xfg");
-      s(m_bs.m_totalSwapFeesCollected, "total_swap_fees_collected");
+      s(m_bs.m_totalAuntPolFeesCollected, "total_swap_fees_collected");
       s(m_bs.m_totalCdInterestPaid, "total_cd_interest_paid");
       s(m_bs.m_totalTreasuryAccrued, "total_treasury_accrued");
       s(m_bs.m_totalRolloverAccrued, "total_rollover_accrued");
@@ -765,8 +776,6 @@ private:
                         m_upgradeDetectorV12(currency, m_blocks, BLOCK_MAJOR_VERSION_12, logger),
                          m_commitmentIndex(currency),
                           m_aliasIndex() {
-  m_vaultKeys = deriveVaultKeys(m_currency.genesisBlockHash());
-  m_vault.setSpendKey(m_vaultKeys.spendKey);
   seedHearthPool();
   resetOrderbookState();
 } // upgradekit
@@ -1404,8 +1413,8 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_treasuryLpPendingXfg = 0;
     m_treasuryBalance = 0;
     m_feePoolBalance = 0;
-    m_currentEpochSwapFees = 0;
-    m_totalSwapFeesCollected = 0;
+    m_currentEpochAuntPolFees = 0;
+    m_totalAuntPolFeesCollected = 0;
     m_totalCdInterestPaid = 0;
     m_totalTreasuryAccrued = 0;
     m_totalRolloverAccrued = 0;
@@ -1432,7 +1441,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_fuegoCostIndex.reset();
     m_orderbookSnapshots.clear();
     m_blockTwapContributions.clear();
-    m_blockSwapFeeContributions.clear();
+    m_blockAuntPolFeeContributions.clear();
     m_aliasIndex.reset();
     m_aliasUndoLog.clear();
     m_blockEpochDistributions.clear();
@@ -1545,7 +1554,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
         processOrderbookForBlock(block.bl, transactions, block.height);
       }
 
-      if (!processBlockEpochWork(block.bl, block.height, blockHash)) {
+      if (!processBlockEpochWork(block.bl, block.height, blockHash, auntPolFeesInBlock(block))) {
         logger(ERROR, BRIGHT_RED) << "Cache rebuild replay epoch work failed at height " << b;
         return;
       }
@@ -3612,7 +3621,7 @@ void CryptoNote::Blockchain::mintVaultChangeUtxo(const VaultUtxoSet::SpendResult
   if (spendResult.changeAmount == 0) return;
   uint64_t changeIdx = (uint64_t(height) << 32) | (++m_vaultUtxoCounter);
   m_vault.addUtxo(changeIdx, spendResult.changeAmount, asset, partition,
-                  txHash, m_vaultKeys.viewPub);
+                  txHash);
   logger(DEBUGGING) << "Vault change: +" << spendResult.changeAmount
                     << (asset == AssetType::HEAT ? " HEAT" : " XFG") << " → "
                     << vaultPartitionName(partition)
@@ -4111,6 +4120,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     bool hasLimitDeposit = false;
     bool hasLimitWithdraw = false;
     bool hasTreasuryFund = false;
+    bool hasAuntPolFee = false;
     uint8_t treasuryFundAsset = 0;
     uint64_t treasuryFundAmount = 0;
 
@@ -4139,6 +4149,8 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
             hasLimitDeposit = true;
           } else if (field.type() == typeid(TransactionExtraLimitWithdraw)) {
             hasLimitWithdraw = true;
+          } else if (field.type() == typeid(TransactionExtraAuntPolFee)) {
+            hasAuntPolFee = true;
           } else if (field.type() == typeid(TransactionExtraTreasuryFund) && !hasTreasuryFund) {
             const auto& fund = boost::get<TransactionExtraTreasuryFund>(field);
             hasTreasuryFund = true;
@@ -4152,7 +4164,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     bool isTransactionValid = true;
 
     if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 &&
-        (hasTreasuryFund || hasLimitDeposit || hasLimitWithdraw)) {
+        (hasTreasuryFund || hasAuntPolFee || hasLimitDeposit || hasLimitWithdraw)) {
       isTransactionValid = false;
       logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id
                                  << " carries a v11 settlement tag before activation";
@@ -5485,13 +5497,24 @@ bool CryptoNote::Blockchain::pushBlock(BlockEntry &block) {
 
   assert(m_blockIndex.size() == m_blocks.size());
 
-  return processBlockEpochWork(block.bl, block.height, blockHash);
+  return processBlockEpochWork(block.bl, block.height, blockHash, auntPolFeesInBlock(block));
 }
 
-bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash) {
+uint64_t CryptoNote::Blockchain::auntPolFeesInBlock(const BlockEntry& block) const {
+  if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_11) return 0;
+  uint64_t total = 0;
+  for (size_t t = 1; t < block.transactions.size(); ++t) {
+    const uint64_t amount = declaredAuntPolFee(block.transactions[t].tx);
+    total = amount > UINT64_MAX - total ? UINT64_MAX : total + amount;
+  }
+  return total;
+}
+
+bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash,
+                                                   uint64_t auntPolFees) {
   // Snapshot epoch accumulator before any per-block fee additions this push may make.
   // The delta is recorded so popBlock can reverse the contribution.
-  uint64_t epochFeesBefore = m_currentEpochSwapFees;
+  uint64_t epochFeesBefore = m_currentEpochAuntPolFees;
 
   // Generate epoch report at epoch boundaries
   uint32_t newHeight = height;
@@ -5515,7 +5538,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     
     // Split ATOMIC SWAP fees by the block's own version: v11+ is 80% CD yield /
     // 20% Bonus Vault with no treasury leg; pre-v11 replays 69/11/20.
-    uint64_t epochSwapFees = m_currentEpochSwapFees;
+    uint64_t epochSwapFees = m_currentEpochAuntPolFees;
     // v11+: CD APY denominator is CD-only HEAT still earning (m_heatOnDeposit),
     // not the total commitment-output pool (which includes mints, LP and pool
     // markers). CDs created in this boundary block start in the NEW epoch —
@@ -5525,11 +5548,11 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
         ? ((m_heatOnDeposit >= m_blockCdCreatedHeat) ? (m_heatOnDeposit - m_blockCdCreatedHeat) : 0)
         : m_totalCdLocked;
     uint64_t cdShare =
-        (epochSwapFees * CryptoNote::swapFeeCdSharePct(block.majorVersion)) / 100;
+        (epochSwapFees * CryptoNote::auntPolFeeCdSharePct(block.majorVersion)) / 100;
     uint64_t bonusVaultShare =
-        (epochSwapFees * CryptoNote::swapFeeBonusVaultPct(block.majorVersion)) / 100;
+        (epochSwapFees * CryptoNote::auntPolFeeBonusVaultPct(block.majorVersion)) / 100;
     uint64_t treasuryShare =
-        (epochSwapFees * CryptoNote::swapFeeTreasurySharePct(block.majorVersion)) / 100;
+        (epochSwapFees * CryptoNote::auntPolFeeXfgLegSharePct(block.majorVersion)) / 100;
 
     // Route bonus vault share. v11+: the vault pays HEAT-denominated CD loyalty
     // bonuses, so the XFG share converts to HEAT at the pool rate and the
@@ -5609,8 +5632,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
         if (epochBonusHeatTotal > 0) {
           uint64_t bvI = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
           m_vault.addUtxo(bvI, epochBonusHeatTotal, AssetType::HEAT,
-                          VaultPartition::BONUS_VAULT, blockHash,
-                          m_vaultKeys.viewPub);
+                          VaultPartition::BONUS_VAULT, blockHash);
           logger(INFO) << "Bonus vault (epoch " << epochNumber << "): +"
                        << epochBonusHeatTotal << " HEAT UTXO";
         }
@@ -5688,7 +5710,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     }
 
     // Cumulative accounting
-    m_totalSwapFeesCollected += epochSwapFees;
+    m_totalAuntPolFeesCollected += epochSwapFees;
 
     // Route the treasury share of atomic swap fees to GENERAL_RESERVE (counter
     // XFG). The share is 0 from v11, so this only runs on pre-v11 replay; the
@@ -5701,7 +5723,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       m_treasuryLpPendingXfg += treasuryShare;
     }
 
-    // V11+: the treasury leg of swap fees is retired (swapFeeTreasurySharePct
+    // V11+: the treasury leg of swap fees is retired (auntPolFeeXfgLegSharePct
     // == 0), so swap fees no longer accrue to m_treasuryLpPendingXfg. The
     // mint premium is the AuntPoL source instead: it credits BOTH legs at
     // connect (premiumXfg to this XFG counter, premiumHeat to
@@ -5733,8 +5755,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           m_heatSupply += heatConverted;
           uint64_t vI = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
           m_vault.addUtxo(vI, heatConverted, AssetType::HEAT,
-                          VaultPartition::CD_APY_POOL, blockHash,
-                          m_vaultKeys.viewPub);
+                          VaultPartition::CD_APY_POOL, blockHash);
           // Burn the consumed XFG: 50% → EF, 50% → SWF
           uint64_t efShare = (convertAmount * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100;
           uint64_t swfShare = (convertAmount * CryptoNote::parameters::MINT_BURN_TREASURY_PCT) / 100;
@@ -5802,8 +5823,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
             m_treasuryLpReserve += depositXfg;
             uint64_t lpVIdx = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
             m_vault.addUtxo(lpVIdx, depositXfg, AssetType::XFG,
-                            VaultPartition::LP_RESERVE, blockHash,
-                            m_vaultKeys.viewPub);
+                            VaultPartition::LP_RESERVE, blockHash);
             logger(INFO) << "Treasury LP Manager: +" << m_currency.formatAmount(depositXfg)
                          << " XFG + " << m_currency.formatAmount(depositHeat)
                          << " HEAT (ratio-paired) → " << shares << " protocol LP shares";
@@ -5834,8 +5854,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           m_treasuryLpReserve += lpXfg / 2;
           uint64_t lpVIdx = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
           m_vault.addUtxo(lpVIdx, lpXfg / 2, AssetType::XFG,
-                          VaultPartition::LP_RESERVE, blockHash,
-                          m_vaultKeys.viewPub);
+                          VaultPartition::LP_RESERVE, blockHash);
           logger(INFO) << "GENERAL_RESERVE → Hearth LP (epoch " << epochNumber << "): "
                        << m_currency.formatAmount(lpXfg / 2) << " XFG + "
                        << m_currency.formatAmount(lpHeat) << " HEAT → "
@@ -5924,8 +5943,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
             m_feePoolBalance += heatMinted;
           uint64_t vI = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
           m_vault.addUtxo(vI, heatMinted, AssetType::HEAT,
-                          VaultPartition::CD_APY_POOL, blockHash,
-                          m_vaultKeys.viewPub);
+                          VaultPartition::CD_APY_POOL, blockHash);
         }
         m_cdYieldPool = 0;
       }
@@ -5982,8 +6000,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           m_feePoolBalance += heatMinted;
           uint64_t vI = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
           m_vault.addUtxo(vI, heatMinted, AssetType::HEAT,
-                          VaultPartition::CD_APY_POOL, blockHash,
-                          m_vaultKeys.viewPub);
+                          VaultPartition::CD_APY_POOL, blockHash);
           // Consumed only when the mint actually landed. Zeroing it after the
           // supply guard skipped the mint destroyed the accrued fee outright;
           // the AuntPoL counters carry unpaired excess forward for the same
@@ -6018,13 +6035,13 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
 
     // Record the full epoch accumulator as this block's contribution before resetting.
     // popBlock will subtract this value and pop the matching m_epochFeeRates entry.
-    m_blockSwapFeeContributions.push_back(epochSwapFees);
+    m_blockAuntPolFeeContributions.push_back(epochSwapFees);
     m_blockEpochDistributions.push_back({treasuryShare, 0});
     while (m_epochSnapshots.size() > MAX_ROLLBACK_HISTORY)
       m_epochSnapshots.pop_front();
 
     // Reset epoch accumulator for next epoch
-    m_currentEpochSwapFees = 0;
+    m_currentEpochAuntPolFees = 0;
     // Also reset epochFeesBefore so the non-epoch path below records a zero delta.
     epochFeesBefore = 0;
 
@@ -6045,10 +6062,10 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
                  << " blocks=" << epochStart << "-" << epochEnd
                  << " swapFees=" << epochSwapFees
                  << " cdShare("
-                 << CryptoNote::swapFeeCdSharePct(block.majorVersion)
+                 << CryptoNote::auntPolFeeCdSharePct(block.majorVersion)
                  << "%)=" << cdShare
                  << " treasuryShare("
-                 << CryptoNote::swapFeeTreasurySharePct(block.majorVersion)
+                 << CryptoNote::auntPolFeeXfgLegSharePct(block.majorVersion)
                  << "%)=" << treasuryShare
                  << " treasuryBal=" << m_treasuryBalance
                  << " feePoolBal=" << m_feePoolBalance
@@ -6059,10 +6076,16 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
                   << " swfBurnedXfgPendingHeat=" << m_swfBurnedXfgPendingHeat;
   } else {
     // Non-epoch-boundary block: record any swap fees accumulated during this block push.
-    uint64_t blockContribution = m_currentEpochSwapFees - epochFeesBefore;
-    m_blockSwapFeeContributions.push_back(blockContribution);
+    uint64_t blockContribution = m_currentEpochAuntPolFees - epochFeesBefore;
+    m_blockAuntPolFeeContributions.push_back(blockContribution);
     m_blockEpochDistributions.push_back({0, 0});  // No distribution on non-epoch blocks
   }
+
+  // Fees paid in this block belong to the epoch that starts with it when it is
+  // the boundary block, so they join the counter after the close. popBlock
+  // removes them again from the block's own transactions.
+  m_currentEpochAuntPolFees = auntPolFees > UINT64_MAX - m_currentEpochAuntPolFees
+      ? UINT64_MAX : m_currentEpochAuntPolFees + auntPolFees;
 
   processFciBlock(block, height, static_cast<uint32_t>(epochDuration));
   return true;
@@ -6162,7 +6185,7 @@ void CryptoNote::Blockchain::accumulateTwap(const Block& block, uint32_t height)
   if (height > 0 && height % epochDuration == 0 &&
       block.majorVersion >= BLOCK_MAJOR_VERSION_11) {
     // Reset TWAP for next epoch. CD yield is processed in processBlockEpochWork
-    // (consolidated epoch processing); m_currentEpochSwapFees is already
+    // (consolidated epoch processing); m_currentEpochAuntPolFees is already
     // consumed+reset there at this point.
     m_twapAccumulator = 0;
     m_twapBlockCount = 0;
@@ -6378,10 +6401,14 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
 
   m_bankingIndex.popBlock();
 
+  const uint64_t blockAuntPolFees = auntPolFeesInBlock(m_blocks.back());
+  m_currentEpochAuntPolFees = m_currentEpochAuntPolFees >= blockAuntPolFees
+      ? m_currentEpochAuntPolFees - blockAuntPolFees : 0;
+
   // Undo per-block swap-fee contribution to the epoch accumulator.
-  if (!m_blockSwapFeeContributions.empty()) {
-    uint64_t contribution = m_blockSwapFeeContributions.back();
-    m_blockSwapFeeContributions.pop_back();
+  if (!m_blockAuntPolFeeContributions.empty()) {
+    uint64_t contribution = m_blockAuntPolFeeContributions.back();
+    m_blockAuntPolFeeContributions.pop_back();
     // processBlockEpochWork pushes one epoch-distribution entry per block, so one
     // is popped for every block; only a boundary block's entry carries a share.
     std::pair<uint64_t, uint64_t> epochDistribution{0, 0};
@@ -6396,8 +6423,8 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
 
     if (poppedHeight > 0 && poppedHeight % epochDuration == 0) {
       // This block was an epoch boundary: reverse the epoch distributions
-      m_currentEpochSwapFees += contribution;
-      m_totalSwapFeesCollected -= contribution;
+      m_currentEpochAuntPolFees += contribution;
+      m_totalAuntPolFeesCollected -= contribution;
       m_commitmentIndex.popEpochFeeRate();
       
       // Reverse treasury distribution. treasuryShare is routed to
@@ -6408,7 +6435,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
       }
     } else {
       // Non-boundary block: simply subtract the fee delta that was added.
-      m_currentEpochSwapFees -= contribution;
+      m_currentEpochAuntPolFees -= contribution;
     }
   }
 
@@ -6601,35 +6628,6 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
       return false;
     }
     guard.insertedKeyImages.push_back(*keyImage);
-  }
-
-  // Vault consensus gate: reject unauthorized vault spends
-  if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_11) {
-    bool isVaultSpend = false;
-    for (const auto& inv : transaction.tx.inputs) {
-      if (inv.type() == typeid(KeyInput)) {
-        if (m_vault.isVaultKeyImage(boost::get<KeyInput>(inv).keyImage)) {
-          isVaultSpend = true; break;
-        }
-      } else if (inv.type() == typeid(TransactionInputCommitmentSpend)) {
-        if (m_vault.isVaultKeyImage(boost::get<TransactionInputCommitmentSpend>(inv).keyImage)) {
-          isVaultSpend = true; break;
-        }
-      } else if (inv.type() == typeid(TransactionInputUnified)) {
-        if (m_vault.isVaultKeyImage(boost::get<TransactionInputUnified>(inv).keyImage)) {
-          isVaultSpend = true; break;
-        }
-      }
-    }
-    if (isVaultSpend) {
-      // R2-1 fix: vault spends are internal-only (epoch work via spendUtxos).
-      // No transaction may name a vault key image — the spend key is public by
-      // construction (nodes must agree on the key image), so any content-based
-      // gate (isPermitted) is bypassable. Reject unconditionally.
-      logger(ERROR, BRIGHT_RED) << "Rejected transaction naming a synthetic vault key image";
-      m_indexManager.transactionMap().erase(transactionHash);
-      return false;
-    }
   }
 
   // v11+: explicit BV-backed bonus attribution per CommitmentSpend input.
@@ -8173,12 +8171,6 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
   return snap;
 }
 
-void CryptoNote::Blockchain::addSwapFee(uint64_t amount) {
-  if (amount == 0) return;
-  m_currentEpochSwapFees += amount;
-  m_totalSwapFeesCollected += amount;
-}
-
 CryptoNote::CdClaimEstimate CryptoNote::Blockchain::estimateCdClaim(
     uint64_t amount, uint32_t creationHeight, uint32_t currentHeight, uint32_t term) const {
   std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
@@ -8487,6 +8479,35 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
       return false;
     }
     xfgFee -= burnAmount;
+  }
+
+  // AuntPoL fee: withheld from the miner and counted into the epoch fee
+  // counter when the block connects.
+  {
+    const TransactionExtraAuntPolFee* fee = nullptr;
+    for (const auto& f : fields) {
+      if (f.type() != typeid(TransactionExtraAuntPolFee)) continue;
+      if (fee) {
+        error = "AuntPoL fee declared twice";
+        return false;
+      }
+      fee = &boost::get<TransactionExtraAuntPolFee>(f);
+    }
+    if (fee) {
+      if (fee->amount == 0) {
+        error = "AuntPoL fee of zero";
+        return false;
+      }
+      if (xfgFee < fee->amount) {
+        error = "AuntPoL fee: XFG surplus does not cover it";
+        return false;
+      }
+      if (m_currentEpochAuntPolFees > UINT64_MAX - fee->amount) {
+        error = "AuntPoL fee: epoch counter overflow";
+        return false;
+      }
+      xfgFee -= fee->amount;
+    }
   }
 
   // Each tag's own rules, including every condition its settlement in

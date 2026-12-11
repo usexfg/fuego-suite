@@ -70,15 +70,6 @@ static void runSession(SwapParams& alice, SwapParams& bob, const Crypto::Hash& m
   bob.musig2.peerPartialSig = alice.musig2.ourPartialSig;
 }
 
-static Crypto::PublicKey testTreasuryKey() {
-  Crypto::SecretKey seed;
-  std::memset(&seed, 0x42, sizeof(seed));
-  Crypto::PublicKey pub;
-  Crypto::SecretKey sec;
-  Crypto::generate_keys_from_seed(pub, sec, seed);
-  return pub;
-}
-
 static bool test_claim_signature_verification() {
   std::cout << "[1] Deterministic claim tx + MuSig2 aggregate under check_signature\n";
   SwapParams alice, bob;
@@ -90,20 +81,18 @@ static bool test_claim_signature_verification() {
   std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
   std::memset(bob.escrowTxHash.data, 0xAB, sizeof(bob.escrowTxHash.data));
 
-  const Crypto::PublicKey treasury = testTreasuryKey();
-  const uint64_t protocolFee =
-      2 * (alice.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-          CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-
   // Destinations are symmetric: both sides derive Alice's key.
   CryptoNote::Transaction txA, txB;
   Crypto::Hash prefixA, prefixB;
   const Crypto::PublicKey destAlice = alice.ourSwapPubKey;
   const Crypto::PublicKey destBob = bob.peerSwapPubKey;
   CHECK(std::memcmp(&destAlice, &destBob, 32) == 0, "destination keys agree");
-  CHECK(SwapTxBuilder::buildDeterministicClaimTx(alice, destAlice, protocolFee, treasury, txA, prefixA) &&
-        SwapTxBuilder::buildDeterministicClaimTx(bob, destBob, protocolFee, treasury, txB, prefixB),
+  CHECK(SwapTxBuilder::buildDeterministicClaimTx(alice, destAlice, txA, prefixA) &&
+        SwapTxBuilder::buildDeterministicClaimTx(bob, destBob, txB, prefixB),
         "deterministic claim tx builds");
+  CHECK(txA.outputs.size() == 1 && txA.outputs[0].amount == alice.xfgAmount - SwapTxBuilder::MIN_FEE &&
+        boost::get<CryptoNote::KeyOutput>(txA.outputs[0].target).key == destAlice,
+        "claim pays the escrow amount minus the network fee to the destination and nothing else");
   CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "identical claim prefixes");
   CHECK(CryptoNote::storeToBinary(static_cast<const CryptoNote::TransactionPrefix&>(txA)) ==
         CryptoNote::storeToBinary(static_cast<const CryptoNote::TransactionPrefix&>(txB)),

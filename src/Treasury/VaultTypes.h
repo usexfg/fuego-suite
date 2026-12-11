@@ -32,7 +32,6 @@ struct VaultOutput {
     AssetType       asset = AssetType::XFG;
     VaultPartition  partition = VaultPartition::GENERAL_RESERVE;
     Crypto::Hash    txHash;
-    Crypto::PublicKey outputKey;
     bool            spent = false;
 };
 

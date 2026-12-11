@@ -502,6 +502,17 @@ namespace CryptoNote
               break;
             }
 
+            case TX_EXTRA_AUNTPOL_FEE:
+            {
+              TransactionExtraAuntPolFee auntPolFee;
+              auntPolFee.amount = 0;
+              for (int i = 0; i < 8; ++i)
+                auntPolFee.amount |= static_cast<uint64_t>(read<uint8_t>(iss)) << (i * 8);
+              read(iss, auntPolFee.binding.data, sizeof(auntPolFee.binding.data));
+              transactionExtraFields.push_back(auntPolFee);
+              break;
+            }
+
             case TX_EXTRA_CD_CREATION_FEE:
             {
               TransactionExtraCdCreationFee cdFee;
@@ -785,6 +796,11 @@ namespace CryptoNote
     bool operator()(const TransactionExtraRemintBurn &t)
     {
       return addRemintBurnToExtra(extra, t.amountXfg);
+    }
+
+    bool operator()(const TransactionExtraAuntPolFee &t)
+    {
+      return addAuntPolFeeToExtra(extra, t.amount, t.binding);
     }
 
   };
@@ -1809,6 +1825,13 @@ namespace CryptoNote
   bool addRemintBurnToExtra(std::vector<uint8_t>& tx_extra, uint64_t amountXfg) {
     tx_extra.push_back(TX_EXTRA_REMINT_BURN);
     for (int i = 0; i < 8; ++i) { tx_extra.push_back(static_cast<uint8_t>(amountXfg & 0xFF)); amountXfg >>= 8; }
+    return true;
+  }
+
+  bool addAuntPolFeeToExtra(std::vector<uint8_t>& tx_extra, uint64_t amount, const Crypto::Hash& binding) {
+    tx_extra.push_back(TX_EXTRA_AUNTPOL_FEE);
+    for (int i = 0; i < 8; ++i) { tx_extra.push_back(static_cast<uint8_t>(amount & 0xFF)); amount >>= 8; }
+    tx_extra.insert(tx_extra.end(), binding.data, binding.data + sizeof(binding.data));
     return true;
   }
 

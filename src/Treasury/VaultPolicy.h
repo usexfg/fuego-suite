@@ -19,10 +19,6 @@ class VaultUtxoSet;
 
 class VaultPolicy {
 public:
-    static VaultPartition classifySpend(
-        const Transaction& tx,
-        const VaultUtxoSet& utxoSet);
-
     static bool isPermitted(
         const Transaction& tx,
         VaultPartition source,

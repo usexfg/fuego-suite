@@ -162,12 +162,12 @@ class DocsFeeAlignment(unittest.TestCase):
         cls.swap_bps = parse_uint_const("SWAP_FEE_RATE_BPS", cls.cfg_text)
         # The split is versioned: v11 retired the treasury leg, pre-v11 blocks
         # replay the 69/11/20 they settled with.
-        cls.cd = parse_uint_const("SWAP_FEE_CD_SHARE_PCT_V11", cls.cfg_text)
-        cls.bonus = parse_uint_const("SWAP_FEE_BONUS_VAULT_PCT_V11", cls.cfg_text)
-        cls.treasury = parse_uint_const("SWAP_FEE_TREASURY_SHARE_PCT_V11", cls.cfg_text)
-        cls.cd_pre = parse_uint_const("SWAP_FEE_CD_SHARE_PCT_PRE_V11", cls.cfg_text)
-        cls.bonus_pre = parse_uint_const("SWAP_FEE_BONUS_VAULT_PCT_PRE_V11", cls.cfg_text)
-        cls.treasury_pre = parse_uint_const("SWAP_FEE_TREASURY_SHARE_PCT_PRE_V11", cls.cfg_text)
+        cls.cd = parse_uint_const("AUNTPOL_FEE_CD_SHARE_PCT_V11", cls.cfg_text)
+        cls.bonus = parse_uint_const("AUNTPOL_FEE_BONUS_VAULT_PCT_V11", cls.cfg_text)
+        cls.treasury = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11", cls.cfg_text)
+        cls.cd_pre = parse_uint_const("AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11", cls.cfg_text)
+        cls.bonus_pre = parse_uint_const("AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11", cls.cfg_text)
+        cls.treasury_pre = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11", cls.cfg_text)
         cls.hearth_bps = parse_uint_const("HEARTH_FEE_BPS", cls.cfg_text)
         cls.hearth_cd_v11 = parse_uint_const("HEARTH_CD_SHARE_PCT_V11", cls.cfg_text)
         cls.hearth_cd_v12 = parse_uint_const("HEARTH_CD_SHARE_PCT_V12", cls.cfg_text)

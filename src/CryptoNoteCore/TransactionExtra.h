@@ -378,9 +378,11 @@ struct TransactionExtraLimitWithdraw {
   Crypto::Signature proof;
 };
 
-// v12+: burns `amount` of `asset` (0 = XFG, 1 = HEAT) as a contribution to the
-// AuntPoLHearth (counter-funded LP provisioning). No output is created —
-// the amount is destroyed and credited to the AuntPoLHearth counter.
+// v11+: donates `amount` HEAT to the AuntPoLHearth HEAT reserve. The asset byte
+// stays on the wire for replay; only HEAT (1) is valid, XFG (0) is refused. XFG
+// supports the protocol through TransactionExtraAuntPolFee.
+const uint8_t AUNTPOL_FUND_ASSET_HEAT = 1;
+
 struct TransactionExtraAuntPolFund {
   uint8_t  asset;
   uint64_t amount;

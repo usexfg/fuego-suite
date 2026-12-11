@@ -937,10 +937,10 @@ void testValidateSettlementBasics() {
     return t.chain.validateSettlement(tx, 1, scratch, flows, fee, err);
   };
 
-  // A 50 XFG AuntPoL donation is burned, not paid to the miner.
+  // From v11 the 0xFF fund carries HEAT only: an XFG donation is refused.
   std::vector<uint8_t> fund;
   addAuntPolFundToExtra(fund, 0, 50 * C);
-  TEST(check(settlementTx({100 * C}, {keyOut(49 * C)}, fund)) && fee == 1 * C);
+  TEST(!check(settlementTx({100 * C}, {keyOut(49 * C)}, fund)) && err.find("HEAT only") != std::string::npos);
 
   // A plain transaction cannot turn XFG into HEAT.
   TEST(!check(settlementTx({100 * C}, {commitmentOut(90 * C, parameters::HEAT_TERM)}, {})));
@@ -2984,12 +2984,12 @@ void testAuntPolFeeTagRules() {
   TEST(!settle(10 * C, 7 * C, twice) && err.find("twice") != std::string::npos);
   // Overflow of the 64-bit amount against the input total is refused, not wrapped.
   TEST(!settle(10 * C, 7 * C, auntPolFeeExtra(UINT64_MAX, 1)));
-  // It rides alongside another settlement tag without disturbing it.
+  // An XFG fund beside the fee tag is still refused: XFG reaches the protocol through the fee tag alone.
   std::vector<uint8_t> withFund;
   addAuntPolFundToExtra(withFund, 0, 3 * C);
   const std::vector<uint8_t> tag = auntPolFeeExtra(2 * C, 3);
   withFund.insert(withFund.end(), tag.begin(), tag.end());
-  TEST(settle(10 * C, 4 * C, withFund) && fee == 1 * C);
+  TEST(!settle(10 * C, 4 * C, withFund) && err.find("HEAT only") != std::string::npos);
 
   // Before v11 the pool relays no AuntPoL fee, like any other settlement tag.
   uint64_t legacyFee = 0;
@@ -3340,10 +3340,12 @@ struct FundLedgers {
   uint64_t pwr;
   uint64_t eternalFlame;
   uint64_t totalBurned;
+  uint64_t heatReserve;
 };
 
 FundLedgers fundLedgers(const Blockchain& chain) {
-  return {chain.getPwrBurnedXfgPendingHeat(), chain.getBurnedXfgAmount(), chain.getTotalBurnedXfg()};
+  return {chain.getPwrBurnedXfgPendingHeat(), chain.getBurnedXfgAmount(), chain.getTotalBurnedXfg(),
+          chain.getAuntPolHearthHeatReserve()};
 }
 
 std::vector<uint8_t> fundExtra(uint8_t asset, uint64_t amount) {
@@ -3354,63 +3356,41 @@ std::vector<uint8_t> fundExtra(uint8_t asset, uint64_t amount) {
 
 } // namespace
 
-// From v11 a 0xFF XFG fund splits between the Eternal Flame (rounded down) and
-// the PWR (the rest, odd atom included). Blocks before v11 credit no tag at all.
-void testFundXfgSplitsEternalFlameAndPwr() {
+// From v11 the 0xFF fund carries HEAT only. A HEAT fund credits the AuntPoLHearth
+// HEAT reserve and nothing else; popping it restores the reserve exactly. A v10
+// block credits no tag at all.
+void testFundHeatCreditsReserveOnlyAndPopsExactly() {
   const uint64_t C = parameters::COIN;
-  TestChain t("fund_xfg_split");
+  TestChain t("fund_heat_only");
   TEST(t.ok);
 
-  for (const uint64_t amount : {8 * C, 7 * C + 1, uint64_t{1}}) {
-    const FundLedgers before = fundLedgers(t.chain);
-    Transaction tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, amount));
-    auto block = VaultCoreTestAccess::blockWith(tx, 100, BLOCK_MAJOR_VERSION_11);
-    TEST(VaultCoreTestAccess::pushTx(t.chain, block));
-    const FundLedgers after = fundLedgers(t.chain);
-    TEST(after.pwr - before.pwr == amount - amount / 2);
-    // A connected transaction credits no burn: a block rejected after its
-    // transactions connect unwinds with popTransaction alone.
-    TEST(after.eternalFlame == before.eternalFlame);
-    TEST(after.totalBurned == before.totalBurned);
-    TEST(t.chain.getBurnedXfgAtHeight(100) == before.eternalFlame);
-    VaultCoreTestAccess::popTx(t.chain, block);
-    const FundLedgers unwound = fundLedgers(t.chain);
-    TEST(unwound.pwr == before.pwr);
-    TEST(unwound.eternalFlame == before.eternalFlame);
-    TEST(unwound.totalBurned == before.totalBurned);
-  }
+  const FundLedgers before = fundLedgers(t.chain);
+  Transaction tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(1, 5 * C + 1));
+  auto block = VaultCoreTestAccess::blockWith(tx, 100, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, block));
+  const FundLedgers after = fundLedgers(t.chain);
+  TEST(after.heatReserve - before.heatReserve == 5 * C + 1);
+  TEST(after.pwr == before.pwr);
+  TEST(after.eternalFlame == before.eternalFlame);
+  TEST(after.totalBurned == before.totalBurned);
+  VaultCoreTestAccess::popTx(t.chain, block);
+  const FundLedgers unwound = fundLedgers(t.chain);
+  TEST(unwound.heatReserve == before.heatReserve);
+  TEST(unwound.pwr == before.pwr);
+  TEST(unwound.eternalFlame == before.eternalFlame);
+  TEST(unwound.totalBurned == before.totalBurned);
 
-  const FundLedgers beforeV10 = fundLedgers(t.chain);
-  Transaction legacy = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, 7 * C + 1));
+  Transaction legacy = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(1, 5 * C));
   auto v10Block = VaultCoreTestAccess::blockWith(legacy, 100, BLOCK_MAJOR_VERSION_10);
   TEST(VaultCoreTestAccess::pushTx(t.chain, v10Block));
-  TEST(t.chain.getPwrBurnedXfgPendingHeat() == beforeV10.pwr);
-  TEST(t.chain.getBurnedXfgAmount() == beforeV10.eternalFlame);
-  TEST(t.chain.getTotalBurnedXfg() == beforeV10.totalBurned);
+  TEST(t.chain.getAuntPolHearthHeatReserve() == before.heatReserve);
   VaultCoreTestAccess::popTx(t.chain, v10Block);
-  TEST(t.chain.getPwrBurnedXfgPendingHeat() == beforeV10.pwr);
-
-  // HEAT sent with the tag credits the protocol HEAT reserve and touches no XFG ledger.
-  const FundLedgers beforeHeat = fundLedgers(t.chain);
-  Transaction heatFund = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(1, 5 * C));
-  auto heatBlock = VaultCoreTestAccess::blockWith(heatFund, 100, BLOCK_MAJOR_VERSION_11);
-  TEST(VaultCoreTestAccess::pushTx(t.chain, heatBlock));
-  TEST(t.chain.getPwrBurnedXfgPendingHeat() == beforeHeat.pwr);
-  TEST(t.chain.getBurnedXfgAmount() == beforeHeat.eternalFlame);
-  TEST(t.chain.getTotalBurnedXfg() == beforeHeat.totalBurned);
-  VaultCoreTestAccess::popTx(t.chain, heatBlock);
-
-  // The settlement check refuses a fund whose PWR half would overflow the ledger.
-  AssetFlows flows;
-  uint64_t fee = 0;
-  std::string err;
-  Blockchain::SettlementScratch scratch;
-  TEST(t.chain.validateSettlement(settlementTx({10 * C}, {keyOut(1 * C)}, fundExtra(0, 8 * C)), 1, scratch, flows, fee, err));
+  TEST(t.chain.getAuntPolHearthHeatReserve() == before.heatReserve);
 }
 
-void testFundXfgSplitPopAndRebuild() {
+void testFundHeatBlockPopAndRebuild() {
   const uint64_t C = parameters::COIN;
-  TestChain t("fund_xfg_split_block");
+  TestChain t("fund_heat_block");
   TEST(t.ok);
   const FundLedgers genesis = fundLedgers(t.chain);
   const uint64_t amount = 7 * C + 1;
@@ -3420,7 +3400,7 @@ void testFundXfgSplitPopAndRebuild() {
   block.bl.timestamp = 7;
   block.height = t.chain.getCurrentBlockchainHeight();
   block.transactions.resize(2);
-  block.transactions[1].tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, amount));
+  block.transactions[1].tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(1, amount));
   block.bl.transactionHashes = {getObjectHash(block.transactions[1].tx)};
   block.bl.baseTransaction.inputs.push_back(BaseInput{block.height});
   block.bl.parentBlock.transactionCount = 1;
@@ -3428,41 +3408,24 @@ void testFundXfgSplitPopAndRebuild() {
 
   TEST(VaultCoreTestAccess::connectBlock(t.chain, block));
   const FundLedgers connected = fundLedgers(t.chain);
-  TEST(connected.eternalFlame - genesis.eternalFlame == amount / 2);
-  TEST(connected.pwr - genesis.pwr == amount - amount / 2);
-  TEST(connected.totalBurned - genesis.totalBurned == amount);
+  TEST(connected.heatReserve - genesis.heatReserve == amount);
+  TEST(connected.eternalFlame == genesis.eternalFlame);
+  TEST(connected.pwr == genesis.pwr);
+  TEST(connected.totalBurned == genesis.totalBurned);
 
   VaultCoreTestAccess::resetToStartup(t.chain);
   const FundLedgers rebuilt = fundLedgers(t.chain);
+  TEST(rebuilt.heatReserve == connected.heatReserve);
   TEST(rebuilt.eternalFlame == connected.eternalFlame);
   TEST(rebuilt.pwr == connected.pwr);
   TEST(rebuilt.totalBurned == connected.totalBurned);
 
   VaultCoreTestAccess::disconnectBlock(t.chain);
   const FundLedgers popped = fundLedgers(t.chain);
+  TEST(popped.heatReserve == genesis.heatReserve);
   TEST(popped.eternalFlame == genesis.eternalFlame);
   TEST(popped.pwr == genesis.pwr);
   TEST(popped.totalBurned == genesis.totalBurned);
-}
-
-// A block rejected after its transactions connected unwinds with popTransaction
-// only; the Eternal Flame and the burn tally must stay where they were. Credit
-// comes with acceptance, and a full block pop takes it away again.
-void testRejectedFundBlockLeavesNoEternalFlame() {
-  const uint64_t C = parameters::COIN;
-  TestChain t("fund_rejected_block");
-  TEST(t.ok);
-  const uint32_t h = t.chain.getCurrentBlockchainHeight();
-  const FundLedgers before = fundLedgers(t.chain);
-  const uint64_t atHeightBefore = t.chain.getBurnedXfgAtHeight(h);
-  Transaction tx = auntPolTx(100 * C, {keyOut(1 * C)}, fundExtra(0, 8 * C));
-  auto block = VaultCoreTestAccess::blockWith(tx, h, BLOCK_MAJOR_VERSION_11);
-  TEST(VaultCoreTestAccess::pushTx(t.chain, block));
-  VaultCoreTestAccess::popTx(t.chain, block);
-  TEST(t.chain.getBurnedXfgAmount() == before.eternalFlame);
-  TEST(t.chain.getTotalBurnedXfg() == before.totalBurned);
-  TEST(t.chain.getBurnedXfgAtHeight(h) == atHeightBefore);
-  TEST(t.chain.getPwrBurnedXfgPendingHeat() == before.pwr);
 }
 
 namespace {
@@ -4182,6 +4145,43 @@ void testPoolSettlementRefusesAliasTagAtV11() {
   TEST(t.chain.checkTransactionSettlement(settlementTx({2 * C}, {keyOut(C / 2)}, {}), fee));
 }
 
+// Block validation and pool admission both settle through validateSettlement
+// (checkTransactionSettlement at the tip). The XFG asset and any unknown asset
+// are refused there; a HEAT fund of HEAT inputs settles.
+void testFundXfgIsRefusedAtV11() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("fund_xfg_refused", true);
+  TEST(t.ok);
+  TEST(mineUpTo(t, newMinerAddress(), parameters::TESTNET_UPGRADE_HEIGHT_V11 + 2));
+  TEST(t.chain.getBlockMajorVersionForHeight(t.chain.getCurrentBlockchainHeight()) == BLOCK_MAJOR_VERSION_11);
+  VaultCoreTestAccess::addHeatRingMember(t.chain, 100 * C);
+
+  AssetFlows flows;
+  uint64_t fee = 0;
+  std::string err;
+  const uint32_t height = t.chain.getCurrentBlockchainHeight();
+  auto settleAtTip = [&](const Transaction& tx) {
+    Blockchain::SettlementScratch scratch;
+    return t.chain.validateSettlement(tx, height, scratch, flows, fee, err);
+  };
+
+  for (const uint64_t amount : {uint64_t{1}, 8 * C, 7 * C + 1}) {
+    const Transaction xfgFund = settlementTx({100 * C}, {keyOut(1 * C)}, fundExtra(0, amount));
+    TEST(!settleAtTip(xfgFund) && err.find("HEAT only") != std::string::npos);
+    TEST(!t.chain.checkTransactionSettlement(xfgFund, fee));
+  }
+  TEST(!settleAtTip(settlementTx({100 * C}, {keyOut(1 * C)}, fundExtra(2, 1 * C))));
+  TEST(!settleAtTip(settlementTx({100 * C}, {keyOut(1 * C)}, fundExtra(1, 0))));
+
+  Transaction heatFund = settlementTx({2 * C}, {keyOut(1 * C)}, fundExtra(1, 100 * C));
+  TransactionInputCommitmentSpend heatIn{};
+  heatIn.amount = 100 * C;
+  heatIn.outputIndexes = {0};
+  heatFund.inputs.push_back(heatIn);
+  TEST(settleAtTip(heatFund) && fee == 1 * C);
+  TEST(flows.heatSink == 100 * C && flows.xfgSink == 0);
+}
+
 void testPoolDropsRegistrationFailingTheOwnerRule() {
   const uint64_t C = parameters::COIN;
   const uint32_t v12Height = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 5;
@@ -4597,7 +4597,6 @@ void testV10BlockTagsAreNeitherAppliedNorReversed() {
     auto block = VaultCoreTestAccess::blockWith(auntPolTx(100 * C, {keyOut(C)}, extra), height++, BLOCK_MAJOR_VERSION_11);
     return VaultCoreTestAccess::pushTx(t.chain, block);
   };
-  TEST(pushV11(fundExtra(0, 20 * C)));
   TEST(pushV11(fundExtra(1, 5 * C)));
   const Crypto::Hash liveSell = orderIdOf(1), expiredBuy = orderIdOf(2), withdrawnBuy = orderIdOf(3);
   VaultCoreTestAccess::addLimitDeposit(t.chain, liveSell, 1, 3 * C, 1000, 100);
@@ -4984,9 +4983,9 @@ int main() {
   testAuntPolFeeBuyCarries();
   testAuntPolFeeBuyBoundaryPopAndRebuild();
   testAuntPolFeePopAndCache();
-  testFundXfgSplitsEternalFlameAndPwr();
-  testFundXfgSplitPopAndRebuild();
-  testRejectedFundBlockLeavesNoEternalFlame();
+  testFundHeatCreditsReserveOnlyAndPopsExactly();
+  testFundHeatBlockPopAndRebuild();
+  testFundXfgIsRefusedAtV11();
   testAuntPolFeeBoundaryPopAfterRestart();
   testTag0x1DIsUnknownBeforeV11();
   testFormerVaultKeyImageIsOrdinary();

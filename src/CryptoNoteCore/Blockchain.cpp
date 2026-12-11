@@ -79,7 +79,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 26  // v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 27  // v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -301,27 +301,6 @@ CryptoNote::FixedPoint64 v10PoolRate(const CryptoNote::AmmPoolState& pool) {
   return (!pool.isEmpty() && pool.reserveHeat > 0)
       ? CryptoNote::FixedPoint64::fromRatio(pool.reserveXfg, pool.reserveHeat)
       : CryptoNote::FixedPoint64::fromUint64(1);
-}
-
-struct FundXfgSplit {
-  uint64_t eternalFlame;
-  uint64_t pwr;
-};
-
-// Half of a 0xFF XFG fund goes to the Eternal Flame (rounded down) and the
-// rest, odd atom included, to the PWR. Tags are only credited from v11 on.
-FundXfgSplit splitFundXfg(uint64_t amount) {
-  const uint64_t eternalFlame = amount / 2;
-  return {eternalFlame, amount - eternalFlame};
-}
-
-// XFG destroyed by a 0xFF fund, banked with the block's other burns once the
-// block is accepted. From v11 only; earlier blocks never credit the tag.
-uint64_t fundXfgBurned(const CryptoNote::TransactionExtraField& f, uint8_t blockMajorVersion) {
-  using namespace CryptoNote;
-  if (blockMajorVersion < BLOCK_MAJOR_VERSION_11 || f.type() != typeid(TransactionExtraAuntPolFund)) return 0;
-  const auto& fund = boost::get<TransactionExtraAuntPolFund>(f);
-  return fund.asset == 0 ? fund.amount : 0;
 }
 
 uint64_t declaredAuntPolFee(const CryptoNote::Transaction& tx) {
@@ -1358,12 +1337,6 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
                   ((uint128_t)burned * CryptoNote::parameters::MINT_BURN_EF_PCT) / 100);
               m_bankingIndex.addForeverDeposit(efShare, b);
             }
-            const uint64_t funded = fundXfgBurned(field, block.bl.majorVersion);
-            if (funded > 0) {
-              totalRescannedBurns += funded;
-              m_bankingIndex.addTotalBurn(funded, b);
-              m_bankingIndex.addForeverDeposit(splitFundXfg(funded).eternalFlame, b);
-          }
         }
       }
 
@@ -5263,15 +5236,9 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
             }
             logger(DEBUGGING) << "Detected XFG burn in block " << block.height << ": " << burned << " XFG";
           }
-          const uint64_t funded = fundXfgBurned(field, block.bl.majorVersion);
-          if (funded > 0) {
-            m_bankingIndex.addTotalBurn(funded, block.height);
-            permanentBurns += splitFundXfg(funded).eternalFlame;
-
-            // REMOVED: 0x08 commitment-entry indexing (STARK off-chain data
-            // with chainID). The burn tally above stays — it is money
-            // accounting for historical burns, not STARK data.
-          }
+          // REMOVED: 0x08 commitment-entry indexing (STARK off-chain data
+          // with chainID). The burn tally above stays — it is money
+          // accounting for historical burns, not STARK data.
           // REMOVED: COLD deposit type (0xCD) — TransactionExtraSimpleCD no longer issued
           // else if (field.type() == typeid(TransactionExtraSimpleCD)) {
           //   const auto& coldCommit = boost::get<TransactionExtraSimpleCD>(field);
@@ -7241,23 +7208,11 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
           indexLimitOrder(dep.orderId);
         } else if (field.type() == typeid(TransactionExtraAuntPolFund)) {
           const auto& fund = boost::get<TransactionExtraAuntPolFund>(field);
-          if (fund.asset == 0) {
-            const FundXfgSplit split = splitFundXfg(fund.amount);
-            if (m_pwrBurnedXfgPendingHeat > UINT64_MAX - split.pwr) {
-              logger(ERROR, BRIGHT_RED) << "PWR burned-XFG pending balance overflow";
-              return false;
-            }
-            // AuntPolFund XFG is already destroyed by the transaction. Keep
-            // its future HEAT entitlement solely in the PWR ledger; it must
-            // never enter the unburned AuntPoLHearth reserve or LP pairing path.
-            m_pwrBurnedXfgPendingHeat += split.pwr;
-          } else {
-            if (m_auntPolHearthHeatReserve > UINT64_MAX - fund.amount) {
-              logger(ERROR, BRIGHT_RED) << "AuntPoLHearth HEAT reserve overflow";
-              return false;
-            }
-            m_auntPolHearthHeatReserve += fund.amount;
+          if (m_auntPolHearthHeatReserve > UINT64_MAX - fund.amount) {
+            logger(ERROR, BRIGHT_RED) << "AuntPoLHearth HEAT reserve overflow";
+            return false;
           }
+          m_auntPolHearthHeatReserve += fund.amount;
         } else if (field.type() == typeid(TransactionExtraOrderCancel)) {
           const auto& cancel = boost::get<TransactionExtraOrderCancel>(field);
           auto depIt = m_limitDeposits.find(cancel.orderId);
@@ -7683,12 +7638,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
         }
       } else if (field.type() == typeid(TransactionExtraAuntPolFund)) {
         const auto& fund = boost::get<TransactionExtraAuntPolFund>(field);
-        if (fund.asset == 0) {
-           const uint64_t pwrHalf = splitFundXfg(fund.amount).pwr;
-           if (m_pwrBurnedXfgPendingHeat >= pwrHalf) m_pwrBurnedXfgPendingHeat -= pwrHalf;
-        } else {
-          if (m_auntPolHearthHeatReserve >= fund.amount) m_auntPolHearthHeatReserve -= fund.amount;
-        }
+        if (m_auntPolHearthHeatReserve >= fund.amount) m_auntPolHearthHeatReserve -= fund.amount;
       } else if (field.type() == typeid(TransactionExtraLimitDeposit)) {
         const auto& dep = boost::get<TransactionExtraLimitDeposit>(field);
         // Rollback: undo the pending deposit addition. Use the ORIGINAL deposit
@@ -8464,15 +8414,11 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     flows.heatSource = a.minAmountHeat;
   } else if (kind == typeid(TransactionExtraAuntPolFund)) {
     const auto& f = boost::get<TransactionExtraAuntPolFund>(*tag);
-    if (f.amount == 0 || f.asset > 1) {
-      error = "AuntPoL fund: invalid amount or asset";
+    if (f.amount == 0 || f.asset != AUNTPOL_FUND_ASSET_HEAT) {
+      error = "AuntPoL fund: HEAT only; pay XFG with the AuntPoL fee tag";
       return false;
     }
-    if (f.asset == 0) {
-      flows.xfgSink = f.amount;
-    } else {
-      flows.heatSink = f.amount;
-    }
+    flows.heatSink = f.amount;
   }
   // HEAT sends and market buy/sell move nothing in or out: plain balance.
 
@@ -8808,9 +8754,7 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     }
   } else if (kind == typeid(TransactionExtraAuntPolFund)) {
     const auto& f = boost::get<TransactionExtraAuntPolFund>(*tag);
-    const uint64_t credited = f.asset == 0 ? splitFundXfg(f.amount).pwr : f.amount;
-    const uint64_t ledger = f.asset == 0 ? m_pwrBurnedXfgPendingHeat : m_auntPolHearthHeatReserve;
-    if (ledger > UINT64_MAX - credited) {
+    if (m_auntPolHearthHeatReserve > UINT64_MAX - f.amount) {
       error = "AuntPoL fund: ledger overflow";
       return false;
     }

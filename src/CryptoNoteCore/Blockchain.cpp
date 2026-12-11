@@ -3690,6 +3690,10 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
       }
     }
     if (out.target.type() == typeid(MultisignatureOutput)) {
+      if (!CryptoNote::multisigOutputsAllowed(majorVersion)) {
+        logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " multisignature outputs are refused from v11";
+        return false;
+      }
       if (tx.version < CryptoNote::TRANSACTION_VERSION_2) {
         logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " contains multisignature output but have version " << tx.version;
         return false;
@@ -5272,67 +5276,6 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
           //
           //   logger(DEBUGGING) << "CD commitment indexed: " << Common::podToHex(coldCommit.commitment)
           //                     << " amount=" << coldCommit.amount << " term=" << coldCommit.term;
-          // }
-          // REMOVED: COLD migration (0xCE) — TransactionExtraColdMigration no longer issued
-          // else if (field.type() == typeid(TransactionExtraColdMigration)) {
-          //   const auto& migration = boost::get<TransactionExtraColdMigration>(field);
-          //
-          //   // Validate: the referenced original tx must exist and contain a legacy
-          //   // deposit output (MultisignatureOutput) with matching amount.
-          //   // Migration is ONLY for pre-v3 legacy deposits which use multisig outputs.
-          //   std::list<Crypto::Hash> txIds = {migration.originalTxHash};
-          //   std::list<Transaction> txs;
-          //   std::list<Crypto::Hash> missed;
-          //   getTransactions(txIds, txs, missed, false);
-          //   bool depositFound = false;
-          //   if (!txs.empty()) {
-          //     const auto& origTx = txs.front();
-          //     for (const auto& out : origTx.outputs) {
-          //       if (out.target.type() == typeid(MultisignatureOutput) &&
-          //           out.amount == migration.amount) {
-          //         depositFound = true;
-          //         break;
-          //       }
-          //     }
-          //     if (!depositFound) {
-          //       logger(INFO, BRIGHT_WHITE) << "Cold migration: original tx " << Common::podToHex(migration.originalTxHash)
-          //         << " has no matching legacy deposit output (amount=" << migration.amount << ")";
-          //     }
-          //   } else {
-          //     logger(WARNING) << "COLD migration rejected: original tx " << Common::podToHex(migration.originalTxHash)
-          //                     << " not found in blockchain";
-          //   }
-          //
-          //   // Also ensure this commitment hasn't already been registered
-          //   if (depositFound && !m_commitmentIndex.hasCommitment(migration.commitment)) {
-          //     // Look up original deposit's block height for legacy rate detection.
-          //     // The L2 contract needs the original deposit date (not migration date)
-          //     // to determine if legacy (pre-2026) interest rates apply.
-          //     uint32_t originalBlockHeight = block.height;  // fallback: migration block
-          //     auto origIt = m_indexManager.transactionMap().find(migration.originalTxHash);
-          //     if (origIt != m_indexManager.transactionMap().end()) {
-          //       originalBlockHeight = origIt->second.block;
-          //     }
-          //
-          //     CommitmentEntry entry;
-          //     entry.commitment = migration.commitment;
-          //     entry.txHash = migration.originalTxHash;  // Reference original deposit tx
-          //     entry.blockHeight = originalBlockHeight;  // Original deposit block, not migration block
-          //     entry.amount = migration.amount;
-          //     entry.term = migration.term;
-          //     entry.type = CommitmentEntry::Type::COLD;
-          //     entry.targetChainId = migration.targetChainId;
-          //     entry.isLegacyMigration = true;  // Confirmed: original tx has MultisignatureOutput
-          //     m_commitmentIndex.addCommitment(entry);
-          //
-          //     logger(DEBUGGING) << "COLD migration indexed: original=" << Common::podToHex(migration.originalTxHash)
-          //                       << " commitment=" << Common::podToHex(migration.commitment)
-          //                       << " amount=" << migration.amount
-          //                       << " originalBlock=" << originalBlockHeight;
-          //   } else if (!depositFound) {
-          //     logger(WARNING) << "COLD migration rejected: original tx " << Common::podToHex(migration.originalTxHash)
-          //                      << " has no legacy deposit (multisig) output matching amount=" << migration.amount;
-          //   }
           // }
           // REMOVED: 0xCB legacy bond registration and 0xCC bond claims.
           // No bond claims exist; new 0xCB/0xCC tags no longer parse.

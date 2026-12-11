@@ -1,3 +1,51 @@
+## No new MultisignatureOutput from v11; legacy multisig deposits stay withdrawable
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (Sonnet subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: `src/CryptoNoteConfig.h`, `src/CryptoNoteCore/Blockchain.cpp`, `src/SimpleWallet/SimpleWallet.{cpp,h}`, `tests/CoreTests/TreasuryCoreTests.cpp`
+
+Owner decision: from block major version v11 (mainnet height > 1,111,111, testnet v11 at 30) a block or pool transaction carrying any `MultisignatureOutput` (term 0, a deposit term or `HEAT_TERM`) is invalid. `multisigOutputsAllowed(majorVersion)` in `CryptoNoteConfig.h` names the rule; `Blockchain::check_tx_outputs` applies it with the major version it already resolves (the block's own version, or `getBlockMajorVersionForHeight(height)` when 0). Blocks before v11 validate as before. `MultisignatureInput` validation is untouched, so legacy deposits created before v11 withdraw at v11, v12 and later.
+
+Pool path: `Blockchain::checkTransactionInputs(tx, maxUsedBlock)` (used by `tx_memory_pool::add_tx`) calls `check_tx_outputs(tx, getCurrentBlockchainHeight(), getBlockMajorVersionForHeight(getCurrentBlockchainHeight()))`, the next block's version, so the pool refuses from the height where the next block is v11. No separate gate was needed.
+
+Withdrawal trace (nothing in master rejects a legacy withdrawal at v11/v12): `validateInput(MultisignatureInput)` checks amount index, used flag, unlock time, signature count, term equality, maturity `block + term <= current height` and signatures, with no version test. `Currency::getTransactionInputAmount` values the input at principal (interest is 0 by design). `classifyInputAsset` maps it to XFG. `check_inputs_types_supported` only needs tx version 2. The pool and block tests below exercise the full path at v11 and v12.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Version-gated refusal of MultisignatureOutput in `check_tx_outputs`; named predicate `multisigOutputsAllowed`; confirm pool path uses next block version | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
+| 2 | Trace legacy withdrawal (MultisignatureInput) through validation, settlement, pool, wallets; fix anything that rejects it | Claude Code (Sonnet subagent) | 2026-12-11 | DONE (nothing rejected it; no fix needed) |
+| 3 | Remove only provably unreachable multisig creation/migration code (inventory below) | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
+| 4 | Tests in `core_tests`: gate per version, pool and block refusal at v11, legacy term and term-0 withdrawals at v11 and v12; mutation-proven | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
+| 5 | Build in `build/` (Ninja, Release, tests on), run `core_tests` and `ctest` | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
+| 6 | CHANGELOG entry | Claude Code (Sonnet subagent) | 2026-12-11 | DONE |
+
+**Dead-code inventory**
+
+Removed (each proven unreachable):
+- `simple_wallet::migrate_legacy_deposit` (`SimpleWallet.cpp`, 186 lines) and its declaration in `SimpleWallet.h`, plus the commented `setHandler` line. Proof: `grep -rn migrate_legacy_deposit src tests` showed only the commented handler registration, the definition and the header declaration. The body returned "COLD deposits are no longer supported" before a commented-out block that built `TransactionExtraColdMigration` (the migration of old multisig deposits).
+- The commented-out `TransactionExtraColdMigration` (0xCE) indexing block in `Blockchain.cpp` (61 lines, commented code about validating a legacy `MultisignatureOutput` for migration).
+
+Kept:
+- Serialization of `MultisignatureOutput` / `MultisignatureInput`, the multisig output index (`IndexManager`), `validateInput`, connect/pop index updates, `getMultisigOutputReference`, `getOutByMSigGIndex` and the RPC and INode `getMultisignatureOutputByGlobalIndex`: needed to replay history and to withdraw.
+- `ITransaction::addOutput(amount, addresses, requiredSignatures, term)` and `addOutput(amount, MultisignatureOutput)`: test generators build pre-v11 history with them. No wallet or daemon code in `src` calls them.
+- `WalletGreen::prepareMultisignatureInputs`, WalletLegacy `prepareMultisignatureInputs`, `legacy_withdraw`, `TransfersConsumer` multisig scanning: withdrawal path.
+- `WalletGreen::createDeposit` and walletd `createDeposit`: they build `TransactionOutputCommitment` (HEAT CD), not multisig outputs.
+- `Currency::classifyOutputAsset` multisig branch: needed to classify replayed pre-v11 outputs.
+- Other commented COLD/0xCD remnants (`TransactionExtra.*`, `CommitmentIndex.cpp`, the 0xCD block in `Blockchain.cpp`, `SimpleWallet.cpp` gen_proof body): about COLD tags, not multisig outputs; left out of scope (see `docs/V11_LAUNCH_TODO.md` 10.2, which asks for owner approval).
+
+**Tests** (`tests/CoreTests/TreasuryCoreTests.cpp`, target `core_tests`): `testMultisigOutputPredicateFollowsTheVersion`, `testNewMultisigOutputsRefusedFromV11`, `testPoolAndBlocksTakeNoNewMultisigOutputAtV11`, `testLegacyMultisigDepositsStayWithdrawable`. Limitation: the legacy deposit output is injected into the tip block entry and the multisig index (`VaultCoreTestAccess::indexMultisigOutputInTip`) because funding a real pre-v11 deposit needs a ring-signed key input; the withdrawal then runs production `validateInput`, pool `add_tx` and real `addNewBlock` mining on a testnet chain.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `cd build && ninja -j4` (484 steps, exit 0, includes `core_tests`, SimpleWallet, fuegod) | Claude Code (Sonnet subagent) 2026-12-11 |
+| Tests pass | `./src/test_daemons/core_tests` -> `Passed: 1476 / 1476`. `ctest -j4`: 80/83 pass; `test_price_status` (live DefiLlama/CoinGecko HTTP), `test_sol_e2e` (needs CLI args) and `test_xmr_live_e2e` (live node) fail, none touch changed code | Claude Code (Sonnet subagent) 2026-12-11 |
+| Mutation: gate removed (`if (false && ...)`) | 1460 / 1473: fails on `txOutputsValid` v11/v12 and on pool/block lines of the v11 test | Claude Code (Sonnet subagent) 2026-12-11 |
+| Mutation: `validateInput` refuses at v11+ | 1458 / 1476: withdrawal lines fail for term and term-0 deposits at v11 and v12 | Claude Code (Sonnet subagent) 2026-12-11 |
+| All tasks done | DONE | Claude Code (Sonnet subagent) 2026-12-11 |
+
+---
+
 ## get_network_summary: single-pull aggregate stats RPC + explorer single-call refresh
 
 **Started**: 2026-12-04

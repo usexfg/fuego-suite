@@ -670,6 +670,12 @@ inline bool aliasOwnerRulesApply(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_12;
 }
 
+// Owner decision 2026-12-11: from v11 no block or pool transaction may create a
+// MultisignatureOutput. Spending existing ones (MultisignatureInput) is never gated.
+inline bool multisigOutputsAllowed(uint8_t blockMajorVersion) {
+  return blockMajorVersion < BLOCK_MAJOR_VERSION_11;
+}
+
 // Hearth taker-fee split for a block major version. Consensus paths must pass
 // the version of the block they are settling, never a default: a reorg replays
 // the block's own version and must recompute the same split.

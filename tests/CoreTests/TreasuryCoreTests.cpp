@@ -1282,6 +1282,24 @@ public:
     chain.processOrderbookForBlock(block, {}, height);
     return chain.isOrderbookInBootstrap();
   }
+  static uint32_t indexMultisigOutputInTip(Blockchain& chain, const Transaction& tx, uint64_t amount) {
+    Blockchain::BlockEntry tip = chain.m_blocks.back();
+    const uint32_t tipIndex = static_cast<uint32_t>(chain.m_blocks.size() - 1);
+    Blockchain::TransactionEntry entry{};
+    entry.tx = tx;
+    tip.transactions.push_back(entry);
+    chain.m_blocks.pop_back();
+    chain.m_blocks.push_back(tip);
+    auto& usages = chain.m_indexManager.multisigOutputs()[amount];
+    usages.push_back({TxIndex{tipIndex, static_cast<uint16_t>(tip.transactions.size() - 1)}, 0, false});
+    return static_cast<uint32_t>(usages.size() - 1);
+  }
+  static bool multisigOutputSpent(Blockchain& chain, uint64_t amount, uint32_t outputIndex) {
+    return chain.m_indexManager.multisigOutputs().data().at(amount).at(outputIndex).isUsed;
+  }
+  static bool inputsValidAt(Blockchain& chain, const Transaction& tx, uint8_t blockMajorVersion) {
+    return chain.checkTransactionInputs(tx, nullptr, blockMajorVersion);
+  }
   static bool pushTx(Blockchain& chain, Blockchain::BlockEntry& block) {
     return chain.pushTransaction(block, getObjectHash(block.transactions[1].tx), TxIndex{block.height, 1});
   }
@@ -3242,7 +3260,8 @@ AccountPublicAddress newMinerAddress() {
 
 // Built the way core::get_block_template builds one, so pushBlock sees what a
 // node's own miner would hand it.
-Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool payRemint) {
+Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool payRemint,
+                        uint64_t fee = 0, const std::vector<Crypto::Hash>& transactionHashes = {}) {
   Blockchain& chain = t.chain;
   const uint32_t height = chain.getCurrentBlockchainHeight();
   Block b = boost::value_initialized<Block>();
@@ -3255,6 +3274,7 @@ Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool pa
     b.parentBlock.minorVersion = BLOCK_MINOR_VERSION_0;
     b.parentBlock.transactionCount = 1;
   }
+  b.transactionHashes = transactionHashes;
   uint64_t remint = 0;
   if (b.majorVersion >= BLOCK_MAJOR_VERSION_11) {
     b.hearthState = chain.currentHearthState();
@@ -3262,7 +3282,7 @@ Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool pa
   }
   const uint64_t burned = chain.getBurnedXfgAtHeight(height - 1);
   TEST(t.currency.constructMinerTx(b.majorVersion, height, chain.getCurrentCumulativeBlocksizeLimit() / 2,
-                                   chain.getCoinsInCirculation(), 0, 0, miner, b.baseTransaction,
+                                   chain.getCoinsInCirculation(), 0, fee, miner, b.baseTransaction,
                                    BinaryArray(), 1, burned, 0, remint));
   return b;
 }
@@ -3401,6 +3421,166 @@ void testPoolDropsRegistrationFailingTheOwnerRule() {
   TEST(t.chain.aliasTagsCannotApply(standardOwned));
   TEST(!t.chain.aliasTagsCannotApply(funsaOwned));
   TEST(!t.chain.aliasTagsCannotApply(plain));
+}
+
+Transaction legacyMultisigTx(const KeyPair& owner, uint64_t amount, uint32_t term) {
+  MultisignatureOutput target{};
+  target.keys.push_back(owner.publicKey);
+  target.requiredSignatureCount = 1;
+  target.term = term;
+  Transaction tx{};
+  tx.version = TRANSACTION_VERSION_2;
+  tx.outputs.push_back(TransactionOutput{amount, target});
+  return tx;
+}
+
+TransactionOutput payToNewKey(uint64_t amount) {
+  KeyOutput target{};
+  target.key = generateKeyPair().publicKey;
+  return TransactionOutput{amount, target};
+}
+
+TransactionOutput payToNewMultisig(uint64_t amount, uint32_t term) {
+  MultisignatureOutput target{};
+  target.keys.push_back(generateKeyPair().publicKey);
+  target.requiredSignatureCount = 1;
+  target.term = term;
+  return TransactionOutput{amount, target};
+}
+
+Transaction withdrawalOfLegacyMultisig(const KeyPair& owner, uint64_t amount, uint32_t term, uint32_t outputIndex,
+                                       const TransactionOutput& payout) {
+  Transaction tx{};
+  tx.version = TRANSACTION_VERSION_2;
+  tx.inputs.push_back(MultisignatureInput{amount, 1, outputIndex, term});
+  tx.outputs.push_back(payout);
+  Crypto::Signature signature;
+  Crypto::generate_signature(getObjectHash(*static_cast<const TransactionPrefix*>(&tx)),
+                             owner.publicKey, owner.secretKey, signature);
+  tx.signatures.push_back({signature});
+  return tx;
+}
+
+struct LegacyMultisigDeposit {
+  KeyPair owner = generateKeyPair();
+  uint64_t amount = 0;
+  uint32_t term = 0;
+  uint32_t outputIndex = 0;
+};
+
+LegacyMultisigDeposit createLegacyDepositBeforeV11(TestChain& t, uint32_t term, uint32_t atHeight) {
+  LegacyMultisigDeposit deposit;
+  deposit.amount = t.currency.depositMinAmount();
+  deposit.term = term;
+  TEST(mineUpTo(t, newMinerAddress(), atHeight));
+  TEST(t.chain.getBlockMajorVersionForHeight(t.chain.getCurrentBlockchainHeight()) < BLOCK_MAJOR_VERSION_11);
+  deposit.outputIndex = VaultCoreTestAccess::indexMultisigOutputInTip(
+      t.chain, legacyMultisigTx(deposit.owner, deposit.amount, term), deposit.amount);
+  return deposit;
+}
+
+Transaction withdrawal(const LegacyMultisigDeposit& deposit, const TransactionOutput& payout) {
+  return withdrawalOfLegacyMultisig(deposit.owner, deposit.amount, deposit.term, deposit.outputIndex, payout);
+}
+
+bool poolAccepts(TestChain& t, const Transaction& tx, bool keptByBlock = false) {
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  return t.pool.add_tx(tx, tvc, keptByBlock, t.chain.getCurrentBlockchainHeight()) && !tvc.m_verification_failed;
+}
+
+bool mineBlockCarrying(TestChain& t, const Transaction& tx, uint64_t fee) {
+  return mineAndConnect(t, nextBlockTemplate(t, newMinerAddress(), true, fee, {getObjectHash(tx)}));
+}
+
+void testMultisigOutputPredicateFollowsTheVersion() {
+  for (uint8_t v = BLOCK_MAJOR_VERSION_1; v < BLOCK_MAJOR_VERSION_11; ++v) TEST(multisigOutputsAllowed(v));
+  TEST(!multisigOutputsAllowed(BLOCK_MAJOR_VERSION_11));
+  TEST(!multisigOutputsAllowed(BLOCK_MAJOR_VERSION_12));
+}
+
+void testNewMultisigOutputsRefusedFromV11() {
+  TestChain t("multisig_gate_outputs", true);
+  TEST(t.ok);
+  const uint64_t amount = t.currency.depositMinAmount();
+  const uint32_t v11Height = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  for (uint32_t term : {0u, t.currency.depositMinTerm(), t.currency.depositMaxTerm(), parameters::HEAT_TERM}) {
+    Transaction tx{};
+    tx.version = TRANSACTION_VERSION_2;
+    tx.outputs.push_back(payToNewMultisig(amount, term));
+    TEST(VaultCoreTestAccess::txOutputsValid(t.chain, tx, v11Height, BLOCK_MAJOR_VERSION_10));
+    TEST(!VaultCoreTestAccess::txOutputsValid(t.chain, tx, v11Height + 1, BLOCK_MAJOR_VERSION_11));
+    TEST(!VaultCoreTestAccess::txOutputsValid(t.chain, tx, v11Height + 100, BLOCK_MAJOR_VERSION_12));
+  }
+  Transaction plain{};
+  plain.version = TRANSACTION_VERSION_2;
+  plain.outputs.push_back(payToNewKey(amount));
+  TEST(VaultCoreTestAccess::txOutputsValid(t.chain, plain, v11Height + 1, BLOCK_MAJOR_VERSION_11));
+}
+
+void testPoolAndBlocksTakeNoNewMultisigOutputAtV11() {
+  const uint32_t v11Height = parameters::TESTNET_UPGRADE_HEIGHT_V11;
+  const uint32_t depositHeight = 15;
+
+  TestChain beforeV11("multisig_gate_pool_v10", true);
+  TEST(beforeV11.ok);
+  const LegacyMultisigDeposit oldDeposit = createLegacyDepositBeforeV11(beforeV11, 0, depositHeight);
+  TEST(mineUpTo(beforeV11, newMinerAddress(), v11Height - 3));
+  TEST(beforeV11.chain.getBlockMajorVersionForHeight(beforeV11.chain.getCurrentBlockchainHeight()) == BLOCK_MAJOR_VERSION_10);
+  const uint64_t fee = beforeV11.currency.minimumFee();
+  const Transaction rollover = withdrawal(oldDeposit, payToNewMultisig(oldDeposit.amount - fee, 0));
+  TEST(poolAccepts(beforeV11, rollover));
+  TEST(mineBlockCarrying(beforeV11, rollover, fee));
+  TEST(VaultCoreTestAccess::multisigOutputSpent(beforeV11.chain, oldDeposit.amount, oldDeposit.outputIndex));
+
+  TestChain atV11("multisig_gate_pool_v11", true);
+  TEST(atV11.ok);
+  const LegacyMultisigDeposit deposit = createLegacyDepositBeforeV11(atV11, 0, depositHeight);
+  const LegacyMultisigDeposit secondDeposit = createLegacyDepositBeforeV11(atV11, 0, depositHeight + 1);
+  TEST(mineUpTo(atV11, newMinerAddress(), v11Height + 2));
+  TEST(atV11.chain.getBlockMajorVersionForHeight(atV11.chain.getCurrentBlockchainHeight()) == BLOCK_MAJOR_VERSION_11);
+  const Transaction sameRollover = withdrawal(deposit, payToNewMultisig(deposit.amount - fee, 0));
+  TEST(VaultCoreTestAccess::inputsValidAt(atV11.chain, sameRollover, BLOCK_MAJOR_VERSION_11));
+  TEST(!poolAccepts(atV11, sameRollover));
+  const Transaction termRollover =
+      withdrawal(secondDeposit, payToNewMultisig(secondDeposit.amount - fee, atV11.currency.depositMinTerm()));
+  TEST(VaultCoreTestAccess::inputsValidAt(atV11.chain, termRollover, BLOCK_MAJOR_VERSION_11));
+  TEST(!poolAccepts(atV11, termRollover));
+
+  const uint32_t heightBefore = atV11.chain.getCurrentBlockchainHeight();
+  TEST(poolAccepts(atV11, sameRollover, true));
+  TEST(!mineBlockCarrying(atV11, sameRollover, fee));
+  TEST(atV11.chain.getCurrentBlockchainHeight() == heightBefore);
+  TEST(!VaultCoreTestAccess::multisigOutputSpent(atV11.chain, deposit.amount, deposit.outputIndex));
+}
+
+void testLegacyMultisigWithdrawsAtV11AndV12(bool termDeposit, uint32_t spendHeight, uint8_t spendVersion, const std::string& tag) {
+  const uint32_t v12Height = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 5;
+  TestChain t(tag, [v12Height](CurrencyBuilder& builder) {
+    builder.testnet(true).upgradeHeightV12(v12Height);
+  });
+  TEST(t.ok);
+  const LegacyMultisigDeposit deposit = createLegacyDepositBeforeV11(t, termDeposit ? t.currency.depositMinTerm() : 0, 15);
+  const uint64_t fee = t.currency.minimumFee();
+  const Transaction toKey = withdrawal(deposit, payToNewKey(deposit.amount - fee));
+  if (termDeposit) {
+    TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, toKey, BLOCK_MAJOR_VERSION_10));
+  }
+  TEST(mineUpTo(t, newMinerAddress(), spendHeight));
+  TEST(t.chain.getBlockMajorVersionForHeight(t.chain.getCurrentBlockchainHeight()) == spendVersion);
+  TEST(VaultCoreTestAccess::inputsValidAt(t.chain, toKey, spendVersion));
+  TEST(poolAccepts(t, toKey));
+  TEST(mineBlockCarrying(t, toKey, fee));
+  TEST(VaultCoreTestAccess::multisigOutputSpent(t.chain, deposit.amount, deposit.outputIndex));
+  TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, toKey, spendVersion));
+}
+
+void testLegacyMultisigDepositsStayWithdrawable() {
+  const uint32_t v11Spend = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 2;
+  const uint32_t v12Spend = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 5 + 2;
+  testLegacyMultisigWithdrawsAtV11AndV12(true, v11Spend, BLOCK_MAJOR_VERSION_11, "legacy_term_v11");
+  testLegacyMultisigWithdrawsAtV11AndV12(true, v12Spend, BLOCK_MAJOR_VERSION_12, "legacy_term_v12");
+  testLegacyMultisigWithdrawsAtV11AndV12(false, v11Spend, BLOCK_MAJOR_VERSION_11, "legacy_term0_v11");
+  testLegacyMultisigWithdrawsAtV11AndV12(false, v12Spend, BLOCK_MAJOR_VERSION_12, "legacy_term0_v12");
 }
 
 // Settlement refuses a user order whose id carries the pool prefix, so wallet
@@ -3598,6 +3778,10 @@ int main() {
   testUserOrderIdsNeverCarryThePoolPrefix();
   testPoolSettlementRefusesAliasTagAtV11();
   testPoolDropsRegistrationFailingTheOwnerRule();
+  testMultisigOutputPredicateFollowsTheVersion();
+  testNewMultisigOutputsRefusedFromV11();
+  testPoolAndBlocksTakeNoNewMultisigOutputAtV11();
+  testLegacyMultisigDepositsStayWithdrawable();
   testCoinbaseMintsOnlyKeyOutputsFromV11();
   testCoinbaseCommitmentIsNoRingMemberFromV11();
   testBankingIndexTallyAndReversal();

@@ -1,3 +1,32 @@
+## 0xFF AuntPoL fund carries HEAT only from v11 (owner decision, option a)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commits, not pushed)
+**Scope**: `Blockchain.cpp`, `TransactionExtra.h`, `WalletLegacy`, `AuntPolCoreTests.cpp`, `WalletInputReservationTest.cpp`, AGENTS.md, `docs/changelog.mdx`, `docs/releasenotes/RELEASE_NOTES_V11.md`, `docs/plans/backlog.md`
+
+Supersedes the XFG 50/50 Eternal Flame / PWR split of the entry "0xFF treasury fund XFG splits 50/50 between the Eternal Flame and the SWF (v11+)". From v11 an XFG 0xFF is refused; XFG supports the protocol only through the 0x1D AuntPoL fee tag. Only the collateral half of a mint burn credits the PWR.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `validateSettlement` refuses a 0xFF whose asset is not HEAT (`AUNTPOL_FUND_ASSET_HEAT`) or whose amount is 0; block validation and `checkTransactionSettlement` (pool) both go through it | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | Removed `FundXfgSplit`, `splitFundXfg`, `fundXfgBurned`, the Eternal Flame and total-burn credit in `pushToBankingIndex` and its rescan, the PWR credit in `pushTransaction` and its reversal in `popTransaction` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 3 | Block cache archive version 26 -> 27: a cache built by the split code may hold XFG fund credits | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | `WalletLegacy::donateToAuntPol` (wallet RPC `donate`) throws and names `pay_auntpol_fee` / `auntpol_fee`; `makeDonateToAuntPolRequest` removed. Refusal chosen over a transparent 0x1D payment: the fee tag pays a counted fee with a binding, so it is not the same transaction | Claude Code (subagent) | 2026-12-11 | DONE |
+| 5 | Tests: XFG fund refused in `validateSettlement` and the pool at a v11 tip, HEAT fund settles, HEAT fund credits only the HEAT reserve and pops back exactly (push/pop, connect/rebuild/disconnect), a v10 block applies nothing, wallet refusal | Claude Code (subagent) | 2026-12-11 | DONE |
+| 6 | Docs: AGENTS.md, `docs/changelog.mdx`, `RELEASE_NOTES_V11.md`, `docs/plans/backlog.md` | Claude Code (subagent) | 2026-12-11 | DONE |
+
+Unchanged on purpose: pre-v11 behaviour. A block below v11 carrying 0xFF is refused as before (`hasAuntPolFund` check) and a v10 block applies nothing (`pushTransaction` and `popTransaction` read the tag only from v11). The wire format and the parser are unchanged, so asset 0 still parses and is refused at validation. `pushTransaction` does not re-check the asset: replay trusts validation, like every other settlement tag.
+
+Mutation checks: widening the refusal to `asset > HEAT` fails 5 tests in `core_tests` (1975 / 1980); dropping the pop reversal of the HEAT reserve fails 4 (1976 / 1980); making `donateToAuntPol` return instead of throw fails `WalletAuntPolDonation`.
+
+| Gate | Result | Evidence | Signed |
+|------|--------|----------|--------|
+| Build compiles | PASS | full `ninja -j4` in `build` | Claude Code (subagent), 2026-12-11 |
+| Tests pass | PASS | `core_tests` Passed: 1980 / 1980 (baseline 1962); `wallet_input_reservation_tests` 16 / 16; ctest in the commit report | Claude Code (subagent), 2026-12-11 |
+| All tasks done | PASS | tasks 1-6 | Claude Code (subagent), 2026-12-11 |
+
+---
 ## Remove "treasury" and the last "swf" names; RPC renames (task B3)
 
 **Started**: 2026-12-11

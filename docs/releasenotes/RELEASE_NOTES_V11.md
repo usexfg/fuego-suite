@@ -45,7 +45,7 @@ vault drain primitive.
 - The taker pays a 1% fee (`HEARTH_FEE_BPS = 100`). The split is versioned so that reorg replay recomputes the split the block settled. At v11, 30% accrues in the HEAT-denominated `cdHearthFeeAccumulator` and is minted into `CD_APY_POOL` at the epoch boundary, while 70% is the maker rebate paid to auction makers (or to LPs when the pool is the counterparty). At v12 the split flips to 70% CD and 30% maker.
 - Consumed XFG is burned 50/50 between the Eternal Flame and the PWR.
 - The bootstrap window runs `bootstrapBlocks()` blocks of AMM-only operation after the upgrade (mainnet 144, testnet 72), from the first v11 block; the call auction starts at the next block. It is a function of height, so nodes agree however they reached a block.
-- The **AuntPoLHearth** maintains the protocol's own ratio-paired LP position. **Both legs are funded by the 1% mint premium**: the withheld premium XFG is the XFG leg, and the HEAT it buys is the HEAT leg (plus HEAT donations). The two legs are never cross-converted, and no PWR transfer is involved. The position compounds and drives bootstrap repayment through the two-leg owned-reserves check.
+- The **AuntPoLHearth** maintains the protocol's own ratio-paired LP position. **Both legs are funded by the 1% mint premium**: the withheld premium XFG is the XFG leg, and the HEAT it buys is the HEAT leg (plus HEAT donations; the 0xFF fund tag carries HEAT only from v11, an XFG fund is refused in blocks and by the pool, and XFG is paid through the 0x1D AuntPoL fee tag: walletd `pay_auntpol_fee`, SimpleWallet `auntpol_fee`). The two legs are never cross-converted, and no PWR transfer is involved. The position compounds and drives bootstrap repayment through the two-leg owned-reserves check.
 
 ---
 

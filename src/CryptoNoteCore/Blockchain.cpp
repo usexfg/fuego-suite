@@ -295,6 +295,14 @@ bool heatwaveStateTagsApply(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_11;
 }
 
+// XFG per HEAT as released 1.10.x nodes price a v10 mint: the pool's reserve
+// ratio, or 1 while the pool is empty.
+CryptoNote::FixedPoint64 v10PoolRate(const CryptoNote::AmmPoolState& pool) {
+  return (!pool.isEmpty() && pool.reserveHeat > 0)
+      ? CryptoNote::FixedPoint64::fromRatio(pool.reserveXfg, pool.reserveHeat)
+      : CryptoNote::FixedPoint64::fromUint64(1);
+}
+
 struct FundXfgSplit {
   uint64_t eternalFlame;
   uint64_t pwr;
@@ -4109,16 +4117,12 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     // checked by validateSettlement.
     bool hasHeatMintAuth = false;
     uint64_t authXfgBurned = 0, authHeatMinted = 0;
-    bool hasAmmSwapAuth = false;
-    uint8_t ammSwapDirection = 0;
     bool hasMarketBuyAuth = false;
     bool hasMarketSellAuth = false;
     bool hasHeatSendAuth = false;
     bool hasLimitDeposit = false;
     bool hasLimitWithdraw = false;
     bool hasAuntPolFund = false;
-    uint8_t auntPolFundAsset = 0;
-    uint64_t auntPolFundAmount = 0;
 
     if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10) {
       inAssets = getTransactionInputAssetAmounts(transactions[i], block.height);
@@ -4138,18 +4142,12 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
             hasMarketSellAuth = true;
           } else if (field.type() == typeid(TransactionExtraHeatSendAuth)) {
             hasHeatSendAuth = true;
-          } else if (field.type() == typeid(TransactionExtraAmmSwapAuth)) {
-            hasAmmSwapAuth = true;
-            ammSwapDirection = boost::get<TransactionExtraAmmSwapAuth>(field).direction;
           } else if (field.type() == typeid(TransactionExtraLimitDeposit)) {
             hasLimitDeposit = true;
           } else if (field.type() == typeid(TransactionExtraLimitWithdraw)) {
             hasLimitWithdraw = true;
-          } else if (field.type() == typeid(TransactionExtraAuntPolFund) && !hasAuntPolFund) {
-            const auto& fund = boost::get<TransactionExtraAuntPolFund>(field);
+          } else if (field.type() == typeid(TransactionExtraAuntPolFund)) {
             hasAuntPolFund = true;
-            auntPolFundAsset = fund.asset;
-            auntPolFundAmount = fund.amount;
           }
         }
       }
@@ -4179,24 +4177,17 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
         block.bl.majorVersion < BLOCK_MAJOR_VERSION_11) {
       uint64_t xfgFee = fee;
       if (hasHeatMintAuth) {
-        // Fee = XFG inputs - XFG change outputs - XFG burned (burn is not a fee).
-        // AuntPoL-fund XFG is burned too — exclude it from the fee.
-        uint64_t fundXfg = (hasAuntPolFund && auntPolFundAsset == 0)
-            ? auntPolFundAmount : 0;
-        xfgFee = (inAssets.xfg > outAssets.xfg + authXfgBurned + fundXfg)
-          ? inAssets.xfg - outAssets.xfg - authXfgBurned - fundXfg
-          : 0;
-        // XFG conservation: inputs must cover XFG outputs + fee + burn amount
-        if (inAssets.xfg < outAssets.xfg + xfgFee + authXfgBurned) {
+        // Released 1.10.x nodes judge a v10 mint by this rule and no other:
+        // the fee is inputs minus every output, HEAT included, and the pool
+        // rate prices the burn that fee leaves.
+        if (inAssets.xfg < outAssets.xfg + xfgFee + authXfgBurned ||
+            inAssets.heat + authHeatMinted != outAssets.heat) {
           isTransactionValid = false;
-          logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " HEAT mint XFG balance mismatch: xfg_in=" << inAssets.xfg
-            << " xfg_out=" << outAssets.xfg << " fee=" << xfgFee << " burn=" << authXfgBurned;
-        }
-        // HEAT conservation: minted HEAT must appear in outputs
-        if (inAssets.heat + authHeatMinted != outAssets.heat) {
+          logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " HEAT mint auth balance mismatch";
+        } else if (!m_heatMintEngine.validateV10MintAuth(transactions[i], fee, v10PoolRate(m_ammPool),
+                                                         authXfgBurned, authHeatMinted)) {
           isTransactionValid = false;
-          logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " HEAT mint HEAT balance mismatch: heat_in=" << inAssets.heat
-            << " heat_out=" << outAssets.heat << " minted=" << authHeatMinted;
+          logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " HEAT mint auth validation failed";
         }
        } else if (hasHeatSendAuth) {
          // HEAT send: conservation of both XFG and HEAT; the transfer itself
@@ -4206,34 +4197,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
            isTransactionValid = false;
            logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " HEAT send balance mismatch";
          }
-       } else if (hasAmmSwapAuth) {
-           // Legacy pre-v11 validation (Q64.64 XFG per HEAT) — bit-identical to original.
-           FixedPoint64 poolRate = (!m_ammPool.isEmpty() && m_ammPool.reserveHeat > 0)
-             ? FixedPoint64::fromRatio(m_ammPool.reserveXfg, m_ammPool.reserveHeat)
-             : FixedPoint64::fromUint64(1);
-
-           if (ammSwapDirection == 0) {
-             uint64_t xfgBurned = inAssets.xfg - outAssets.xfg - xfgFee;
-             FixedPoint64 xfgFp = FixedPoint64::fromUint64(xfgBurned);
-             FixedPoint64 expectedHeatFp = xfgFp.div(poolRate);
-             uint64_t expectedHeat = expectedHeatFp.toUint64();
-
-             if (outAssets.heat > expectedHeat || inAssets.lp != outAssets.lp) {
-               isTransactionValid = false;
-               logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " AMM swap XFG->HEAT validation failed: expected HEAT=" << expectedHeat << " actual=" << outAssets.heat;
-             }
-           } else {
-             uint64_t heatDeposited = inAssets.heat - outAssets.heat;
-             FixedPoint64 heatFp = FixedPoint64::fromUint64(heatDeposited);
-             FixedPoint64 expectedXfgFp = heatFp.mul(poolRate);
-             uint64_t expectedXfg = expectedXfgFp.toUint64();
-
-             if (outAssets.xfg > expectedXfg || inAssets.lp != outAssets.lp) {
-               isTransactionValid = false;
-               logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " AMM swap HEAT->XFG validation failed: expected XFG=" << expectedXfg << " actual=" << outAssets.xfg;
-             }
-           }
-                } else if (hasMarketBuyAuth) {
+       } else if (hasMarketBuyAuth) {
         // Market buy: user commits HEAT to buy XFG. At validation time,
         // XFG is conserved; settlement locks/spends HEAT at block finalization.
         if (inAssets.xfg < outAssets.xfg + xfgFee ||

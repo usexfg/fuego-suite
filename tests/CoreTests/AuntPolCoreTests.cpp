@@ -1317,6 +1317,13 @@ public:
   static void resetToStartup(Blockchain& chain) { chain.rebuildCache(); }
   static size_t epochSnapshotCount(const Blockchain& chain) { return chain.m_epochSnapshots.size(); }
   static uint32_t newestEpochSnapshotHeight(const Blockchain& chain) { return chain.m_epochSnapshots.back().first; }
+  static bool pushBlockWithTransactions(Blockchain& chain, const Block& block, const std::vector<Transaction>& transactions) {
+    block_verification_context bvc = boost::value_initialized<block_verification_context>();
+    Crypto::Hash id;
+    return get_block_hash(block, id) &&
+           chain.pushBlock(block, transactions, id, bvc, chain.getCurrentBlockchainHeight()) &&
+           bvc.m_added_to_main_chain && !bvc.m_verification_failed;
+  }
   static void setAmmReserves(Blockchain& chain, uint64_t xfg, uint64_t heat) {
     chain.m_ammPool.reserveXfg = xfg;
     chain.m_ammPool.reserveHeat = heat;
@@ -4073,7 +4080,7 @@ Block nextBlockTemplate(TestChain& t, const AccountPublicAddress& miner, bool pa
   return b;
 }
 
-bool mineAndConnect(TestChain& t, Block b) {
+bool solveBlock(TestChain& t, Block& b) {
   if (b.majorVersion >= BLOCK_MAJOR_VERSION_2) {
     TransactionExtraMergeMiningTag tag = boost::value_initialized<TransactionExtraMergeMiningTag>();
     if (!get_aux_block_header_hash(b, tag.merkleRoot)) return false;
@@ -4088,8 +4095,12 @@ bool mineAndConnect(TestChain& t, Block b) {
     b.nonce = nonce;
     solved = t.currency.checkProofOfWork(context, b, difficulty, proofOfWork);
   }
+  return solved;
+}
+
+bool mineAndConnect(TestChain& t, Block b) {
   block_verification_context bvc = boost::value_initialized<block_verification_context>();
-  return solved && t.chain.addNewBlock(b, bvc) && bvc.m_added_to_main_chain && !bvc.m_verification_failed;
+  return solveBlock(t, b) && t.chain.addNewBlock(b, bvc) && bvc.m_added_to_main_chain && !bvc.m_verification_failed;
 }
 
 bool mineUpTo(TestChain& t, const AccountPublicAddress& miner, uint32_t nextHeight) {
@@ -4662,6 +4673,204 @@ void testAuntPolFeeBuyOracleIgnoresHeldDownSpot() {
   TEST(after.carry == 1000 * C);
 }
 
+// A coinbase output the miner can spend: its amount, key pair and global index.
+struct MinedOutput {
+  uint64_t amount;
+  Crypto::PublicKey key;
+  Crypto::SecretKey secret;
+  uint32_t globalIndex;
+};
+
+MinedOutput largestCoinbaseOutput(TestChain& t, const AccountBase& miner, uint32_t height) {
+  Block block;
+  TEST(t.chain.getBlockByHash(t.chain.getBlockIdByHeight(height), block));
+  const Transaction& coinbase = block.baseTransaction;
+  size_t largest = 0;
+  for (size_t i = 1; i < coinbase.outputs.size(); ++i) {
+    if (coinbase.outputs[i].amount > coinbase.outputs[largest].amount) largest = i;
+  }
+  const AccountKeys& keys = miner.getAccountKeys();
+  Crypto::KeyDerivation derivation;
+  TEST(Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(coinbase.extra), keys.viewSecretKey, derivation));
+  MinedOutput output{};
+  output.amount = coinbase.outputs[largest].amount;
+  TEST(Crypto::derive_public_key(derivation, largest, keys.address.spendPublicKey, output.key));
+  TEST(output.key == boost::get<KeyOutput>(coinbase.outputs[largest].target).key);
+  Crypto::derive_secret_key(derivation, largest, keys.spendSecretKey, output.secret);
+  std::vector<uint32_t> globalIndexes;
+  TEST(t.chain.getTransactionOutputGlobalIndexes(getObjectHash(coinbase), globalIndexes));
+  output.globalIndex = globalIndexes[largest];
+  return output;
+}
+
+TransactionOutput keyedCommitmentOut(uint64_t amount, uint32_t term) {
+  TransactionOutput out = commitmentOut(amount, term);
+  boost::get<TransactionOutputCommitment>(out.target).commitKey = generateKeyPair().publicKey;
+  return out;
+}
+
+TransactionOutput payToFreshKey(uint64_t amount) {
+  TransactionOutput out;
+  out.amount = amount;
+  out.target = KeyOutput{generateKeyPair().publicKey};
+  return out;
+}
+
+Transaction spendMinedOutput(const MinedOutput& source, const std::vector<TransactionOutput>& outputs,
+                             const std::vector<uint8_t>& extra) {
+  Transaction tx{};
+  tx.version = TRANSACTION_VERSION_2;
+  KeyInput input{};
+  input.amount = source.amount;
+  input.outputIndexes = {source.globalIndex};
+  Crypto::generate_key_image(source.key, source.secret, input.keyImage);
+  tx.inputs.push_back(input);
+  tx.outputs = outputs;
+  tx.extra = extra;
+  std::vector<const Crypto::PublicKey*> ring = {&source.key};
+  std::vector<Crypto::Signature> signatures(1);
+  Crypto::generate_ring_signature(getObjectHash(*static_cast<const TransactionPrefix*>(&tx)), input.keyImage, ring,
+                                  source.secret, 0, signatures.data());
+  tx.signatures.push_back(signatures);
+  return tx;
+}
+
+uint64_t feeOfAllAssets(const Transaction& tx) {
+  uint64_t in = 0, out = 0;
+  for (const auto& input : tx.inputs) in += boost::get<KeyInput>(input).amount;
+  for (const auto& output : tx.outputs) out += output.amount;
+  return in - out;
+}
+
+// Mines the next block carrying `tx` and pushes it through the real block
+// validation, with the coinbase claiming exactly the fee released nodes compute.
+bool blockWithTransactionConnects(TestChain& t, const AccountPublicAddress& miner, const Transaction& tx) {
+  Block block = nextBlockTemplate(t, miner, true, feeOfAllAssets(tx), {getObjectHash(tx)});
+  return solveBlock(t, block) && VaultCoreTestAccess::pushBlockWithTransactions(t.chain, block, {tx});
+}
+
+struct V10MintChain {
+  TestChain chain;
+  AccountBase miner;
+  std::vector<MinedOutput> sources;
+
+  explicit V10MintChain(const std::string& tag) : chain(tag, true) {
+    miner.generate();
+    TEST(chain.ok);
+    TEST(mineUpTo(chain, miner.getAccountKeys().address, parameters::TESTNET_UPGRADE_HEIGHT_V10 + 1));
+    TEST(chain.chain.getBlockMajorVersionForHeight(chain.chain.getCurrentBlockchainHeight()) == BLOCK_MAJOR_VERSION_10);
+    TEST(chain.chain.getCurrentBlockchainHeight() < chain.currency.heatwaveTagCutoffHeight());
+    for (uint32_t height = 1; height <= 8; ++height) sources.push_back(largestCoinbaseOutput(chain, miner, height));
+  }
+
+  // A mint spending sources[index]: heat = half the input, a quarter back as
+  // change, so the fee over all assets is the other quarter and the burn that
+  // fee leaves for the pool-rate rule is exactly `heat`.
+  Transaction mint(size_t index, uint64_t declaredBurn, uint64_t declaredHeat) const {
+    const uint64_t heat = sources[index].amount / 2;
+    std::vector<uint8_t> extra;
+    TEST(addHeatMintAuthToExtra(extra, declaredBurn, declaredHeat));
+    return spendMinedOutput(sources[index],
+                            {keyedCommitmentOut(heat, parameters::HEAT_TERM), payToFreshKey(sources[index].amount / 4)}, extra);
+  }
+  uint64_t heatOf(size_t index) const { return sources[index].amount / 2; }
+  bool connects(const Transaction& tx) { return blockWithTransactionConnects(chain, miner.getAccountKeys().address, tx); }
+  void priceAt(uint64_t reserveXfg, uint64_t reserveHeat) {
+    VaultCoreTestAccess::setAmmReserves(chain.chain, reserveXfg, reserveHeat);
+  }
+};
+
+// Released 1.10.x nodes accept a v10 block's HEAT mint only when the burn their
+// rule derives (inputs minus outputs minus a fee that already holds every
+// asset) buys the minted HEAT at the pool's reserve ratio. A node that judged a
+// v10 mint by conservation alone would take blocks they refuse: a chain split
+// before v11, and HEAT minted at any price.
+void testV10MintFollowsTheReleasedNodeRule() {
+  const uint64_t C = parameters::COIN;
+  V10MintChain v10("v10_mint_released_rule");
+  const uint32_t tip = v10.chain.chain.getCurrentBlockchainHeight();
+
+  const uint64_t heat = v10.heatOf(0);
+  TEST(heat > 0);
+
+  // Seeded pool, 8 XFG per HEAT: every mint is above the burn at the pool rate.
+  TEST(v10.chain.chain.getAmmPool().reserveXfg > v10.chain.chain.getAmmPool().reserveHeat);
+  TEST(!v10.connects(v10.mint(0, heat, heat)));
+  TEST(v10.chain.chain.getCurrentBlockchainHeight() == tip);
+
+  // Rate 2: still above the pool rate.
+  v10.priceAt(2000 * C, 1000 * C);
+  TEST(!v10.connects(v10.mint(1, v10.heatOf(1), v10.heatOf(1))));
+
+  // One atomic above rate 1: the quotient rounds down to heat - 1.
+  v10.priceAt(1000 * C + 1, 1000 * C);
+  TEST(!v10.connects(v10.mint(2, v10.heatOf(2), v10.heatOf(2))));
+
+  // At rate 1 the declared burn may not exceed the burn the transaction shows,
+  // nor the declared HEAT differ from the HEAT it carries.
+  v10.priceAt(1000 * C, 1000 * C);
+  TEST(!v10.connects(v10.mint(3, v10.heatOf(3) + 1, v10.heatOf(3))));
+  TEST(!v10.connects(v10.mint(3, v10.heatOf(3), v10.heatOf(3) - 1)));
+  TEST(v10.chain.chain.getCurrentBlockchainHeight() == tip);
+
+  // Priced at the pool rate, the same mint connects.
+  TEST(v10.connects(v10.mint(4, v10.heatOf(4), v10.heatOf(4))));
+  TEST(v10.chain.chain.getCurrentBlockchainHeight() == tip + 1);
+}
+
+// The rule's arithmetic, off any chain: the burn is what the fee leaves, the
+// cap is that burn divided by the pool ratio and truncated, so a ratio above 1
+// by a single reserve atom already caps the mint below the HEAT it carries.
+void testV10MintAuthArithmetic() {
+  const uint64_t U = parameters::COIN;
+  std::vector<uint8_t> extra;
+  TEST(addHeatMintAuthToExtra(extra, 2 * U, 2 * U));
+  const Transaction mint = settlementTx({4 * U}, {commitmentOut(2 * U, parameters::HEAT_TERM), keyOut(U)}, extra);
+  const HeatMintEngine engine;
+  auto accepts = [&](uint64_t reserveXfg, uint64_t reserveHeat, uint64_t fee) {
+    return engine.validateV10MintAuth(mint, fee, FixedPoint64::fromRatio(reserveXfg, reserveHeat), 2 * U, 2 * U);
+  };
+  TEST(accepts(1000 * U, 1000 * U, U));
+  TEST(accepts(1000 * U - 1, 1000 * U, U));
+  TEST(!accepts(1000 * U + 1, 1000 * U, U));
+  TEST(!accepts(2000 * U, 1000 * U, U));
+  TEST(accepts(500 * U, 1000 * U, U));
+
+  // A fee of 2U leaves a burn of U, which buys U HEAT at rate 1: not the 2U carried.
+  TEST(!accepts(1000 * U, 1000 * U, 2 * U));
+  // A fee above the inputs minus the XFG outputs cannot be paid.
+  TEST(!accepts(1000 * U, 1000 * U, 4 * U));
+  // No declared burn or HEAT, or a zero ratio, never validates.
+  TEST(!engine.validateV10MintAuth(mint, U, FixedPoint64::fromUint64(1), 0, 2 * U));
+  TEST(!engine.validateV10MintAuth(mint, U, FixedPoint64::fromUint64(1), 2 * U, 0));
+  TEST(!engine.validateV10MintAuth(mint, U, FixedPoint64::zero(), 2 * U, 2 * U));
+  // The declared burn may be below the shown burn, never above it.
+  TEST(engine.validateV10MintAuth(mint, U, FixedPoint64::fromUint64(1), 1, 2 * U));
+  TEST(!engine.validateV10MintAuth(mint, U, FixedPoint64::fromUint64(1), 2 * U + 1, 2 * U));
+}
+
+// A swap tag in a v10 block is no licence to create HEAT or XFG: released nodes
+// hold such a transaction to the plain per-asset balance. Outputs above inputs
+// wrap the XFG burn a swap rule derives, so a node that priced the swap itself
+// took them.
+void testV10SwapTagTransactionIsHeldToPlainBalance() {
+  const uint64_t C = parameters::COIN;
+  V10MintChain v10("v10_swap_tag_balance");
+  v10.priceAt(1000 * C, 1000 * C);
+  const uint32_t tip = v10.chain.chain.getCurrentBlockchainHeight();
+  std::vector<uint8_t> swap;
+  TEST(addAmmSwapAuthToExtra(swap, 0, 1, 1, 0));
+
+  const MinedOutput& source = v10.sources[0];
+  TEST(!v10.connects(spendMinedOutput(source, {payToFreshKey(source.amount + source.amount / 2)}, swap)));
+  TEST(!v10.connects(spendMinedOutput(source, {keyedCommitmentOut(source.amount / 2, parameters::HEAT_TERM),
+                                              payToFreshKey(source.amount / 4)}, swap)));
+  TEST(v10.chain.chain.getCurrentBlockchainHeight() == tip);
+
+  TEST(v10.connects(spendMinedOutput(v10.sources[1], {payToFreshKey(v10.sources[1].amount / 2)}, swap)));
+  TEST(v10.chain.chain.getCurrentBlockchainHeight() == tip + 1);
+}
+
 // A block rejected after the epoch snapshot was taken leaves no snapshot. A
 // stale one would shadow the next block at that height, and a later pop of the
 // previous boundary would find the wrong newest entry and skip its restore.
@@ -4790,6 +4999,9 @@ int main() {
   testV10BlockTagsAreNeitherAppliedNorReversed();
   testAuntPolFeeBuyOracleIgnoresHeldDownSpot();
   testRejectedEpochBoundaryBlockLeavesNoSnapshot();
+  testV10MintFollowsTheReleasedNodeRule();
+  testV10MintAuthArithmetic();
+  testV10SwapTagTransactionIsHeldToPlainBalance();
   fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

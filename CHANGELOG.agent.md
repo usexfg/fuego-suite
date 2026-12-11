@@ -8385,3 +8385,35 @@ Open: walletd end to end; concurrent WalletLegacy sends can pick the same fee in
 | Mutation checks | DONE — removing the reservation fails the 3 send tests; each row 8 fix and the row 7 rollback fail their own test when reverted; the old testnet v12 height fails `testTestnetRunsV11PastTheBootstrap` |
 | Guardian review | Pass 1 (rows 4, 7) and pass 2 (fixes) adversarial; all findings fixed in rows 7, 8, 9; pass 3 findings fixed in row 12, pass 4 findings fixed in row 13, pass 5 PASS with low findings fixed in row 14, pass 6 findings fixed in row 15, pass 7 PASS, pass 8 (row 19) PASS WITH FINDINGS fixed in row 20, pass 9 (row 21) PASS WITH FINDINGS fixed in row 22, pass 10 (row 22) PASS WITH FINDINGS fixed in row 23, pass 11 (row 23) FAIL fixed in row 24, pass 12 (pushed row 24) and pass 13 PASS WITH FINDINGS fixed in row 25, pass 14 PASS WITH FINDINGS fixed in row 26, pass 15 FAIL fixed in row 27, pass 16 PASS WITH FINDINGS (nits; usage message fixed), pass 17 (row 28) FAIL (bootstrap one block short) fixed before commit, pass 18 PASS WITH FINDINGS (nits: one `callAuctionStartHeight` for both bootstrap paths, test checks the version boundary and the remaining count) fixed. Open, non-blocking: the V1 walletd loader (unreachable: no V1 writer, V1 predates commitments) keeps unlock jobs and uncommitted transactions on a cache rescan where V2 clears them; the consumer-state rollback has no dedicated test; one wallet test sleeps 2 s. From `master`, not changed here: 0xD5 deposit secrets are dropped when an extra is re-serialized (the F8 seal now does so too); `addMarketSellAuthToExtra` writes fixed-width values the parser reads as varints (no caller); a HEAT send to a subaddress is recognisable by its 0x06 tag |
 | Signed | Claude, 2026-11-19 |
+
+## v10 HEAT mint acceptance restored to the released-node rule (guardian O-1)
+
+**Agent**: Claude Code (subagent)
+**Start date**: 2026-12-11
+**Problem**: Released 1.10.11 and 1.10.13 validate a v10 block's HEAT mint with `HeatMintEngine::validateMintAuth(tx, fee, poolRate, authXfgBurned, authHeatMinted)`. HEAD dropped that check for v10 blocks, so HEAD accepted blocks 1.10.x rejects (off-price mints, declared burn above the derived burn). Chain split risk before height 1,111,112.
+**Consensus impact**: v10 blocks only (testnet heights 26-29; mainnet v10 range). HEAD becomes as strict as 1.10.13 on v10 mints and on swap-tagged transactions (plain per-asset balance).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Reproduce O-1 through `Blockchain::pushBlock` on 1.10.13 libs and on HEAD (block-level harness in scratchpad). HEAD before the fix accepted mints at the seeded pool, rate 2, rate 1+1 atom, and declared burn+1; 1.10.13 rejects all | Claude Code (subagent) | 2026-12-11 | DONE |
+| 2 | `HeatMintEngine::validateV10MintAuth` plus `scanV10Mint`: 1.10.13 arithmetic (wrapping sums, burn derived from the caller's fee) | Claude Code (subagent) | 2026-12-11 | DONE |
+| 3 | `pushBlock` v10 branch: 1.10.13 balance rule then `validateV10MintAuth` with `fee` and `v10PoolRate(m_ammPool)`; v10 swap-tag branch removed so swap-tagged txs face the plain balance | Claude Code (subagent) | 2026-12-11 | DONE |
+| 4 | Tests in `AuntPolCoreTests.cpp`: `testV10MintFollowsTheReleasedNodeRule`, `testV10MintAuthArithmetic`, `testV10SwapTagTransactionIsHeldToPlainBalance` | Claude Code (subagent) | 2026-12-11 | DONE |
+| 5 | Engine differential: 1.10.13 `validateMintAuth` vs `validateV10MintAuth`, 400000 random txs, outputs byte identical | Claude Code (subagent) | 2026-12-11 | DONE |
+| 6 | Diff of other v10 acceptance rules (see report). Not fixed: HEAD stricter on first-tx balance skip, limit tags, tag cutoff, CD interest caps, asset classification; HEAD looser on legacy LP/AMM tag auth and the 0xCC bond claim (state never applied at HEAD v10); DIGM v10 rule | Claude Code (subagent) | 2026-12-11 | OPEN, owner decision |
+| 7 | Premium to the treasury HEAT reserve on accepted v10 mint, and pool seed 10000:1000 vs 8000:1000, not matched: unreachable at HEAD (pool rate is always 8 at v10, so no mint passes) | Claude Code (subagent) | 2026-12-11 | OPEN, owner decision |
+
+Mutation checks:
+- M1: replace the `validateV10MintAuth` call with `false &&`: 6 FAILs, `Passed: 1943 / 1949`. Caught.
+- M2: +1 slack on the expected-heat comparisons in the engine: core_tests still 1962/1962. NOT caught by core_tests (Q64.64 quotient error exceeds 1 unit at large amounts). Caught by the engine differential (196 differing lines).
+- M3: v10 DIGM rule disabled: not caught, and the rule was removed (HEAD's HEAT classification of DIGM already fails the balance for XFG-funded DIGM).
+
+Not proven: live 1.10.x network behaviour; mainnet v10 block history replay against HEAD; poisoned-template effect of mempool-relayed mints (1.10.13 pool admits the tx, read from `TransactionPool.cpp` and executed in the harness as pool admission only); every v10 rule not listed in the diff.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE, `ninja core_tests` and full `ninja` |
+| Tests pass | DONE, core_tests before the new tests 1779/1779; after 1962/1962; before-fix with new tests 1938/1949 (11 FAIL); ctest 80/83, same 3 baseline failures (`test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e`) |
+| Mutation check | PARTIAL, M1 caught; M2 caught by the differential only; M3 reverted |
+| Guardian review | NOT DONE |
+| Signed | Claude Code (subagent), 2026-12-11 |

@@ -228,4 +228,66 @@ bool HeatMintEngine::validateMintAuth(const Transaction& tx,
   return true;
 }
 
+namespace {
+
+bool scanV10Mint(const Transaction& tx, uint64_t fee, FixedPoint64 poolRate,
+                 uint64_t& xfgBurned, uint64_t& heatMinted) {
+  xfgBurned = 0;
+  heatMinted = 0;
+
+  if (poolRate.isZero()) return false;
+
+  uint64_t xfgInputs = 0;
+  uint64_t xfgOutputs = 0;
+  uint64_t heatOutputs = 0;
+
+  for (const auto& in : tx.inputs) {
+    if (in.type() == typeid(KeyInput)) {
+      xfgInputs += boost::get<KeyInput>(in).amount;
+    } else if (in.type() == typeid(TransactionInputCommitmentSpend)) {
+      xfgInputs += boost::get<TransactionInputCommitmentSpend>(in).amount;
+    }
+  }
+
+  for (const auto& out : tx.outputs) {
+    if (out.target.type() == typeid(TransactionOutputCommitment) &&
+        boost::get<TransactionOutputCommitment>(out.target).term == parameters::HEAT_TERM) {
+      heatOutputs += out.amount;
+    } else {
+      xfgOutputs += out.amount;
+    }
+  }
+
+  if (heatOutputs == 0) return false;
+  if (xfgInputs < xfgOutputs + fee) return false;
+
+  xfgBurned = xfgInputs - xfgOutputs - fee;
+
+  const uint64_t expectedHeat = FixedPoint64::fromUint64(xfgBurned).div(poolRate).toUint64();
+  if (heatOutputs > expectedHeat) return false;
+
+  heatMinted = heatOutputs;
+  return true;
+}
+
+} // namespace
+
+bool HeatMintEngine::validateV10MintAuth(const Transaction& tx,
+                                         uint64_t fee,
+                                         FixedPoint64 poolRate,
+                                         uint64_t xfgBurned,
+                                         uint64_t heatMinted) const {
+  if (poolRate.isZero()) return false;
+  if (xfgBurned == 0 || heatMinted == 0) return false;
+
+  uint64_t actualXfgBurned = 0, actualHeatMinted = 0;
+  if (!scanV10Mint(tx, fee, poolRate, actualXfgBurned, actualHeatMinted)) return false;
+
+  if (actualXfgBurned < xfgBurned) return false;
+  if (actualHeatMinted != heatMinted) return false;
+
+  const uint64_t expectedHeat = FixedPoint64::fromUint64(actualXfgBurned).div(poolRate).toUint64();
+  return heatMinted <= expectedHeat;
+}
+
 } // namespace CryptoNote

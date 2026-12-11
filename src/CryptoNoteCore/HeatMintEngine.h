@@ -61,6 +61,15 @@ public:
                         uint64_t xfgBurned,
                         uint64_t heatMinted) const;
 
+  // The acceptance rule of released 1.10.x nodes for a v10 block's HEAT mint,
+  // reproduced exactly: wrapping sums, and the burn derived from `fee` as the
+  // caller computed it (inputs minus all outputs, HEAT included).
+  bool validateV10MintAuth(const Transaction& tx,
+                           uint64_t fee,
+                           FixedPoint64 poolRate,
+                           uint64_t xfgBurned,
+                           uint64_t heatMinted) const;
+
   bool isHeatMint(const Transaction& tx) const;
 };
 

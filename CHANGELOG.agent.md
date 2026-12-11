@@ -1,3 +1,23 @@
+## Rename the AuntPoL LP manager to AuntPoLHearth (pure rename, task B2)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: identifiers, log and error text, comments in `src`, `tests`; `AGENTS.md`, `DEPOSIT_ARCHITECTURE.md`, current docs
+
+AuntPoL stays the manager that routes fees to endpoints (PWR, Eternal Flame, CD yield, Bonus Vault, AuntPoLHearth). The protocol's Hearth LP position (legs, LP shares, compounding, bootstrap repayment) is AuntPoLHearth: `m_auntPolLpPendingXfg` -> `m_auntPolHearthPendingXfg`, `m_auntPolHeatReserve` -> `m_auntPolHearthHeatReserve`, `m_auntPolXfgReserve` -> `m_auntPolHearthXfgReserve`, `m_auntPolLpReserve` -> `m_auntPolHearthReserve`, `m_auntPolLpYield` -> `m_auntPolHearthYield`, `getAuntPolLpValue` -> `getAuntPolHearthValue`, `withdrawAuntPolLp` -> `withdrawAuntPolHearth`, `auntPolCounterXFG` -> `auntPolHearthCounterXFG`, `AUNTPOL_FEE_XFG_LEG_SHARE_PCT_*` -> `AUNTPOL_FEE_HEARTH_LEG_SHARE_PCT_*`, the matching snapshot fields and tests. Kept as AuntPoL: the 0xFF fund and 0x1D fee tags and their functions, `m_auntPolBalance`, `m_auntPolSwapFeeXfg`, `HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS` (it also bounds the fee purchase), `COMMAND_RPC_GET_AUNTPOL_INFO`. Wire bytes unchanged.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| B2 | AuntPoL LP manager -> AuntPoLHearth | Claude Code (subagent) | 2026-12-11 | DONE |
+
+| Check | Before (fb1dbff9) | After |
+|-------|-------------------|-------|
+| `./src/test_daemons/core_tests` | `Passed: 1698 / 1698` | `Passed: 1698 / 1698` |
+| `ctest -j4` | 96% (80/83); same three failures | identical |
+
+---
+
 ## Rename SWF to PWR (Private Wealth Reserves) (pure rename, task B1)
 
 **Started**: 2026-12-11

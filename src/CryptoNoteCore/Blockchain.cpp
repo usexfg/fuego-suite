@@ -229,7 +229,7 @@ const uint8_t ALIAS_TRANSFER_OPERATION = 0x01;
 // Flame (which the block reward re-emits), MINT_BURN_PWR_PCT to the PWR.
 //
 // The v11 mint premium is not a burn. It is withheld from the minter inside
-// the declared burn and credited to the AuntPoL XFG leg, paired with the HEAT
+// the declared burn and credited to the AuntPoLHearth XFG leg, paired with the HEAT
 // it mints for the HEAT leg. Only the remainder is destroyed, so only the
 // remainder may feed the burn tallies, the Eternal Flame, or the PWR.
 uint64_t bankedBurn(const CryptoNote::TransactionExtraField& f, uint8_t blockMajorVersion) {
@@ -514,11 +514,11 @@ public:
       s(m_bs.m_currentEpochAuntPolFees, "current_epoch_swap_fees");
       s(m_bs.m_totalCdLocked, "total_cd_locked");
       s(m_bs.m_auntPolBalance, "treasury_balance");
-      s(m_bs.m_auntPolHeatReserve, "treasury_heat_reserve");
-      s(m_bs.m_auntPolXfgReserve, "treasury_xfg_reserve");
-      s(m_bs.m_auntPolLpReserve, "treasury_lp_reserve");
+      s(m_bs.m_auntPolHearthHeatReserve, "treasury_heat_reserve");
+      s(m_bs.m_auntPolHearthXfgReserve, "treasury_xfg_reserve");
+      s(m_bs.m_auntPolHearthReserve, "treasury_lp_reserve");
       s(m_bs.m_auntPolSwapFeeXfg, "treasury_swap_fee_xfg");
-      s(m_bs.m_auntPolLpPendingXfg, "treasury_counter_xfg");
+      s(m_bs.m_auntPolHearthPendingXfg, "treasury_counter_xfg");
        s(m_bs.m_pwrBurnedXfgPendingHeat, "swf_balance");
        s(m_bs.m_pwrHeatBalance, "swf_heat_balance");
       s(m_bs.m_bonusVaultBalance, "rollover_vault_balance");
@@ -565,7 +565,7 @@ public:
       s(m_bs.m_cdReserve, "cd_reserve");
       s(m_bs.m_heatCdFeePool, "heat_cd_fee_pool");
       s(m_bs.m_protocolLpShares, "protocol_lp_shares");
-      s(m_bs.m_auntPolLpYield, "treasury_lp_yield");
+      s(m_bs.m_auntPolHearthYield, "treasury_lp_yield");
       s(m_bs.m_bootstrapRepaid, "bootstrap_repaid");
       s(m_bs.m_bootstrapXfgOwed, "bootstrap_xfg_owed");
       s(m_bs.m_bootstrapHeatOwed, "bootstrap_heat_owed");
@@ -1433,7 +1433,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_cdReserve = 0;
     m_heatCdFeePool = 0;
     m_protocolLpShares = 0;
-    m_auntPolLpYield = 0;
+    m_auntPolHearthYield = 0;
     m_bootstrapRepaid = false;
     m_bootstrapXfgOwed = 0;
     m_bootstrapHeatOwed = 0;
@@ -1444,11 +1444,11 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_auntPolFeeCarryXfg = 0;
     m_pwrBurnedXfgPendingHeat = 0;
     m_pwrHeatBalance = 0;
-    m_auntPolHeatReserve = 0;
-    m_auntPolXfgReserve = 0;
-    m_auntPolLpReserve = 0;
+    m_auntPolHearthHeatReserve = 0;
+    m_auntPolHearthXfgReserve = 0;
+    m_auntPolHearthReserve = 0;
     m_auntPolSwapFeeXfg = 0;
-    m_auntPolLpPendingXfg = 0;
+    m_auntPolHearthPendingXfg = 0;
     m_auntPolBalance = 0;
     m_feePoolBalance = 0;
     m_currentEpochAuntPolFees = 0;
@@ -4594,7 +4594,7 @@ uint64_t CryptoNote::Blockchain::getRollingTwap() const {
 
 namespace {
 
-// AuntPoL deposits at the pool ratio. Depositing while the pool is pushed away
+// AuntPoLHearth deposits at the pool ratio. Depositing while the pool is pushed away
 // from the oracle hands the pusher the difference when it reverts, so the
 // epoch's pairing waits for the next epoch instead.
 bool spotNearOracle(uint64_t spot, uint64_t oracle) {
@@ -5515,14 +5515,14 @@ void CryptoNote::Blockchain::recordEpochSnapshot(uint32_t height) {
   preEpoch.cdYieldPool = m_cdYieldPool;
   preEpoch.cdReserve = m_cdReserve;
   preEpoch.auntPolBalance = m_auntPolBalance;
-  preEpoch.auntPolHeatReserve = m_auntPolHeatReserve;
-  preEpoch.auntPolXfgReserve = m_auntPolXfgReserve;
-  preEpoch.auntPolLpReserve = m_auntPolLpReserve;
+  preEpoch.auntPolHearthHeatReserve = m_auntPolHearthHeatReserve;
+  preEpoch.auntPolHearthXfgReserve = m_auntPolHearthXfgReserve;
+  preEpoch.auntPolHearthReserve = m_auntPolHearthReserve;
   preEpoch.auntPolSwapFeeXfg = m_auntPolSwapFeeXfg;
-  preEpoch.auntPolLpPendingXfg = m_auntPolLpPendingXfg;
+  preEpoch.auntPolHearthPendingXfg = m_auntPolHearthPendingXfg;
   preEpoch.pwrHeatBalance = m_pwrHeatBalance;
   preEpoch.protocolLpShares = m_protocolLpShares;
-  preEpoch.auntPolLpYield = m_auntPolLpYield;
+  preEpoch.auntPolHearthYield = m_auntPolHearthYield;
   preEpoch.bootstrapRepaymentVault = m_bootstrapRepaymentVault;
   preEpoch.bootstrapRepaid = m_bootstrapRepaid;
   preEpoch.bonusVaultBalance = m_bonusVaultBalance;
@@ -5654,8 +5654,8 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
         (burnMintedFees * CryptoNote::auntPolFeeCdSharePct(block.majorVersion)) / 100;
     uint64_t bonusVaultShare =
         (burnMintedFees * CryptoNote::auntPolFeeBonusVaultPct(block.majorVersion)) / 100;
-    uint64_t auntPolShare =
-        (burnMintedFees * CryptoNote::auntPolFeeXfgLegSharePct(block.majorVersion)) / 100;
+    uint64_t auntPolHearthShare =
+        (burnMintedFees * CryptoNote::auntPolFeeHearthLegSharePct(block.majorVersion)) / 100;
 
     // Route bonus vault share. v11+: the vault pays HEAT-denominated CD loyalty
     // bonuses, so the XFG share converts to HEAT at the pool rate and the
@@ -5820,24 +5820,24 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     // Route the AuntPoL share of atomic swap fees to GENERAL_RESERVE (counter
     // XFG). The share is 0 from v11, so this only runs on pre-v11 replay; the
     // counter and this branch stay so those blocks reverse correctly.
-    if (auntPolShare > 0) {
-      if (m_auntPolLpPendingXfg > UINT64_MAX - auntPolShare) {
-        logger(ERROR, BRIGHT_RED) << "AuntPoL counter XFG overflow detected";
+    if (auntPolHearthShare > 0) {
+      if (m_auntPolHearthPendingXfg > UINT64_MAX - auntPolHearthShare) {
+        logger(ERROR, BRIGHT_RED) << "AuntPoLHearth counter XFG overflow detected";
         return false;
       }
-      m_auntPolLpPendingXfg += auntPolShare;
+      m_auntPolHearthPendingXfg += auntPolHearthShare;
     }
 
-    // V11+: the AuntPoL leg of swap fees is retired (auntPolFeeXfgLegSharePct
-    // == 0), so swap fees no longer accrue to m_auntPolLpPendingXfg. The
+    // V11+: the AuntPoL leg of swap fees is retired (auntPolFeeHearthLegSharePct
+    // == 0), so swap fees no longer accrue to m_auntPolHearthPendingXfg. The
     // mint premium is the AuntPoL source instead: it credits BOTH legs at
     // connect (premiumXfg to this XFG counter, premiumHeat to
-    // m_auntPolHeatReserve), and the AuntPoL LP Manager pairs them at the
+    // m_auntPolHearthHeatReserve), and the AuntPoLHearth pairs them at the
     // pool ratio. The CD pool keeps its direct sources (80% swap share
     // conversion + the Hearth CD share, 30% at v11 / 70% at v12). Pre-v11
     // keeps the legacy half-convert path.
-    if (block.majorVersion < BLOCK_MAJOR_VERSION_11 && m_auntPolLpPendingXfg > 0) {
-      uint64_t convertAmount = (m_auntPolLpPendingXfg * CryptoNote::parameters::GENERAL_RESERVE_EPOCH_CONVERT_PCT) / 100;
+    if (block.majorVersion < BLOCK_MAJOR_VERSION_11 && m_auntPolHearthPendingXfg > 0) {
+      uint64_t convertAmount = (m_auntPolHearthPendingXfg * CryptoNote::parameters::GENERAL_RESERVE_EPOCH_CONVERT_PCT) / 100;
       if (convertAmount > 0) {
         uint64_t heatConverted = convertAmount;
         if (!m_ammPool.isEmpty() && m_ammPool.reserveHeat > 0 && m_ammPool.reserveXfg > 0) {
@@ -5872,7 +5872,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
             return false;
           }
           m_pwrBurnedXfgPendingHeat += pwrShare;
-          m_auntPolLpPendingXfg -= convertAmount;
+          m_auntPolHearthPendingXfg -= convertAmount;
           logger(INFO) << "GENERAL_RESERVE → HEAT CD_APY_POOL (epoch " << epochNumber << "): "
                        << m_currency.formatAmount(heatConverted) << " HEAT minted | "
                        << m_currency.formatAmount(efShare) << " XFG → EF | "
@@ -5881,23 +5881,23 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       }
     }
 
-    // AuntPoL LP Manager: the protocol's own Hearth LP position, funded from
+    // AuntPoLHearth: the protocol's own Hearth LP position, funded from
     // BOTH assets WITHOUT cross-conversion and WITHOUT imbalanced deposits:
-    //   XFG: the AuntPoL counter (AuntPoL fee share + XFG donations).
-    //   HEAT: the AuntPoL HEAT reserve (mint premiums + HEAT donations/fees).
+    //   XFG: the AuntPoLHearth counter (AuntPoL fee share + XFG donations).
+    //   HEAT: the AuntPoLHearth HEAT reserve (mint premiums + HEAT donations/fees).
     // A deposit only happens when both legs can be paired AT the pool ratio
     // (x/h = reserveXfg/reserveHeat) — balanced mints earn fair pro-rata
     // shares (no single-sided over-credit, no LP dilution). The excess leg
     // carries to the next epoch until the other side catches up. Yield
     // compounds inside the reserves and counts toward bootstrap repayment
-    // via getAuntPolLpValue() (both legs, actual amounts).
+    // via getAuntPolHearthValue() (both legs, actual amounts).
     if (block.majorVersion >= BLOCK_MAJOR_VERSION_11) {
       // v11: the mint premium funds both legs — its withheld XFG in
-      // m_auntPolLpPendingXfg, the HEAT it buys in m_auntPolHeatReserve.
+      // m_auntPolHearthPendingXfg, the HEAT it buys in m_auntPolHearthHeatReserve.
       // v12+: the CD creation fee funds the XFG leg and the premium only the
-      // HEAT leg. The PWR is never spent to pair AuntPoL.
-      const uint64_t availXfg = m_auntPolLpPendingXfg;
-      const uint64_t availHeat = m_auntPolHeatReserve;
+      // HEAT leg. The PWR is never spent to pair AuntPoLHearth.
+      const uint64_t availXfg = m_auntPolHearthPendingXfg;
+      const uint64_t availHeat = m_auntPolHearthHeatReserve;
       uint64_t depositXfg = 0;
       uint64_t depositHeat = 0;
       if (!m_ammPool.isEmpty() && m_ammPool.totalLpShares > 0 &&
@@ -5923,13 +5923,13 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
             m_ammPool.reserveHeat += depositHeat;
             m_ammPool.totalLpShares += shares;
             m_protocolLpShares += shares;
-            m_auntPolLpPendingXfg -= depositXfg;
-            m_auntPolHeatReserve -= depositHeat;
-            m_auntPolLpReserve += depositXfg;
+            m_auntPolHearthPendingXfg -= depositXfg;
+            m_auntPolHearthHeatReserve -= depositHeat;
+            m_auntPolHearthReserve += depositXfg;
             uint64_t lpVIdx = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
             m_vault.addUtxo(lpVIdx, depositXfg, AssetType::XFG,
                             VaultPartition::LP_RESERVE, blockHash);
-            logger(INFO) << "AuntPoL LP Manager: +" << m_currency.formatAmount(depositXfg)
+            logger(INFO) << "AuntPoLHearth: +" << m_currency.formatAmount(depositXfg)
                          << " XFG + " << m_currency.formatAmount(depositHeat)
                          << " HEAT (ratio-paired) → " << shares << " protocol LP shares";
           }
@@ -5940,9 +5940,9 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     } else {
       // Legacy pre-v11: half-convert XFG to HEAT at pool rate for a balanced
       // deposit (bit-identical to baseline).
-      if (m_auntPolLpPendingXfg > 0 && !m_ammPool.isEmpty()
+      if (m_auntPolHearthPendingXfg > 0 && !m_ammPool.isEmpty()
           && m_ammPool.reserveHeat > 0 && m_ammPool.reserveXfg > 0) {
-        uint64_t lpXfg = m_auntPolLpPendingXfg;
+        uint64_t lpXfg = m_auntPolHearthPendingXfg;
         uint64_t lpHeat = lpXfg;
         FixedPoint64 poolRate = FixedPoint64::fromRatio(m_ammPool.reserveXfg, m_ammPool.reserveHeat);
         if (!poolRate.isZero()) {
@@ -5956,7 +5956,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
           m_ammPool.reserveHeat += lpHeat;
           m_ammPool.totalLpShares += lpShares;
           m_protocolLpShares += lpShares;
-          m_auntPolLpReserve += lpXfg / 2;
+          m_auntPolHearthReserve += lpXfg / 2;
           uint64_t lpVIdx = (uint64_t(newHeight) << 32) | (++m_vaultUtxoCounter);
           m_vault.addUtxo(lpVIdx, lpXfg / 2, AssetType::XFG,
                           VaultPartition::LP_RESERVE, blockHash);
@@ -5965,7 +5965,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
                        << m_currency.formatAmount(lpHeat) << " HEAT → "
                        << lpShares << " LP shares"
                        << " [vault LP_RESERVE UTXO " << lpVIdx << "]";
-          m_auntPolLpPendingXfg = 0;
+          m_auntPolHearthPendingXfg = 0;
         }
       }
     }
@@ -6108,7 +6108,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
                           VaultPartition::CD_APY_POOL, blockHash);
           // Consumed only when the mint actually landed. Zeroing it after the
           // supply guard skipped the mint destroyed the accrued fee outright;
-          // the AuntPoL counters carry unpaired excess forward for the same
+          // the AuntPoLHearth counters carry unpaired excess forward for the same
           // reason.
           m_ammPool.cdHearthFeeAccumulator = 0;
           m_cdFeeHeatFromXfg = 0;
@@ -6116,21 +6116,21 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
       }
     }
 
-    // AuntPoL LP yield: no longer needed — fees auto-compound into reserves.
+    // AuntPoLHearth yield: no longer needed — fees auto-compound into reserves.
     // The protocol's LP shares appreciate proportionally with all other LPs.
     // No separate drain required.
 
-    // Bootstrap repayment (v11+): the AuntPoL LP Manager provisions the
+    // Bootstrap repayment (v11+): the AuntPoLHearth provisions the
     // protocol's own Hearth LP position from the AuntPoL fee share. Its value
-    // compounds inside the reserves; repayment is complete once the AuntPoL's
+    // compounds inside the reserves; repayment is complete once the AuntPoLHearth's
     // owned reserves (BOTH legs, actual amounts) cover the seed:
     //   bootstrapRepaid ⇔ owned.xfg ≥ owed.xfg && owned.heat ≥ owed.heat
     if (block.majorVersion >= BLOCK_MAJOR_VERSION_11 &&
         !m_bootstrapRepaid && (m_bootstrapXfgOwed > 0 || m_bootstrapHeatOwed > 0)) {
-      auto owned = getAuntPolLpValue();
+      auto owned = getAuntPolHearthValue();
       if (owned.xfg >= m_bootstrapXfgOwed && owned.heat >= m_bootstrapHeatOwed) {
         m_bootstrapRepaid = true;
-        logger(INFO) << "=== Bootstrap liquidity repaid: AuntPoL-owned LP reserves "
+        logger(INFO) << "=== Bootstrap liquidity repaid: AuntPoLHearth-owned LP reserves "
                      << m_currency.formatAmount(owned.xfg) << " XFG + "
                      << m_currency.formatAmount(owned.heat) << " HEAT ≥ owed "
                      << m_currency.formatAmount(m_bootstrapXfgOwed) << " XFG + "
@@ -6141,7 +6141,7 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     // Record the full epoch accumulator as this block's contribution before resetting.
     // popBlock will subtract this value and pop the matching m_epochFeeRates entry.
     m_blockAuntPolFeeContributions.push_back(epochSwapFees);
-    m_blockEpochDistributions.push_back({auntPolShare, 0});
+    m_blockEpochDistributions.push_back({auntPolHearthShare, 0});
     trimFeeContributionHistory();
     while (m_epochSnapshots.size() > MAX_ROLLBACK_HISTORY)
       m_epochSnapshots.pop_front();
@@ -6170,9 +6170,9 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
                  << " cdShare("
                  << CryptoNote::auntPolFeeCdSharePct(block.majorVersion)
                  << "%)=" << cdShare
-                 << " auntPolShare("
-                 << CryptoNote::auntPolFeeXfgLegSharePct(block.majorVersion)
-                 << "%)=" << auntPolShare
+                 << " auntPolHearthShare("
+                 << CryptoNote::auntPolFeeHearthLegSharePct(block.majorVersion)
+                 << "%)=" << auntPolHearthShare
                  << " auntPolBal=" << m_auntPolBalance
                  << " feePoolBal=" << m_feePoolBalance
                  << " cdLocked=" << epochCdLocked
@@ -6300,7 +6300,7 @@ void CryptoNote::Blockchain::accumulateTwap(const Block& block, uint32_t height)
 }
 
 
-bool CryptoNote::Blockchain::withdrawAuntPolLp(uint64_t sharesToBurn) {
+bool CryptoNote::Blockchain::withdrawAuntPolHearth(uint64_t sharesToBurn) {
   if (sharesToBurn == 0 || sharesToBurn > m_protocolLpShares)
     return false;
   if (m_ammPool.totalLpShares == 0 || m_ammPool.isEmpty())
@@ -6316,9 +6316,9 @@ bool CryptoNote::Blockchain::withdrawAuntPolLp(uint64_t sharesToBurn) {
   if (xfgOut > m_ammPool.reserveXfg || heatOut > m_ammPool.reserveHeat)
     return false;
 
-  if (m_auntPolLpReserve > UINT64_MAX - xfgOut ||
-      m_auntPolHeatReserve > UINT64_MAX - heatOut) {
-    logger(ERROR, BRIGHT_RED) << "AuntPoL LP withdrawal: reserve overflow";
+  if (m_auntPolHearthReserve > UINT64_MAX - xfgOut ||
+      m_auntPolHearthHeatReserve > UINT64_MAX - heatOut) {
+    logger(ERROR, BRIGHT_RED) << "AuntPoLHearth withdrawal: reserve overflow";
     return false;
   }
 
@@ -6328,7 +6328,7 @@ bool CryptoNote::Blockchain::withdrawAuntPolLp(uint64_t sharesToBurn) {
   // would break pro-rata share math and inflate AuntPoL accounting.
   uint64_t vaultBalance = m_vault.partitionBalance(VaultPartition::LP_RESERVE, AssetType::XFG);
   if (vaultBalance < xfgOut) {
-    logger(WARNING) << "AuntPoL LP withdrawal rejected: LP_RESERVE vault holds "
+    logger(WARNING) << "AuntPoLHearth withdrawal rejected: LP_RESERVE vault holds "
                     << m_currency.formatAmount(vaultBalance) << " XFG, requested "
                     << m_currency.formatAmount(xfgOut);
     return false;
@@ -6341,16 +6341,16 @@ bool CryptoNote::Blockchain::withdrawAuntPolLp(uint64_t sharesToBurn) {
   m_ammPool.reserveXfg    -= xfgOut;
   m_ammPool.reserveHeat   -= heatOut;
   m_protocolLpShares      -= sharesToBurn;
-  m_auntPolLpReserve     += xfgOut;
-  m_auntPolHeatReserve   += heatOut;
+  m_auntPolHearthReserve     += xfgOut;
+  m_auntPolHearthHeatReserve   += heatOut;
 
-  logger(INFO, BRIGHT_GREEN) << "AuntPoL LP withdrawal: "
+  logger(INFO, BRIGHT_GREEN) << "AuntPoLHearth withdrawal: "
     << "shares=" << sharesToBurn << " -> "
     << m_currency.formatAmount(xfgOut) << " XFG + "
     << m_currency.formatAmount(heatOut) << " HEAT"
     << " | protocolLpShares=" << m_protocolLpShares
-    << " | lpReserve=" << m_currency.formatAmount(m_auntPolLpReserve)
-    << " | auntPolHeatRes=" << m_currency.formatAmount(m_auntPolHeatReserve)
+    << " | lpReserve=" << m_currency.formatAmount(m_auntPolHearthReserve)
+    << " | auntPolHeatRes=" << m_currency.formatAmount(m_auntPolHearthHeatReserve)
     << " | vault LP_RESERVE spent=" << spendResult.spentIndices.size() << " UTXOs";
   return true;
 }
@@ -6532,11 +6532,11 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
       // This block was an epoch boundary: reverse the epoch distributions
       m_commitmentIndex.popEpochFeeRate();
       
-      // Reverse AuntPoL distribution. auntPolShare is routed to
-      // m_auntPolLpPendingXfg, not m_auntPolBalance — reverse the right counter.
+      // Reverse AuntPoL distribution. auntPolHearthShare is routed to
+      // m_auntPolHearthPendingXfg, not m_auntPolBalance — reverse the right counter.
       // m_totalAuntPolAccrued is never incremented anywhere; do not decrement it.
-      if (epochDistribution.first > 0 && m_auntPolLpPendingXfg >= epochDistribution.first) {
-        m_auntPolLpPendingXfg -= epochDistribution.first;
+      if (epochDistribution.first > 0 && m_auntPolHearthPendingXfg >= epochDistribution.first) {
+        m_auntPolHearthPendingXfg -= epochDistribution.first;
       }
     } else {
       // Non-boundary block: simply subtract the fee delta that was added.
@@ -6561,14 +6561,14 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     m_cdYieldPool = snap.cdYieldPool;
     m_cdReserve = snap.cdReserve;
     m_auntPolBalance = snap.auntPolBalance;
-    m_auntPolHeatReserve = snap.auntPolHeatReserve;
-    m_auntPolXfgReserve = snap.auntPolXfgReserve;
-    m_auntPolLpReserve = snap.auntPolLpReserve;
+    m_auntPolHearthHeatReserve = snap.auntPolHearthHeatReserve;
+    m_auntPolHearthXfgReserve = snap.auntPolHearthXfgReserve;
+    m_auntPolHearthReserve = snap.auntPolHearthReserve;
     m_auntPolSwapFeeXfg = snap.auntPolSwapFeeXfg;
-    m_auntPolLpPendingXfg = snap.auntPolLpPendingXfg;
+    m_auntPolHearthPendingXfg = snap.auntPolHearthPendingXfg;
     m_pwrHeatBalance = snap.pwrHeatBalance;
     m_protocolLpShares = snap.protocolLpShares;
-    m_auntPolLpYield = snap.auntPolLpYield;
+    m_auntPolHearthYield = snap.auntPolHearthYield;
     m_bootstrapRepaymentVault = snap.bootstrapRepaymentVault;
     m_bootstrapRepaid = snap.bootstrapRepaid;
     m_bonusVaultBalance = snap.bonusVaultBalance;
@@ -6944,8 +6944,8 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
         if (f.type() == typeid(TransactionExtraHeatMintAuth)) {
           const auto& auth = boost::get<TransactionExtraHeatMintAuth>(f);
           // The declared burn buys heat(xfgBurned) in total: the minter's
-          // outputs plus the premium settlement reserved for the AuntPoL HEAT
-          // leg. The premium HEAT is real supply credited to the AuntPoL
+          // outputs plus the premium settlement reserved for the AuntPoLHearth HEAT
+          // leg. The premium HEAT is real supply credited to the AuntPoLHearth
           // reserve, not to the minter.
           const uint64_t premiumXfg = heatMintPremiumXfg(
               auth.xfgBurned, block.bl.majorVersion);
@@ -6954,24 +6954,24 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
           m_heatSupply = (m_heatSupply > UINT64_MAX - auth.heatMinted) ? UINT64_MAX : m_heatSupply + auth.heatMinted;
           m_heatSupply = (m_heatSupply > UINT64_MAX - premiumHeat) ? UINT64_MAX : m_heatSupply + premiumHeat;
           if (premiumXfg > 0) {
-            // The premium XFG is the AuntPoL XFG leg: withheld from the
+            // The premium XFG is the AuntPoLHearth XFG leg: withheld from the
             // minter but not burned, so it pairs with the premium HEAT.
             // validateSettlement bounded both additions for the same tx.
             if (mintPremiumFundsXfgLeg(block.bl.majorVersion)) {
-              m_auntPolLpPendingXfg =
-                  (m_auntPolLpPendingXfg > UINT64_MAX - premiumXfg)
+              m_auntPolHearthPendingXfg =
+                  (m_auntPolHearthPendingXfg > UINT64_MAX - premiumXfg)
                       ? UINT64_MAX
-                      : m_auntPolLpPendingXfg + premiumXfg;
+                      : m_auntPolHearthPendingXfg + premiumXfg;
             }
             if (premiumHeat > 0) {
               // Saturate like every sibling counter in this block. The addition
               // is bounded upstream by validateSettlement, but that guard lives
               // in another function for another purpose — a connect path that
               // ever reaches here without it must not wrap silently.
-              m_auntPolHeatReserve =
-                  (m_auntPolHeatReserve > UINT64_MAX - premiumHeat)
+              m_auntPolHearthHeatReserve =
+                  (m_auntPolHearthHeatReserve > UINT64_MAX - premiumHeat)
                       ? UINT64_MAX
-                      : m_auntPolHeatReserve + premiumHeat;
+                      : m_auntPolHearthHeatReserve + premiumHeat;
             }
             m_mintPremiumHeatByTx[transactionHash] = premiumHeat;
           }
@@ -6984,7 +6984,7 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_11) {
     m_remintBurnedXfg += declaredRemintBurn(transaction.tx);
     const uint64_t cdFee = declaredCdCreationFee(transaction.tx);
-    m_auntPolLpPendingXfg = m_auntPolLpPendingXfg > UINT64_MAX - cdFee ? UINT64_MAX : m_auntPolLpPendingXfg + cdFee;
+    m_auntPolHearthPendingXfg = m_auntPolHearthPendingXfg > UINT64_MAX - cdFee ? UINT64_MAX : m_auntPolHearthPendingXfg + cdFee;
   }
 
   transaction.m_global_output_indexes.resize(transaction.tx.outputs.size());
@@ -7254,14 +7254,14 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
             }
             // AuntPolFund XFG is already destroyed by the transaction. Keep
             // its future HEAT entitlement solely in the PWR ledger; it must
-            // never enter the unburned AuntPoL reserve or LP pairing path.
+            // never enter the unburned AuntPoLHearth reserve or LP pairing path.
             m_pwrBurnedXfgPendingHeat += split.pwr;
           } else {
-            if (m_auntPolHeatReserve > UINT64_MAX - fund.amount) {
-              logger(ERROR, BRIGHT_RED) << "AuntPoL HEAT reserve overflow";
+            if (m_auntPolHearthHeatReserve > UINT64_MAX - fund.amount) {
+              logger(ERROR, BRIGHT_RED) << "AuntPoLHearth HEAT reserve overflow";
               return false;
             }
-            m_auntPolHeatReserve += fund.amount;
+            m_auntPolHearthHeatReserve += fund.amount;
           }
         } else if (field.type() == typeid(TransactionExtraOrderCancel)) {
           const auto& cancel = boost::get<TransactionExtraOrderCancel>(field);
@@ -7600,12 +7600,12 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
           const uint64_t minted = auth.heatMinted;
           const uint64_t created = (minted > UINT64_MAX - premiumHeat) ? UINT64_MAX : minted + premiumHeat;
           m_heatSupply = (m_heatSupply >= created) ? (m_heatSupply - created) : 0;
-          m_auntPolHeatReserve = (m_auntPolHeatReserve >= premiumHeat)
-              ? (m_auntPolHeatReserve - premiumHeat) : 0;
+          m_auntPolHearthHeatReserve = (m_auntPolHearthHeatReserve >= premiumHeat)
+              ? (m_auntPolHearthHeatReserve - premiumHeat) : 0;
           if (mintPremiumFundsXfgLeg(majorVersion)) {
             const uint64_t premiumXfg = heatMintPremiumXfg(auth.xfgBurned, majorVersion);
-            m_auntPolLpPendingXfg = (m_auntPolLpPendingXfg >= premiumXfg)
-                ? (m_auntPolLpPendingXfg - premiumXfg) : 0;
+            m_auntPolHearthPendingXfg = (m_auntPolHearthPendingXfg >= premiumXfg)
+                ? (m_auntPolHearthPendingXfg - premiumXfg) : 0;
           }
           break;
         }
@@ -7617,7 +7617,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
     const uint64_t remintBurn = declaredRemintBurn(transaction);
     m_remintBurnedXfg = m_remintBurnedXfg >= remintBurn ? m_remintBurnedXfg - remintBurn : 0;
     const uint64_t cdFee = declaredCdCreationFee(transaction);
-    m_auntPolLpPendingXfg = m_auntPolLpPendingXfg >= cdFee ? m_auntPolLpPendingXfg - cdFee : 0;
+    m_auntPolHearthPendingXfg = m_auntPolHearthPendingXfg >= cdFee ? m_auntPolHearthPendingXfg - cdFee : 0;
   }
 
   m_paymentIdIndex.remove(transaction);
@@ -7711,7 +7711,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
            const uint64_t pwrHalf = splitFundXfg(fund.amount).pwr;
            if (m_pwrBurnedXfgPendingHeat >= pwrHalf) m_pwrBurnedXfgPendingHeat -= pwrHalf;
         } else {
-          if (m_auntPolHeatReserve >= fund.amount) m_auntPolHeatReserve -= fund.amount;
+          if (m_auntPolHearthHeatReserve >= fund.amount) m_auntPolHearthHeatReserve -= fund.amount;
         }
       } else if (field.type() == typeid(TransactionExtraLimitDeposit)) {
         const auto& dep = boost::get<TransactionExtraLimitDeposit>(field);
@@ -8227,8 +8227,8 @@ bool CryptoNote::Blockchain::isInCheckpointZone(const uint32_t height) {
 }
 
 
-CryptoNote::Blockchain::AuntPolLpValue CryptoNote::Blockchain::getAuntPolLpValue() const {
-  AuntPolLpValue v;
+CryptoNote::Blockchain::AuntPolHearthValue CryptoNote::Blockchain::getAuntPolHearthValue() const {
+  AuntPolHearthValue v;
   if (m_ammPool.totalLpShares == 0 || m_protocolLpShares == 0) return v;
   v.xfg = static_cast<uint64_t>(
       ((uint128_t)m_protocolLpShares * m_ammPool.reserveXfg) / m_ammPool.totalLpShares);
@@ -8252,8 +8252,8 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
   snap.pwrXfgPermanentlyRetiredTotal = m_bankingIndex.getPermanentlyBurnedXfg();
 
   snap.auntPolLegacyCounterXfg = m_auntPolBalance;
-  snap.auntPolPendingXfg = m_auntPolLpPendingXfg;
-  snap.auntPolHeatReserve = m_auntPolHeatReserve;
+  snap.auntPolHearthPendingXfg = m_auntPolHearthPendingXfg;
+  snap.auntPolHearthHeatReserve = m_auntPolHearthHeatReserve;
   snap.bonusVaultCounterHeat = m_bonusVaultBalance;
   snap.vaultGeneralXfg = m_vault.partitionBalance(VaultPartition::GENERAL_RESERVE, AssetType::XFG);
   snap.vaultGeneralHeat = m_vault.partitionBalance(VaultPartition::GENERAL_RESERVE, AssetType::HEAT);
@@ -8269,7 +8269,7 @@ CryptoNote::Blockchain::PublicAuditSnapshot CryptoNote::Blockchain::getPublicAud
   snap.poolReserveHeat = m_ammPool.reserveHeat;
   snap.poolTotalLpShares = m_ammPool.totalLpShares;
   snap.protocolLpShares = m_protocolLpShares;
-  const AuntPolLpValue lp = getAuntPolLpValue();
+  const AuntPolHearthValue lp = getAuntPolHearthValue();
   snap.protocolLpValueXfg = lp.xfg;
   snap.protocolLpValueHeat = lp.heat;
 
@@ -8516,7 +8516,7 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
   }
 
   // CD creation fee: declared in its own tag, withheld whole from the miner's
-  // XFG fee and credited whole to the AuntPoL XFG leg at settlement.
+  // XFG fee and credited whole to the AuntPoLHearth XFG leg at settlement.
   {
     const TransactionExtraCdCreationFee* declared = nullptr;
     for (const auto& f : fields) {
@@ -8546,8 +8546,8 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
         error = "CD creation: XFG surplus does not cover the declared CD creation fee";
         return false;
       }
-      if (m_auntPolLpPendingXfg > UINT64_MAX - declared->amountXfg) {
-        error = "CD creation: AuntPoL XFG leg overflow";
+      if (m_auntPolHearthPendingXfg > UINT64_MAX - declared->amountXfg) {
+        error = "CD creation: AuntPoLHearth XFG leg overflow";
         return false;
       }
       xfgFee -= declared->amountXfg;
@@ -8653,18 +8653,18 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     }
     scratch.mintCapHeatLeft -= a.heatMinted;
     // Read-only bound: the connect path credits premiumHeat to the AuntPoL
-    // HEAT reserve (AuntPoL HEAT leg) and premiumXfg to the AuntPoL XFG
-    // reserve (AuntPoL XFG leg). Settlement must never mutate state — the
+    // HEAT reserve (AuntPoLHearth HEAT leg) and premiumXfg to the AuntPoLHearth XFG
+    // reserve (AuntPoLHearth XFG leg). Settlement must never mutate state — the
     // mempool runs it too — so overflow is rejected here and applied in
     // pushTransaction.
-    if (m_auntPolHeatReserve > UINT64_MAX - premiumHeat) {
-      error = "HEAT mint: AuntPoL HEAT reserve overflow";
+    if (m_auntPolHearthHeatReserve > UINT64_MAX - premiumHeat) {
+      error = "HEAT mint: AuntPoLHearth HEAT reserve overflow";
       return false;
     }
     const uint8_t mintVersion = getBlockMajorVersionForHeight(height);
     const uint64_t premiumXfg = mintPremiumFundsXfgLeg(mintVersion) ? heatMintPremiumXfg(a.xfgBurned, mintVersion) : 0;
-    if (m_auntPolLpPendingXfg > UINT64_MAX - premiumXfg) {
-      error = "HEAT mint: AuntPoL XFG reserve overflow";
+    if (m_auntPolHearthPendingXfg > UINT64_MAX - premiumXfg) {
+      error = "HEAT mint: AuntPoLHearth XFG reserve overflow";
       return false;
     }
   } else if (kind == typeid(TransactionExtraAmmSwapAuth)) {
@@ -8833,7 +8833,7 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
   } else if (kind == typeid(TransactionExtraAuntPolFund)) {
     const auto& f = boost::get<TransactionExtraAuntPolFund>(*tag);
     const uint64_t credited = f.asset == 0 ? splitFundXfg(f.amount).pwr : f.amount;
-    const uint64_t ledger = f.asset == 0 ? m_pwrBurnedXfgPendingHeat : m_auntPolHeatReserve;
+    const uint64_t ledger = f.asset == 0 ? m_pwrBurnedXfgPendingHeat : m_auntPolHearthHeatReserve;
     if (ledger > UINT64_MAX - credited) {
       error = "AuntPoL fund: ledger overflow";
       return false;

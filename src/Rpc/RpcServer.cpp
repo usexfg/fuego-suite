@@ -2859,7 +2859,7 @@ bool RpcServer::on_get_fee_pool_info(const COMMAND_RPC_GET_FEE_POOL_INFO::reques
   res.fee_pool_balance = m_core.get_blockchain_storage().getFeePoolBalance();
   res.treasury_balance = m_core.get_blockchain_storage().getAuntPolBalance();
   res.bonus_vault_balance = m_core.get_blockchain_storage().getBonusVaultBalance();
-  res.rollover_vault_balance = m_core.get_blockchain_storage().getAuntPolCounterXFG();
+  res.rollover_vault_balance = m_core.get_blockchain_storage().getAuntPolHearthCounterXFG();
   res.current_epoch_swap_fees = m_core.get_blockchain_storage().getCurrentEpochAuntPolFees();
   res.total_cd_locked = m_core.get_blockchain_storage().getTotalCdLocked();
   res.current_epoch_number = (epochDuration > 0) ? (height / epochDuration) : 0;
@@ -2945,8 +2945,8 @@ bool RpcServer::on_estimate_cd_yield(const COMMAND_RPC_ESTIMATE_CD_YIELD::reques
 bool RpcServer::on_get_auntpol_info(const COMMAND_RPC_GET_AUNTPOL_INFO::request& req,
                                       COMMAND_RPC_GET_AUNTPOL_INFO::response& res) {
   res.treasury_balance = m_core.get_blockchain_storage().getAuntPolBalance();
-  res.treasury_counter_xfg = m_core.get_blockchain_storage().getAuntPolCounterXFG();
-  res.treasury_heat_reserve = m_core.get_blockchain_storage().getAuntPolHeatReserve();
+  res.treasury_counter_xfg = m_core.get_blockchain_storage().getAuntPolHearthCounterXFG();
+  res.treasury_heat_reserve = m_core.get_blockchain_storage().getAuntPolHearthHeatReserve();
   res.swf_burned_xfg_pending_heat = m_core.get_blockchain_storage().getPwrBurnedXfgPendingHeat();
   res.bonus_vault_balance = m_core.get_blockchain_storage().getBonusVaultBalance();
   res.fee_pool_balance = m_core.get_blockchain_storage().getFeePoolBalance();
@@ -2986,8 +2986,8 @@ bool RpcServer::on_get_public_audit(const COMMAND_RPC_GET_PUBLIC_AUDIT::request&
       "summed; there is no combined XFG+HEAT treasury total.";
 
   res.treasury_accounts.legacy_counter_xfg = atomic(snap.auntPolLegacyCounterXfg);
-  res.treasury_accounts.pending_xfg = atomic(snap.auntPolPendingXfg);
-  res.treasury_accounts.heat_reserve = atomic(snap.auntPolHeatReserve);
+  res.treasury_accounts.pending_xfg = atomic(snap.auntPolHearthPendingXfg);
+  res.treasury_accounts.heat_reserve = atomic(snap.auntPolHearthHeatReserve);
   res.treasury_accounts.bonus_vault_counter_heat = atomic(snap.bonusVaultCounterHeat);
   res.treasury_accounts.vault_general_xfg = atomic(snap.vaultGeneralXfg);
   res.treasury_accounts.vault_general_heat = atomic(snap.vaultGeneralHeat);
@@ -3109,7 +3109,7 @@ bool RpcServer::on_get_heat_metrics(const COMMAND_RPC_GET_HEAT_METRICS::request&
   res.redemption_price_num = metrics.redemptionPriceNum;
   res.redemption_price_denom = metrics.redemptionPriceDenom;
   res.treasury_balance = metrics.auntPolBalance;
-  res.treasury_counter_xfg = metrics.auntPolCounterXFG;
+  res.treasury_counter_xfg = metrics.auntPolHearthCounterXFG;
   res.swf_burned_xfg_pending_heat = metrics.pwrBurnedXfgPendingHeat;
   res.epoch_swap_fees = metrics.epochSwapFees;
   res.vault_heat_cd_fee_pool = metrics.vaultHeatCdFeePool;

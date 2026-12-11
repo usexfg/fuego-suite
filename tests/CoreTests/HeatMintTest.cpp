@@ -184,7 +184,7 @@ TEST(HeatMintEngine, InputSumOverflowRejected) {
 //
 // The premium is a haircut INSIDE the declared burn, not a surcharge: the burn
 // still buys heat(xfgBurned) in total, but heat(premiumXfg) of it is minted to
-// the AuntPoL HEAT leg (AuntPoL reserve) and only the remainder may reach the
+// the AuntPoLHearth HEAT leg (AuntPoLHearth reserve) and only the remainder may reach the
 // minter. So the minter's cap is heat(xfgBurned) - heat(premiumXfg).
 
 TEST(HeatMintEngine, PremiumIsZeroBeforeV11) {

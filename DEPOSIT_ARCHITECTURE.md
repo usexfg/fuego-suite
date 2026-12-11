@@ -170,8 +170,8 @@ mintHeatV10(xfgBurned, heatMinted, fee, mixin, txHash)
     • Checks TWAP rate is within bounds
     • Derives the v11 premium by consensus: premiumXfg = xfgBurned × HEAT_MINT_PREMIUM_BPS / 10000
     • Tracks the net burn (declared burn minus premium) → 50% EF, 50% PWR
-    • Credits premium XFG to the AuntPoL XFG leg (m_treasuryLpPendingXfg)
-    • Credits premium HEAT to the AuntPoL HEAT leg (m_treasuryHeatReserve)
+    • Credits premium XFG to the AuntPoLHearth XFG leg (m_treasuryLpPendingXfg)
+    • Credits premium HEAT to the AuntPoLHearth HEAT leg (m_treasuryHeatReserve)
 ```
 
 **Mint premium (v11+)** — a haircut inside the burn, not a surcharge:
@@ -182,8 +182,8 @@ premiumXfg       = xfgBurned × 100 / 10000
 premiumHeat      = heat(premiumXfg)
 userCap          = expectedHeat − premiumHeat
 m_heatSupply    += expectedHeat             (total is unchanged)
-m_treasuryLpPendingXfg += premiumXfg        (AuntPoL XFG leg; not burned)
-m_treasuryHeatReserve  += premiumHeat       (AuntPoL HEAT leg)
+m_treasuryLpPendingXfg += premiumXfg        (AuntPoLHearth XFG leg; not burned)
+m_treasuryHeatReserve  += premiumHeat       (AuntPoLHearth HEAT leg)
 bankedBurn       = xfgBurned − premiumXfg   (EF/PWR tallies see only this)
 ```
 
@@ -291,12 +291,12 @@ MAY NEVER FUND CD YIELD OR ANY INTEREST:
 NOT protocol earnings:
 ├── Mint premium:    1% of the declared burn (HEAT_MINT_PREMIUM_BPS = 100, v11+).
 │                    A haircut INSIDE the burn, not a surcharge. v11: the withheld
-│                    premium XFG is the AuntPoL XFG leg (m_treasuryLpPendingXfg,
+│                    premium XFG is the AuntPoLHearth XFG leg (m_treasuryLpPendingXfg,
 │                    not burned); v12+: it is burned. The HEAT it buys is the HEAT
 │                    leg (m_treasuryHeatReserve). Protocol LP inventory, not revenue.
 └── CD creation fee: 0.25% (6 epochs) → 1% (72 epochs) of the HEAT deposited,
                      valued at the mint oracle price, paid in XFG, withheld from
-                     the miner and credited to the AuntPoL XFG leg. Consensus-
+                     the miner and credited to the AuntPoLHearth XFG leg. Consensus-
                      enforced. NOT protocol revenue, NOT CD yield, no dev tax.
 
         │

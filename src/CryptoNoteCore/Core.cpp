@@ -1674,9 +1674,9 @@ core::HeatMetrics core::getHeatMetrics() const {
     m.redemptionPriceDenom = 1;
   }
   m.auntPolBalance = m_blockchain.getAuntPolBalance();
-  m.auntPolHeatReserve = m_blockchain.getAuntPolHeatReserve();
-  m.auntPolLpPendingXfg = m_blockchain.getAuntPolLpPendingXfg();
-  m.auntPolCounterXFG = m.auntPolLpPendingXfg;  // v12 alias — same source, both fields for compat
+  m.auntPolHearthHeatReserve = m_blockchain.getAuntPolHearthHeatReserve();
+  m.auntPolHearthPendingXfg = m_blockchain.getAuntPolHearthPendingXfg();
+  m.auntPolHearthCounterXFG = m.auntPolHearthPendingXfg;  // v12 alias — same source, both fields for compat
   m.pwrHeatBalance = m_blockchain.getPwrHeatBalance();
   m.epochSwapFees = m_blockchain.getCurrentEpochAuntPolFees();
   {

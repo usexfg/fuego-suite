@@ -141,7 +141,7 @@ All counter arithmetic replaced with vault UTXO creation:
 
 ```cpp
 // OLD (counter):
-m_auntPolHeatReserve += auntPolHeat;
+m_auntPolHearthHeatReserve += auntPolHeat;
 m_auntPolBalance += auntPolFeeShare;
 
 // NEW (UTXO):
@@ -198,7 +198,7 @@ The 2% APY floor injection transfers HEAT from `GENERAL_RESERVE` to `CD_FEE_POOL
 
 ```cpp
 // OLD:
-m_auntPolHeatReserve -= heatInjection;
+m_auntPolHearthHeatReserve -= heatInjection;
 m_heatCdFeePool += heatInjection;
 
 // NEW: re-tag vault UTXOs from GENERAL_RESERVE to CD_FEE_POOL
@@ -221,7 +221,7 @@ UTXO-based vault state uses epoch snapshots for reversal. Each block push record
 
 **Modify:** `src/CryptoNoteCore/Blockchain.cpp` save/load (~line 200-230)
 
-`VaultUtxoSet` serializes to/from the blockchain storage. All existing AuntPoL counters are removed from serialization — replaced by `m_vaultUtxos.serialize(s)`.
+`VaultUtxoSet` serializes to/from the blockchain storage. All existing AuntPoLHearth counters are removed from serialization — replaced by `m_vaultUtxos.serialize(s)`.
 
 ### Phase 10: RPC
 

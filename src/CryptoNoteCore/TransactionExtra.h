@@ -379,15 +379,15 @@ struct TransactionExtraLimitWithdraw {
 };
 
 // v12+: burns `amount` of `asset` (0 = XFG, 1 = HEAT) as a contribution to the
-// AuntPoL LP Manager (counter-funded LP provisioning). No output is created —
-// the amount is destroyed and credited to the AuntPoL counter.
+// AuntPoLHearth (counter-funded LP provisioning). No output is created —
+// the amount is destroyed and credited to the AuntPoLHearth counter.
 struct TransactionExtraAuntPolFund {
   uint8_t  asset;
   uint64_t amount;
 };
 
 // XFG a CD-creating transaction pays as CD creation fee. All of it goes to the
-// AuntPoL XFG leg; it must cover cdCreationFeeXfg, and the network fee is what
+// AuntPoLHearth XFG leg; it must cover cdCreationFeeXfg, and the network fee is what
 // the transaction's XFG surplus has beyond it.
 struct TransactionExtraCdCreationFee {
   uint64_t amountXfg;

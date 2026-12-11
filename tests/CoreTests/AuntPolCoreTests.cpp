@@ -1214,9 +1214,9 @@ public:
   static uint32_t m_currency_upgrade_height_v11(const Blockchain& chain) {
     return chain.m_currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
   }
-  static void setAuntPolLegs(Blockchain& chain, uint64_t xfg, uint64_t heat) {
-    chain.m_auntPolLpPendingXfg = xfg;
-    chain.m_auntPolHeatReserve = heat;
+  static void setAuntPolHearthLegs(Blockchain& chain, uint64_t xfg, uint64_t heat) {
+    chain.m_auntPolHearthPendingXfg = xfg;
+    chain.m_auntPolHearthHeatReserve = heat;
   }
   static bool runEpochWork(Blockchain& chain, const Block& b, uint32_t height, uint64_t auntPolFees = 0) {
     return chain.processBlockEpochWork(b, height, Crypto::Hash{}, auntPolFees);
@@ -1477,13 +1477,13 @@ public:
 };
 } // namespace CryptoNote
 
-// Regression: the v11+ AuntPoL LP Manager (AuntPoL) must run at the epoch
+// Regression: the v11+ AuntPoLHearth (AuntPoL) must run at the epoch
 // boundary. It was nested inside the pre-v11 GENERAL_RESERVE convert branch
 // (`majorVersion < V11 && pending > 0`), so from v11 on the premium legs
 // accumulated forever, no protocol LP shares were ever minted, and the
 // bootstrap seed could never be repaid. Legs are paired at the pool ratio and
 // the unpaired excess carries to the next epoch.
-void testAuntPolPairsAtV11EpochBoundary() {
+void testAuntPolHearthPairsAtV11EpochBoundary() {
   TestChain t("auntpol");
   TEST(t.ok);
   const uint64_t C = parameters::COIN;
@@ -1497,7 +1497,7 @@ void testAuntPolPairsAtV11EpochBoundary() {
   const uint64_t pairedHeat = static_cast<uint64_t>(
       ((uint128_t)legXfg * heatBefore) / xfgBefore);
   TEST(pairedHeat == 10 * C);
-  VaultCoreTestAccess::setAuntPolLegs(t.chain, legXfg, legHeat);
+  VaultCoreTestAccess::setAuntPolHearthLegs(t.chain, legXfg, legHeat);
 
   Block b;
   b.majorVersion = BLOCK_MAJOR_VERSION_11;
@@ -1511,8 +1511,8 @@ void testAuntPolPairsAtV11EpochBoundary() {
   TEST(pool.reserveXfg == xfgBefore + legXfg);
   TEST(pool.reserveHeat == heatBefore + pairedHeat);
   TEST(pool.totalLpShares == sharesBefore + shares);
-  TEST(t.chain.getAuntPolLpPendingXfg() == 0);
-  TEST(t.chain.getAuntPolHeatReserve() == legHeat - pairedHeat);
+  TEST(t.chain.getAuntPolHearthPendingXfg() == 0);
+  TEST(t.chain.getAuntPolHearthHeatReserve() == legHeat - pairedHeat);
   // Owned value is far below the two-leg seed obligation: not repaid yet.
   TEST(!t.chain.isBootstrapRepaid());
 }
@@ -2051,16 +2051,16 @@ void testHearthMintCapPerBlock() {
   TEST(t.chain.blockMintCapHeat() == 80 * C);
 }
 
-// Audit 2026-11-11 H3: AuntPoL deposits at the pool ratio, so pairing while
+// Audit 2026-11-11 H3: AuntPoLHearth deposits at the pool ratio, so pairing while
 // the pool is pushed off the oracle price sells the protocol's legs to the
 // pusher. The epoch skips the pairing and the legs carry over.
-void testAuntPolSkipsPushedPool() {
+void testAuntPolHearthSkipsPushedPool() {
   TestChain t("auntpol_pushed");
   TEST(t.ok);
   const uint64_t C = parameters::COIN;
   const auto& pool = t.chain.getAmmPool();
   const uint64_t xfgBefore = pool.reserveXfg, heatBefore = pool.reserveHeat;
-  VaultCoreTestAccess::setAuntPolLegs(t.chain, 80 * C, 12 * C);
+  VaultCoreTestAccess::setAuntPolHearthLegs(t.chain, 80 * C, 12 * C);
   Block b;
   b.majorVersion = BLOCK_MAJOR_VERSION_11;
   const uint32_t h = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
@@ -2068,7 +2068,7 @@ void testAuntPolSkipsPushedPool() {
   TEST(VaultCoreTestAccess::runEpochWork(t.chain, b, h));
   TEST(t.chain.getProtocolLpShares() == 0);
   TEST(pool.reserveXfg == xfgBefore && pool.reserveHeat == heatBefore);
-  TEST(t.chain.getAuntPolLpPendingXfg() == 80 * C);
+  TEST(t.chain.getAuntPolHearthPendingXfg() == 80 * C);
 }
 
 // Audit 2026-11-11 H2: the backstop cap was 5× auction volume, so crossing
@@ -2606,7 +2606,7 @@ void testLimitOrderCancelTag() {
 // Owner decision 2026-11-12: the CD creation fee is consensus-enforced, scales
 // with the term (0.25% at 6 epochs to 1% at 72) on the HEAT's value at the
 // mint price, is paid in XFG and is withheld from the miner for AuntPoL.
-void testCdCreationFeeWithheldForAuntPol() {
+void testCdCreationFeeWithheldForAuntPolHearth() {
   TestChain t("cd_fee");
   TEST(t.ok);
   const uint64_t C = parameters::COIN;
@@ -2850,7 +2850,7 @@ Transaction auntPolTx(uint64_t xfgIn, const std::vector<TransactionOutput>& outp
 // popTransaction; validateSettlement only bounds them. These drive the
 // production push and pop, so a reorg over any of these transactions must put
 // the legs back exactly.
-void testAuntPolCdCreationFeePushPop() {
+void testAuntPolHearthCdCreationFeePushPop() {
   TestChain t("auntpol_cd_pushpop");
   TEST(t.ok);
   const uint64_t C = parameters::COIN;
@@ -2859,17 +2859,17 @@ void testAuntPolCdCreationFeePushPop() {
   addCdCreationFeeToExtra(extra, 3 * C);
   auto block = VaultCoreTestAccess::blockWith(
       auntPolTx(4 * C, {commitmentOut(100 * C, 6 * epochBlocks)}, extra), 100, BLOCK_MAJOR_VERSION_12);
-  const uint64_t xfgLegBefore = t.chain.getAuntPolLpPendingXfg();
+  const uint64_t xfgLegBefore = t.chain.getAuntPolHearthPendingXfg();
   TEST(VaultCoreTestAccess::pushTx(t.chain, block));
-  TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore + 3 * C);
+  TEST(t.chain.getAuntPolHearthPendingXfg() == xfgLegBefore + 3 * C);
   VaultCoreTestAccess::popTx(t.chain, block);
-  TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore);
+  TEST(t.chain.getAuntPolHearthPendingXfg() == xfgLegBefore);
 }
 
 // v11: the mint premium funds both legs (withheld XFG + the HEAT it buys) and
 // the burn tally excludes the withheld XFG. v12: only the HEAT leg; the whole
 // declared burn is counted. Pop restores both legs.
-void testAuntPolMintPremiumPushPop() {
+void testAuntPolHearthMintPremiumPushPop() {
   const uint64_t C = parameters::COIN;
   for (uint8_t version : {BLOCK_MAJOR_VERSION_11, BLOCK_MAJOR_VERSION_12}) {
     TestChain t(version == BLOCK_MAJOR_VERSION_11 ? "auntpol_mint_v11" : "auntpol_mint_v12");
@@ -2882,23 +2882,23 @@ void testAuntPolMintPremiumPushPop() {
     auto block = VaultCoreTestAccess::blockWith(
         auntPolTx(101 * C, {commitmentOut(12 * C, parameters::HEAT_TERM)}, extra), 100, version);
 
-    const uint64_t xfgLegBefore = t.chain.getAuntPolLpPendingXfg();
-    const uint64_t heatLegBefore = t.chain.getAuntPolHeatReserve();
+    const uint64_t xfgLegBefore = t.chain.getAuntPolHearthPendingXfg();
+    const uint64_t heatLegBefore = t.chain.getAuntPolHearthHeatReserve();
     const uint64_t burnedBefore = t.chain.getTotalBurnedXfg();
     const uint64_t premiumHeat = static_cast<uint64_t>(((uint128_t)(1 * C) * price) / C);
     TEST(VaultCoreTestAccess::pushTx(t.chain, block));
     VaultCoreTestAccess::bankBlock(t.chain, block);
-    TEST(t.chain.getAuntPolHeatReserve() == heatLegBefore + premiumHeat);
+    TEST(t.chain.getAuntPolHearthHeatReserve() == heatLegBefore + premiumHeat);
     if (version == BLOCK_MAJOR_VERSION_11) {
-      TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore + 1 * C);
+      TEST(t.chain.getAuntPolHearthPendingXfg() == xfgLegBefore + 1 * C);
       TEST(t.chain.getTotalBurnedXfg() == burnedBefore + 99 * C);
     } else {
-      TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore);
+      TEST(t.chain.getAuntPolHearthPendingXfg() == xfgLegBefore);
       TEST(t.chain.getTotalBurnedXfg() == burnedBefore + 100 * C);
     }
     VaultCoreTestAccess::popTx(t.chain, block);
-    TEST(t.chain.getAuntPolLpPendingXfg() == xfgLegBefore);
-    TEST(t.chain.getAuntPolHeatReserve() == heatLegBefore);
+    TEST(t.chain.getAuntPolHearthPendingXfg() == xfgLegBefore);
+    TEST(t.chain.getAuntPolHearthHeatReserve() == heatLegBefore);
   }
 }
 
@@ -4542,7 +4542,7 @@ int main() {
   testSettleAssetFlows();
   testValidateSettlementBasics();
   testCoinbaseRejectsEverySettlementTag();
-  testAuntPolPairsAtV11EpochBoundary();
+  testAuntPolHearthPairsAtV11EpochBoundary();
   testRejectedBlockUnwindsVaultSpend();
   testVaultUtxoSetLpSurvivesSerialize();
   testVaultReorgKeepsOlderUtxos();
@@ -4588,7 +4588,7 @@ int main() {
   testHearthOrderbookStateSurvivesRestart();
   testHearthOracleResistsShortPump();
   testHearthMintCapPerBlock();
-  testAuntPolSkipsPushedPool();
+  testAuntPolHearthSkipsPushedPool();
   testHearthBackstopBoundedByReserves();
   testLimitDepositBounds();
   testWithdrawnDepositsPrunedAndRestored();
@@ -4596,7 +4596,7 @@ int main() {
   testHeatSupplyCountsOnlyXfgValuedFees();
   testAuctionSettlesWholeOrNotAtAll();
   testLimitOrderCancelTag();
-  testCdCreationFeeWithheldForAuntPol();
+  testCdCreationFeeWithheldForAuntPolHearth();
   testHearthStateCommittedByProofOfWork();
   testSpotHistoryCoversDeepestRollback();
   testBlockConnectEnforcesHearthStateAndRemint();
@@ -4614,8 +4614,8 @@ int main() {
   testNodeDecoysAreRingValid();
   testLimitOrdersDueForWithdraw();
   testAliasRegistrationFeeBurned();
-  testAuntPolCdCreationFeePushPop();
-  testAuntPolMintPremiumPushPop();
+  testAuntPolHearthCdCreationFeePushPop();
+  testAuntPolHearthMintPremiumPushPop();
   testAuntPolFeeTagRules();
   testAuntPolFeeIsNotMinerFee();
   testAuntPolFeeEpochCounter();

@@ -4029,7 +4029,7 @@ bool simple_wallet::mint_heat(const std::vector<std::string>& args) {
   success_msg_writer() << "  Mint premium: " << m_currency.formatAmount(premiumXfg)
                        << " XFG of the burn (" << parameters::HEAT_MINT_PREMIUM_BPS / 100.0
                        << "%) buys " << m_currency.formatAmount(premiumHeat)
-                       << " HEAT for the protocol's AuntPoL position";
+                       << " HEAT for the protocol's AuntPoLHearth position";
   success_msg_writer() << "  Fee:  " << m_currency.formatAmount(fee);
 
   // Confirmation prompt — user must explicitly approve the mint
@@ -4456,7 +4456,7 @@ bool simple_wallet::heat_deposit(const std::vector<std::string>& args) {
     return false;
   }
 
-  // The CD creation fee is XFG (it funds the AuntPoL XFG leg); the deposit
+  // The CD creation fee is XFG (it funds the AuntPoLHearth XFG leg); the deposit
   // itself is HEAT. Check the two balances separately — comparing the XFG
   // balance against the HEAT amount rejected deposits a wallet could fund.
   const uint64_t epochBlocks = m_currency.isTestnet()

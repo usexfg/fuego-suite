@@ -1566,7 +1566,7 @@ namespace CryptoNote
                                 "No Hearth TWAP yet — HEAT mints open two blocks into v11");
       }
       // The v11 mint premium is a haircut INSIDE the burn, not a surcharge:
-      // heat(premiumXfg) of the burn is minted to the AuntPoL HEAT leg, so the
+      // heat(premiumXfg) of the burn is minted to the AuntPoLHearth HEAT leg, so the
       // minter's cap is heat(xfgBurned) - heat(premiumXfg). Match consensus
       // exactly — it prices the two terms separately, and the truncation can
       // differ by an atomic from pricing the difference. A non-zero TWAP only

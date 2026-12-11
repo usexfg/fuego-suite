@@ -30,7 +30,7 @@ The unusual parts worth calling out:
 - **Price-time priority on a privacy chain.** The auction orders fills by price, then by deposit block height, then by order hash — a fair queue without revealing the owner (the owner is only an `addressHash`, a hash of spend+view keys).
 - **Self-trade exclusion by construction.** A key may participate on only one side of the auction per block (its latest order's side wins), closing the trivial wash-trade path without KYC.
 - **The mint price reads discovered prices.** The HEAT mint TWAP is fed from `P_clear` (the auction's last price), falling back to the pool ratio only during bootstrap. Money creation is priced by what people actually paid, not by an inventory curve.
-- **A AuntPoL that is a market maker.** The AuntPoL LP Manager takes protocol fee income in both assets, pairs them at the pool ratio, and deposits as the protocol's own LP position — compounding, and driving bootstrap repayment by an owned-reserves check in both legs.
+- **A AuntPoL that is a market maker.** The AuntPoLHearth takes protocol fee income in both assets, pairs them at the pool ratio, and deposits as the protocol's own LP position — compounding, and driving bootstrap repayment by an owned-reserves check in both legs.
 
 ## 3. Architecture
 
@@ -89,9 +89,9 @@ The unusual parts worth calling out:
 | Taker fee (auction) | 1% of taker notional → 30% CD yield accumulator / 70% maker rebate pool at v11 (70/30 from v12) |
 | Taker fee (backstop/AMM) | The CD share is debited from LP reserves → CD yield; the maker share stays with LPs |
 | Swap fees (cross-chain) | 80% CD yield / 20% bonus vault at v11 (pre-v11 replay: 69/11/20) |
-| Mint premium | 1% of every HEAT mint's burn (`HEAT_MINT_PREMIUM_BPS`) → withheld premium XFG to the AuntPoL XFG leg (`m_auntPolLpPendingXfg`) and the HEAT it buys to the HEAT leg (`m_auntPolHeatReserve`) |
-| AuntPoL LP Manager | Premium XFG (XFG leg) + premium HEAT (HEAT leg, plus donations) → ratio-paired LP position; compounds; repays bootstrap |
-| CD creation fee | 0.25% (6 epochs) to 1% (72 epochs) of the deposit, paid in XFG → AuntPoL XFG leg (v12+) |
+| Mint premium | 1% of every HEAT mint's burn (`HEAT_MINT_PREMIUM_BPS`) → withheld premium XFG to the AuntPoLHearth XFG leg (`m_auntPolHearthPendingXfg`) and the HEAT it buys to the HEAT leg (`m_auntPolHearthHeatReserve`) |
+| AuntPoLHearth | Premium XFG (XFG leg) + premium HEAT (HEAT leg, plus donations) → ratio-paired LP position; compounds; repays bootstrap |
+| CD creation fee | 0.25% (6 epochs) to 1% (72 epochs) of the deposit, paid in XFG → AuntPoLHearth XFG leg (v12+) |
 | Burns | Every XFG→HEAT conversion burns consumed XFG 50% EF / 50% PWR; all burns tally in `total_burned_xfg` |
 
 ## 5. Key constants (v11)

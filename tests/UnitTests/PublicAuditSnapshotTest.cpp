@@ -75,8 +75,8 @@ TEST(PublicAuditSnapshot, EveryFieldMatchesItsNamedSource) {
   EXPECT_EQ(snap.pwrXfgPermanentlyRetiredTotal, chain.getPermanentlyBurnedXfg());
 
   EXPECT_EQ(snap.auntPolLegacyCounterXfg, chain.getAuntPolBalance());
-  EXPECT_EQ(snap.auntPolPendingXfg, chain.getAuntPolLpPendingXfg());
-  EXPECT_EQ(snap.auntPolHeatReserve, chain.getAuntPolHeatReserve());
+  EXPECT_EQ(snap.auntPolHearthPendingXfg, chain.getAuntPolHearthPendingXfg());
+  EXPECT_EQ(snap.auntPolHearthHeatReserve, chain.getAuntPolHearthHeatReserve());
   EXPECT_EQ(snap.bonusVaultCounterHeat, chain.getBonusVaultBalance());
 
   const VaultUtxoSet& vault = chain.getVault();
@@ -98,7 +98,7 @@ TEST(PublicAuditSnapshot, EveryFieldMatchesItsNamedSource) {
   EXPECT_EQ(snap.poolReserveHeat, pool.reserveHeat);
   EXPECT_EQ(snap.poolTotalLpShares, pool.totalLpShares);
   EXPECT_EQ(snap.protocolLpShares, chain.getProtocolLpShares());
-  const Blockchain::AuntPolLpValue lp = chain.getAuntPolLpValue();
+  const Blockchain::AuntPolHearthValue lp = chain.getAuntPolHearthValue();
   EXPECT_EQ(snap.protocolLpValueXfg, lp.xfg);
   EXPECT_EQ(snap.protocolLpValueHeat, lp.heat);
 

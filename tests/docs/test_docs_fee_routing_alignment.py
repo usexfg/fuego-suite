@@ -164,10 +164,10 @@ class DocsFeeAlignment(unittest.TestCase):
         # replay the 69/11/20 they settled with.
         cls.cd = parse_uint_const("AUNTPOL_FEE_CD_SHARE_PCT_V11", cls.cfg_text)
         cls.bonus = parse_uint_const("AUNTPOL_FEE_BONUS_VAULT_PCT_V11", cls.cfg_text)
-        cls.AuntPoL = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11", cls.cfg_text)
+        cls.AuntPoL = parse_uint_const("AUNTPOL_FEE_HEARTH_LEG_SHARE_PCT_V11", cls.cfg_text)
         cls.cd_pre = parse_uint_const("AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11", cls.cfg_text)
         cls.bonus_pre = parse_uint_const("AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11", cls.cfg_text)
-        cls.xfg_leg_pre = parse_uint_const("AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11", cls.cfg_text)
+        cls.xfg_leg_pre = parse_uint_const("AUNTPOL_FEE_HEARTH_LEG_SHARE_PCT_PRE_V11", cls.cfg_text)
         cls.hearth_bps = parse_uint_const("HEARTH_FEE_BPS", cls.cfg_text)
         cls.hearth_cd_v11 = parse_uint_const("HEARTH_CD_SHARE_PCT_V11", cls.cfg_text)
         cls.hearth_cd_v12 = parse_uint_const("HEARTH_CD_SHARE_PCT_V12", cls.cfg_text)

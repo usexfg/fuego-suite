@@ -435,7 +435,7 @@ namespace CryptoNote
     throwIf(context->foundMoney < neededMoney, error::WRONG_AMOUNT);
 
     // AuntPolFund tag: asset 0 (XFG) — the burned amount credits the
-    // AuntPoL counter → AuntPoL LP Manager. No outputs besides change.
+    // AuntPoLHearth counter → AuntPoLHearth. No outputs besides change.
     std::vector<uint8_t> extraVec;
     CryptoNote::addAuntPolFundToExtra(extraVec, 0, amount);
     std::string extra(extraVec.begin(), extraVec.end());

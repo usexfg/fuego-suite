@@ -298,21 +298,21 @@ const uint64_t BANKING_FEE_BPS_DIVISOR = 10000; // basis point denominator
 //
 // v11 routes the whole fee to the two places that pay for the swap product:
 // CD yield and the Bonus Vault that floors it. The AuntPoL leg is retired at
-// v11 — the AuntPoL's Hearth LP position is funded by the mint premium and
+// v11 — the AuntPoLHearth position is funded by the mint premium and
 // the PWR instead — but the constant and its accumulator stay so pre-v11
 // blocks replay with the split they actually settled.
 const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_PRE_V11 =
     69; // pre-v11: 69% of epoch swap fees → CD Yield Pool
 const uint64_t AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11 =
     11; // pre-v11: 11% of epoch swap fees → Bonus Vault (yield floor reserve)
-const uint64_t AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11 =
+const uint64_t AUNTPOL_FEE_HEARTH_LEG_SHARE_PCT_PRE_V11 =
     20; // pre-v11: 20% of epoch swap fees → AuntPoL Reserve
 
 const uint64_t AUNTPOL_FEE_CD_SHARE_PCT_V11 =
     80; // v11+: 80% of epoch swap fees → CD Yield Pool
 const uint64_t AUNTPOL_FEE_BONUS_VAULT_PCT_V11 =
     20; // v11+: 20% of epoch swap fees → Bonus Vault (yield floor reserve)
-const uint64_t AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11 =
+const uint64_t AUNTPOL_FEE_HEARTH_LEG_SHARE_PCT_V11 =
     0; // v11+: AuntPoL leg retired (kept so legacy counters still replay)
 // Yield floor: in an epoch whose fee-derived rate falls below this, the
 // Bonus Vault tops each CD up to it. Flat — independent of term, since
@@ -400,16 +400,16 @@ const uint64_t DIGM_MINT_MIN_HEAT = 1000000;   // 0.10 HEAT minimum (1 DIGM)
 
 const uint64_t HEAT_MINT_MIN_HEAT = 1000000; // 0.1 HEAT minimum mint
 // Mint premium: the share of a HEAT mint's declared XFG burn withheld from
-// the minter to fund BOTH legs of the AuntPoL position. It is a haircut
+// the minter to fund BOTH legs of the AuntPoLHearth position. It is a haircut
 // inside the burn, not a surcharge: the minter's cap is
 // heat(xfgBurned) - heat(premiumXfg). The withheld premiumXfg is credited to
-// the AuntPoL XFG leg (it is not burned), and the heat(premiumXfg) it buys is
-// minted to the AuntPoL HEAT leg. Total HEAT created still equals
+// the AuntPoLHearth XFG leg (it is not burned), and the heat(premiumXfg) it buys is
+// minted to the AuntPoLHearth HEAT leg. Total HEAT created still equals
 // heat(xfgBurned): the minter's outputs plus the premium HEAT. The premium
 // HEAT and the premium XFG pair at the launch ratio, so the position is
 // self-funding and needs no PWR transfer.
 const uint64_t HEAT_MINT_PREMIUM_BPS =
-    100; // 1.0% of the burn → AuntPoL XFG + HEAT legs (v11+)
+    100; // 1.0% of the burn → AuntPoLHearth XFG + HEAT legs (v11+)
 
 // HEAT output bill denominations (descending, in atomic units).
 // Every HEAT mint decomposes into these standard sizes so outputs pool
@@ -439,7 +439,7 @@ const uint64_t ORDER_PRICE_TICK = COIN / 100000; // 0.00001 HEAT/XFG: 0.008% of 
 const uint64_t HEARTH_MINT_MAX_BPS_PER_BLOCK =
     800; // HEAT minted per block ≤ 8% of the pool's HEAT reserve at block open
 const uint64_t HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS =
-    200; // AuntPoL pairs only while pool spot is within 2% of the oracle price
+    200; // AuntPoLHearth pairs only while pool spot is within 2% of the oracle price
 const uint64_t HEARTH_ORACLE_SHORT_WINDOW = 8; // blocks in the short median
 const uint64_t CD_CREATION_FEE_MIN_BPS = 25;  // 0.25% for a CD_MIN_EPOCHS (~1 month) CD
 const uint64_t CD_CREATION_FEE_MAX_BPS = 100; // 1% for a CD_MAX_EPOCHS (~1 year) CD
@@ -702,7 +702,7 @@ inline uint32_t limitOrderExpiryFor(uint32_t requested, uint32_t nextHeight) {
   return requested == 0 ? nextHeight + parameters::LIMIT_ORDER_DEFAULT_TTL_BLOCKS : requested;
 }
 
-// From v12 each AuntPoL leg has one source: the CD creation fee funds the XFG
+// From v12 each AuntPoLHearth leg has one source: the CD creation fee funds the XFG
 // leg, so the mint premium's XFG is burned and only its HEAT funds the HEAT leg.
 inline bool mintPremiumFundsXfgLeg(uint8_t blockMajorVersion) {
   return blockMajorVersion < BLOCK_MAJOR_VERSION_12;
@@ -744,10 +744,10 @@ inline uint64_t auntPolFeeBonusVaultPct(uint8_t blockMajorVersion) {
              ? parameters::AUNTPOL_FEE_BONUS_VAULT_PCT_V11
              : parameters::AUNTPOL_FEE_BONUS_VAULT_PCT_PRE_V11;
 }
-inline uint64_t auntPolFeeXfgLegSharePct(uint8_t blockMajorVersion) {
+inline uint64_t auntPolFeeHearthLegSharePct(uint8_t blockMajorVersion) {
   return blockMajorVersion >= BLOCK_MAJOR_VERSION_11
-             ? parameters::AUNTPOL_FEE_XFG_LEG_SHARE_PCT_V11
-             : parameters::AUNTPOL_FEE_XFG_LEG_SHARE_PCT_PRE_V11;
+             ? parameters::AUNTPOL_FEE_HEARTH_LEG_SHARE_PCT_V11
+             : parameters::AUNTPOL_FEE_HEARTH_LEG_SHARE_PCT_PRE_V11;
 }
 
 // Orderbook (v11+)
@@ -759,7 +759,7 @@ const uint32_t MAX_MARKET_ORDER_LEVELS = 5;
 const uint32_t MIN_DISTINCT_PARTIES = 2;
 const uint32_t DEFAULT_ORDER_EXPIRATION_BLOCKS = 12600; // ~1 week
 const uint32_t HEARTH_DEPTH_BAND_PCT = 10;
-// Mint premium funds AuntPoL reserves.
+// Mint premium funds AuntPoLHearth reserves.
 
 const uint8_t BLOCK_MINOR_VERSION_0 = 0;
 const uint8_t BLOCK_MINOR_VERSION_1 = 1;

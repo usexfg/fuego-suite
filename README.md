@@ -204,7 +204,7 @@ There are exactly **two** protocol earnings streams
 | 2 | **Atomic swap fee** — cross-chain swaps (SwapXFG TUI or DeXFG tab in Fuego-Wallet GUI) | **1% + 1% = 2%** per swap (`SWAP_FEE_RATE_BPS = 100` initiation + claim) | **80% CD Yield / 20% Bonus Vault** at v11+ (pre-v11 replay: 69/11/20); paid to AuntPoL via `TX_EXTRA_AUNTPOL_FEE`, counted by consensus; swapd does not yet pay it (swap redesign pending) |
 
 NOT protocol earnings:
-- **Mint premium** — 1% of the declared burn (`HEAT_MINT_PREMIUM_BPS = 100`, v11+). A haircut **inside** the burn, not a surcharge: the withheld `premiumXfg` is the **AuntPoL XFG leg** (`m_treasuryLpPendingXfg`, not burned) and the `heat(premiumXfg)` it buys is the **AuntPoL HEAT leg**. Protocol LP inventory, not revenue.
+- **Mint premium** — 1% of the declared burn (`HEAT_MINT_PREMIUM_BPS = 100`, v11+). A haircut **inside** the burn, not a surcharge: the withheld `premiumXfg` is the **AuntPoLHearth XFG leg** (`m_treasuryLpPendingXfg`, not burned) and the `heat(premiumXfg)` it buys is the **AuntPoLHearth HEAT leg**. Protocol LP inventory, not revenue.
 - **CD creation fee** — 0.1% of the HEAT being deposited, charged in **XFG** to `FUEGO_DEV_FUND_ADDRESS`. Never part of CD yield, never a treasury reserve credit.
 
 ### Certificates of Deposit (CD) — V12 activation

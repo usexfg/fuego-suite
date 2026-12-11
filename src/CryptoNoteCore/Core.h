@@ -250,9 +250,9 @@ namespace CryptoNote {
       uint64_t redemptionPriceNum = 1;  // pool XFG/HⲶ∆T ratio numerator, scaled by COIN
       uint64_t redemptionPriceDenom = 10000000;
       uint64_t auntPolBalance = 0;
-      uint64_t auntPolHeatReserve = 0;  // HⲶ∆T minted from 20% swap fee share (for APY floor)
-      uint64_t auntPolLpPendingXfg = 0;    // unburned AuntPoL XFG reserve / LP source
-      uint64_t auntPolCounterXFG = 0;       // AuntPoL counter (alias / v12 rename; same source)
+      uint64_t auntPolHearthHeatReserve = 0;  // HⲶ∆T minted from 20% swap fee share (for APY floor)
+      uint64_t auntPolHearthPendingXfg = 0;    // unburned AuntPoLHearth XFG reserve / LP source
+      uint64_t auntPolHearthCounterXFG = 0;       // AuntPoLHearth counter (alias / v12 rename; same source)
       uint64_t pwrHeatBalance = 0;        // PWR counter HEAT (off-chain DIGM collateral)
       uint64_t epochSwapFees = 0;
       uint64_t vaultHeatCdFeePool = 0;

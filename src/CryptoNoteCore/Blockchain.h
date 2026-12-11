@@ -247,6 +247,7 @@ namespace CryptoNote {
     std::string aliasReleaseRejection(const TransactionExtraAliasRelease& release, uint8_t blockMajorVersion) const;
     std::string aliasTransferRejection(const TransactionExtraAliasTransfer& transfer, uint8_t blockMajorVersion) const;
     uint64_t getCdYieldPool() const { return m_cdYieldPool; }
+    uint64_t getAuntPolFeeCarryXfg() const { return m_auntPolFeeCarryXfg; }
     uint64_t getAuntPolLpYield() const { return m_auntPolLpYield; }
     uint64_t getBootstrapRepaymentVault() const { return m_bootstrapRepaymentVault; }
     bool isBootstrapRepaid() const { return m_bootstrapRepaid; }
@@ -573,6 +574,7 @@ namespace CryptoNote {
       uint64_t bonusVaultPendingXfg;
       uint64_t epochAuntPolFees = 0;
       uint64_t totalAuntPolFeesCollected = 0;
+      uint64_t auntPolFeeCarryXfg = 0;
 
       void serialize(ISerializer& s) {
         s(heatSupply, "heat_supply"); s(heatOnDeposit, "heat_on_deposit");
@@ -602,6 +604,7 @@ namespace CryptoNote {
         s(bonusVaultPendingXfg, "bonus_vault_pending_xfg");
         s(epochAuntPolFees, "current_epoch_swap_fees");
         s(totalAuntPolFeesCollected, "total_swap_fees_collected");
+        s(auntPolFeeCarryXfg, "auntpol_fee_carry_xfg");
       }
     };
 
@@ -675,6 +678,7 @@ namespace CryptoNote {
     bool     m_bootstrapRepaid = false;
     uint64_t m_bootstrapHeatOwed = 0;
     uint64_t m_bonusVaultPendingXfg = 0;  // XFG awaiting conversion (no pool rate at epoch)
+    uint64_t m_auntPolFeeCarryXfg = 0;    // 0x1D fee XFG not yet spent on HEAT at an epoch close (v11+)
     uint64_t m_bootstrapXfgOwed = 0;
     uint64_t m_bootstrapRepaymentVault = 0;
     uint64_t m_swfBurnedXfgPendingHeat = 0; // SWF-owned XFG already burned, pending HEAT conversion
@@ -958,6 +962,8 @@ namespace CryptoNote {
     uint64_t auntPolFeesInBlock(const BlockEntry& block) const;
     void trimFeeContributionHistory();
     void recordEpochSnapshot(uint32_t height);
+    bool buyHeatWithAuntPolFees(uint64_t epochFees, uint64_t oraclePrice, uint32_t height,
+                                const Crypto::Hash& blockHash, uint8_t majorVersion, uint64_t& cdHeatBought);
     bool processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash, uint64_t auntPolFees);
     void processFciBlock(const Block& block, uint32_t height, uint32_t epochBlocks);
     void rebuildFciState(uint32_t blockCount);

@@ -1246,6 +1246,18 @@ public:
     if (block.height > 0 && block.height % epochDuration(chain) == 0) chain.recordEpochSnapshot(block.height);
     return connectBlock(chain, block);
   }
+  static uint64_t epochSnapshotCarryAfterRoundTrip(const Blockchain& chain) {
+    auto snapshot = chain.m_epochSnapshots.back().second;
+    std::vector<uint8_t> bytes;
+    Common::VectorOutputStream sink(bytes);
+    BinaryOutputStreamSerializer writer(sink);
+    snapshot.serialize(writer);
+    Blockchain::EpochStateSnapshot restored{};
+    Common::MemoryInputStream source(bytes.data(), bytes.size());
+    BinaryInputStreamSerializer reader(source);
+    restored.serialize(reader);
+    return restored.auntPolFeeCarryXfg;
+  }
   static void clearFeeContributions(Blockchain& chain) {
     chain.m_blockAuntPolFeeContributions.clear();
     chain.m_blockEpochDistributions.clear();
@@ -1303,6 +1315,9 @@ public:
     return bytes;
   }
   static void resetToStartup(Blockchain& chain) { chain.rebuildCache(); }
+  static uint32_t callAuctionStart(const Blockchain& chain) { return chain.callAuctionStartHeight(); }
+  static void setHeatOnDeposit(Blockchain& chain, uint64_t heat) { chain.m_heatOnDeposit = heat; }
+  static void emptyAmmPool(Blockchain& chain) { chain.m_ammPool = AmmPoolState{}; }
   static void recordSpots(Blockchain& chain, uint32_t fromHeight, uint32_t count, uint64_t price) {
     for (uint32_t i = 0; i < count; ++i) chain.m_blockSpotHistory.push_back({fromHeight + i, price});
   }
@@ -3007,14 +3022,49 @@ void testAuntPolFeeIsNotMinerFee() {
   TEST(!VaultCoreTestAccess::coinbaseValid(t.chain, coinbasePaying(fee + 2 * C), height, generated, fee));
 }
 
+namespace {
+
+struct FeeBuyLedgers {
+  uint64_t reserveXfg;
+  uint64_t reserveHeat;
+  uint64_t cdYieldHeat;
+  uint64_t bonusVaultHeat;
+  uint64_t carry;
+  uint64_t heatSupply;
+  uint64_t eternalFlame;
+  uint64_t totalBurned;
+  uint64_t swf;
+};
+
+FeeBuyLedgers feeBuyLedgers(const Blockchain& chain) {
+  return {chain.getAmmPool().reserveXfg,
+          chain.getAmmPool().reserveHeat,
+          chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT),
+          chain.getVault().partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT),
+          chain.getAuntPolFeeCarryXfg(),
+          chain.getHeatSupply(),
+          chain.getBurnedXfgAmount(),
+          chain.getTotalBurnedXfg(),
+          chain.getSwfBurnedXfgPendingHeat()};
+}
+
+// The first epoch boundary after the call auction starts.
+uint32_t afterBootstrapEpochHeight(const Blockchain& chain) {
+  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(chain));
+  const uint32_t auctionStart = VaultCoreTestAccess::callAuctionStart(chain);
+  return (auctionStart / epoch + 1) * epoch;
+}
+
+} // namespace
+
 // Connect adds the block's AuntPoL fees to the epoch counter, pop takes them
 // away, and the counter survives the saved cache. At the epoch close the
 // existing v11 split routes them 80/20 into CD_APY_POOL and BONUS_VAULT.
 void testAuntPolFeeEpochCounter() {
-  TestChain t("auntpol_fee_counter");
+  TestChain t("auntpol_fee_counter", true);
   TEST(t.ok);
   const uint64_t C = parameters::COIN;
-  const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t closeHeight = afterBootstrapEpochHeight(t.chain);
 
   auto blockPaying = [&](uint32_t height, const std::vector<uint64_t>& amounts, uint8_t version) {
     auto block = VaultCoreTestAccess::emptyBlock();
@@ -3048,23 +3098,173 @@ void testAuntPolFeeEpochCounter() {
   TEST(VaultCoreTestAccess::runEpochWork(replayed.chain, header, 6, 1 * C));
   TEST(replayed.chain.getCurrentEpochAuntPolFees() == t.chain.getCurrentEpochAuntPolFees());
 
-  // Epoch close at the boundary: 80% CD yield, 20% Bonus Vault, counter reset,
-  // the boundary block's own fees counted into the next epoch.
+  // Epoch close at the boundary: AuntPoL buys HEAT on the curve with the fees,
+  // 80% to CD yield and 20% to the Bonus Vault, counter reset, the boundary
+  // block's own fees counted into the next epoch.
   const auto& pool = t.chain.getAmmPool();
   const uint64_t price = ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat);
   VaultCoreTestAccess::recordSpots(t.chain, 0, 16, price);
-  const uint64_t cdBefore = t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT);
-  const uint64_t bonusBefore = t.chain.getBonusVaultUtxoBalance();
+  const FeeBuyLedgers before = feeBuyLedgers(t.chain);
   const uint64_t collectedBefore = VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain);
   const uint64_t closing = t.chain.getCurrentEpochAuntPolFees();
-  TEST(VaultCoreTestAccess::runEpochWork(t.chain, header, epoch, 2 * C));
-  const uint64_t cdShareXfg = closing * 80 / 100;
-  const uint64_t bonusShareXfg = closing * 20 / 100;
-  TEST(t.chain.getBonusVaultUtxoBalance() - bonusBefore == static_cast<uint64_t>(((uint128_t)bonusShareXfg * price) / C));
-  TEST(t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) - cdBefore ==
-       static_cast<uint64_t>(((uint128_t)cdShareXfg * price) / C));
+  const uint64_t locked = 1000 * C;
+  VaultCoreTestAccess::setHeatOnDeposit(t.chain, locked);
+  TEST(VaultCoreTestAccess::runEpochWork(t.chain, header, closeHeight, 2 * C));
+  const uint64_t bought = ammGetOutputAmount(closing, before.reserveXfg, before.reserveHeat, 0);
+  const FeeBuyLedgers after = feeBuyLedgers(t.chain);
+  TEST(after.reserveXfg == before.reserveXfg + closing);
+  TEST(after.reserveHeat == before.reserveHeat - bought);
+  TEST((uint128_t)after.reserveXfg * after.reserveHeat >= (uint128_t)before.reserveXfg * before.reserveHeat);
+  TEST(after.cdYieldHeat - before.cdYieldHeat == bought * 80 / 100);
+  TEST(after.bonusVaultHeat - before.bonusVaultHeat == bought - bought * 80 / 100);
+  TEST(after.carry == 0);
+  const uint64_t epochNumber = closeHeight / VaultCoreTestAccess::epochDuration(t.chain);
+  const auto rate = t.chain.getCommitmentIndex().getEpochFeeRateEntry(epochNumber - 1);
+  TEST(rate.feesCollected == bought * 80 / 100 && rate.totalLocked == locked);
+  TEST(rate.feeRate == static_cast<uint64_t>(((uint128_t)(bought * 80 / 100) * parameters::FEE_POOL_RATE_PRECISION) / locked));
+  TEST(after.heatSupply == before.heatSupply);
+  TEST(after.eternalFlame == before.eternalFlame);
+  TEST(after.totalBurned == before.totalBurned);
+  TEST(after.swf == before.swf);
   TEST(VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain) - collectedBefore == closing);
   TEST(t.chain.getCurrentEpochAuntPolFees() == 2 * C);
+}
+
+namespace {
+
+uint64_t oracleFloor(uint64_t oracle) {
+  return oracle - static_cast<uint64_t>(((uint128_t)oracle * parameters::HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS) / 10000);
+}
+
+uint64_t spotAfterBuying(const AmmPoolState& pool, uint64_t xfgIn) {
+  const uint64_t heatOut = ammGetOutputAmount(xfgIn, pool.reserveXfg, pool.reserveHeat, 0);
+  return ammGetSpotPrice(pool.reserveXfg + xfgIn, pool.reserveHeat - heatOut);
+}
+
+Block v11Header() {
+  Block header{};
+  header.majorVersion = BLOCK_MAJOR_VERSION_11;
+  return header;
+}
+
+bool closeEpochWithFees(Blockchain& chain, uint32_t height, uint64_t fees) {
+  VaultCoreTestAccess::setEpochAuntPolFees(chain, fees);
+  return VaultCoreTestAccess::runEpochWork(chain, v11Header(), height, 0);
+}
+
+bool boughtNothing(const FeeBuyLedgers& before, const FeeBuyLedgers& after) {
+  return after.reserveXfg == before.reserveXfg && after.reserveHeat == before.reserveHeat &&
+         after.cdYieldHeat == before.cdYieldHeat && after.bonusVaultHeat == before.bonusVaultHeat &&
+         after.heatSupply == before.heatSupply && after.totalBurned == before.totalBurned;
+}
+
+} // namespace
+
+// XFG the oracle band does not allow AuntPoL to spend carries to the next
+// epoch. The largest in-band input is spent exactly (one atom more would leave
+// the band), the rest carries, and a later epoch spends the carry once the
+// oracle has followed the pool.
+void testAuntPolFeeBuyBoundedByOracleBand() {
+  const uint64_t C = parameters::COIN;
+  TestChain t("auntpol_fee_band", true);
+  TEST(t.ok);
+  const uint32_t close = afterBootstrapEpochHeight(t.chain);
+  const AmmPoolState start = t.chain.getAmmPool();
+  const uint64_t oracle = ammGetSpotPrice(start.reserveXfg, start.reserveHeat);
+  VaultCoreTestAccess::recordSpots(t.chain, 0, 16, oracle);
+
+  const uint64_t fees = 1000 * C;
+  TEST(closeEpochWithFees(t.chain, close, fees));
+  const FeeBuyLedgers first = feeBuyLedgers(t.chain);
+  const uint64_t spent = first.reserveXfg - start.reserveXfg;
+  TEST(spent > 0 && spent < fees);
+  TEST(first.carry == fees - spent);
+  TEST(spotAfterBuying(start, spent) >= oracleFloor(oracle));
+  TEST(spotAfterBuying(start, spent + 1) < oracleFloor(oracle));
+  TEST(first.reserveHeat == start.reserveHeat - ammGetOutputAmount(spent, start.reserveXfg, start.reserveHeat, 0));
+  TEST((uint128_t)first.reserveXfg * first.reserveHeat >= (uint128_t)start.reserveXfg * start.reserveHeat);
+
+  const uint64_t followed = ammGetSpotPrice(first.reserveXfg, first.reserveHeat);
+  VaultCoreTestAccess::recordSpots(t.chain, 16, 16, followed);
+  TEST(closeEpochWithFees(t.chain, close + 10, 0));
+  const FeeBuyLedgers second = feeBuyLedgers(t.chain);
+  const uint64_t spentAgain = second.reserveXfg - first.reserveXfg;
+  TEST(spentAgain > 0);
+  TEST(second.carry == first.carry - spentAgain);
+  TEST(second.heatSupply == first.heatSupply);
+  TEST(second.totalBurned == first.totalBurned);
+}
+
+// Carry also holds while the call auction has not started, with an empty pool,
+// with no oracle price yet, and while the pool sits outside the band.
+void testAuntPolFeeBuyCarries() {
+  const uint64_t C = parameters::COIN;
+  {
+    TestChain t("auntpol_fee_carry_bootstrap", true);
+    TEST(t.ok);
+    const uint64_t oracle = ammGetSpotPrice(t.chain.getAmmPool().reserveXfg, t.chain.getAmmPool().reserveHeat);
+    VaultCoreTestAccess::recordSpots(t.chain, 0, 16, oracle);
+    const uint32_t boundary = (VaultCoreTestAccess::callAuctionStart(t.chain) - 1) / 10 * 10;
+    TEST(boundary > 0 && boundary < VaultCoreTestAccess::callAuctionStart(t.chain));
+    const FeeBuyLedgers before = feeBuyLedgers(t.chain);
+    TEST(closeEpochWithFees(t.chain, boundary, 3 * C));
+    const FeeBuyLedgers after = feeBuyLedgers(t.chain);
+    TEST(boughtNothing(before, after));
+    TEST(after.carry == 3 * C);
+    TEST(closeEpochWithFees(t.chain, afterBootstrapEpochHeight(t.chain), 2 * C));
+    const FeeBuyLedgers spent = feeBuyLedgers(t.chain);
+    TEST(spent.carry == 0);
+    TEST(spent.reserveXfg == after.reserveXfg + 5 * C);
+  }
+  {
+    TestChain t("auntpol_fee_carry_empty_pool", true);
+    TEST(t.ok);
+    const uint64_t oracle = ammGetSpotPrice(t.chain.getAmmPool().reserveXfg, t.chain.getAmmPool().reserveHeat);
+    VaultCoreTestAccess::recordSpots(t.chain, 0, 16, oracle);
+    VaultCoreTestAccess::emptyAmmPool(t.chain);
+    const FeeBuyLedgers before = feeBuyLedgers(t.chain);
+    TEST(closeEpochWithFees(t.chain, afterBootstrapEpochHeight(t.chain), 4 * C));
+    const FeeBuyLedgers after = feeBuyLedgers(t.chain);
+    TEST(boughtNothing(before, after));
+    TEST(after.carry == 4 * C);
+  }
+  {
+    TestChain t("auntpol_fee_carry_no_oracle", true);
+    TEST(t.ok);
+    const FeeBuyLedgers before = feeBuyLedgers(t.chain);
+    TEST(closeEpochWithFees(t.chain, afterBootstrapEpochHeight(t.chain), 4 * C));
+    const FeeBuyLedgers after = feeBuyLedgers(t.chain);
+    TEST(boughtNothing(before, after));
+    TEST(after.carry == 4 * C);
+  }
+  {
+    TestChain t("auntpol_fee_carry_off_band", true);
+    TEST(t.ok);
+    const uint64_t spot = ammGetSpotPrice(t.chain.getAmmPool().reserveXfg, t.chain.getAmmPool().reserveHeat);
+    VaultCoreTestAccess::recordSpots(t.chain, 0, 16, spot + spot / 20);
+    const FeeBuyLedgers before = feeBuyLedgers(t.chain);
+    TEST(closeEpochWithFees(t.chain, afterBootstrapEpochHeight(t.chain), 4 * C));
+    const FeeBuyLedgers after = feeBuyLedgers(t.chain);
+    TEST(boughtNothing(before, after));
+    TEST(after.carry == 4 * C);
+  }
+  {
+    TestChain t("auntpol_fee_pre_v11_replay", true);
+    TEST(t.ok);
+    const uint64_t spot = ammGetSpotPrice(t.chain.getAmmPool().reserveXfg, t.chain.getAmmPool().reserveHeat);
+    VaultCoreTestAccess::recordSpots(t.chain, 0, 16, spot);
+    Block v10{};
+    v10.majorVersion = BLOCK_MAJOR_VERSION_10;
+    VaultCoreTestAccess::setEpochAuntPolFees(t.chain, 4 * C);
+    const FeeBuyLedgers before = feeBuyLedgers(t.chain);
+    TEST(VaultCoreTestAccess::runEpochWork(t.chain, v10, afterBootstrapEpochHeight(t.chain), 0));
+    const FeeBuyLedgers after = feeBuyLedgers(t.chain);
+    TEST(after.carry == 0);
+    TEST(after.heatSupply > before.heatSupply);
+    TEST(after.bonusVaultHeat == before.bonusVaultHeat);
+    TEST(after.reserveXfg == 80000800000 && after.reserveHeat == 10000100000);
+    TEST(after.cdYieldHeat == 4250000 && after.heatSupply == 4250000 && after.totalBurned == 6400000);
+  }
 }
 
 namespace {
@@ -3310,6 +3510,85 @@ void testAuntPolFeeBoundaryPopAfterRestart() {
   TEST(VaultCoreTestAccess::totalAuntPolFeesCollected(t.chain) == collectedBefore);
   TEST(t.chain.getVault().partitionBalance(VaultPartition::CD_APY_POOL, AssetType::HEAT) == cdBefore);
   TEST(t.chain.getVault().partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT) == bonusBefore);
+}
+
+namespace {
+
+struct FeeBuyChainState {
+  FeeBuyLedgers ledgers;
+  uint64_t epochFees;
+  uint64_t protocolLpShares;
+};
+
+FeeBuyChainState feeBuyChainState(const Blockchain& chain) {
+  return {feeBuyLedgers(chain), chain.getCurrentEpochAuntPolFees(), chain.getProtocolLpShares()};
+}
+
+bool sameFeeBuyState(const FeeBuyChainState& a, const FeeBuyChainState& b) {
+  return a.ledgers.reserveXfg == b.ledgers.reserveXfg && a.ledgers.reserveHeat == b.ledgers.reserveHeat &&
+         a.ledgers.cdYieldHeat == b.ledgers.cdYieldHeat && a.ledgers.bonusVaultHeat == b.ledgers.bonusVaultHeat &&
+         a.ledgers.carry == b.ledgers.carry && a.ledgers.heatSupply == b.ledgers.heatSupply &&
+         a.ledgers.totalBurned == b.ledgers.totalBurned && a.epochFees == b.epochFees &&
+         a.protocolLpShares == b.protocolLpShares;
+}
+
+std::function<void(CurrencyBuilder&)> shortBootstrapTestnet() {
+  return [](CurrencyBuilder& builder) { builder.testnet(true).bootstrapBlocks(2); };
+}
+
+} // namespace
+
+// Popping the block that closed an epoch gives back the reserves, the CD and
+// Bonus Vault HEAT and the carry, with or without the per-block history a restart
+// drops, and a cache rebuild reaches the connected state again.
+void testAuntPolFeeBuyBoundaryPopAndRebuild() {
+  const uint64_t C = parameters::COIN;
+  for (const uint64_t fee : {4 * C, 2000 * C}) {
+    TestChain t("auntpol_fee_buy_pop", shortBootstrapTestnet());
+    TEST(t.ok);
+    const EpochBlocks blocks;
+    const uint32_t epoch = static_cast<uint32_t>(VaultCoreTestAccess::epochDuration(t.chain));
+    const uint32_t boundary = 4 * epoch;
+    const AmmPoolState seeded = t.chain.getAmmPool();
+    VaultCoreTestAccess::recordSpots(t.chain, 0, 2 * boundary, ammGetSpotPrice(seeded.reserveXfg, seeded.reserveHeat));
+    bool connected = true;
+    for (uint32_t h = t.chain.getCurrentBlockchainHeight(); h < boundary; ++h) {
+      auto block = blocks.make(h, (h == 5 || h == boundary - 5) ? fee : 0);
+      connected = connected && VaultCoreTestAccess::connectWithMiner(t.chain, block);
+    }
+    TEST(connected);
+    TEST(VaultCoreTestAccess::callAuctionStart(t.chain) > 3 * epoch && VaultCoreTestAccess::callAuctionStart(t.chain) < boundary);
+    const FeeBuyChainState preClose = feeBuyChainState(t.chain);
+    TEST(preClose.epochFees == fee);
+    TEST(preClose.ledgers.carry == fee);
+
+    auto closing = blocks.make(boundary, 0);
+    TEST(VaultCoreTestAccess::connectWithMiner(t.chain, closing));
+    const FeeBuyChainState closed = feeBuyChainState(t.chain);
+    TEST(closed.ledgers.reserveXfg > preClose.ledgers.reserveXfg);
+    TEST(closed.ledgers.reserveXfg - preClose.ledgers.reserveXfg + closed.ledgers.carry == 2 * fee);
+    TEST(closed.ledgers.cdYieldHeat > preClose.ledgers.cdYieldHeat);
+    TEST(closed.ledgers.heatSupply == preClose.ledgers.heatSupply);
+    TEST(closed.ledgers.totalBurned == preClose.ledgers.totalBurned);
+    TEST((fee > 100 * C) == (closed.ledgers.carry > 0));
+    TEST(closed.ledgers.carry != preClose.ledgers.carry);
+
+    const auto roundTripped = VaultCoreTestAccess::epochSnapshotCarryAfterRoundTrip(t.chain);
+    TEST(roundTripped == preClose.ledgers.carry);
+
+    VaultCoreTestAccess::resetToStartup(t.chain);
+    TEST(sameFeeBuyState(feeBuyChainState(t.chain), closed));
+
+    VaultCoreTestAccess::disconnectBlock(t.chain);
+    TEST(sameFeeBuyState(feeBuyChainState(t.chain), preClose));
+
+    auto again = blocks.make(boundary, 0);
+    TEST(VaultCoreTestAccess::connectWithMiner(t.chain, again));
+    TEST(sameFeeBuyState(feeBuyChainState(t.chain), closed));
+    VaultCoreTestAccess::clearFeeContributions(t.chain);
+    VaultCoreTestAccess::disconnectBlock(t.chain);
+    TEST(sameFeeBuyState(feeBuyChainState(t.chain), preClose));
+  }
 }
 
 // Tag 0x1D was an unknown tag before this feature: a block before v11 reads an
@@ -4340,6 +4619,9 @@ int main() {
   testAuntPolFeeTagRules();
   testAuntPolFeeIsNotMinerFee();
   testAuntPolFeeEpochCounter();
+  testAuntPolFeeBuyBoundedByOracleBand();
+  testAuntPolFeeBuyCarries();
+  testAuntPolFeeBuyBoundaryPopAndRebuild();
   testAuntPolFeePopAndCache();
   testFundXfgSplitsEternalFlameAndSwf();
   testFundXfgSplitPopAndRebuild();

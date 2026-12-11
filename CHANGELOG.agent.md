@@ -1,3 +1,41 @@
+## AuntPoL fee XFG buys HEAT on the Hearth curve at epoch close (v11+)
+
+**Started**: 2026-12-11
+**Agent**: Claude Code (subagent)
+**Status**: DONE (local commit, not pushed)
+**Scope**: `src/CryptoNoteCore/Blockchain.cpp`, `src/CryptoNoteCore/Blockchain.h`, `tests/CoreTests/AuntPolCoreTests.cpp`
+
+Owner model: AuntPoL routes fees to endpoints. The 0x1D swap-fee XFG that used to be burn-minted into HEAT at epoch close (50/50 Eternal Flame / SWF) is instead spent by AuntPoL on the Hearth constant-product pool. `buyHeatWithAuntPolFees` swaps the epoch's fee XFG plus the carry through `ammGetOutputAmount` with a 0 bps fee (no taker fee): XFG into `reserveXfg`, HEAT out of `reserveHeat`. The bought HEAT splits 80/20 into CD_APY_POOL and BONUS_VAULT (UTXOs, `m_heatCdFeePool`, `m_feePoolBalance`, `m_bonusVaultBalance`), and the CD part joins the epoch fee-rate numerator. No HEAT is minted, nothing is burned, and neither the Eternal Flame nor the SWF is credited.
+
+The spend is bounded like the AuntPoL LP pairing: the pool spot must be within `HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS` of the oracle (`spotNearOracle`), and the post-swap spot must stay at or above `oracle * (1 - 2%)`. `auntPolMaxFeeSpend` finds the largest such input by bisection over the exact swap function. XFG not spendable (outside the band, no oracle price, empty pool, or before `callAuctionStartHeight()`, the end of the AMM-only bootstrap) carries in `m_auntPolFeeCarryXfg`. The carry is in the block cache (`auntpol_fee_carry_xfg`, archive version 25 -> 26) and in `EpochStateSnapshot`, so a boundary pop restores it with the reserves, partitions and fee counter (same pattern as H-1). Blocks before v11 take the old path unchanged (`burnMintedFees` equals the epoch fees below v11, 0 from v11).
+
+**Inventory (path, before, after)**
+
+| Path | Before (v11+) | After (v11+) |
+|------|---------------|--------------|
+| 0x1D fee, 80% CD share (`m_cdYieldPool`) | XFG priced at the oracle, HEAT minted, XFG burned 50/50 EF/SWF | XFG swapped into the pool, HEAT taken from the pool, no mint, no burn |
+| 0x1D fee, 20% Bonus Vault share | same, plus `m_bonusVaultPendingXfg` deferral | same as above; the deferral is replaced by the carry |
+| Hearth taker-fee CD share (`cdHearthFeeAccumulator`) | HEAT-denominated, credited at epoch close | unchanged |
+| 0xFF fund XFG | 50/50 EF/SWF | unchanged (owner question open) |
+| HEAT mint burn (including premium burned from v12) | 50% EF / 50% SWF | unchanged (collateral burn) |
+| Pre-v11 epoch close | legacy paths | unchanged: the scenario test below gives the same reserves, supply and burn tally on the old and new code |
+
+The old v11 burn-mint branches for `bonusVaultShare`, `m_cdYieldPool` and the deferred Bonus Vault XFG are now unreachable on a v11 chain (the shares are 0); they stay in place for replay of a cache that holds such state and were not edited.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| A1 | `buyHeatWithAuntPolFees`, `auntPolMaxFeeSpend`, carry state, archive 26, snapshot field | Claude Code (subagent) | 2026-12-11 | DONE |
+| A2 | Tests: exact reserve move, k, 80/20, rate numerator, supply and burn unchanged, band bound maximal, carry on bootstrap / empty pool / no oracle / off band, boundary pop with and without history, snapshot round trip, rebuild equality, pre-v11 values | Claude Code (subagent) | 2026-12-11 | DONE |
+| A3 | Mutation proofs | Claude Code (subagent) | 2026-12-11 | DONE |
+
+**Mutations** (Blockchain.cpp or .h, rebuilt, core_tests run, restored; baseline `Passed: 1698 / 1698`): band bound removed 1688/1692 (run on the first test set); bootstrap gate removed 1689/1692; 80/20 swapped 1690/1692; carry not restored on pop 1692/1698; carry dropped 1683/1692; HEAT minted instead of taken from the pool 1686/1692; taker fee charged 1688/1692; fee-rate numerator ignores the bought HEAT 1696/1698; snapshot omits the carry 1690/1698; rebuild keeps a stale carry 1694/1698; snapshot serializer omits the carry 1696/1698. The earlier 1692-test runs predate the last two test additions; all mutations failed at least one assertion.
+
+Not proven: the full node path with a real cache store and reopen (the snapshot round trip uses the serializer, as in H-1); mainnet-length epochs (tests use testnet epochs of 10 blocks).
+
+Before/after: `Passed: 1610 / 1610` (HEAD d70e8e99) -> `Passed: 1698 / 1698`. With the new tests run against the old source (stub getter), `Passed: 1661 / 1690`: the 29 failures are the new-behaviour assertions; the pre-v11 scenario values matched.
+
+---
+
 ## Guardian review fixes for 26b4f462..bc2a6ca5 (C-1, H-1, M-4, M-2, L-3, docs)
 
 **Started**: 2026-12-11

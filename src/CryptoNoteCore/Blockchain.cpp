@@ -78,7 +78,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 25  // v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 26  // v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -523,6 +523,7 @@ public:
        s(m_bs.m_swfHeatBalance, "swf_heat_balance");
       s(m_bs.m_bonusVaultBalance, "rollover_vault_balance");
       s(m_bs.m_bonusVaultPendingXfg, "bonus_vault_pending_xfg");
+      s(m_bs.m_auntPolFeeCarryXfg, "auntpol_fee_carry_xfg");
       s(m_bs.m_totalAuntPolFeesCollected, "total_swap_fees_collected");
       s(m_bs.m_totalCdInterestPaid, "total_cd_interest_paid");
       s(m_bs.m_totalAuntPolAccrued, "total_treasury_accrued");
@@ -1440,6 +1441,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     seedHearthPool();  // same initial pool as a fresh sync (see seedHearthPool)
     m_bonusVaultBalance = 0;
     m_bonusVaultPendingXfg = 0;
+    m_auntPolFeeCarryXfg = 0;
     m_swfBurnedXfgPendingHeat = 0;
     m_swfHeatBalance = 0;
     m_auntPolHeatReserve = 0;
@@ -4601,6 +4603,31 @@ bool spotNearOracle(uint64_t spot, uint64_t oracle) {
   return (uint128_t)gap * 10000 <= (uint128_t)oracle * parameters::HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS;
 }
 
+// XFG AuntPoL may swap for HEAT on the curve without leaving the oracle band.
+// Pool spot (HEAT per XFG x COIN) falls as XFG goes in, so the bound is the
+// largest input whose post-swap spot stays within the guard of the oracle.
+// Taker-fee-free: the swap is protocol-internal.
+bool auntPolBuyKeepsSpotInBand(const AmmPoolState& pool, uint64_t input, uint64_t spotFloor) {
+  if (input > UINT64_MAX - pool.reserveXfg) return false;
+  const uint64_t heatOut = ammGetOutputAmount(input, pool.reserveXfg, pool.reserveHeat, 0);
+  return ammGetSpotPrice(pool.reserveXfg + input, pool.reserveHeat - heatOut) >= spotFloor;
+}
+
+uint64_t auntPolMaxFeeSpend(const AmmPoolState& pool, uint64_t available, uint64_t oracle) {
+  if (available == 0 || pool.reserveXfg == 0 || pool.reserveHeat == 0) return 0;
+  if (!spotNearOracle(ammGetSpotPrice(pool.reserveXfg, pool.reserveHeat), oracle)) return 0;
+  const uint64_t spotFloor = oracle - static_cast<uint64_t>(
+      ((uint128_t)oracle * parameters::HEARTH_AUNTPOL_MAX_SPOT_DEVIATION_BPS) / 10000);
+  if (auntPolBuyKeepsSpotInBand(pool, available, spotFloor)) return available;
+  uint64_t within = 0;
+  uint64_t beyond = available;
+  while (beyond - within > 1) {
+    const uint64_t mid = within + (beyond - within) / 2;
+    (auntPolBuyKeepsSpotInBand(pool, mid, spotFloor) ? within : beyond) = mid;
+  }
+  return ammGetOutputAmount(within, pool.reserveXfg, pool.reserveHeat, 0) > 0 ? within : 0;
+}
+
 uint64_t lowerMedian(std::vector<uint64_t> prices) {
   const auto mid = prices.begin() + (prices.size() - 1) / 2;
   std::nth_element(prices.begin(), mid, prices.end());
@@ -5502,6 +5529,7 @@ void CryptoNote::Blockchain::recordEpochSnapshot(uint32_t height) {
   preEpoch.bonusVaultPendingXfg = m_bonusVaultPendingXfg;
   preEpoch.epochAuntPolFees = m_currentEpochAuntPolFees;
   preEpoch.totalAuntPolFeesCollected = m_totalAuntPolFeesCollected;
+  preEpoch.auntPolFeeCarryXfg = m_auntPolFeeCarryXfg;
   preEpoch.swfBurnedXfgPendingHeat = m_swfBurnedXfgPendingHeat;
   preEpoch.twapAccumulatorLo = (uint64_t)(m_twapAccumulator & 0xFFFFFFFFFFFFFFFFULL);
   preEpoch.twapAccumulatorHi = (uint64_t)(m_twapAccumulator >> 64);
@@ -5528,6 +5556,54 @@ uint64_t CryptoNote::Blockchain::auntPolFeesInBlock(const BlockEntry& block) con
     total = amount > UINT64_MAX - total ? UINT64_MAX : total + amount;
   }
   return total;
+}
+
+// v11+: the epoch's 0x1D fee XFG (plus any carry) is spent by AuntPoL on the
+// Hearth curve instead of being burned for minted HEAT. The HEAT comes out of
+// the pool reserve, so no HEAT is minted and no XFG is burned. It splits like
+// the fee itself: CD yield / Bonus Vault. XFG the oracle band, the bootstrap
+// or an empty pool does not allow carries to the next epoch.
+bool CryptoNote::Blockchain::buyHeatWithAuntPolFees(uint64_t epochFees, uint64_t oraclePrice, uint32_t height,
+                                                    const Crypto::Hash& blockHash, uint8_t majorVersion,
+                                                    uint64_t& cdHeatBought) {
+  cdHeatBought = 0;
+  if (epochFees > UINT64_MAX - m_auntPolFeeCarryXfg) {
+    logger(ERROR, BRIGHT_RED) << "AuntPoL fee carry overflow detected";
+    return false;
+  }
+  const uint64_t available = m_auntPolFeeCarryXfg + epochFees;
+  const bool inBootstrap = height < callAuctionStartHeight();
+  const uint64_t spend = inBootstrap ? 0 : auntPolMaxFeeSpend(m_ammPool, available, oraclePrice);
+  m_auntPolFeeCarryXfg = available - spend;
+  if (spend == 0) return true;
+
+  const uint64_t heatBought = ammGetOutputAmount(spend, m_ammPool.reserveXfg, m_ammPool.reserveHeat, 0);
+  cdHeatBought = static_cast<uint64_t>(((uint128_t)heatBought * auntPolFeeCdSharePct(majorVersion)) / 100);
+  const uint64_t bonusHeatBought = heatBought - cdHeatBought;
+  if (m_heatCdFeePool > UINT64_MAX - cdHeatBought || m_feePoolBalance > UINT64_MAX - cdHeatBought ||
+      m_bonusVaultBalance > UINT64_MAX - bonusHeatBought) {
+    logger(ERROR, BRIGHT_RED) << "AuntPoL fee HEAT credit overflow detected";
+    return false;
+  }
+  m_ammPool.reserveXfg += spend;
+  m_ammPool.reserveHeat -= heatBought;
+  m_heatCdFeePool += cdHeatBought;
+  m_feePoolBalance += cdHeatBought;
+  m_bonusVaultBalance += bonusHeatBought;
+  if (cdHeatBought > 0) {
+    m_vault.addUtxo((uint64_t(height) << 32) | (++m_vaultUtxoCounter), cdHeatBought, AssetType::HEAT,
+                    VaultPartition::CD_APY_POOL, blockHash);
+  }
+  if (bonusHeatBought > 0) {
+    m_vault.addUtxo((uint64_t(height) << 32) | (++m_vaultUtxoCounter), bonusHeatBought, AssetType::HEAT,
+                    VaultPartition::BONUS_VAULT, blockHash);
+  }
+  logger(INFO) << "AuntPoL fee XFG " << m_currency.formatAmount(spend) << " bought "
+               << m_currency.formatAmount(heatBought) << " HEAT on the Hearth curve ("
+               << m_currency.formatAmount(cdHeatBought) << " CD yield, "
+               << m_currency.formatAmount(bonusHeatBought) << " Bonus Vault), carry "
+               << m_currency.formatAmount(m_auntPolFeeCarryXfg) << " XFG";
+  return true;
 }
 
 bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t height, const Crypto::Hash& blockHash,
@@ -5567,12 +5643,19 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
     uint64_t epochCdLocked = (block.majorVersion >= BLOCK_MAJOR_VERSION_11)
         ? ((m_heatOnDeposit >= m_blockCdCreatedHeat) ? (m_heatOnDeposit - m_blockCdCreatedHeat) : 0)
         : m_totalCdLocked;
+    // v11+: the fees are spent on the Hearth curve below, not burn-minted.
+    uint64_t cdHeatBought = 0;
+    if (block.majorVersion >= BLOCK_MAJOR_VERSION_11 &&
+        !buyHeatWithAuntPolFees(epochSwapFees, epochRate, newHeight, blockHash, block.majorVersion, cdHeatBought)) {
+      return false;
+    }
+    const uint64_t burnMintedFees = (block.majorVersion >= BLOCK_MAJOR_VERSION_11) ? 0 : epochSwapFees;
     uint64_t cdShare =
-        (epochSwapFees * CryptoNote::auntPolFeeCdSharePct(block.majorVersion)) / 100;
+        (burnMintedFees * CryptoNote::auntPolFeeCdSharePct(block.majorVersion)) / 100;
     uint64_t bonusVaultShare =
-        (epochSwapFees * CryptoNote::auntPolFeeBonusVaultPct(block.majorVersion)) / 100;
+        (burnMintedFees * CryptoNote::auntPolFeeBonusVaultPct(block.majorVersion)) / 100;
     uint64_t auntPolShare =
-        (epochSwapFees * CryptoNote::auntPolFeeXfgLegSharePct(block.majorVersion)) / 100;
+        (burnMintedFees * CryptoNote::auntPolFeeXfgLegSharePct(block.majorVersion)) / 100;
 
     // Route bonus vault share. v11+: the vault pays HEAT-denominated CD loyalty
     // bonuses, so the XFG share converts to HEAT at the pool rate and the
@@ -5693,6 +5776,8 @@ bool CryptoNote::Blockchain::processBlockEpochWork(const Block& block, uint32_t 
               : static_cast<uint64_t>(pricedHeat);
         }
       }
+      regularCdShareHeat = (regularCdShareHeat > UINT64_MAX - cdHeatBought) ? UINT64_MAX
+          : regularCdShareHeat + cdHeatBought;
       // Hearth flat-fee HEAT is already HEAT-denominated; add directly so it
       // reaches the epoch rate numerator and CDs receive credit for it.
       if (m_ammPool.cdHearthFeeAccumulator > 0 &&
@@ -6490,6 +6575,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
     m_bonusVaultPendingXfg = snap.bonusVaultPendingXfg;
     m_currentEpochAuntPolFees = snap.epochAuntPolFees;
     m_totalAuntPolFeesCollected = snap.totalAuntPolFeesCollected;
+    m_auntPolFeeCarryXfg = snap.auntPolFeeCarryXfg;
      m_swfBurnedXfgPendingHeat = snap.swfBurnedXfgPendingHeat;
     m_twapAccumulator = ((uint128_t)snap.twapAccumulatorHi << 64) | snap.twapAccumulatorLo;
     m_twapBlockCount = snap.twapBlockCount;

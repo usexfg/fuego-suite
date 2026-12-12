@@ -395,7 +395,10 @@ get_network_summary
                   total_burned_xfg, redemption_price_num, redemption_price_denom, ... },
                   amm: { reserve_xfg, reserve_heat, spot_price, epoch_swap_fees, ... },
                   treasury: { treasury_balance, fee_pool_balance, bonus_vault_balance, ... },
-                  price: { xfg_heat_ratio, hearthstone, xfg_spot_usd, ... },
+                  price: { xfg_heat_ratio, heat_per_xfg, xfg_per_heat, hearthstone,
+                  xfg_spot_usd, ... },
+                  tvl: { amm_value_xfg, cd_locked_value_xfg, total_value_xfg,
+                  total_value_usd, heat_per_xfg, xfg_per_heat },
                   get_info: { status, height, version, network, difficulty, ... },
                   get_height: { height, network, status },
                   peer_list: { peers, status },
@@ -406,7 +409,9 @@ get_network_summary
                   commitment_stats: { total_commitments, heat_commitments, ... },
                   commitment_merkle_root: { merkle_root, total_leaves, status },
                   release_root: { merkle_root, count, status },
-                  fee_pool_info: { fee_pool_balance, treasury_balance, ... },
+                  fee_pool_info: { fee_pool_balance, treasury_balance,
+                  current_epoch_swap_fees, total_cd_locked, current_epoch_number,
+                  epoch_duration, ... },
                   public_audit: { ... },
                   note }
   → Single pull composing heat_metrics + amm_pool_info + get_treasury_info +
@@ -415,6 +420,9 @@ get_network_summary
     getallaliases, getcommitmentstats, getcommitmentmerkleroot, getreleaseroot,
     getfee_pool_info, getpublicaudit) into one response; whole HEAT/Hearth/price/
     treasury ops summary, node info and coin/registry stats in a single RPC call.
+  → price.heat_per_xfg and price.xfg_per_heat state both directions (launch seed:
+    0.125 HΞ∆Ŧ per XFG, 8 XFG per HΞ∆Ŧ). tvl values AMM reserves + locked CD HEAT
+    at the pool spot in atomic XFG and USD (16,000 XFG at the launch seed).
 
 ### Mining
 \`\`\`

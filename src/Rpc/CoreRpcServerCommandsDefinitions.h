@@ -2058,6 +2058,7 @@ struct COMMAND_RPC_GET_FEE_POOL_INFO {
     uint64_t current_epoch_swap_fees;
     uint64_t total_cd_locked;
     uint64_t current_epoch_number;
+    uint64_t epoch_duration;            // blocks per epoch (mainnet 900, testnet 10)
     std::string status;
 
     void serialize(ISerializer& s) {
@@ -2068,6 +2069,7 @@ struct COMMAND_RPC_GET_FEE_POOL_INFO {
       KV_MEMBER(current_epoch_swap_fees)
       KV_MEMBER(total_cd_locked)
       KV_MEMBER(current_epoch_number)
+      KV_MEMBER(epoch_duration)
       KV_MEMBER(status)
     }
   };
@@ -2810,10 +2812,11 @@ struct COMMAND_RPC_AMM_POOL_INFO {
 };
 
 // Combined XFG/HEAT price snapshot for the wallet and xfg-swapd.
-// spot_price is the canonical hearth price (HEAT atomics per XFG atomic * COIN);
-// xfg_heat_ratio / hearthstone / xfg_spot_usd are human-readable doubles.
-// hearthstone is the FCI reference price of HΞ∆Ŧ in USD, published as a
-// decimal string derived from the on-chain integer cent value.
+// spot_price is the canonical hearth price (HEAT atomics per XFG atomic * COIN).
+// heat_per_xfg / xfg_per_heat state both directions explicitly; xfg_heat_ratio
+// is kept for compatibility and means HEAT per XFG. hearthstone is the FCI
+// reference price of HΞ∆Ŧ in USD, published as a decimal string derived from
+// the on-chain integer cent value.
 struct COMMAND_RPC_GET_FUEGO_PRICE {
   typedef EMPTY_STRUCT request;
 
@@ -2824,6 +2827,8 @@ struct COMMAND_RPC_GET_FUEGO_PRICE {
     uint64_t redemption_price_num;
     uint64_t redemption_price_denom;
     std::string xfg_heat_ratio;
+    std::string heat_per_xfg;   // HΞ∆Ŧ per 1 XFG, decimal string
+    std::string xfg_per_heat;   // XFG per 1 HΞ∆Ŧ, decimal string
     std::string hearthstone;
     std::string xfg_spot_usd;
     uint64_t height;
@@ -2835,6 +2840,8 @@ struct COMMAND_RPC_GET_FUEGO_PRICE {
       KV_MEMBER(redemption_price_num)
       KV_MEMBER(redemption_price_denom)
       KV_MEMBER(xfg_heat_ratio)
+      KV_MEMBER(heat_per_xfg)
+      KV_MEMBER(xfg_per_heat)
       KV_MEMBER(hearthstone)
       KV_MEMBER(xfg_spot_usd)
       KV_MEMBER(height)
@@ -2845,18 +2852,42 @@ struct COMMAND_RPC_GET_FUEGO_PRICE {
 
 /** @brief Aggregate single-pull snapshot: HEAT / AMM / price / treasury sub-responses
  *  plus every parameterless read-only single-node endpoint (node info, height,
- *  peer list, fee address, ethereal, payment id, active swaps, all aliases,
- *  commitment stats + merkle root, release root, fee pool info, public audit).
+ *  peer list, fee address, ethereal, active swaps, all aliases,
+ *  commitment stats + merkle root, release root, fee pool info, public audit)
+ *  and a precomputed TVL group.
  *
  *  Combines the standalone sub-responses into one payload so dashboards, explorers,
  *  bots and agent-facing apps can answer a whole operations summary (HEAT supply,
  *  burn/mint volume, redemption rate, pool spot and swap fees, XFG/HEAT price,
- *  HEARTHSTONE USD peg, treasury/fee pool, node info, peers, alias and
+ *  HEARTHSTONE USD peg, treasury/fee pool, TVL, node info, peers, alias and
  *  commitment/release/fee-pool/audit stats) from a single RPC call against a
  *  remote node, instead of one call per endpoint.
  */
 struct COMMAND_RPC_GET_NETWORK_SUMMARY {
   typedef EMPTY_STRUCT request;
+
+  // Value locked in the protocol, in atomic XFG. AMM reserves and locked CD
+  // HEAT are both valued at the live pool spot, so at the 8,000 XFG / 1,000
+  // HΞ∆Ŧ launch seed the group reports 16,000 XFG.
+  struct tvl_info {
+    uint64_t amm_value_xfg = 0;
+    uint64_t cd_locked_value_xfg = 0;
+    uint64_t total_value_xfg = 0;
+    std::string total_value_usd;   // decimal string, e.g. "3160.00"
+    std::string heat_per_xfg;      // HΞ∆Ŧ per 1 XFG
+    std::string xfg_per_heat;      // XFG per 1 HΞ∆Ŧ
+    std::string status;
+
+    void serialize(ISerializer &s) {
+      KV_MEMBER(amm_value_xfg)
+      KV_MEMBER(cd_locked_value_xfg)
+      KV_MEMBER(total_value_xfg)
+      KV_MEMBER(total_value_usd)
+      KV_MEMBER(heat_per_xfg)
+      KV_MEMBER(xfg_per_heat)
+      KV_MEMBER(status)
+    }
+  };
 
   struct response {
     std::string status;
@@ -2877,6 +2908,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     COMMAND_RPC_GET_RELEASE_ROOT::response release_root;
     COMMAND_RPC_GET_FEE_POOL_INFO::response fee_pool_info;
     COMMAND_RPC_PUBLIC_AUDIT_BALANCES::response public_audit;
+    tvl_info tvl;
     std::string note;
 
     void serialize(ISerializer &s) {
@@ -2898,6 +2930,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
       KV_MEMBER(release_root)
       KV_MEMBER(fee_pool_info)
       KV_MEMBER(public_audit)
+      KV_MEMBER(tvl)
       KV_MEMBER(note)
     }
   };

@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <cctype>
 #include <ctime>
+#include <limits>
 
 // CryptoNote
 #include "BlockchainExplorerData.h"
@@ -2853,6 +2854,7 @@ bool RpcServer::on_get_fee_pool_info(const COMMAND_RPC_GET_FEE_POOL_INFO::reques
   res.current_epoch_swap_fees = m_core.get_blockchain_storage().getCurrentEpochSwapFees();
   res.total_cd_locked = m_core.get_blockchain_storage().getTotalCdLocked();
   res.current_epoch_number = (epochDuration > 0) ? (height / epochDuration) : 0;
+  res.epoch_duration = epochDuration;
   res.status = CORE_RPC_STATUS_OK;
   return true;
 }
@@ -3158,6 +3160,10 @@ bool RpcServer::on_get_fuego_price(const COMMAND_RPC_GET_FUEGO_PRICE::request& /
     char buf[64];
     snprintf(buf, sizeof(buf), "%.8f", ratio);
     res.xfg_heat_ratio = buf;
+    res.heat_per_xfg = buf;
+    const double inverse = (ratio > 0.0) ? (1.0 / ratio) : 0.0;
+    snprintf(buf, sizeof(buf), "%.8f", inverse);
+    res.xfg_per_heat = buf;
 
     const double hearthstoneUsd = static_cast<double>(
         m_core.get_blockchain_storage().getHearthstoneCents()) /
@@ -3248,6 +3254,51 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
     on_get_public_audit(COMMAND_RPC_PUBLIC_AUDIT_BALANCES::request(), public_audit);
     res.public_audit = public_audit;
 
+    // TVL: AMM reserves + locked CD HEAT, both valued at the live pool spot.
+    // At the 8,000 XFG / 1,000 HΞ∆Ŧ launch seed this reports 16,000 XFG
+    // (8,000 + 1,000 × 8), so the launch 8:1 XFG/HEAT ratio stays visible.
+    {
+      const double coin = static_cast<double>(parameters::COIN);
+      const double spot = static_cast<double>(amm.spot_price);
+      const double xfgPerHeat = (spot > 0.0) ? (coin / spot) : 0.0;
+      const double heatPerXfg = (spot > 0.0) ? (spot / coin) : 0.0;
+      const auto heatToXfg = [xfgPerHeat](uint64_t heat) -> uint64_t {
+        if (heat == 0 || xfgPerHeat <= 0.0) return 0;
+        const double value = static_cast<double>(heat) * xfgPerHeat;
+        if (!(value > 0.0)) return 0;
+        if (value >= static_cast<double>(std::numeric_limits<uint64_t>::max())) {
+          return std::numeric_limits<uint64_t>::max();
+        }
+        return static_cast<uint64_t>(value);
+      };
+      const auto addSat = [](uint64_t a, uint64_t b) -> uint64_t {
+        return (a > std::numeric_limits<uint64_t>::max() - b)
+          ? std::numeric_limits<uint64_t>::max() : a + b;
+      };
+      const uint64_t ammValue = addSat(amm.reserve_xfg, heatToXfg(amm.reserve_heat));
+      const uint64_t cdValue = heatToXfg(fee_pool_info.total_cd_locked);
+      res.tvl.amm_value_xfg = ammValue;
+      res.tvl.cd_locked_value_xfg = cdValue;
+      res.tvl.total_value_xfg = addSat(ammValue, cdValue);
+      char ratioBuf[64];
+      snprintf(ratioBuf, sizeof(ratioBuf), "%.8f", heatPerXfg);
+      res.tvl.heat_per_xfg = ratioBuf;
+      snprintf(ratioBuf, sizeof(ratioBuf), "%.8f", xfgPerHeat);
+      res.tvl.xfg_per_heat = ratioBuf;
+      try {
+        const double xfgUsd = std::stod(price.xfg_spot_usd);
+        const double totalUsd = (static_cast<double>(res.tvl.total_value_xfg) / coin) * xfgUsd;
+        snprintf(ratioBuf, sizeof(ratioBuf), "%.2f", totalUsd);
+        res.tvl.total_value_usd = ratioBuf;
+      } catch (...) {
+        res.tvl.total_value_usd = "0.00";
+      }
+      res.tvl.status = (amm.status == CORE_RPC_STATUS_OK &&
+                        fee_pool_info.status == CORE_RPC_STATUS_OK &&
+                        price.status == CORE_RPC_STATUS_OK)
+                           ? CORE_RPC_STATUS_OK : "Failed";
+    }
+
     res.height = m_core.get_current_blockchain_height();
     res.status = (heat.status == CORE_RPC_STATUS_OK && amm.status == CORE_RPC_STATUS_OK &&
                   treasury.status == CORE_RPC_STATUS_OK && price.status == CORE_RPC_STATUS_OK)
@@ -3255,14 +3306,15 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
                      : "Failed";
     res.note = "Single-pull aggregate of HEAT metrics, AMM pool, price and treasury, node info, "
                "peer list, fee address, ethereal, active swaps, aliases, "
-               "commitment stats and merkle root, release root, fee pool info and public "
-               "audit. Groups: heat (HEAT supply, burn/mint volume, redemption rate), "
-               "amm (pool reserves, spot price, swap fees, LP shares), price (XFG/HEAT "
-               "ratio, HEARTHSTONE USD, implied XFG USD), treasury (fee pool, bonus "
-               "vault, burn tallies), node (getinfo, height, peers, fee address, "
-               "ethereal), swap (active swaps), aliases (all aliases), "
-               "commitments (stats, merkle root), releases (root), fee pool (info), "
-               "public audit.";
+               "commitment stats and merkle root, release root, fee pool info, public "
+               "audit and TVL. Groups: heat (HEAT supply, burn/mint volume, redemption "
+               "rate), amm (pool reserves, spot price, swap fees, LP shares), price "
+               "(HEAT/XFG and XFG/HEAT both directions, HEARTHSTONE USD, implied XFG "
+               "USD), treasury (fee pool, bonus vault, burn tallies), node (getinfo, "
+               "height, peers, fee address, ethereal), swap (active swaps), aliases "
+               "(all aliases), commitments (stats, merkle root), releases (root), fee "
+               "pool (info, epoch duration), public audit, tvl (AMM + locked CDs in "
+               "XFG and USD).";
     return true;
   } catch (...) {
     res.status = "Failed";

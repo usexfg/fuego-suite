@@ -1,3 +1,47 @@
+## get_network_summary: TVL group, explicit both-way HEAT/XFG price, epoch duration; Charming epoch audit (rev 13)
+
+**Started**: 2026-12-12
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rebuilt `fuegod`, live fields verified, rev 13 published and rendered anonymously)
+**Scope**: `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.cpp`, `docs/api-reference/overview.mdx`, `mcp/fuego-mcp-server/src/context.ts` (+ rebuilt `dist`), `charming/{ui.js,styles.css}`
+
+Owner request: add TVL to the one-shot summary, state the HEAT/XFG pair in both
+directions so the launch invariant cannot be misread, replace the bottom
+commitment/release card with an epoch audit, and keep the single-pull data path.
+
+Additive only — no existing field changed meaning:
+
+- `tvl` group on `get_network_summary`: AMM reserves plus locked CD HEAT, both
+  valued at the live pool spot, in atomic XFG and USD, with `heat_per_xfg` /
+  `xfg_per_heat`. At the launch seed (8,000 XFG / 1,000 HΞ∆Ŧ) it reports 16,000 XFG.
+- `price.heat_per_xfg` and `price.xfg_per_heat` on `get_fuego_price` (and therefore
+  the aggregate): 0.125 HΞ∆Ŧ per XFG and 8 XFG per HΞ∆Ŧ at the launch seed.
+  `xfg_heat_ratio` is unchanged (HEAT per XFG).
+- `fee_pool_info.epoch_duration`: blocks per epoch (900 mainnet, 10 testnet), so a
+  client can derive epoch progress without `get_epoch_history` (empty on this node's
+  commitment index).
+
+Task list:
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Add the `tvl_info` group (AMM value, CD-locked value, total, USD, both ratios) to `COMMAND_RPC_GET_NETWORK_SUMMARY` and serialize it | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 2 | Compose `tvl` in `on_get_network_summary`: value locked CD HEAT at the pool spot, saturating adds, USD from `price.xfg_spot_usd`, status from the contributing sub-handlers | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 3 | Add `heat_per_xfg` / `xfg_per_heat` to `COMMAND_RPC_GET_FUEGO_PRICE` and fill them in `on_get_fuego_price` from `spot_price / COIN` and its inverse | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 4 | Add `epoch_duration` to `COMMAND_RPC_GET_FEE_POOL_INFO` and fill it in `on_get_fee_pool_info` | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 5 | Update the aggregate `note`, `docs/api-reference/overview.mdx` and the MCP RPC reference (`context.ts`, rebuilt `dist`) | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 6 | `ui.js`: TVL hero (XFG + USD, AMM/CD split, 1 HΞ∆Ŧ = 8 XFG), both price directions with the launch note, replace the FEE POOL/PUBLIC AUDIT/COMMITMENTS-RELEASES cards with an EPOCH AUDIT card (epoch, progress, epoch swap fees, CD yield pool, bonus vault, CD locked, CD share, protocol LP) | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 7 | `styles.css`: hero block styling and the hero on the responsive grid | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 8 | Full `make -j12` rebuild in `build/release`, restart `fuegod` on `:18182`, confirm the live summary carries `tvl`, both price directions and `epoch_duration` | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+| 9 | Republish the app rev 13, verify the ops anonymously and render the published page (hero 16,000 XFG / ≈$3,160, 8.00000000 and 0.12500000, EPOCH AUDIT card, no commitment/release card) | DeepSeek V4.1 Flash | 2026-12-12 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | full `make -j12` in `build/release` passed (2026-12-12 07:0x, `fuegod` relinked); MCP server `npm run build` (tsc) passed | DeepSeek V4.1 Flash 2026-12-12 |
+| Tests pass | live `POST /get_network_summary` on the rebuilt daemon returns `tvl.total_value_xfg: 160000000000`, `tvl.heat_per_xfg: 0.12500000`, `tvl.xfg_per_heat: 8.00000000`, `fee_pool_info.epoch_duration: 900`; published rev 13 renders hero `16,000 XFG` / `≈ $3,160`, `1 HΞ∆Ŧ = 8.00000000 XFG`, `1 XFG = 0.12500000 HΞ∆Ŧ`, and the EPOCH AUDIT card | DeepSeek V4.1 Flash 2026-12-12 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-12 |
+
+---
+
 ## Remove /paymentid endpoint and payment_id group from get_network_summary (payment ID deprecation)
 
 **Started**: 2026-12-09

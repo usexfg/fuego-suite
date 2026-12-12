@@ -94,6 +94,7 @@ const (
 	viewMenu view = iota
 	viewSendTxAddr
 	viewSendTxAmt
+	viewSendTxConfirm
 	viewBurn2MintChoose
 	viewCreateCDAmt
 	viewCreateCDTerm
@@ -378,6 +379,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Paste {
+		return m.handlePaste(string(msg.Runes))
+	}
 	k := msg.String()
 	if m.currentView != viewMenu {
 		return m.handleSubViewKey(k)
@@ -413,6 +417,26 @@ func (m model) handleSubViewKey(k string) (tea.Model, tea.Cmd) {
 		return m.editField(k, func(newVal string) (tea.Model, tea.Cmd) {
 			m.txAmt = newVal
 			m.inputBuf = ""
+			amountAtomic, err := parseCoinAmount(newVal)
+			if err != nil {
+				m.appendLog("Invalid amount: " + newVal)
+				m.statusMsg = "Invalid amount"
+				m.currentView = viewMenu
+				return m, nil
+			}
+			m.inputPrompt = fmt.Sprintf("Send %s XFG to %s\nType YES to sign:",
+				formatAtomicAmount(strconv.FormatUint(amountAtomic, 10), xfgDecimals), m.txAddr)
+			m.currentView = viewSendTxConfirm
+			return m, nil
+		})
+	case viewSendTxConfirm:
+		return m.editField(k, func(newVal string) (tea.Model, tea.Cmd) {
+			m.inputBuf = ""
+			if newVal != "YES" {
+				m.statusMsg = "Send cancelled"
+				m.currentView = viewMenu
+				return m, nil
+			}
 			m.currentView = viewMenu
 			return m.sendTx()
 		})
@@ -618,9 +642,9 @@ func (m model) editField(k string, onEnter fieldCallback) (tea.Model, tea.Cmd) {
 	if k == "enter" {
 		return onEnter(strings.TrimSpace(m.inputBuf))
 	}
-	if k == "backspace" {
-		if len(m.inputBuf) > 0 {
-			m.inputBuf = m.inputBuf[:len(m.inputBuf)-1]
+	if k == "backspace" || k == "ctrl+h" {
+		if runes := []rune(m.inputBuf); len(runes) > 0 {
+			m.inputBuf = string(runes[:len(runes)-1])
 		}
 		return m, nil
 	}
@@ -628,6 +652,32 @@ func (m model) editField(k string, onEnter fieldCallback) (tea.Model, tea.Cmd) {
 		m.inputBuf += k
 	}
 	return m, nil
+}
+
+// handlePaste appends pasted text to the active field. Bubble Tea delivers a paste
+// as one key message with Key.Paste set, so editField's single-character rule
+// would drop it.
+func (m model) handlePaste(text string) (tea.Model, tea.Cmd) {
+	if !m.viewAcceptsText() {
+		return m, nil
+	}
+	m.inputBuf += strings.Join(strings.Fields(text), " ")
+	return m, nil
+}
+
+func (m model) viewAcceptsText() bool {
+	switch m.currentView {
+	case viewSendTxAddr, viewSendTxAmt, viewSendTxConfirm, viewBurn2MintChoose,
+		viewCreateCDAmt, viewCreateCDTerm, viewViewDeposit, viewWithdrawDeposit,
+		viewWalletFile, viewPlaceOrderSide, viewPlaceOrderAmt, viewPlaceOrderPrice,
+		viewCancelOrder, viewLookupAlias, viewRegisterAlias,
+		viewSwapSide, viewSwapAmount, viewSwapMinOutput, viewSwapConfirm,
+		viewCrossSwapChain, viewCrossSwapRole, viewCrossSwapXFGAmount,
+		viewCrossSwapCounterpartyAmount, viewCrossSwapPeer, viewCrossSwapPeerKey,
+		viewCrossSwapConfirm, viewCrossSwapActionID, viewCrossSwapActionConfirm:
+		return true
+	}
+	return false
 }
 
 func (m model) executeMenuItem() (tea.Model, tea.Cmd) {
@@ -1299,7 +1349,7 @@ func (m model) View() string {
 	switch m.currentView {
 	case viewLogs:
 		return m.viewLogs()
-	case viewSendTxAddr, viewSendTxAmt, viewBurn2MintChoose,
+	case viewSendTxAddr, viewSendTxAmt, viewSendTxConfirm, viewBurn2MintChoose,
 		viewCreateCDAmt, viewCreateCDTerm, viewViewDeposit, viewWithdrawDeposit,
 		viewWalletFile, viewPlaceOrderSide, viewPlaceOrderAmt, viewPlaceOrderPrice,
 		viewCancelOrder, viewLookupAlias, viewRegisterAlias,

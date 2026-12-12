@@ -1,3 +1,25 @@
+## TUI: paste fills input fields; XFG send needs an explicit YES
+
+**Started**: 2026-12-12
+**Agent**: Buffy (Freebuff)
+**Status**: DONE
+**Scope**: `tui/main.go`, `tui/input_test.go`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Paste was dropped in every input field. Bubble Tea delivers a paste as one key message with `Key.Paste` set and the text in `Key.Runes`, and `editField` appended only keys of length 1. `handleKey` now sends a paste to `handlePaste`, which appends it to the active field only in views that take text (`viewAcceptsText`); newlines from a terminal paste collapse to spaces | Buffy | 2026-12-12 | DONE |
+| 2 | Send Transaction signed as soon as the amount was typed. New `viewSendTxConfirm` parses the amount, repeats amount and destination, and requires `YES` — the pattern the Hearth swap and cross-chain swap flows already use | Buffy | 2026-12-12 | DONE |
+| 3 | Backspace deleted one byte, so it split a multi-byte rune in pasted text and left invalid UTF-8. It now deletes one rune; `ctrl+h` does the same | Buffy | 2026-12-12 | DONE |
+| 4 | `tui/input_test.go`: paste in a field, paste ignored on the menu, rune backspace, and the send gate (amount opens the confirm view, a blank answer returns no command, `YES` returns the signing command). Each test was shown to fail when its fix is reverted | Buffy | 2026-12-12 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | DONE (`go build`, `go vet` in `tui/`, go1.24.13) | Buffy 2026-12-12 |
+| Tests pass | DONE (`go test ./...` in `tui/`) | Buffy 2026-12-12 |
+| All tasks done | YES | Buffy 2026-12-12 |
+
+---
+
 ## Wallet order ids avoid the pool prefix; cache v24 for v11 aliases
 
 **Started**: 2026-11-27

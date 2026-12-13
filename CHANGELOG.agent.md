@@ -1,3 +1,34 @@
+## Charming app: HΞ∆Ŧ value nominal, Hearth Floor naming, AuntPoL / PWR, active swaps removed (rev 15)
+
+**Started**: 2026-12-13
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 15 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner request: read every non-pricing value in HΞ∆Ŧ nominal; the hero TVL is USD
+divided by HEARTHSTONE with an italic caveat that it is a purchasing-power unit of
+account and not indicative of HΞ∆Ŧ supply. Rename Redemption → Mint Rate, AMM POOL →
+Hearth Floor, Treasury → AuntPoL (the HΞ∆Ŧ position is AuntPoL_Hearth) and the SWF →
+PWR (Private Wealth Reserve). Drop the active swaps card (privacy).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Hero TVL in HΞ∆Ŧ: `total_value_usd / hearthstone` (fallback XFG value × HΞ∆Ŧ/XFG), AMM and locked CD splits also in HΞ∆Ŧ, plus the italic purchasing-power caveat | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 2 | `heatCell`: XFG amounts shown in HΞ∆Ŧ at the pool spot, with the underlying XFG as a dim reference; applied to HEAT burned/reminted, floor epoch fees, AuntPoL XFG, PWR, burns and the epoch audit | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 3 | Rename: Redemption → Mint Rate, AMM POOL → HEARTH FLOOR, TREASURY → AUNT POL, protocol LP → AuntPoL, HΞ∆Ŧ position → AuntPoL_Hearth, SWF rows → PWR (Private Wealth Reserve) | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 4 | Remove the SWAPS card: the public app no longer renders active swaps. The `active_swaps` RPC group still exists for other clients | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 5 | `styles.css`: italic caveat and the dim unit reference | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 6 | Republish: rev 14 shipped with `has is not defined` (the helper was dropped in the rewrite); restored it and published rev 15 | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 7 | Verify anonymously: hero `2,000 HΞ∆Ŧ`, `≈ $3,160 at HEARTHSTONE $1.5800`, AMM `2,000 HΞ∆Ŧ`, `1 HΞ∆Ŧ = 8.00000000 XFG`, both PRICE directions, EPOCH AUDIT, no SWAPS / TREASURY / REDEMPTION text, zero console errors | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-13 |
+| Tests pass | live op `getNetworkSummary` → `ok:true`; anonymous render at rev 15 with the checks in task 7 and screenshots of the top and bottom of the page | DeepSeek V4.1 Flash 2026-12-13 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-13 |
+
+---
+
 ## get_network_summary: TVL group, explicit both-way HEAT/XFG price, epoch duration; Charming epoch audit (rev 13)
 
 **Started**: 2026-12-12

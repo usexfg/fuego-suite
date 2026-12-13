@@ -25,7 +25,7 @@ const shortHash = (s) => {
   const str = String(s || '');
   return str.length > 20 ? `${str.slice(0, 12)}…${str.slice(-8)}` : str || '—';
 };
-const heatRedemption = (heat) => {
+const mintRateOf = (heat) => {
   const viaPrice = dec(heat.redemption_price_num) / Math.max(1, dec(heat.redemption_price_denom));
   const viaRate = dec(heat.redemption_rate_num) / Math.max(1, dec(heat.redemption_rate_denom));
   const value = viaPrice > 0 ? viaPrice : viaRate;
@@ -68,7 +68,7 @@ function frame(inner, meta) {
     ${inner}
     <footer class="fuego-foot">
       Data source: <code>fuegod</code> · <code>get_network_summary</code> single-pull aggregate
-      (XFG + HΞ∆Ŧ + TVL + epoch audit).<br>
+      (HΞ∆Ŧ nominal values, TVL and epoch audit).<br>
       Auto-refreshes when a new block arrives — the chain tip is checked once a minute and the full
       summary is re-pulled only when the height advances.
     </footer>
@@ -99,7 +99,6 @@ function renderSummary(summary) {
   const peers = data.peer_list || {};
   const feeAddress = data.fee_address || {};
   const ethereal = data.ethereal || {};
-  const activeSwaps = data.active_swaps || {};
   const aliases = data.all_aliases || {};
   const feePoolInfo = data.fee_pool_info || {};
   const audit = data.public_audit || {};
@@ -107,14 +106,14 @@ function renderSummary(summary) {
 
   const status = data.status || 'unknown';
   const height = nodeHeight.height || info.height || data.height;
-  const redemption = heatRedemption(heat);
+  const mintRate = mintRateOf(heat);
   const hearthstone = dec(price.hearthstone);
   const xfgSpotUsd = dec(price.xfg_spot_usd);
-  const swapList = Array.isArray(activeSwaps.swaps) ? activeSwaps.swaps : [];
   const aliasList = Array.isArray(aliases.aliases) ? aliases.aliases : [];
   const peerList = Array.isArray(peers.peers) ? peers.peers : [];
   const auditTreasury = audit.treasury_accounts || {};
   const auditHearth = audit.hearth_pool || {};
+  const pwr = audit.swf_accounts || {};
 
   // HEAT/XFG both directions. The pool reserves are the source of truth and
   // keep the launch 8,000 XFG / 1,000 HΞ∆Ŧ seed at exactly 8 XFG per HΞ∆Ŧ.
@@ -132,6 +131,17 @@ function renderSummary(summary) {
     if (has(price.xfg_per_heat) && dec(price.xfg_per_heat) > 0) return dec(price.xfg_per_heat);
     return heatPerXfg ? 1 / heatPerXfg : null;
   })();
+
+  // Value nominal: HΞ∆Ŧ. An XFG amount is valued at the pool spot and shown
+  // with the underlying XFG in a dim reference so nothing is lost.
+  const heatCell = (xfgAtomic) => {
+    if (!heatPerXfg) return dash;
+    const heat = fmtXfg(xfgAtomic) * heatPerXfg;
+    const xfg = fmtXfg(xfgAtomic);
+    return xfg === 0
+      ? `${num(heat, 2)} HΞ∆Ŧ`
+      : `${num(heat, 2)} HΞ∆Ŧ <span class="fuego-ref">${num(xfg, 2)} XFG</span>`;
+  };
 
   // TVL: AMM reserves + locked CD HEAT, valued in XFG at the pool spot.
   // Older nodes do not carry the tvl group, so compute the same number from
@@ -157,6 +167,17 @@ function renderSummary(summary) {
       ? totalTvlXfg * xfgSpotUsd
       : null;
 
+  // The hero reads in HΞ∆Ŧ nominal: TVL in USD divided by the HEARTHSTONE
+  // reference. This is a purchasing-power unit of account, not HEAT supply.
+  const tvlHeat =
+    totalTvlUsd !== null && hearthstone > 0
+      ? totalTvlUsd / hearthstone
+      : totalTvlXfg !== null && heatPerXfg
+        ? totalTvlXfg * heatPerXfg
+        : null;
+  const ammHeat = ammValueXfg !== null && heatPerXfg ? ammValueXfg * heatPerXfg : null;
+  const cdHeat = cdValueXfg !== null && heatPerXfg ? cdValueXfg * heatPerXfg : null;
+
   const epochDuration = dec(feePoolInfo.epoch_duration) ||
     (String(info.network || '').toLowerCase() === 'testnet' ? 10 : 900);
   const epochBlocks = height && epochDuration > 0 ? height % epochDuration : null;
@@ -168,18 +189,19 @@ function renderSummary(summary) {
   const aliasAddress = (a) => (a.address ? shortHash(a.address) : 'address pending sync');
 
   const hero = `<section class="fuego-hero">
-    <div class="fuego-hero-label">Total value locked</div>
-    <div class="fuego-hero-value">${totalTvlXfg !== null ? `${num(totalTvlXfg, 2)} XFG` : dash}</div>
+    <div class="fuego-hero-label">Total value locked · HΞ∆Ŧ nominal</div>
+    <div class="fuego-hero-value">${tvlHeat !== null ? `${num(tvlHeat, 2)} HΞ∆Ŧ` : dash}</div>
     <div class="fuego-hero-sub">
-      ${totalTvlUsd !== null ? `≈ $${num(totalTvlUsd, 2)} · ` : ''}
-      AMM ${ammValueXfg !== null ? `${num(ammValueXfg, 2)} XFG` : '—'}
+      ${totalTvlUsd !== null ? `≈ $${num(totalTvlUsd, 2)}${hearthstone > 0 ? ` at HEARTHSTONE $${fixed(hearthstone, 4)}` : ''} · ` : ''}
+      AMM ${ammHeat !== null ? `${num(ammHeat, 2)} HΞ∆Ŧ` : '—'}
       <span class="fuego-sep">·</span>
-      locked CDs ${cdValueXfg !== null ? `${num(cdValueXfg, 2)} XFG` : '—'}
+      locked CDs ${cdHeat !== null ? `${num(cdHeat, 2)} HΞ∆Ŧ` : '—'}
       <span class="fuego-sep">·</span>
       1 HΞ∆Ŧ = ${xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : '—'}
     </div>
-    <p class="fuego-hero-note">Launch seed: 8,000 XFG / 1,000 HΞ∆Ŧ = 16,000 XFG at 8 XFG per HΞ∆Ŧ
-      (HΞ∆Ŧ/XFG 1:8, XFG/HΞ∆Ŧ 8:1).</p>
+    <p class="fuego-caveat">*HΞ∆Ŧ is used here only as a purchasing-power unit of account:
+      TVL in USD ÷ HEARTHSTONE. It is a display reference and should not be conflated
+      with, nor read as indicative of, actual HΞ∆Ŧ supply.*</p>
   </section>`;
 
   const inner = `<section class="fuego-grid">
@@ -188,18 +210,18 @@ function renderSummary(summary) {
     ${card('HEAT', [
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
       row('On deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
-      row('Burned', `${num(fmtXfg(heat.total_burned_xfg), 2)} XFG`),
-      row('Reminted', `${num(fmtXfg(heat.reminted_xfg), 2)} XFG`),
-      row('Redemption', redemption !== null ? `${num(redemption, 4)} XFG / HΞ∆Ŧ` : dash),
+      row('Burned', heatCell(heat.total_burned_xfg)),
+      row('Reminted', heatCell(heat.reminted_xfg)),
+      row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / HΞ∆Ŧ` : dash),
     ])}
 
-    ${card('AMM POOL', [
-      row('Reserve XFG', `${num(reserveXfg, 2)} XFG`),
-      row('Reserve HΞ∆Ŧ', `${num(reserveHeat, 2)} HΞ∆Ŧ`),
+    ${card('HEARTH FLOOR', [
+      row('XFG reserve', `${num(reserveXfg, 2)} XFG`),
+      row('HΞ∆Ŧ reserve', `${num(reserveHeat, 2)} HΞ∆Ŧ`),
       row('1 HΞ∆Ŧ', xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : dash),
       row('1 XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} HΞ∆Ŧ` : dash),
       row('LP shares', num(amm.total_lp_shares, 0)),
-      row('Epoch swap fees', `${num(fmtXfg(amm.epoch_swap_fees), 2)} XFG`),
+      row('Epoch swap fees', heatCell(amm.epoch_swap_fees)),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
     ])}
 
@@ -210,36 +232,17 @@ function renderSummary(summary) {
       row('HΞ∆Ŧ / XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} HΞ∆Ŧ` : dash),
     ], 'Launch ratio 1 HΞ∆Ŧ = 8 XFG (8:1). The inverse is 0.125 HΞ∆Ŧ per XFG (1:8).')}
 
-    ${card('TREASURY', [
-      row('Treasury XFG', `${num(fmtXfg(auditTreasury.pending_xfg ?? treasury.treasury_balance), 2)} XFG`),
-      row('Treasury HΞ∆Ŧ', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`),
-      row('Protocol LP', `${num(fmtXfg(auditHearth.protocol_lp_value_xfg), 2)} XFG`),
-      row('Fee pool', `${num(fmtXfg(feePoolInfo.fee_pool_balance), 2)} XFG`),
-      row('Bonus vault', `${num(fmtXfg(feePoolInfo.bonus_vault_balance), 2)} XFG`),
-      row('Burned total', `${num(fmtXfg(treasury.total_burned_xfg), 2)} XFG`),
-      row('Removed from circulation', `${num(fmtXfg(audit.xfg_removed_from_circulation_total), 2)} XFG`),
+    ${card('AUNT POL', [
+      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`, 'Protocol-owned liquidity in the Hearth pool'),
+      row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`, 'Protocol-owned HΞ∆Ŧ position'),
+      row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
+      row('PWR HΞ∆Ŧ', `${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ`, 'Private Wealth Reserve'),
+      row('PWR XFG', heatCell(pwr.vault_swf_xfg), 'Private Wealth Reserve'),
+      row('PWR collateral', heatCell(pwr.collateral_pending_xfg), 'Private Wealth Reserve pending collateral'),
+      row('PWR retired', heatCell(audit.swf_xfg_permanently_retired_total), 'Permanently retired by the Private Wealth Reserve'),
+      row('Burned total', heatCell(treasury.total_burned_xfg)),
+      row('Removed from circulation', heatCell(audit.xfg_removed_from_circulation_total)),
     ])}
-
-    ${card('NODE', [
-      row('Network', show(info.network, nodeHeight.network || '—')),
-      row('Version', show(info.version)),
-      row('Height', height ? num(height, 0) : dash),
-      row('Transactions', num(info.tx_count, 0)),
-      row('Tx pool', num(info.tx_pool_size, 0)),
-      row('Difficulty', num(info.difficulty, 0)),
-      row('Peers', `${peerList.length} known · ${num(info.outgoing_connections_count, 0)} out / ${num(info.incoming_connections_count, 0)} in`),
-      row('Fee address', feeAddress.fee_address ? `<code>${esc(shortHash(feeAddress.fee_address))}</code>` : dash),
-      row('Ethereal', esc(etherealAmount)),
-    ])}
-
-    ${card('SWAPS', swapList.length
-      ? swapList.slice(0, 5).map((s) =>
-          row(
-            show(s.pair, 'pair'),
-            `${esc(show(s.state, 'state'))} · ${num(fmtXfg(s.xfg_amount), 2)} XFG · ${esc(show(s.role, 'role'))}`
-          )
-        )
-      : [row('Active swaps', '0')])}
 
     ${card('ALIASES', [
       row('Registered', num(aliases.total ?? aliasList.length, 0)),
@@ -255,12 +258,13 @@ function renderSummary(summary) {
       row('Progress', epochPct !== null
         ? `${num(epochPct, 1)}% · ${num(epochBlocks, 0)}/${num(epochDuration, 0)} blocks`
         : dash),
-      row('Swap fees this epoch', `${num(fmtXfg(feePoolInfo.current_epoch_swap_fees), 2)} XFG`),
-      row('CD yield pool', `${num(fmtXfg(feePoolInfo.fee_pool_balance), 2)} XFG`),
-      row('Bonus vault', `${num(fmtXfg(feePoolInfo.bonus_vault_balance), 2)} XFG`),
+      row('Swap fees this epoch', heatCell(feePoolInfo.current_epoch_swap_fees)),
+      row('CD yield pool', heatCell(feePoolInfo.fee_pool_balance)),
+      row('Bonus vault', heatCell(feePoolInfo.bonus_vault_balance)),
+      row('Rollover vault', heatCell(feePoolInfo.rollover_vault_balance)),
       row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ`),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-      row('Protocol LP', `${num(fmtXfg(auditHearth.protocol_lp_value_xfg), 2)} XFG`),
+      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`),
     ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault; the CD share is the protocol cut paid to CD holders.')}
   </section>`;
 

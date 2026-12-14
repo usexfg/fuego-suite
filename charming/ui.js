@@ -51,6 +51,54 @@ function card(title, rows, note) {
 
 const dash = '<span class="fuego-dim">—</span>';
 
+// Fuego emblem: a faceted gold G inside a hexagonal frame on a dark plate.
+// Inline SVG so the app stays self-contained (no external asset fetch).
+const logoSvg = `<svg class="fuego-logo" viewBox="0 0 64 64" role="img" aria-label="Fuego emblem">
+  <defs>
+    <linearGradient id="fuegoGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff0b3"/>
+      <stop offset="0.35" stop-color="#f3cf6b"/>
+      <stop offset="0.7" stop-color="#c9972f"/>
+      <stop offset="1" stop-color="#7a5313"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#050505"/>
+  <g fill="none" stroke="#3a2606" stroke-width="7.4" stroke-linejoin="miter" stroke-miterlimit="8">
+    <path d="M51.5 27.5 V20 L32 8.75 L12.5 20 V44 L32 55.25 L51.5 44 V39.4"/>
+    <path d="M25.5 33.5 H43.5 V44.5"/>
+  </g>
+  <g fill="none" stroke="url(#fuegoGold)" stroke-width="6" stroke-linejoin="miter" stroke-miterlimit="8">
+    <path d="M51.5 27.5 V20 L32 8.75 L12.5 20 V44 L32 55.25 L51.5 44 V39.4"/>
+    <path d="M25.5 33.5 H43.5 V44.5"/>
+  </g>
+  <g fill="none" stroke="rgba(255,248,220,0.55)" stroke-width="1.2" stroke-linejoin="miter" stroke-miterlimit="8">
+    <path d="M50.6 26.8 V20.35 L32 9.65 L13.35 20.35 V43.65"/>
+    <path d="M26.3 32.6 H42.6"/>
+  </g>
+  <g fill="none" stroke="rgba(60,35,5,0.5)" stroke-width="1.2" stroke-linejoin="miter" stroke-miterlimit="8">
+    <path d="M13.35 44.35 L32 54.35 L50.6 44.35"/>
+    <path d="M42.6 34.4 V43.6"/>
+  </g>
+</svg>`;
+
+// Epoch progress: a bar, warn-toned near the boundary so the next
+// distribution is not a surprise.
+function progressBar(pct) {
+  const p = Math.max(0, Math.min(100, dec(pct)));
+  const tone = p >= 95 ? 'warn' : 'ok';
+  return `<div class="fuego-progress fuego-progress-${tone}" role="progressbar"
+    aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.toFixed(1)}">
+    <div class="fuego-progress-fill" style="width:${p.toFixed(1)}%"></div>
+  </div>`;
+}
+
+function barRow(label, pct, text) {
+  return `<div class="fuego-row">
+      <span class="fuego-label">${esc(label)}</span>
+      <span class="fuego-value">${text}</span>
+    </div>${pct === null || pct === undefined ? '' : progressBar(pct)}`;
+}
+
 /* ---------- rendering ---------- */
 
 let lastHeight = null;
@@ -60,9 +108,12 @@ function frame(inner, meta) {
   const root = document.getElementById('app');
   root.innerHTML = `<main class="fuego">
     <header class="fuego-head">
-      <div>
-        <h1 class="fuego-title">Fuego Network Stats</h1>
-        <p class="fuego-sub">${meta}</p>
+      <div class="fuego-brand">
+        ${logoSvg}
+        <div>
+          <h1 class="fuego-title">Fuego Network Stats</h1>
+          <p class="fuego-sub">${meta}</p>
+        </div>
       </div>
     </header>
     ${inner}
@@ -255,7 +306,7 @@ function renderSummary(summary) {
 
     ${card('EPOCH AUDIT', [
       row('Epoch', num(feePoolInfo.current_epoch_number, 0)),
-      row('Progress', epochPct !== null
+      barRow('Progress', epochPct, epochPct !== null
         ? `${num(epochPct, 1)}% · ${num(epochBlocks, 0)}/${num(epochDuration, 0)} blocks`
         : dash),
       row('Swap fees this epoch', heatCell(feePoolInfo.current_epoch_swap_fees)),

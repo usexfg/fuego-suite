@@ -35,6 +35,21 @@
   margin-bottom: 28px;
 }
 
+#app .fuego-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+#app .fuego-logo {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 12px;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+}
+
 #app .fuego-title {
   margin: 0;
   font-size: 34px;
@@ -77,6 +92,18 @@
   background: rgba(52, 211, 153, 0.12);
   border-color: rgba(52, 211, 153, 0.35);
   color: var(--fuego-ok);
+}
+
+#app .fuego-pill-failed {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.35);
+  color: var(--fuego-bad);
+}
+
+#app .fuego-pill-unknown {
+  background: rgba(154, 164, 182, 0.12);
+  border-color: rgba(154, 164, 182, 0.3);
+  color: var(--fuego-muted);
 }
 
 #app .fuego-grid {
@@ -158,6 +185,25 @@
   font-weight: 400;
   color: var(--fuego-dim);
   white-space: nowrap;
+}
+
+#app .fuego-progress {
+  height: 6px;
+  margin: 1px 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+#app .fuego-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  transition: width 0.4s ease;
+}
+
+#app .fuego-progress-warn .fuego-progress-fill {
+  background: linear-gradient(90deg, #f97316, #f87171);
 }
 
 #app .fuego-card {

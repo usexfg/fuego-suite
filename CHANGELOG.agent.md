@@ -1,3 +1,35 @@
+## Charming app: emblem logo, operator-dashboard polish (rev 16)
+
+**Started**: 2026-12-13
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 16 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner request: add the gold emblem as the app logo and apply the
+`dashboard-builder` skill. The skill's operator-question framing (health,
+progress, value, action) was already the app's structure; this pass adds the
+missing health/progress affordances and the brand mark.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Header logo: the emblem as inline SVG (faceted gold G in a hexagonal frame on a dark plate, gradient + bevel highlights), 52px, with `aria-label`; no external asset fetch so the app stays self-contained | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 2 | Status thresholds: `failed` (red) and `unknown` (muted) pill variants beside the existing `ok` (green) | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 3 | Epoch progress bar under the Progress row, warn-toned from 95% so the next distribution is visible before it lands | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 4 | Keep the operator grouping (value, HEAT, floor, price, AuntPoL/PWR, aliases, epoch) and the cheap tip poll; no vanity panel added | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 5 | Republish rev 16 and verify anonymously: logo 52×52 with 8 paths, progress bar at the live epoch percentage, zero console errors | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+
+Note: the chat image cannot be copied byte-for-byte into the app, so the logo
+is a vector recreation of it. If the exact PNG is placed in the workspace it
+can be embedded as a data URI instead.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed, logo SVG structure checked | DeepSeek V4.1 Flash 2026-12-13 |
+| Tests pass | anonymous render at rev 16: `svg.fuego-logo` 52×52, 8 paths; `.fuego-progress` present with the live fill; no console errors | DeepSeek V4.1 Flash 2026-12-13 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-13 |
+
+---
+
 ## Charming app: HΞ∆Ŧ value nominal, Hearth Floor naming, AuntPoL / PWR, active swaps removed (rev 15)
 
 **Started**: 2026-12-13

@@ -1,3 +1,28 @@
+## Charming app: real gold G emblem from fyrcraft history (rev 17)
+
+**Started**: 2026-12-13
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 17 published and rendered anonymously)
+**Scope**: `charming/ui.js`
+
+The inline SVG lookalike is replaced by the real asset. `assets/gold-g-logo-1.jpg`
+(1024×1024) was added to fyrcraft in `c949da0` and deleted in `42e4381`
+("Delete assets directory"); it is still in history at `42e4381^`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Recover the deleted asset: `git show 42e4381^:assets/gold-g-logo-1.jpg` (sha256 `5783e9bc…bec02b5`, 263,730 bytes) | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 2 | Charming's files map is text-only (`.js/.mjs/.json` + `styles.css`), so embed the JPEG as a chunked base64 data URI in `ui.js` and render it as `img.fuego-logo`; the embedded bytes hash back to the same sha256 | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 3 | Republish rev 17 and verify anonymously: `img.fuego-logo` loaded (`naturalWidth` 1024, displayed 52×52), no console errors, hero intact | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-13 |
+| Tests pass | data URI decodes to 263,730 bytes with the recovered sha256; anonymous render at rev 17 shows the loaded image | DeepSeek V4.1 Flash 2026-12-13 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-13 |
+
+---
+
 ## Charming app: emblem logo, operator-dashboard polish (rev 16)
 
 **Started**: 2026-12-13

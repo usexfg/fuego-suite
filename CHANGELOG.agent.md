@@ -1,3 +1,26 @@
+## Charming app: Sovereign Liquidity card; bridge restarted (rev 19)
+
+**Started**: 2026-12-13
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 19 published and rendered anonymously; bridge back up on :18180)
+**Scope**: `charming/ui.js`
+
+Owner request: make PWR its own thing, "Sovereign Liquidity", and restart the node.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Split the PWR rows out of AUNT POL into their own card, SOVEREIGN LIQUIDITY: HΞ∆Ŧ reserve, XFG reserve, pending collateral, permanently retired, with a note naming the Private Wealth Reserve | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 2 | Restart the dead data path: the bridge process had been SIGKILLed (exit 137) while the fuegod node and the ngrok tunnel stayed up; relaunched the bridge on :18180 -> :18182 | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 3 | Republish rev 19 and verify anonymously: SOVEREIGN LIQUIDITY card present between AUNT POL and ALIASES, no PWR rows left in AUNT POL, zero console errors | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-13 |
+| Tests pass | bridge `/status` and `/getheight` answer again; anonymous rev 19 render shows the new card with the expected rows | DeepSeek V4.1 Flash 2026-12-13 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-13 |
+
+---
+
 ## get_network_summary: recent_blocks group; Charming epoch-first layout with a block list (rev 18)
 
 **Started**: 2026-12-13

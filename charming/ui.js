@@ -3237,13 +3237,16 @@ function renderSummary(summary) {
       row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`, 'Protocol-owned liquidity in the Hearth pool'),
       row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`, 'Protocol-owned HΞ∆Ŧ position'),
       row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
-      row('PWR HΞ∆Ŧ', `${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ`, 'Private Wealth Reserve'),
-      row('PWR XFG', heatCell(pwr.vault_swf_xfg), 'Private Wealth Reserve'),
-      row('PWR collateral', heatCell(pwr.collateral_pending_xfg), 'Private Wealth Reserve pending collateral'),
-      row('PWR retired', heatCell(audit.swf_xfg_permanently_retired_total), 'Permanently retired by the Private Wealth Reserve'),
       row('Burned total', heatCell(treasury.total_burned_xfg)),
       row('Removed from circulation', heatCell(audit.xfg_removed_from_circulation_total)),
     ])}
+
+    ${card('SOVEREIGN LIQUIDITY', [
+      row('HΞ∆Ŧ reserve', `${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ`),
+      row('XFG reserve', heatCell(pwr.vault_swf_xfg)),
+      row('Pending collateral', heatCell(pwr.collateral_pending_xfg)),
+      row('Permanently retired', heatCell(audit.swf_xfg_permanently_retired_total)),
+    ], 'Private Wealth Reserve (PWR): the sovereign liquidity the protocol holds outside the Hearth pool.')}
 
     ${card('ALIASES', [
       row('Registered', num(aliases.total ?? aliasList.length, 0)),

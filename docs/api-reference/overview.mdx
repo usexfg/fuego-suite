@@ -22,12 +22,14 @@ Fuego exposes JSON-RPC and HTTP endpoints on the node and wallet processes. Port
 | `/heat_metrics` | HEAT supply / pool-related metrics (when enabled) |
 | `/amm_quote` | Hearth quote helper (when enabled) |
 | `/amm_pool_info` | Pool reserves / spot (when enabled) |
-| `/get_network_summary` | Single-pull aggregate stats (HEAT metrics + AMM pool + price + treasury + TVL) plus every parameterless read-only single-node endpoint (getinfo, getheight, peers, feeaddress, getethereal, getactiveswaps, getallaliases, getcommitmentstats, getcommitmentmerkleroot, getreleaseroot, getfee_pool_info, getpublicaudit) for dashboards, explorers and agent-facing apps |
+| `/get_network_summary` | Single-pull aggregate stats (HEAT metrics + AMM pool + price + treasury + TVL) plus every parameterless read-only single-node endpoint (getinfo, getheight, peers, feeaddress, getethereal, getactiveswaps, getallaliases, getcommitmentstats, getcommitmentmerkleroot, getreleaseroot, getfee_pool_info, getpublicaudit) and the last 100 block headers, for dashboards, explorers and agent-facing apps |
 
 `/get_network_summary` states the HΞ∆Ŧ/XFG pair in both directions: `price.heat_per_xfg`
 and `price.xfg_per_heat` (at the launch seed 0.125 HΞ∆Ŧ per XFG and 8 XFG per HΞ∆Ŧ).
 Its `tvl` group values AMM reserves plus locked CD HEAT at the live pool spot, in
 atomic XFG and in USD; at the 8,000 XFG / 1,000 HΞ∆Ŧ launch seed that is 16,000 XFG.
+Its `recent_blocks` array carries the last 100 block headers (height, hash,
+timestamp, tx count, difficulty, size), newest first.
 
 ## Units
 

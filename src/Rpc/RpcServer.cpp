@@ -3300,6 +3300,37 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
     }
 
     res.height = m_core.get_current_blockchain_height();
+
+    // Recent blocks: the last 100 block headers, newest first, in the same
+    // compact form the explorer list endpoint returns. Read from the node's
+    // own storage, so the single pull also answers "what happened lately".
+    {
+      const uint32_t count = 100;
+      const uint64_t top = res.height; // one past the tip
+      const uint32_t first = (top > count) ? static_cast<uint32_t>(top - count) : 0;
+      res.recent_blocks.reserve(static_cast<size_t>(top - first));
+      for (uint64_t i = top; i-- > first; ) {
+        const uint32_t blockHeight = static_cast<uint32_t>(i);
+        Hash block_hash = m_core.getBlockIdByHeight(blockHeight);
+        Block blk;
+        if (!m_core.getBlockByHash(block_hash, blk)) break;
+
+        size_t tx_cumulative_block_size = 0;
+        m_core.getBlockSize(block_hash, tx_cumulative_block_size);
+        const size_t blokBlobSize = getObjectBinarySize(blk);
+        const size_t minerTxBlobSize = getObjectBinarySize(blk.baseTransaction);
+
+        f_block_short_response block_short{};
+        block_short.cumul_size = blokBlobSize + tx_cumulative_block_size - minerTxBlobSize;
+        block_short.timestamp = blk.timestamp;
+        block_short.height = blockHeight;
+        m_core.getBlockDifficulty(blockHeight, block_short.difficulty);
+        block_short.hash = Common::podToHex(block_hash);
+        block_short.tx_count = blk.transactionHashes.size() + 1;
+        res.recent_blocks.push_back(block_short);
+      }
+    }
+
     res.status = (heat.status == CORE_RPC_STATUS_OK && amm.status == CORE_RPC_STATUS_OK &&
                   treasury.status == CORE_RPC_STATUS_OK && price.status == CORE_RPC_STATUS_OK)
                      ? CORE_RPC_STATUS_OK
@@ -3314,7 +3345,7 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
                "height, peers, fee address, ethereal), swap (active swaps), aliases "
                "(all aliases), commitments (stats, merkle root), releases (root), fee "
                "pool (info, epoch duration), public audit, tvl (AMM + locked CDs in "
-               "XFG and USD).";
+               "XFG and USD) and recent blocks (last 100 headers, newest first).";
     return true;
   } catch (...) {
     res.status = "Failed";

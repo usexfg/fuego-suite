@@ -413,6 +413,8 @@ get_network_summary
                   current_epoch_swap_fees, total_cd_locked, current_epoch_number,
                   epoch_duration, ... },
                   public_audit: { ... },
+                  recent_blocks: [{ height, hash, timestamp, tx_count, difficulty,
+                  cumul_size }, ...],
                   note }
   → Single pull composing heat_metrics + amm_pool_info + get_treasury_info +
     get_fuego_price plus every parameterless read-only single-node endpoint
@@ -423,6 +425,7 @@ get_network_summary
   → price.heat_per_xfg and price.xfg_per_heat state both directions (launch seed:
     0.125 HΞ∆Ŧ per XFG, 8 XFG per HΞ∆Ŧ). tvl values AMM reserves + locked CD HEAT
     at the pool spot in atomic XFG and USD (16,000 XFG at the launch seed).
+    recent_blocks lists the last 100 block headers, newest first.
 
 ### Mining
 \`\`\`

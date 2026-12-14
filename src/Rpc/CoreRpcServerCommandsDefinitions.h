@@ -2909,6 +2909,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     COMMAND_RPC_GET_FEE_POOL_INFO::response fee_pool_info;
     COMMAND_RPC_PUBLIC_AUDIT_BALANCES::response public_audit;
     tvl_info tvl;
+    std::vector<f_block_short_response> recent_blocks;
     std::string note;
 
     void serialize(ISerializer &s) {
@@ -2931,6 +2932,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
       KV_MEMBER(fee_pool_info)
       KV_MEMBER(public_audit)
       KV_MEMBER(tvl)
+      KV_MEMBER(recent_blocks)
       KV_MEMBER(note)
     }
   };

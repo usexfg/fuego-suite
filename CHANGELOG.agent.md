@@ -1,3 +1,30 @@
+## get_network_summary: recent_blocks group; Charming epoch-first layout with a block list (rev 18)
+
+**Started**: 2026-12-13
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (daemon rebuilt and restarted; rev 18 published and rendered anonymously)
+**Scope**: `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.cpp`, `docs/api-reference/overview.mdx`, `mcp/fuego-mcp-server/src/context.ts` (+ rebuilt `dist`), `charming/{ui.js,styles.css}`
+
+Owner request: put the epoch stats (with the progress bar) first after TVL, and list the last ~100 blocks at the bottom where the epoch card was.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Add `recent_blocks` (vector of `f_block_short_response`: height, hash, timestamp, tx count, difficulty, size) to `COMMAND_RPC_GET_NETWORK_SUMMARY` and serialize it | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 2 | Fill it in `on_get_network_summary`: last 100 blocks, newest first, read from the node's own storage with the same fields as the explorer list endpoint; stop cleanly if a block cannot be read | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 3 | Update the aggregate note, the API overview doc and the MCP RPC reference; rebuild the MCP server | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 4 | `ui.js`: move EPOCH AUDIT directly under the hero; add a wide RECENT BLOCKS table at the bottom (height, short hash, local time, txs, difficulty), hidden when a node lacks the group | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 5 | `styles.css`: wide card, scrollable table with sticky header and hover row | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 6 | Full `make -j12` rebuild, graceful daemon stop/restart on `:18182`, verify `recent_blocks` is 100 descending unique heights and the first entry matches the tip-1 block | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+| 7 | Republish rev 18 and verify anonymously: card order hero → EPOCH AUDIT → … → RECENT BLOCKS, 100 table rows, no console errors | DeepSeek V4.1 Flash | 2026-12-13 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | full `make -j12` in `build/release` passed; `fuegod` relinked; MCP `npm run build` passed | DeepSeek V4.1 Flash 2026-12-13 |
+| Tests pass | live summary: `recent_blocks` count 100, heights descending and unique, first entry height 1,033,791 with the tip-1 hash/difficulty; anonymous rev 18 render shows the expected card order and 100 table rows | DeepSeek V4.1 Flash 2026-12-13 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-13 |
+
+---
+
 ## Charming app: real gold G emblem from fyrcraft history (rev 17)
 
 **Started**: 2026-12-13

@@ -51,6 +51,36 @@ function card(title, rows, note) {
 
 const dash = '<span class="fuego-dim">—</span>';
 
+// Recent blocks: a compact explorer table, newest first. Hidden on nodes
+// that predate the recent_blocks group.
+function blocksCard(blocks) {
+  if (!blocks.length) return '';
+  const rows = blocks.slice(0, 100).map((b) => {
+    const ts = dec(b.timestamp);
+    const when = ts > 0 ? new Date(ts * 1000) : null;
+    const time = when
+      ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      : '—';
+    return `<tr>
+      <td class="fuego-num">${num(b.height, 0)}</td>
+      <td><code title="${esc(b.hash)}">${esc(shortHash(b.hash))}</code></td>
+      <td class="fuego-num" title="${when ? esc(when.toLocaleString()) : ''}">${time}</td>
+      <td class="fuego-num">${num(b.tx_count, 0)}</td>
+      <td class="fuego-num">${num(b.difficulty, 0)}</td>
+    </tr>`;
+  }).join('');
+  return `<section class="fuego-card fuego-card-wide">
+    <h2 class="fuego-card-title">RECENT BLOCKS</h2>
+    <div class="fuego-table-wrap">
+      <table class="fuego-table">
+        <thead><tr><th>#</th><th>Hash</th><th>Time</th><th>Txs</th><th>Difficulty</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    <p class="fuego-note">Last ${blocks.length} blocks, newest first, from the same single-pull summary.</p>
+  </section>`;
+}
+
 // Fuego emblem: a faceted gold G inside a hexagonal frame on a dark plate.
 // Inline SVG so the app stays self-contained (no external asset fetch).
 const logoImg = 'data:image/jpeg;base64,' +
@@ -3059,6 +3089,7 @@ function renderSummary(summary) {
   const feePoolInfo = data.fee_pool_info || {};
   const audit = data.public_audit || {};
   const tvlInfo = data.tvl || {};
+  const recentBlocks = Array.isArray(data.recent_blocks) ? data.recent_blocks : [];
 
   const status = data.status || 'unknown';
   const height = nodeHeight.height || info.height || data.height;
@@ -3163,6 +3194,20 @@ function renderSummary(summary) {
   const inner = `<section class="fuego-grid">
     ${hero}
 
+    ${card('EPOCH AUDIT', [
+      row('Epoch', num(feePoolInfo.current_epoch_number, 0)),
+      barRow('Progress', epochPct, epochPct !== null
+        ? `${num(epochPct, 1)}% · ${num(epochBlocks, 0)}/${num(epochDuration, 0)} blocks`
+        : dash),
+      row('Swap fees this epoch', heatCell(feePoolInfo.current_epoch_swap_fees)),
+      row('CD yield pool', heatCell(feePoolInfo.fee_pool_balance)),
+      row('Bonus vault', heatCell(feePoolInfo.bonus_vault_balance)),
+      row('Rollover vault', heatCell(feePoolInfo.rollover_vault_balance)),
+      row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ`),
+      row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
+      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`),
+    ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault; the CD share is the protocol cut paid to CD holders.')}
+
     ${card('HEAT', [
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
       row('On deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
@@ -3209,19 +3254,7 @@ function renderSummary(summary) {
         : [row('No aliases', dash)]),
     ])}
 
-    ${card('EPOCH AUDIT', [
-      row('Epoch', num(feePoolInfo.current_epoch_number, 0)),
-      barRow('Progress', epochPct, epochPct !== null
-        ? `${num(epochPct, 1)}% · ${num(epochBlocks, 0)}/${num(epochDuration, 0)} blocks`
-        : dash),
-      row('Swap fees this epoch', heatCell(feePoolInfo.current_epoch_swap_fees)),
-      row('CD yield pool', heatCell(feePoolInfo.fee_pool_balance)),
-      row('Bonus vault', heatCell(feePoolInfo.bonus_vault_balance)),
-      row('Rollover vault', heatCell(feePoolInfo.rollover_vault_balance)),
-      row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ`),
-      row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`),
-    ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault; the CD share is the protocol cut paid to CD holders.')}
+    ${blocksCard(recentBlocks)}
   </section>`;
 
   const updated = new Date().toLocaleTimeString();

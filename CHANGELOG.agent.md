@@ -2,7 +2,7 @@
 
 **Started**: 2026-12-15
 **Agent**: Claude Code (subagent)
-**Status**: IN PROGRESS (local merge commit, not pushed)
+**Status**: DONE (local merge commit, not pushed)
 **Scope**: `Blockchain.cpp/.h`, `Currency.cpp`, `TransactionExtra.cpp/.h`, `TransactionPool.cpp`, `WalletOutputs.cpp/.h`, `WalletGreen`, `WalletLegacy`, `SwapDaemon`, `CryptoNoteConfig.h`, tests, AGENTS.md, `docs/releasenotes/RELEASE_NOTES_V11.md`, the PQ plan §9
 **Owner decision**: 2026-12-09, Phase 0 of `docs/plans/2026-12-08-pq-public-amount-binned-notes.md` (§9 items 1, 2, 4) activates at v11 (mainnet 1,111,111) as part of the v11 package. The entry "Phase 0 (v12)" below is the original record at its old gate.
 
@@ -21,13 +21,13 @@ Assumptions:
 | 5 | SwapTxBuilder: `planEscrowSpendOutputs` plans destination notes and the network fee only (no treasury, no protocol fee); new swap funding refused from two pool lifetimes before v11 (`newSwapRefusal`) | Claude Code (subagent) | 2026-12-15 | DONE |
 | 6 | Tests converted to v11 heights (v10 = old rules); pre-existing v11 tests that paid non-note outputs now pay notes (alias settlement, legacy multisig withdrawal, LP remove) | Claude Code (subagent) | 2026-12-15 | DONE |
 | 7 | Docs: AGENTS.md Phase 0 section, release notes v11, plan §9 | Claude Code (subagent) | 2026-12-15 | DONE |
-| 8 | Results, mutation proofs, open risks (see report) | Claude Code (subagent) | 2026-12-15 | IN PROGRESS |
+| 8 | Results, mutation proofs, open risks (see report) | Claude Code (subagent) | 2026-12-15 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | | |
-| Tests pass | | |
-| All tasks done | | |
+| Build compiles | PASS: full `ninja -j4` in `build` | Claude Code (subagent), 2026-12-15 |
+| Tests pass | PASS: `core_tests` Passed: 2381 / 2381 (baseline 2001); `heat_e2e_tests` 33 passed; ctest failures only `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (baseline, unrelated). Mutation: gates at 2212/3159/8457 of Blockchain.cpp and Currency.cpp:272 set to V12 gave `core_tests` Passed: 2341 / 2381; restored 2381 / 2381 | Claude Code (subagent), 2026-12-15 |
+| All tasks done | PASS: tasks 1-8 | Claude Code (subagent), 2026-12-15 |
 
 ---
 ## CommitmentTransfer refuses pool escrow markers (guardian F-1)

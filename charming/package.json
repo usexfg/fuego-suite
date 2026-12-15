@@ -1,0 +1,18 @@
+{
+  "name": "fuego-network-stats",
+  "version": "0.1.0",
+  "description": "Single-pull Fuego network summary for dashboards, explorers and agents: HEAT supply, burn/mint volume, redemption rate, AMM pool spot, XFG/HEAT price, HEARTHSTONE peg, treasury/fee pool. Backed by the fuegod get_network_summary RPC.",
+  "type": "module",
+  "dependencies": {},
+  "charming": {
+    "name": "Fuego Network Stats",
+    "icon": "🔥",
+    "permissions": {
+      "browser.img-src": [],
+      "browser.frame-src": [],
+      "browser.connect-src": [],
+      "server.fetch": ["https://fuego-rpc.example"],
+      "server.connectors": {}
+    }
+  }
+}

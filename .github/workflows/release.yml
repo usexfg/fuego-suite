@@ -592,6 +592,7 @@ jobs:
           cat xfg.rb
 
       - name: Push Homebrew formula to tap
+        continue-on-error: true
         run: |
           ver=${GITHUB_REF_NAME}
           git clone https://x-access-token:${GITHUB_TOKEN}@github.com/usexfg/homebrew-xfg.git tap-repo

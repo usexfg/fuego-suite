@@ -11,7 +11,7 @@
       "browser.img-src": [],
       "browser.frame-src": [],
       "browser.connect-src": [],
-      "server.fetch": ["https://fuego-rpc.example"],
+      "server.fetch": ["http://127.0.0.1:18180"],
       "server.connectors": {}
     }
   }

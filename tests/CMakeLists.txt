@@ -12,6 +12,16 @@ foreach(hash_name fast extra-blake extra-groestl extra-jh extra-skein)
            COMMAND hash_vectors_tests ${hash_name} ${CMAKE_CURRENT_SOURCE_DIR}/Hash/tests-${hash_name}.txt)
 endforeach()
 
+# Windows has no __int128: consensus 128-bit math there runs on Common/Int128Emulated.h.
+# Every operator and conversion must match the native types bit for bit, or a Windows
+# node forks. Needs a compiler with __int128, so it runs on the Linux and macOS jobs.
+if(NOT MSVC)
+  add_executable(int128_differential_tests UnitTests/Int128DifferentialTest.cpp)
+  target_include_directories(int128_differential_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+  add_test(NAME int128_differential_tests COMMAND int128_differential_tests)
+  set_tests_properties(int128_differential_tests PROPERTIES TIMEOUT 600)
+endif()
+
 # getblocktemplate returns blockhashing_blob, the bytes the daemon hashes into the
 # merge-mining commitment (get_block_hashing_blob). Real testnet core.
 add_executable(getblocktemplate_blob_tests UnitTests/GetBlockTemplateHashingBlobTest.cpp)

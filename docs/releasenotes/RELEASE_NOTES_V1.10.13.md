@@ -82,9 +82,15 @@ Differences from master:
 
 - `check.yml` and `release.yml`: Windows uses the `Visual Studio 18 2026` generator and `setup-msbuild@v2`; macOS builds on `macos-15` and `macos-26` (arm64, Homebrew boost and secp256k1); macos-13 is retired.
 - `release.yml`: `swapxfg` builds to `swapxfg-bin` because `swapxfg/` is a source directory; Raspberry Pi builds natively on `ubuntu-24.04-arm`; AppImage builds on `ubuntu-24.04` with a pinned `appimagetool`; Docker builds each architecture natively and joins them in a manifest job.
-- The Ubuntu check job and the Ubuntu release job configure `-DBUILD_TESTS=ON` and run `ctest -R hash_vectors` before packaging, so a miscompiled finalizer fails the job.
+- The Ubuntu check job and the Ubuntu release job configure `-DBUILD_TESTS=ON` and run `ctest -R "hash_vectors|int128_differential"` before packaging, so a miscompiled finalizer or a Windows 128-bit mismatch fails the job.
 - `hash_vectors_tests` rejects a malformed vector row (wrong digest length, odd-length or non-hex field, incomplete row) with a line number instead of reading it as a short digest.
 - The new tests use a random-suffix scratch directory instead of `getpid()`, so they no longer need `<unistd.h>`.
+
+## Windows build
+
+1.10.11 had no Windows binary: MSVC has no `__int128`, and the hand-written 128-bit types that stood in for it did not compile on MSVC 2026. They also gave different answers from Linux and macOS nodes: division by a divisor of 2^64 or more was wrong, signed right shifts of negative values rounded the other way, and negative `int` values were not sign-extended. A Windows node built from them could reject blocks that Linux nodes accept.
+
+1.10.13 replaces them with `src/Common/Int128Emulated.h`, a portable two's-complement implementation. `int128_differential_tests` checks every operator and conversion against the native `__int128` on Linux (161,688,767 comparisons per run) and runs in the Ubuntu CI job. Linux and macOS builds still use the native type and are unchanged.
 
 ## Build fixes
 
@@ -94,6 +100,7 @@ Differences from master:
 ## Tests added
 
 - `hash_vectors_*` (5 ctest cases), described above.
+- `int128_differential_tests`, described under Windows build.
 - `network_summary_rpc_tests`: a real testnet core driven through `RpcServer::processRequest`. Over HTTP and over JSON-RPC, it checks status `OK`, the height, and that each of the four groups equals the standalone endpoint's response; it also checks the hearthstone value and that the core height is unchanged by the calls.
 - `getblocktemplate_blob_tests`: a real testnet core driven through `RpcServer::processRequest`. It mines block 1 using only RPC fields, and checks `blockhashing_blob` against `get_block_hashing_blob` on a pre-v11 template and on a v11 template. The v11 case uses a currency whose upgrade heights are set to height 1, because testnet blocks from major version 4 have a difficulty floor of 10000 in 1.10.11, which makes mining a chain through v11 take minutes. A v11 block is not mined in this test.
 - `epoch_swap_fee_tests`: epoch state across a pre-v11 and a v11 testnet boundary equals the state after `rebuildCache`, after reloading the saved cache (a marker written into the counter survives the load), after loading a cache stamped with archive version 10 (`rebuildCache` runs and the marker is gone) and after popping the boundary block. Blocks in this test are connected inside a checkpoint zone, which skips proof of work. Compile-time checks fail the build if `addSwapFee` returns on `Blockchain` or `core`.

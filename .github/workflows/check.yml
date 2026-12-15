@@ -96,8 +96,8 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
           make -C build -j$(nproc)
 
-      - name: Hash vectors (same flags as the shipped daemon)
-        run: ctest --test-dir build -R hash_vectors --output-on-failure --no-tests=error
+      - name: Hash vectors and Windows int128 parity (same flags as the shipped daemon)
+        run: ctest --test-dir build -R "hash_vectors|int128_differential" --output-on-failure --no-tests=error
 
   build-macos:
     name: macOS

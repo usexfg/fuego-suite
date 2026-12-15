@@ -28,7 +28,7 @@ using EnableIfInteger =
     typename std::enable_if<std::is_integral<T>::value && !std::is_same<T, bool>::value, int>::type;
 
 template <typename T>
-using EnableIfFloating = typename std::enable_if<std::is_floating_point<T>::value, int>::type;
+using EnableIfFloating = typename std::enable_if<std::is_same<T, double>::value || std::is_same<T, float>::value, int>::type;
 
 template <typename T>
 constexpr uint64_t signExtensionWord(T value) {

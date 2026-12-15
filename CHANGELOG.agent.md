@@ -1,3 +1,27 @@
+## Charming app: HEAT COLLATERAL card replaces the burn wording (rev 27)
+
+**Started**: 2026-12-15
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 27 published and rendered anonymously)
+**Scope**: `charming/ui.js`
+
+Owner decision after the naming shortlist: "HEAT collateral" is the most accurate term for XFG used to mint HΞ∆Ŧ (DIGM collateral, if added later, is HEAT-based too, so the framing still holds). Requested a dedicated window with the total XFG and the rest.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | New HEAT COLLATERAL card after HEAT: Total XFG, HΞ∆Ŧ minted, Eternal Flame (with share), PWR leg (with share), HΞ∆Ŧ on deposit | DeepSeek V4.1 Flash | 2026-12-15 | DONE |
+| 2 | Remove total burned and Eternal Flame from XFG SUPPLY (supply card keeps Emitted, Max supply, Unminted, Last block reward) | DeepSeek V4.1 Flash | 2026-12-15 | DONE |
+| 3 | PWR leg = total XFG minus the Eternal Flame leg, with its share, so the split is visible even before the counters diverge | DeepSeek V4.1 Flash | 2026-12-15 | DONE |
+| 4 | Republish rev 26, fix card order (it first landed before HEAT), republish rev 27 and verify anonymously: HEAT → HEAT COLLATERAL → HEARTH FLOOR, no "burned" wording left, zero console errors | DeepSeek V4.1 Flash | 2026-12-15 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-15 |
+| Tests pass | anonymous rev 27 render: expected card order, HEAT COLLATERAL rows present, no "burned" text | DeepSeek V4.1 Flash 2026-12-15 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-15 |
+
+---
+
 ## fee_pool_info: CD fee rate + Est APY; Charming card consolidation (rev 25)
 
 **Started**: 2026-12-14

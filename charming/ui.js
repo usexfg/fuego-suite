@@ -3105,6 +3105,8 @@ function renderSummary(summary) {
   const totalBurnedXfg = fmtXfg(treasury.total_burned_xfg);
   const eternalFlameXfg = fmtXfg(audit.eternal_flame_burn_total_xfg);
   const eternalShare = totalBurnedXfg > 0 ? (eternalFlameXfg / totalBurnedXfg) * 100 : null;
+  const pwrLegXfg = totalBurnedXfg > eternalFlameXfg ? totalBurnedXfg - eternalFlameXfg : 0;
+  const pwrLegShare = totalBurnedXfg > 0 ? (pwrLegXfg / totalBurnedXfg) * 100 : null;
 
   // HEAT/XFG both directions. The pool reserves are the source of truth and
   // keep the launch 8,000 XFG / 1,000 HΞ∆Ŧ seed at exactly 8 XFG per HΞ∆Ŧ.
@@ -3215,10 +3217,8 @@ function renderSummary(summary) {
       row('Emitted', `${num(fmtXfg(xfgSupply.total_supply), 2)} XFG`),
       row('Max supply', `${num(fmtXfg(xfgSupply.max_supply), 2)} XFG`),
       row('Unminted', `${num(fmtXfg(xfgSupply.remaining_supply), 2)} XFG`),
-      row('Total burned', `${num(totalBurnedXfg, 2)} XFG`),
-      row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}% of burned` : ''}`),
       row('Last block reward', `${num(fmtXfg(xfgSupply.last_block_reward), 7)} XFG`),
-    ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap. "Burned" XFG was used to mint HΞ∆Ŧ: half is recycled to the Eternal Flame and half to the Private Wealth Reserve, so it is not destruction in the usual sense.')}
+    ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap.')}
 
     ${card('HEAT', [
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
@@ -3226,6 +3226,14 @@ function renderSummary(summary) {
       row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
       row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / HΞ∆Ŧ` : dash),
     ])}
+
+    ${card('HEAT COLLATERAL', [
+      row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, 'Total XFG used to mint HΞ∆Ŧ'),
+      row('HΞ∆Ŧ minted', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
+      row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
+      row('PWR', `${num(pwrLegXfg, 2)} XFG${pwrLegShare !== null ? ` · ${num(pwrLegShare, 1)}%` : ''}`),
+      row('HΞ∆Ŧ on deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
+    ], 'XFG used to mint HΞ∆Ŧ: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.')}
 
     ${card('HEARTH FLOOR', [
       row('XFG reserve', `${num(reserveXfg, 2)} XFG`),

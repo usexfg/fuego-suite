@@ -17,8 +17,11 @@
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/CommitmentIndex.h"
+#include "CryptoNoteCore/NoteDenominations.h"
+#include "CryptoNoteCore/WalletOutputs.h"
 #include "CryptoNoteCore/Currency.h"
 #include "AuntPol/VaultUtxoSet.h"
+#include "SwapDaemon/SwapTxBuilder.h"
 #include "Common/Int128.h"
 #include "crypto/keccak.h"
 #include "crypto/crypto.h"
@@ -1393,6 +1396,34 @@ public:
     chain.popTransaction(block.transactions[1].tx, getObjectHash(block.transactions[1].tx),
                          block.height, block.bl.majorVersion);
   }
+  // The transaction in slot 0, where a coinbase sits.
+  static Blockchain::BlockEntry coinbaseBlockWith(const Transaction& tx, uint32_t height, uint8_t v) {
+    Blockchain::BlockEntry block{};
+    block.bl.majorVersion = v;
+    block.height = height;
+    block.transactions.resize(1);
+    block.transactions[0].tx = tx;
+    return block;
+  }
+  static bool pushCoinbaseTx(Blockchain& chain, Blockchain::BlockEntry& block) {
+    return chain.pushTransaction(block, getObjectHash(block.transactions[0].tx), TxIndex{block.height, 0});
+  }
+  static void popCoinbaseTx(Blockchain& chain, const Blockchain::BlockEntry& block) {
+    chain.popTransaction(block.transactions[0].tx, getObjectHash(block.transactions[0].tx),
+                         block.height, block.bl.majorVersion);
+  }
+  static LegacySpendCap legacyCap(const Blockchain& chain) { return chain.m_legacySpendCap; }
+  static void setPendingXfg(Blockchain& chain, uint64_t amount) { chain.m_ammPool.pendingXfg = amount; }
+  static uint64_t pendingXfg(const Blockchain& chain) { return chain.m_ammPool.pendingXfg; }
+  static void addLegacySpend(Blockchain& chain, const SpendIndex& index) {
+    chain.m_legacySpendCap.addSpends({{index, 1}});
+  }
+  static void removeLegacySpend(Blockchain& chain, const SpendIndex& index) {
+    chain.m_legacySpendCap.removeSpends({{index, 1}});
+  }
+  static bool legacyCapAdmits(Blockchain& chain, const Transaction& tx, uint8_t blockMajorVersion) {
+    return chain.checkLegacySpendCap(tx, SpendTally(), blockMajorVersion);
+  }
   static void recordRemint(Blockchain& chain, uint32_t height, uint64_t amount) {
     chain.recordRemint(height, amount);
   }
@@ -2452,8 +2483,12 @@ void testLpRemovePaysTheDeclaredAmounts() {
   auto remove = [&](uint64_t declaredXfg, uint64_t declaredHeat, std::string& err) {
     std::vector<uint8_t> extra;
     addLpRemoveAuthToExtra(extra, shares, declaredXfg, declaredHeat);
-    std::vector<TransactionOutput> outputs = {keyOut(declaredXfg)};
-    if (declaredHeat > 0) outputs.push_back(commitmentOut(declaredHeat, parameters::HEAT_TERM));
+    std::vector<uint64_t> xfgNotes, heatNotes;
+    const uint64_t unpaidXfg = splitIntoNotes(AssetType::XFG, declaredXfg, xfgNotes);
+    splitIntoNotes(AssetType::HEAT, declaredHeat, heatNotes);
+    std::vector<TransactionOutput> outputs;
+    for (uint64_t note : xfgNotes) outputs.push_back(keyOut(note));
+    for (uint64_t note : heatNotes) outputs.push_back(commitmentOut(note, parameters::HEAT_TERM));
     Transaction tx = settlementTx({C}, outputs, extra);
     TransactionInputCommitmentSpend lpIn{};
     lpIn.amount = shares;
@@ -2462,13 +2497,20 @@ void testLpRemovePaysTheDeclaredAmounts() {
     Blockchain::SettlementScratch scratch;
     AssetFlows flows;
     uint64_t fee = 0;
-    return t.chain.validateSettlement(tx, 100, scratch, flows, fee, err) && fee == C;
+    return t.chain.validateSettlement(tx, 100, scratch, flows, fee, err) && fee == C + unpaidXfg;
   };
+  // From v11 the payout is notes and the declared amounts are what the wallet
+  // pays: the formula rounded down to notes, the remainder staying in the pool.
+  const uint64_t payableXfg = roundDownToSmallestNote(AssetType::XFG, formulaXfg);
+  const uint64_t payableHeat = roundDownToSmallestNote(AssetType::HEAT, formulaHeat);
+  const uint64_t xfgStep = smallestNote(AssetType::XFG);
+  const uint64_t heatStep = smallestNote(AssetType::HEAT);
+  TEST(payableXfg > xfgStep && payableHeat > heatStep);
   std::string err;
-  TEST(remove(formulaXfg, formulaHeat, err));
-  TEST(remove(formulaXfg - 1, formulaHeat - 1, err));
-  TEST(!remove(formulaXfg, formulaHeat + 1, err) && err.find("exceeds") != std::string::npos);
-  TEST(!remove(formulaXfg + 1, formulaHeat, err) && err.find("exceeds") != std::string::npos);
+  TEST(remove(payableXfg, payableHeat, err));
+  TEST(remove(payableXfg - xfgStep, payableHeat - heatStep, err));
+  TEST(!remove(payableXfg, payableHeat + heatStep, err) && err.find("exceeds") != std::string::npos);
+  TEST(!remove(payableXfg + xfgStep, payableHeat, err) && err.find("exceeds") != std::string::npos);
 }
 
 // The stateless output check judges CD terms by the network's range: testnet
@@ -2897,7 +2939,7 @@ void testAliasRegistrationFeeBurned() {
     if (burn > 0) addRemintBurnToExtra(extra, burn);
     Blockchain::SettlementScratch scratch;
     AssetFlows flows;
-    return t.chain.validateSettlement(settlementTx({xfgIn}, {keyOut(C / 2)}, extra), firstAliasHeight(t), scratch, flows, fee, err);
+    return t.chain.validateSettlement(settlementTx({xfgIn}, {keyOut(3 * C / 10), keyOut(C / 10), keyOut(C / 10)}, extra), firstAliasHeight(t), scratch, flows, fee, err);
   };
   uint64_t fee = 0;
   std::string err;
@@ -2917,7 +2959,7 @@ void testAliasRegistrationFeeBurned() {
   addRemintBurnToExtra(twice, C);
   Blockchain::SettlementScratch scratch;
   AssetFlows flows;
-  TEST(!t.chain.validateSettlement(settlementTx({3 * C}, {keyOut(C / 2)}, twice), 100, scratch, flows, fee, err) &&
+  TEST(!t.chain.validateSettlement(settlementTx({3 * C}, {keyOut(C / 10)}, twice), 100, scratch, flows, fee, err) &&
        err.find("twice") != std::string::npos);
 
   // The alias tag parses, and parsing resumes after it: a public key placed
@@ -3788,8 +3830,8 @@ void testAliasBurnTotalPushPop() {
   TEST(addRemintBurnToExtra(aliasExtra, parameters::ALIAS_REGISTRATION_FEE));
   std::vector<uint8_t> burnExtra;
   TEST(addRemintBurnToExtra(burnExtra, 3 * C));
-  auto aliasBlock = VaultCoreTestAccess::blockWith(auntPolTx(2 * C, {keyOut(C / 2)}, aliasExtra), 100, BLOCK_MAJOR_VERSION_12);
-  auto burnBlock = VaultCoreTestAccess::blockWith(auntPolTx(4 * C, {keyOut(C / 2)}, burnExtra), 101, BLOCK_MAJOR_VERSION_11);
+  auto aliasBlock = VaultCoreTestAccess::blockWith(auntPolTx(2 * C, {keyOut(C / 10)}, aliasExtra), 100, BLOCK_MAJOR_VERSION_12);
+  auto burnBlock = VaultCoreTestAccess::blockWith(auntPolTx(4 * C, {keyOut(C / 10)}, burnExtra), 101, BLOCK_MAJOR_VERSION_11);
   TEST(t.chain.getRemintBurnedXfg() == 0);
   TEST(VaultCoreTestAccess::pushTx(t.chain, aliasBlock));
   TEST(VaultCoreTestAccess::pushTx(t.chain, burnBlock));
@@ -3889,14 +3931,14 @@ void testAliasTagsRefusedInV11Settlement() {
     AssetFlows flows;
     uint64_t fee = 0;
     std::string err;
-    TEST(!t.chain.validateSettlement(settlementTx({2 * C}, {keyOut(C / 2)}, extra), v11Height, scratch, flows, fee, err));
+    TEST(!t.chain.validateSettlement(settlementTx({2 * C}, {keyOut(C / 10)}, extra), v11Height, scratch, flows, fee, err));
     TEST(err.find("not accepted before v12") != std::string::npos);
   }
   Blockchain::SettlementScratch scratch;
   AssetFlows flows;
   uint64_t fee = 0;
   std::string err;
-  TEST(t.chain.validateSettlement(settlementTx({2 * C}, {keyOut(C / 2)}, {}), v11Height, scratch, flows, fee, err));
+  TEST(t.chain.validateSettlement(settlementTx({2 * C}, {keyOut(C / 10)}, {}), v11Height, scratch, flows, fee, err));
 }
 
 // A checkpointed v11 block skips validation, so the apply path
@@ -3907,7 +3949,7 @@ void testAliasTagsNotAppliedByV11Block() {
   const uint64_t C = parameters::COIN;
   uint32_t height = 100;
   auto push = [&](const std::vector<uint8_t>& extra, uint8_t version) {
-    auto block = VaultCoreTestAccess::blockWith(auntPolTx(2 * C, {keyOut(C / 2)}, extra), height++, version);
+    auto block = VaultCoreTestAccess::blockWith(auntPolTx(2 * C, {keyOut(C / 10)}, extra), height++, version);
     VaultCoreTestAccess::bankBlock(t.chain, block);
     return true;
   };
@@ -3951,7 +3993,7 @@ void testAliasBurnOnlyWhenRegistrationSucceeds() {
   auto settles = [&](Blockchain::SettlementScratch& scratch, const std::vector<uint8_t>& extra, std::string& err) {
     AssetFlows flows;
     uint64_t fee = 0;
-    return t.chain.validateSettlement(settlementTx({2 * C}, {keyOut(C / 2)}, extra), firstAliasHeight(t), scratch, flows, fee, err);
+    return t.chain.validateSettlement(settlementTx({2 * C}, {keyOut(3 * C / 10), keyOut(C / 10), keyOut(C / 10)}, extra), firstAliasHeight(t), scratch, flows, fee, err);
   };
   std::string err;
   TEST(VaultCoreTestAccess::indexAlias(t.chain, aliasRegistration("firenode", "owner-one")));
@@ -4015,7 +4057,7 @@ void testAliasBurnOnlyWhenRegistrationSucceeds() {
 
   // Before v11 (and on a chain still loading at node start) the pool never drops
   // a transaction for its alias tags: pending v11 registrations survive a restart.
-  Transaction taken = settlementTx({2 * C}, {keyOut(C / 2)}, aliasRegistrationExtra(aliasRegistration("firenode", "owner-two")));
+  Transaction taken = settlementTx({2 * C}, {keyOut(C / 10)}, aliasRegistrationExtra(aliasRegistration("firenode", "owner-two")));
   TEST(!t.chain.aliasTagsCannotApply(taken));
 
   TEST(VaultCoreTestAccess::unindexAlias(t.chain, "firenode"));
@@ -4070,20 +4112,370 @@ void testAliasBurnsRemintedQuarterly() {
   b.majorVersion = BLOCK_MAJOR_VERSION_1;
   TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_1, 1, 0, generated, 0, 0, miner, b.baseTransaction,
                                    BinaryArray(), 1, UINT64_MAX, 0, 2 * fee));
-  TEST(t.chain.coinbasePaysRemint(b.baseTransaction, 2 * fee));
-  TEST(!t.chain.coinbasePaysRemint(b.baseTransaction, fee));
+  TEST(t.chain.coinbasePaysRemint(b.baseTransaction, 2 * fee, BLOCK_MAJOR_VERSION_1));
+  TEST(!t.chain.coinbasePaysRemint(b.baseTransaction, fee, BLOCK_MAJOR_VERSION_1));
   TEST(VaultCoreTestAccess::validateCoinbase(t.chain, b, 1, generated, 2 * fee));
 
   Block withoutRemint = boost::value_initialized<Block>();
   withoutRemint.majorVersion = BLOCK_MAJOR_VERSION_1;
   TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_1, 1, 0, generated, 0, 0, miner, withoutRemint.baseTransaction));
-  TEST(!t.chain.coinbasePaysRemint(withoutRemint.baseTransaction, 2 * fee));
+  TEST(!t.chain.coinbasePaysRemint(withoutRemint.baseTransaction, 2 * fee, BLOCK_MAJOR_VERSION_1));
   TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, withoutRemint, 1, generated, 2 * fee));
 
   // A re-mint to the miner's own address in the dev fund's place is refused.
   Block toMiner = withoutRemint;
   toMiner.baseTransaction.outputs.back().amount = 2 * fee;
-  TEST(!t.chain.coinbasePaysRemint(toMiner.baseTransaction, 2 * fee));
+  TEST(!t.chain.coinbasePaysRemint(toMiner.baseTransaction, 2 * fee, BLOCK_MAJOR_VERSION_1));
+}
+
+// Plan 2026-12-08 Phase 0: from v11 every coinbase output is an XFG note. The
+// reward rounds down to the smallest note and the unpaid part stays on the
+// emission curve. A quarter's re-mint pays at most REMINT_PAYOUT_MAX_NOTES notes;
+// the rest stays due for the next quarter.
+void testV11CoinbasePaysOnlyNotes() {
+  TestChain t("v11_coinbase_notes", true);
+  TEST(t.ok);
+  const uint64_t generated = t.chain.getCoinsInCirculation();
+  const uint32_t quarter = static_cast<uint32_t>(parameters::FCI_EPOCHS_PER_QUARTER *
+                                                 VaultCoreTestAccess::epochDuration(t.chain));
+  const uint32_t remintHeight = (parameters::TESTNET_UPGRADE_HEIGHT_V11 / quarter + 1) * quarter;
+  const uint32_t plainHeight = remintHeight + 1;
+
+  const uint64_t feeWithDust = 1234567;
+  uint64_t v11Reward = 0, v12Reward = 0;
+  int64_t v11Emission = 0, v12Emission = 0;
+  TEST(t.currency.getBlockReward(BLOCK_MAJOR_VERSION_10, 0, 0, generated, feeWithDust, plainHeight, v11Reward, v11Emission));
+  TEST(t.currency.getBlockReward(BLOCK_MAJOR_VERSION_11, 0, 0, generated, feeWithDust, plainHeight, v12Reward, v12Emission));
+  TEST(v11Reward % smallestNote(AssetType::XFG) != 0);
+  TEST(v12Reward == roundDownToSmallestNote(AssetType::XFG, v11Reward));
+  TEST(v11Emission - v12Emission == static_cast<int64_t>(v11Reward - v12Reward));
+
+  AccountPublicAddress miner;
+  KeyPair minerSpend = generateKeyPair(), minerView = generateKeyPair();
+  miner.spendPublicKey = minerSpend.publicKey;
+  miner.viewPublicKey = minerView.publicKey;
+
+  Block plain = boost::value_initialized<Block>();
+  plain.majorVersion = BLOCK_MAJOR_VERSION_11;
+  TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_11, plainHeight, 0, generated, 0, 0, miner, plain.baseTransaction));
+  TEST(plain.baseTransaction.outputs.size() >= 2);
+  TEST(t.chain.coinbasePaysMinerNoteSplit(plain.baseTransaction, 0));
+  TEST(VaultCoreTestAccess::validateCoinbase(t.chain, plain, plainHeight, generated, 0));
+
+  // Same total, two amounts moved off the note table: refused for that alone.
+  Block offTable = plain;
+  offTable.baseTransaction.outputs[0].amount += smallestNote(AssetType::XFG);
+  offTable.baseTransaction.outputs[1].amount -= smallestNote(AssetType::XFG);
+  TEST(!t.chain.coinbasePaysMinerNoteSplit(offTable.baseTransaction, 0));
+  TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, offTable, plainHeight, generated, 0));
+
+  // Same total in canonical notes, but not the greedy split: the top note paid
+  // as smaller ones would let a miner flood the small notes for free.
+  Block flood = plain;
+  const uint64_t top = flood.baseTransaction.outputs[0].amount;
+  const std::vector<uint64_t> parts = top % 3 == 0 ? std::vector<uint64_t>(3, top / 3)
+                                                   : std::vector<uint64_t>{3 * top / 10, 3 * top / 10, 3 * top / 10, top / 10};
+  for (uint64_t part : parts) TEST(isCanonicalNote(AssetType::XFG, part));
+  TransactionOutput partOut = flood.baseTransaction.outputs[0];
+  flood.baseTransaction.outputs.erase(flood.baseTransaction.outputs.begin());
+  for (uint64_t part : parts) {
+    partOut.amount = part;
+    flood.baseTransaction.outputs.push_back(partOut);
+  }
+  std::stable_sort(flood.baseTransaction.outputs.begin(), flood.baseTransaction.outputs.end(),
+                   [](const TransactionOutput& a, const TransactionOutput& b) { return a.amount > b.amount; });
+  TEST(!t.chain.coinbasePaysMinerNoteSplit(flood.baseTransaction, 0));
+  TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, flood, plainHeight, generated, 0));
+  Block ascending = plain;
+  std::reverse(ascending.baseTransaction.outputs.begin(), ascending.baseTransaction.outputs.end());
+  TEST(!t.chain.coinbasePaysMinerNoteSplit(ascending.baseTransaction, 0));
+
+  // 523.4567 XFG splits into 16 notes; the quarter pays the first 12 (523.453).
+  const uint64_t burned = 5234567000;
+  const uint64_t firstTwelveNotes = 5234530000;
+  VaultCoreTestAccess::setRemintBurned(t.chain, burned);
+  TEST(t.chain.remintDue(remintHeight, BLOCK_MAJOR_VERSION_10) == 0);
+  const uint64_t remint = t.chain.remintDue(remintHeight, BLOCK_MAJOR_VERSION_11);
+  TEST(remint == firstTwelveNotes);
+
+  Block withRemint = boost::value_initialized<Block>();
+  withRemint.majorVersion = BLOCK_MAJOR_VERSION_11;
+  TEST(t.currency.constructMinerTx(BLOCK_MAJOR_VERSION_11, remintHeight, 0, generated, 0, 0, miner,
+                                   withRemint.baseTransaction, BinaryArray(), 1, UINT64_MAX, 0, remint));
+  TEST(t.chain.coinbasePaysMinerNoteSplit(withRemint.baseTransaction, remint));
+  TEST(t.chain.coinbasePaysRemint(withRemint.baseTransaction, remint, BLOCK_MAJOR_VERSION_11));
+  TEST(!t.chain.coinbasePaysRemint(withRemint.baseTransaction, remint, BLOCK_MAJOR_VERSION_1));
+  TEST(!t.chain.coinbasePaysRemint(withRemint.baseTransaction, burned, BLOCK_MAJOR_VERSION_11));
+  TEST(VaultCoreTestAccess::validateCoinbase(t.chain, withRemint, remintHeight, generated, remint));
+  TEST(!VaultCoreTestAccess::validateCoinbase(t.chain, plain, remintHeight, generated, remint));
+
+  VaultCoreTestAccess::recordRemint(t.chain, remintHeight, remint);
+  TEST(t.chain.remintDue(remintHeight + quarter, BLOCK_MAJOR_VERSION_11) == burned - firstTwelveNotes);
+  VaultCoreTestAccess::unrecordRemint(t.chain, remintHeight);
+  TEST(t.chain.remintDue(remintHeight, BLOCK_MAJOR_VERSION_11) == firstTwelveNotes);
+}
+
+// Plan 2026-12-08 Phase 0: from v11 HEAT below the smallest note that a
+// transaction cannot pay as a note (here a legacy HEAT input) leaves through a
+// declared dust sink to the treasury HEAT reserve.
+void testHeatDustSinksToAuntPolHearthFromV11() {
+  TestChain t("heat_dust", true);
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const uint64_t legacyHeat = 7 * C + 1234567;  // 7.1234567 HEAT
+  const uint64_t paidHeat = roundDownToSmallestNote(AssetType::HEAT, legacyHeat);
+  const uint64_t dust = legacyHeat - paidHeat;
+  TEST(dust == 34567);
+  VaultCoreTestAccess::addHeatRingMember(t.chain, legacyHeat);
+  const uint32_t v11Height = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 1;
+  const uint32_t v10Height = parameters::TESTNET_UPGRADE_HEIGHT_V11;
+
+  auto heatNotes = [](uint64_t amount) {
+    std::vector<uint64_t> notes;
+    splitIntoNotes(AssetType::HEAT, amount, notes);
+    std::vector<TransactionOutput> outputs;
+    for (uint64_t note : notes) outputs.push_back(commitmentOut(note, parameters::HEAT_TERM));
+    return outputs;
+  };
+  auto spendLegacyHeat = [&](uint64_t paid, const std::vector<uint8_t>& extra) {
+    Transaction tx = settlementTx({C}, heatNotes(paid), extra);
+    TransactionInputCommitmentSpend heatIn{};
+    heatIn.amount = legacyHeat;
+    heatIn.outputIndexes = {0};
+    tx.inputs.push_back(heatIn);
+    return tx;
+  };
+  auto dustExtra = [](std::initializer_list<uint64_t> amounts) {
+    std::vector<uint8_t> extra;
+    for (uint64_t amount : amounts) addHeatDustToExtra(extra, amount);
+    return extra;
+  };
+  std::string err;
+  auto settles = [&](const Transaction& tx, uint32_t height) {
+    Blockchain::SettlementScratch scratch;
+    AssetFlows flows;
+    uint64_t fee = 0;
+    err.clear();
+    return t.chain.validateSettlement(tx, height, scratch, flows, fee, err) && fee == C;
+  };
+
+  TEST(settles(spendLegacyHeat(paidHeat, dustExtra({dust})), v11Height));
+  TEST(!settles(spendLegacyHeat(paidHeat, {}), v11Height) && err.find("per-asset balance") != std::string::npos);
+  TEST(!settles(spendLegacyHeat(paidHeat, dustExtra({dust - 1})), v11Height));
+  TEST(!settles(spendLegacyHeat(paidHeat, dustExtra({dust})), v10Height) && err.find("before v11") != std::string::npos);
+  TEST(!settles(spendLegacyHeat(paidHeat, dustExtra({dust, 0})), v11Height) && err.find("twice") != std::string::npos);
+  TEST(!settles(spendLegacyHeat(legacyHeat, dustExtra({0})), v11Height) && err.find("below the smallest") != std::string::npos);
+
+  // A whole note is not dust, even when it balances.
+  const uint64_t oneNote = smallestNote(AssetType::HEAT);
+  TEST(!settles(spendLegacyHeat(paidHeat - oneNote, dustExtra({oneNote + dust})), v11Height) &&
+       err.find("below the smallest") != std::string::npos);
+
+  std::vector<uint8_t> mintWithDust;
+  addHeatMintAuthToExtra(mintWithDust, 10 * C, 1 * C);
+  addHeatDustToExtra(mintWithDust, dust);
+  TEST(!settles(spendLegacyHeat(paidHeat, mintWithDust), v11Height) && err.find("on a mint") != std::string::npos);
+
+  // The coinbase may not carry it.
+  Block coinbaseBlock{};
+  coinbaseBlock.majorVersion = BLOCK_MAJOR_VERSION_11;
+  coinbaseBlock.minorVersion = BLOCK_MINOR_VERSION_1;
+  coinbaseBlock.timestamp = 1;
+  coinbaseBlock.baseTransaction.version = TRANSACTION_VERSION_2;
+  coinbaseBlock.baseTransaction.inputs.push_back(BaseInput{v11Height});
+  coinbaseBlock.baseTransaction.unlockTime = v11Height + VaultCoreTestAccess::coinbaseUnlockWindow(t.chain);
+  coinbaseBlock.baseTransaction.outputs.push_back(keyOut(C));
+  TEST(VaultCoreTestAccess::prevalidateCoinbase(t.chain, coinbaseBlock, v11Height));
+  coinbaseBlock.baseTransaction.extra = dustExtra({dust});
+  TEST(!VaultCoreTestAccess::prevalidateCoinbase(t.chain, coinbaseBlock, v11Height));
+
+  // Push credits the reserve from v11 only; pop takes it back.
+  const uint64_t reserveBefore = t.chain.getAuntPolHearthHeatReserve();
+  auto v12Block = VaultCoreTestAccess::blockWith(auntPolTx(2 * C, {keyOut(C)}, dustExtra({dust})), v11Height,
+                                                 BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, v12Block));
+  TEST(t.chain.getAuntPolHearthHeatReserve() == reserveBefore + dust);
+  VaultCoreTestAccess::popTx(t.chain, v12Block);
+  TEST(t.chain.getAuntPolHearthHeatReserve() == reserveBefore);
+  auto v11Block = VaultCoreTestAccess::blockWith(auntPolTx(2 * C, {keyOut(C)}, dustExtra({dust})), v10Height,
+                                                 BLOCK_MAJOR_VERSION_10);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, v11Block));
+  TEST(t.chain.getAuntPolHearthHeatReserve() == reserveBefore);
+  VaultCoreTestAccess::popTx(t.chain, v11Block);
+}
+
+// Plan 2026-12-08 Phase 0: from v11 every output later spent in a ring of its
+// amount is a note of its asset: key outputs and swap-receive commitments are
+// XFG notes, HEAT_TERM commitments are HEAT notes. Positions keep exact amounts.
+void testV11NoteOutputsAreOnTheTable() {
+  TestChain t("v11_note_outputs", true);
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const uint32_t v11Height = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 1;
+  const uint32_t v10Height = parameters::TESTNET_UPGRADE_HEIGHT_V11;
+  const uint64_t heatIn = 2 * C;
+  VaultCoreTestAccess::addHeatRingMember(t.chain, heatIn);
+  std::string err;
+  auto settles = [&](const std::vector<TransactionOutput>& outputs, uint32_t height, bool spendHeat = false) {
+    Transaction tx = settlementTx({10 * C}, outputs, {});
+    if (spendHeat) {
+      TransactionInputCommitmentSpend in{};
+      in.amount = heatIn;
+      in.outputIndexes = {0};
+      tx.inputs.push_back(in);
+    }
+    Blockchain::SettlementScratch scratch;
+    AssetFlows flows;
+    uint64_t fee = 0;
+    err.clear();
+    return t.chain.validateSettlement(tx, height, scratch, flows, fee, err);
+  };
+  auto offTable = [&]() { return err.find("is not a note of its asset") != std::string::npos; };
+
+  TEST(settles({keyOut(3 * C), keyOut(C / 10), keyOut(1000)}, v11Height));
+  TEST(!settles({keyOut(2 * C)}, v11Height) && offTable());
+  TEST(!settles({keyOut(3 * C), keyOut(999)}, v11Height) && offTable());
+  TEST(settles({keyOut(2 * C)}, v10Height));
+
+  const uint32_t swapReceive = parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG;
+  TEST(settles({commitmentOut(3 * C, swapReceive)}, v11Height));
+  TEST(!settles({commitmentOut(3 * C + 1, swapReceive)}, v11Height) && offTable());
+
+  TEST(settles({commitmentOut(C, parameters::HEAT_TERM), commitmentOut(C, parameters::HEAT_TERM)}, v11Height, true));
+  TEST(!settles({commitmentOut(heatIn, parameters::HEAT_TERM)}, v11Height, true) && offTable());
+  TEST(settles({commitmentOut(heatIn, parameters::HEAT_TERM)}, v10Height, true));
+
+  // An escrow and a multisignature output are positions: exact amounts stand.
+  TransactionOutput escrow;
+  escrow.amount = 2 * C + 1;
+  escrow.target = TransactionOutputSwapEscrow{};
+  TEST(settles({escrow}, v11Height));
+  TransactionOutput multisig;
+  multisig.amount = 2 * C + 1;
+  multisig.target = MultisignatureOutput{};
+  TEST(settles({multisig}, v11Height));
+
+  // Only listed targets escape the rule: a plain commitment (term 0, HEAT) is a
+  // HEAT note, and a target with no listed meaning is refused at any amount.
+  TEST(!settles({commitmentOut(heatIn, parameters::TERM_REGULAR)}, v11Height, true) && offTable());
+  TransactionOutput unified;
+  unified.amount = 3 * C;
+  unified.target = TransactionOutputUnified{};
+  TEST(!settles({unified}, v11Height) && offTable());
+  TransactionOutput order;
+  order.amount = 3 * C;
+  order.target = TransactionOutputOrder{};
+  TEST(!settles({order}, v11Height) && offTable());
+  TEST(settles({commitmentOut(3 * C, parameters::DEPOSIT_TERM_POOL_XFG)}, v11Height) || !offTable());
+  TEST(settles({commitmentOut(heatIn, t.currency.depositMinTerm())}, v11Height, true) || !offTable());
+}
+
+// Plan 2026-12-08 Phase 0: from v11 the minimum fee is max(0.0008 XFG, 0.0001
+// XFG per output), enforced by blocks as well as the pool. A fusion paying its
+// input total as notes pays none.
+void testV11FeeFloorPerOutput() {
+  TestChain t("v11_fee_floor", true);
+  TEST(t.ok);
+  const uint64_t C = parameters::COIN;
+  const uint64_t flat = parameters::MINIMUM_FEE_8KH;
+  const uint64_t perOutput = parameters::MINIMUM_FEE_PER_OUTPUT;
+  TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_11, 3) == flat);
+  TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_11, 8) == flat);
+  TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_11, 20) == 20 * perOutput);
+  TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_10, 20) == flat);
+
+  const Transaction wide = settlementTx({21 * C}, std::vector<TransactionOutput>(20, keyOut(C)), {});
+  const size_t wideSize = getObjectBinarySize(wide);
+  TEST(t.chain.paysMinimumFee(wide, wideSize, 20 * perOutput, BLOCK_MAJOR_VERSION_11));
+  TEST(!t.chain.paysMinimumFee(wide, wideSize, 20 * perOutput - 1, BLOCK_MAJOR_VERSION_11));
+  TEST(!t.chain.paysMinimumFee(wide, wideSize, 0, BLOCK_MAJOR_VERSION_11));
+  TEST(t.chain.paysMinimumFee(wide, wideSize, 0, BLOCK_MAJOR_VERSION_10));
+
+  // 14 inputs of 1 XFG: the digit split is {10, 4}, the note split {10, 3, 1}.
+  const std::vector<uint64_t> fourteenOnes(parameters::FUSION_TX_MIN_INPUT_COUNT + 2, C);
+  const Transaction noteFusion = settlementTx(fourteenOnes, {keyOut(C), keyOut(3 * C), keyOut(10 * C)}, {});
+  TEST(t.currency.isFusionTransaction(noteFusion, BLOCK_MAJOR_VERSION_11));
+  TEST(t.chain.paysMinimumFee(noteFusion, getObjectBinarySize(noteFusion), 0, BLOCK_MAJOR_VERSION_11));
+  // Before v11 a fusion is the digit split; old nodes judge it so.
+  TEST(!t.currency.isFusionTransaction(noteFusion, BLOCK_MAJOR_VERSION_10));
+  const Transaction digitFusion = settlementTx(fourteenOnes, {keyOut(4 * C), keyOut(10 * C)}, {});
+  TEST(t.currency.isFusionTransaction(digitFusion, BLOCK_MAJOR_VERSION_10));
+  TEST(!t.currency.isFusionTransaction(digitFusion, BLOCK_MAJOR_VERSION_11));
+  const Transaction offByOne = settlementTx(fourteenOnes, {keyOut(C), keyOut(3 * C), keyOut(10 * C - 1000)}, {});
+  TEST(!t.currency.isFusionTransaction(offByOne, BLOCK_MAJOR_VERSION_11));
+  TEST(!t.chain.paysMinimumFee(offByOne, getObjectBinarySize(offByOne), 0, BLOCK_MAJOR_VERSION_11));
+  // Inputs whose total is no whole number of notes cannot fuse without a fee.
+  const std::vector<uint64_t> withRemainder(parameters::FUSION_TX_MIN_INPUT_COUNT + 2, C + 1);
+  const Transaction remainderFusion = settlementTx(withRemainder, {keyOut(C), keyOut(3 * C), keyOut(10 * C)}, {});
+  TEST(!t.currency.isFusionTransaction(remainderFusion, BLOCK_MAJOR_VERSION_11));
+  // Inputs claiming a total near 2^64 must not make the check build its split,
+  // and a sum that wraps is no fusion.
+  const std::vector<uint64_t> huge(parameters::FUSION_TX_MIN_INPUT_COUNT, UINT64_MAX / 16);
+  TEST(!t.currency.isFusionTransaction(huge, {10000000000ULL}, 0, BLOCK_MAJOR_VERSION_11));
+  // Eleven inputs of 1000 and one of 2^64 - 8000 wrap to a total of 3000, which
+  // the output {3000} would split exactly.
+  std::vector<uint64_t> wrapping(parameters::FUSION_TX_MIN_INPUT_COUNT - 1, 1000);
+  wrapping.push_back(0 - uint64_t(8000));
+  TEST(!t.currency.isFusionTransaction(wrapping, {3000}, 0, BLOCK_MAJOR_VERSION_11));
+  TEST(!t.currency.isFusionTransaction(wrapping, {3000}, 0, BLOCK_MAJOR_VERSION_10));
+}
+
+// Plan 2026-12-08 Phase 0: the claim and refund the SwapDaemon builds for an
+// escrow of 1.2345678 XFG (no note sum) must settle at v11: every key output a
+// note, the fee at the per-output floor. The collaborative signing is not
+// driven here: the builder's transactions go through the settlement check and
+// the fee floor the block uses, unsigned in the claim's case.
+void testSwapEscrowSpendsFollowV11Rules() {
+  TestChain t("v11_swap_spends", true);
+  TEST(t.ok);
+  const uint32_t v11Height = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 1;
+  const uint32_t v10Height = parameters::TESTNET_UPGRADE_HEIGHT_V11;
+
+  XfgSwap::SwapParams params;
+  params.role = XfgSwap::SwapRole::BOB;
+  params.xfgAmount = 12345678;
+  std::memset(params.escrowTxHash.data, 0x5C, sizeof(params.escrowTxHash.data));
+  Crypto::generate_keys(params.ourSwapPubKey, params.ourSwapSecKey);
+  Crypto::PublicKey claimDestination;
+  Crypto::SecretKey unusedSecret;
+  Crypto::generate_keys(claimDestination, unusedSecret);
+
+  Transaction claim, refund;
+  Crypto::Hash prefixHash;
+  TEST(XfgSwap::SwapTxBuilder::buildDeterministicClaimTx(
+      params, claimDestination, claim, prefixHash));
+  TEST(XfgSwap::SwapTxBuilder::buildSignedDirectRefundTx(params, refund));
+
+  for (const Transaction* tx : {&claim, &refund}) {
+    uint64_t paidOut = 0;
+    for (const auto& out : tx->outputs) {
+      TEST(isCanonicalNote(AssetType::XFG, out.amount));
+      paidOut += out.amount;
+    }
+    TEST(paidOut < params.xfgAmount);
+    const uint64_t fee = params.xfgAmount - paidOut;
+
+    Blockchain::SettlementScratch scratch;
+    AssetFlows flows;
+    uint64_t settledFee = 0;
+    std::string err;
+    TEST(t.chain.validateSettlement(*tx, v11Height, scratch, flows, settledFee, err));
+    TEST(settledFee == fee);
+    TEST(t.chain.paysMinimumFee(*tx, getObjectBinarySize(*tx), fee, BLOCK_MAJOR_VERSION_11));
+    TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_11, tx->outputs.size()) <= fee);
+    TEST(t.chain.validateSettlement(*tx, v10Height, scratch, flows, settledFee, err));
+  }
+
+  // The shape the builders had before: one output of escrow - network fee.
+  Transaction oldClaim = claim;
+  oldClaim.outputs.assign(1, keyOut(params.xfgAmount - XfgSwap::SwapTxBuilder::MIN_FEE));
+  Blockchain::SettlementScratch scratch;
+  AssetFlows flows;
+  uint64_t settledFee = 0;
+  std::string err;
+  TEST(!t.chain.validateSettlement(oldClaim, v11Height, scratch, flows, settledFee, err));
+  TEST(err.find("is not a note of its asset") != std::string::npos);
+  TEST(t.chain.validateSettlement(oldClaim, v10Height, scratch, flows, settledFee, err));
 }
 
 // The epoch oracle reads 900 end-of-block spots. The history kept only
@@ -4173,6 +4565,555 @@ bool mineUpTo(TestChain& t, const AccountPublicAddress& miner, uint32_t nextHeig
   return true;
 }
 
+// A testnet chain mined by real block templates through v11: every v11
+// coinbase is all notes and every block connects.
+void testChainMinesThroughV11() {
+  TestChain t("mine_through_v11", true);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const uint32_t firstV11 = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
+  // The pool asks the chain for the next block's floor; before v11 there is
+  // none beyond the pool's flat 0.0008 XFG. Its inputs are unsigned, so the
+  // pool refuses each transaction; only the fee flag tells which rule did.
+  const uint64_t twentyNotesFloor = 20 * parameters::MINIMUM_FEE_PER_OUTPUT;
+  auto poolRefusesForFee = [&](uint64_t fee) {
+    Transaction tx = settlementTx({20 * parameters::COIN + fee},
+                                  std::vector<TransactionOutput>(20, keyOut(parameters::COIN)), {});
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    t.pool.add_tx(tx, getObjectHash(tx), toBinaryArray(tx).size(), tvc, false, t.chain.getCurrentBlockchainHeight());
+    return tvc.m_tx_fee_too_small;
+  };
+  TEST(!poolRefusesForFee(twentyNotesFloor - 1));
+  TEST(poolRefusesForFee(parameters::MINIMUM_FEE_8KH - 1));
+  TEST(mineUpTo(t, miner, firstV11 + 3));
+  TEST(poolRefusesForFee(twentyNotesFloor - 1));
+  TEST(!poolRefusesForFee(twentyNotesFloor));
+  for (uint32_t height = firstV11; height < firstV11 + 3; ++height) {
+    TEST(t.chain.getBlockMajorVersionForHeight(height) == BLOCK_MAJOR_VERSION_11);
+  }
+  Block next = nextBlockTemplate(t, miner, true);
+  TEST(next.majorVersion == BLOCK_MAJOR_VERSION_11);
+  TEST(t.chain.coinbasePaysMinerNoteSplit(next.baseTransaction, 0));
+  next.baseTransaction.outputs[0].amount += 1;
+  TEST(!mineAndConnect(t, next));
+}
+
+// pushBlock enforces the v11 floor itself. A block carrying a real spend that
+// pays the flat fee for more outputs than it covers is refused; the same input
+// paying the floor connects. The pool takes the cheap spend only as part of a
+// received block, the way a peer's block would bring it.
+void testV11BlockRefusesSpendBelowTheFloor() {
+  TestChain t("v11_block_floor", true);
+  TEST(t.ok);
+  AccountBase miner;
+  miner.generate();
+  const AccountPublicAddress minerAddress = miner.getAccountKeys().address;
+  const uint32_t firstV11 = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
+  TEST(mineUpTo(t, minerAddress, firstV11 + 3));
+
+  Block funding;
+  TEST(t.chain.getBlockByHash(t.chain.getBlockIdByHeight(firstV11), funding));
+  const Transaction& coinbase = funding.baseTransaction;
+  std::vector<uint32_t> globalIndexes;
+  TEST(t.chain.getTransactionOutputGlobalIndexes(getObjectHash(coinbase), globalIndexes));
+  TransactionSourceEntry source;
+  source.amount = coinbase.outputs[0].amount;
+  source.realTransactionPublicKey = getTransactionPublicKeyFromExtra(coinbase.extra);
+  source.realOutputIndexInTransaction = 0;
+  source.outputs.push_back({globalIndexes[0], boost::get<KeyOutput>(coinbase.outputs[0].target).key});
+  source.realOutput = 0;
+
+  const AccountPublicAddress recipient = newMinerAddress();
+  auto spendTo = [&](const std::vector<uint64_t>& amounts) {
+    std::vector<TransactionDestinationEntry> destinations;
+    for (uint64_t amount : amounts) destinations.emplace_back(amount, recipient);
+    Transaction tx;
+    Crypto::SecretKey txKey;
+    const uint32_t height = t.chain.getCurrentBlockchainHeight();
+    TEST(constructTransaction(miner.getAccountKeys(), {source}, destinations, {}, 0, {}, tx, 0, t.log, txKey,
+                              t.currency.janusBaseRequiredAtHeight(height)));
+    return tx;
+  };
+  auto addToPool = [&](const Transaction& tx, bool keptByBlock) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    t.pool.add_tx(tx, getObjectHash(tx), toBinaryArray(tx).size(), tvc, keptByBlock, t.chain.getCurrentBlockchainHeight());
+    return tvc;
+  };
+
+  const uint64_t flatFee = parameters::MINIMUM_FEE_8KH;
+  std::vector<uint64_t> cheapNotes;
+  TEST(splitIntoNotes(AssetType::XFG, source.amount - flatFee, cheapNotes) == 0);
+  TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_11, cheapNotes.size()) > flatFee);
+  const Transaction cheap = spendTo(cheapNotes);
+  TEST(addToPool(cheap, false).m_tx_fee_too_small);
+  TEST(addToPool(cheap, true).m_added_to_pool);
+  Block refused = nextBlockTemplate(t, minerAddress, true, flatFee);
+  refused.transactionHashes.push_back(getObjectHash(cheap));
+  TEST(!mineAndConnect(t, refused));
+
+  Transaction removed;
+  size_t removedSize = 0;
+  uint64_t removedFee = 0;
+  t.pool.take_tx(getObjectHash(cheap), removed, removedSize, removedFee);
+  XfgChange paying;
+  TEST(settleXfgChange(t.currency, source.amount, 0, 0, BLOCK_MAJOR_VERSION_11, paying));
+  const Transaction floorPaying = spendTo(paying.amounts);
+  TEST(addToPool(floorPaying, false).m_added_to_pool);
+  Block connected = nextBlockTemplate(t, minerAddress, true, paying.fee);
+  connected.transactionHashes.push_back(getObjectHash(floorPaying));
+  TEST(mineAndConnect(t, connected));
+}
+
+// Builds a chain holding two outputs each of two amounts no other output has,
+// made before v11 while the note rule still lets a wallet pay any amount.
+class LegacyCapChain {
+public:
+  static constexpr uint64_t kFirstAmount = 1234567;
+  static constexpr uint64_t kSecondAmount = 2345678;
+
+  TestChain t;
+  AccountBase miner;
+  AccountPublicAddress address;
+  Transaction creation;
+  size_t nextFunding = 2;
+
+  explicit LegacyCapChain(const std::string& tag) : t(tag, true) {
+    miner.generate();
+    address = miner.getAccountKeys().address;
+  }
+
+  bool createUniqueOutputs() {
+    if (!t.ok || !mineUpTo(t, address, 1 + t.currency.minedMoneyUnlockWindow() + 3)) return false;
+    std::vector<TransactionSourceEntry> sources = coinbaseSources(1);
+    const uint64_t uniqueTotal = 2 * kFirstAmount + 2 * kSecondAmount;
+    XfgChange change;
+    if (!settleXfgChange(t.currency, sumOf(sources) - uniqueTotal, 4, 0, BLOCK_MAJOR_VERSION_11, change)) return false;
+    std::vector<uint64_t> amounts = {kFirstAmount, kFirstAmount, kSecondAmount, kSecondAmount};
+    amounts.insert(amounts.end(), change.amounts.begin(), change.amounts.end());
+    creation = build(sources, amounts, address);
+    return connect(creation, change.fee);
+  }
+
+  // Spends the `nth` output of `amount` in the creation transaction (a wallet
+  // shuffles outputs), with a coinbase's outputs beside it.
+  Transaction spendUnique(uint64_t amount, size_t nth) {
+    std::vector<TransactionSourceEntry> sources = coinbaseSources(nextFunding++);
+    size_t outputIndex = 0;
+    for (size_t i = 0, seen = 0; i < creation.outputs.size(); ++i) {
+      if (creation.outputs[i].amount == amount && seen++ == nth) outputIndex = i;
+    }
+    sources.push_back(sourceOf(creation, outputIndex));
+    XfgChange change;
+    spendFee = 0;
+    if (!settleXfgChange(t.currency, sumOf(sources), 0, 0, BLOCK_MAJOR_VERSION_11, change)) return Transaction{};
+    spendFee = change.fee;
+    return build(sources, change.amounts, newMinerAddress());
+  }
+
+  tx_verification_context addToPool(const Transaction& tx, bool keptByBlock) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    t.pool.add_tx(tx, getObjectHash(tx), toBinaryArray(tx).size(), tvc, keptByBlock, t.chain.getCurrentBlockchainHeight());
+    return tvc;
+  }
+
+  bool connectBlockWith(const Transaction& tx, uint64_t fee) {
+    Block b = nextBlockTemplate(t, address, true, fee);
+    b.transactionHashes.push_back(getObjectHash(tx));
+    return mineAndConnect(t, b);
+  }
+
+  bool connect(const Transaction& tx, uint64_t fee) {
+    return addToPool(tx, false).m_added_to_pool && connectBlockWith(tx, fee);
+  }
+
+  uint64_t spendFee = 0;
+
+  std::vector<TransactionSourceEntry> coinbaseSources(size_t height) {
+    Block block;
+    std::vector<TransactionSourceEntry> sources;
+    if (!t.chain.getBlockByHash(t.chain.getBlockIdByHeight(static_cast<uint32_t>(height)), block)) return sources;
+    for (size_t i = 0; i < block.baseTransaction.outputs.size(); ++i) {
+      sources.push_back(sourceOf(block.baseTransaction, i));
+    }
+    return sources;
+  }
+
+  TransactionSourceEntry sourceOf(const Transaction& tx, size_t outputIndex) {
+    std::vector<uint32_t> globalIndexes;
+    t.chain.getTransactionOutputGlobalIndexes(getObjectHash(tx), globalIndexes);
+    TransactionSourceEntry source;
+    source.amount = tx.outputs[outputIndex].amount;
+    source.realTransactionPublicKey = getTransactionPublicKeyFromExtra(tx.extra);
+    source.realOutputIndexInTransaction = outputIndex;
+    source.outputs.push_back({globalIndexes[outputIndex], boost::get<KeyOutput>(tx.outputs[outputIndex].target).key});
+    source.realOutput = 0;
+    return source;
+  }
+
+  static uint64_t sumOf(const std::vector<TransactionSourceEntry>& sources) {
+    uint64_t total = 0;
+    for (const auto& source : sources) total += source.amount;
+    return total;
+  }
+
+  Transaction build(const std::vector<TransactionSourceEntry>& sources, const std::vector<uint64_t>& amounts,
+                    const AccountPublicAddress& recipient) {
+    std::vector<TransactionDestinationEntry> destinations;
+    for (uint64_t amount : amounts) destinations.emplace_back(amount, recipient);
+    Transaction tx;
+    Crypto::SecretKey txKey;
+    const uint32_t height = t.chain.getCurrentBlockchainHeight();
+    constructTransaction(miner.getAccountKeys(), sources, destinations, {}, 0, {}, tx, 0, t.log, txKey,
+                         t.currency.janusBaseRequiredAtHeight(height));
+    return tx;
+  }
+};
+
+// The cap, end to end: a second spend of an index whose outputs are all spoken
+// for is refused at v11, accepted before it, and accepted again once the extra
+// spend is gone. A forged key image cannot be signed, so the extra spend is
+// recorded through the test access class; every other step is production code.
+void testLegacySpendCapRefusesExcessSpendAtV11() {
+  LegacyCapChain c("legacy_cap_v11");
+  TEST(c.createUniqueOutputs());
+  const SpendIndex first{SpendIndexKind::Key, AssetType::XFG, LegacyCapChain::kFirstAmount};
+  const SpendIndex second{SpendIndexKind::Key, AssetType::XFG, LegacyCapChain::kSecondAmount};
+  const uint32_t firstV11 = c.t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
+  TEST(mineUpTo(c.t, c.address, firstV11 + 3));
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain).spentCount(first) == 0);
+
+  const Transaction firstSpend = c.spendUnique(LegacyCapChain::kFirstAmount, 0);
+  const uint64_t firstFee = c.spendFee;
+  const Transaction secondSpend = c.spendUnique(LegacyCapChain::kFirstAmount, 1);
+  const uint64_t secondFee = c.spendFee;
+  TEST(!firstSpend.inputs.empty() && !secondSpend.inputs.empty());
+
+  const LegacySpendCap beforeFirstSpend = VaultCoreTestAccess::legacyCap(c.t.chain);
+  const uint32_t heightBeforeFirstSpend = c.t.chain.getCurrentBlockchainHeight();
+  TEST(c.connect(firstSpend, firstFee));
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain).spentCount(first) == 1);
+
+  // Two outputs, one spent and one counted against it by someone else: the
+  // last output's spend is a third key image in a two-output index.
+  VaultCoreTestAccess::addLegacySpend(c.t.chain, first);
+  TEST(c.addToPool(secondSpend, false).m_verification_failed);
+  TEST(c.addToPool(secondSpend, true).m_added_to_pool);
+  TEST(!c.connectBlockWith(secondSpend, secondFee));
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain).spentCount(first) == 2);
+
+  VaultCoreTestAccess::removeLegacySpend(c.t.chain, first);
+  TEST(c.connectBlockWith(secondSpend, secondFee));
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain).spentCount(first) == 2);
+
+  // A reorg takes the counts back exactly, and a replay from genesis rebuilds them.
+  const LegacySpendCap afterBothSpends = VaultCoreTestAccess::legacyCap(c.t.chain);
+  TEST(!(afterBothSpends == beforeFirstSpend));
+  c.t.chain.rebuildCache();
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain) == afterBothSpends);
+  TEST(c.t.chain.rollbackBlockchainTo(heightBeforeFirstSpend - 1));
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain) == beforeFirstSpend);
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain).spentCount(second) == 0);
+}
+
+// The template never holds two transactions that cannot both connect: each
+// fits beside the chain, together they do not.
+void testBlockTemplateKeepsLegacySpendCap() {
+  LegacyCapChain c("legacy_cap_template");
+  TEST(c.createUniqueOutputs());
+  const SpendIndex second{SpendIndexKind::Key, AssetType::XFG, LegacyCapChain::kSecondAmount};
+  const uint32_t firstV11 = c.t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
+  TEST(mineUpTo(c.t, c.address, firstV11 + 3));
+  const Transaction one = c.spendUnique(LegacyCapChain::kSecondAmount, 0);
+  const Transaction other = c.spendUnique(LegacyCapChain::kSecondAmount, 1);
+  VaultCoreTestAccess::addLegacySpend(c.t.chain, second);
+  TEST(c.addToPool(one, false).m_added_to_pool);
+  TEST(c.addToPool(other, false).m_added_to_pool);
+
+  Block candidate = nextBlockTemplate(c.t, c.address, true);
+  size_t totalSize = 0;
+  uint64_t fee = 0;
+  uint32_t height = c.t.chain.getCurrentBlockchainHeight();
+  const size_t limit = c.t.chain.getCurrentCumulativeBlocksizeLimit();
+  TEST(c.t.pool.fill_block_template(candidate, limit / 2, limit, c.t.chain.getCoinsInCirculation(), totalSize, fee, height));
+  TEST(candidate.transactionHashes.size() == 1);
+
+  Block mined = nextBlockTemplate(c.t, c.address, true, fee);
+  mined.transactionHashes = candidate.transactionHashes;
+  TEST(mineAndConnect(c.t, mined));
+  VaultCoreTestAccess::removeLegacySpend(c.t.chain, second);
+}
+
+// Before v11 the same excess connects: the cap starts with the fork.
+void testLegacySpendCapOffBeforeV11() {
+  LegacyCapChain c("legacy_cap_pre_v11");
+  TEST(c.createUniqueOutputs());
+  const SpendIndex first{SpendIndexKind::Key, AssetType::XFG, LegacyCapChain::kFirstAmount};
+  TEST(c.t.chain.getBlockMajorVersionForHeight(c.t.chain.getCurrentBlockchainHeight()) < BLOCK_MAJOR_VERSION_11);
+  const Transaction firstSpend = c.spendUnique(LegacyCapChain::kFirstAmount, 0);
+  const uint64_t firstFee = c.spendFee;
+  const Transaction secondSpend = c.spendUnique(LegacyCapChain::kFirstAmount, 1);
+  const uint64_t secondFee = c.spendFee;
+  TEST(c.connect(firstSpend, firstFee));
+  VaultCoreTestAccess::addLegacySpend(c.t.chain, first);
+  TEST(c.connect(secondSpend, secondFee));
+  TEST(VaultCoreTestAccess::legacyCap(c.t.chain).spentCount(first) == 3);
+}
+
+// Commitment indexes keep their ring-spendable output counts as outputs are
+// pushed and popped. Pool markers never count; a coinbase-minted commitment or
+// a DIGM output counts only when a block before v11 made it.
+void testLegacySpendCapCountsOnlyRingSpendableCommitments() {
+  TestChain t("legacy_cap_commitments", true);
+  TEST(t.ok);
+  const uint64_t amount = 11 * parameters::COIN;
+  const uint32_t cdTerm = t.currency.depositMinTerm();
+  auto commitmentOut = [&](uint32_t term) {
+    TransactionOutputCommitment target{};
+    target.term = term;
+    target.commitKey = generateKeyPair().publicKey;
+    TransactionOutput out;
+    out.amount = amount;
+    out.target = target;
+    return out;
+  };
+  auto eligible = [&](AssetType asset) {
+    return VaultCoreTestAccess::legacyCap(t.chain).eligibleCommitments(asset, amount);
+  };
+  const LegacySpendCap empty = VaultCoreTestAccess::legacyCap(t.chain);
+
+  Transaction minted = settlementTx({}, {commitmentOut(parameters::HEAT_TERM), commitmentOut(cdTerm),
+                                          commitmentOut(parameters::DEPOSIT_TERM_LP),
+                                          commitmentOut(parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG),
+                                          commitmentOut(parameters::DEPOSIT_TERM_POOL_XFG),
+                                          commitmentOut(parameters::DEPOSIT_TERM_POOL_HEAT)}, {});
+  minted.inputs.clear();
+  auto userBlock = VaultCoreTestAccess::blockWith(minted, 2000, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, userBlock));
+  TEST(eligible(AssetType::HEAT) == 2);
+  TEST(eligible(AssetType::LP) == 1);
+  TEST(eligible(AssetType::XFG) == 1);
+
+  Transaction coinbaseMint = settlementTx({}, {commitmentOut(parameters::HEAT_TERM), commitmentOut(parameters::DIGM_TERM)}, {});
+  coinbaseMint.inputs.clear();
+  auto v12Coinbase = VaultCoreTestAccess::coinbaseBlockWith(coinbaseMint, 2001, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushCoinbaseTx(t.chain, v12Coinbase));
+  TEST(eligible(AssetType::HEAT) == 2);
+
+  Transaction digmFromUser = settlementTx({}, {commitmentOut(parameters::DIGM_TERM)}, {});
+  digmFromUser.inputs.clear();
+  auto v12Digm = VaultCoreTestAccess::blockWith(digmFromUser, 2002, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, v12Digm));
+  TEST(eligible(AssetType::HEAT) == 2);
+
+  // A block before v11 could be spent from by a ring, so these count.
+  Transaction oldCoinbaseMint = settlementTx({}, {commitmentOut(parameters::HEAT_TERM), commitmentOut(parameters::DIGM_TERM)}, {});
+  oldCoinbaseMint.outputs[0].amount = amount;
+  oldCoinbaseMint.inputs.clear();
+  oldCoinbaseMint.extra = {0x01};
+  auto v10Coinbase = VaultCoreTestAccess::coinbaseBlockWith(oldCoinbaseMint, 2003, BLOCK_MAJOR_VERSION_10);
+  TEST(VaultCoreTestAccess::pushCoinbaseTx(t.chain, v10Coinbase));
+  TEST(eligible(AssetType::HEAT) == 4);
+
+  // The index a ring would use holds only a pool marker: nothing there can be spent.
+  const uint64_t markerAmount = 13 * parameters::COIN;
+  Transaction markerOnly = settlementTx({}, {commitmentOut(parameters::DEPOSIT_TERM_POOL_XFG)}, {});
+  markerOnly.outputs[0].amount = markerAmount;
+  markerOnly.inputs.clear();
+  auto markerBlock = VaultCoreTestAccess::blockWith(markerOnly, 2004, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, markerBlock));
+  TransactionInputCommitmentSpend markerSpend{};
+  markerSpend.amount = markerAmount;
+  markerSpend.outputIndexes = {0};
+  markerSpend.keyImage.data[0] = 0x71;
+  Transaction spendsMarker = settlementTx({}, {}, {});
+  spendsMarker.inputs.clear();
+  spendsMarker.inputs.push_back(markerSpend);
+  TEST(!VaultCoreTestAccess::legacyCapAdmits(t.chain, spendsMarker, BLOCK_MAJOR_VERSION_11));
+  TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, spendsMarker, BLOCK_MAJOR_VERSION_10));
+
+  // Spends fill the HEAT index of `amount` (4 spendable outputs) and no more.
+  auto heatSpend = [&](uint8_t tag) {
+    TransactionInputCommitmentSpend in{};
+    in.amount = amount;
+    in.outputIndexes = {0};
+    in.keyImage.data[0] = tag;
+    Transaction tx = settlementTx({}, {}, {});
+    tx.inputs.clear();
+    tx.inputs.push_back(in);
+    tx.version = TRANSACTION_VERSION_2;
+    tx.signatures.assign(1, std::vector<Crypto::Signature>(1));
+    return tx;
+  };
+  const SpendIndex heatIndex{SpendIndexKind::Commitment, AssetType::HEAT, amount};
+  std::vector<decltype(VaultCoreTestAccess::blockWith(Transaction{}, 0, 0))> spendBlocks;
+  for (uint8_t tag = 1; tag <= 4; ++tag) {
+    TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(tag), BLOCK_MAJOR_VERSION_11));
+    spendBlocks.push_back(VaultCoreTestAccess::blockWith(heatSpend(tag), 2010 + tag, BLOCK_MAJOR_VERSION_11));
+    TEST(VaultCoreTestAccess::pushTx(t.chain, spendBlocks.back()));
+  }
+  TEST(VaultCoreTestAccess::legacyCap(t.chain).spentCount(heatIndex) == 4);
+  TEST(!VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(5), BLOCK_MAJOR_VERSION_11));
+  TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(5), BLOCK_MAJOR_VERSION_10));
+
+  // Popping everything restores the empty state.
+  for (size_t i = spendBlocks.size(); i-- > 0;) VaultCoreTestAccess::popTx(t.chain, spendBlocks[i]);
+  VaultCoreTestAccess::popTx(t.chain, markerBlock);
+  VaultCoreTestAccess::popCoinbaseTx(t.chain, v10Coinbase);
+  VaultCoreTestAccess::popTx(t.chain, v12Digm);
+  VaultCoreTestAccess::popCoinbaseTx(t.chain, v12Coinbase);
+  VaultCoreTestAccess::popTx(t.chain, userBlock);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == empty);
+}
+
+// A commitment transfer input pays the full amount of its ring index exactly as
+// a commitment spend does, so it counts in the same index: it fills it, is
+// refused at v11 once the index is full, counts before v11 without being
+// refused, and pops back to the state before it.
+void testLegacySpendCapCountsCommitmentTransfers() {
+  TestChain t("legacy_cap_transfers", true);
+  TEST(t.ok);
+  const uint64_t amount = 11 * parameters::COIN;
+  Transaction created = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM),
+                                           commitmentOut(amount, parameters::HEAT_TERM)}, {});
+  created.inputs.clear();
+  auto creation = VaultCoreTestAccess::blockWith(created, 3000, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, creation));
+  const SpendIndex heatIndex{SpendIndexKind::Commitment, AssetType::HEAT, amount};
+  const LegacySpendCap afterCreation = VaultCoreTestAccess::legacyCap(t.chain);
+  TEST(afterCreation.eligibleCommitments(AssetType::HEAT, amount) == 2);
+
+  auto spendTx = [&](uint8_t tag, bool asTransfer) {
+    Transaction tx = settlementTx({}, {}, {});
+    tx.inputs.clear();
+    if (asTransfer) {
+      TransactionInputCommitmentTransfer in{};
+      in.amount = amount;
+      in.outputIndexes = {0};
+      in.keyImage.data[0] = tag;
+      in.newTerm = 1;
+      tx.inputs.push_back(in);
+    } else {
+      TransactionInputCommitmentSpend in{};
+      in.amount = amount;
+      in.outputIndexes = {0};
+      in.keyImage.data[0] = tag;
+      tx.inputs.push_back(in);
+    }
+    tx.version = TRANSACTION_VERSION_2;
+    tx.signatures.assign(1, std::vector<Crypto::Signature>(1));
+    return tx;
+  };
+  auto admitsAtV11 = [&](const Transaction& tx) {
+    return VaultCoreTestAccess::legacyCapAdmits(t.chain, tx, BLOCK_MAJOR_VERSION_11);
+  };
+  auto spent = [&] { return VaultCoreTestAccess::legacyCap(t.chain).spentCount(heatIndex); };
+
+  // One spend and one transfer fill the two-output index.
+  auto spendBlock = VaultCoreTestAccess::blockWith(spendTx(1, false), 3001, BLOCK_MAJOR_VERSION_11);
+  auto transferBlock = VaultCoreTestAccess::blockWith(spendTx(2, true), 3002, BLOCK_MAJOR_VERSION_11);
+  TEST(admitsAtV11(spendTx(2, true)));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, spendBlock));
+  TEST(admitsAtV11(spendTx(2, true)));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, transferBlock));
+  TEST(spent() == 2);
+  TEST(!admitsAtV11(spendTx(3, true)));
+  TEST(!admitsAtV11(spendTx(3, false)));
+  TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, spendTx(3, true), BLOCK_MAJOR_VERSION_10));
+  VaultCoreTestAccess::popTx(t.chain, transferBlock);
+  TEST(spent() == 1);
+  TEST(admitsAtV11(spendTx(3, true)));
+  VaultCoreTestAccess::popTx(t.chain, spendBlock);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == afterCreation);
+
+  // Transfers alone fill it as well, and a transfer from a v10 block counts.
+  auto first = VaultCoreTestAccess::blockWith(spendTx(4, true), 3003, BLOCK_MAJOR_VERSION_11);
+  auto second = VaultCoreTestAccess::blockWith(spendTx(5, true), 3004, BLOCK_MAJOR_VERSION_11);
+  auto beforeV11 = VaultCoreTestAccess::blockWith(spendTx(6, true), 3005, BLOCK_MAJOR_VERSION_10);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, first));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, second));
+  TEST(!admitsAtV11(spendTx(7, true)));
+  TEST(VaultCoreTestAccess::pushTx(t.chain, beforeV11));
+  TEST(spent() == 3);
+  VaultCoreTestAccess::popTx(t.chain, beforeV11);
+  VaultCoreTestAccess::popTx(t.chain, second);
+  VaultCoreTestAccess::popTx(t.chain, first);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == afterCreation);
+  VaultCoreTestAccess::popTx(t.chain, creation);
+}
+
+// A transaction that fails after its commitment outputs are pushed must leave
+// the eligible counts as they were: a node that replays the chain never sees
+// the failed transaction, so a raised count would let this node admit a spend
+// the rest of the network refuses.
+void testFailedPushLeavesLegacySpendCapUnchanged() {
+  TestChain t("legacy_cap_failed_push", true);
+  TEST(t.ok);
+  const uint64_t amount = 11 * parameters::COIN;
+  const LegacySpendCap before = VaultCoreTestAccess::legacyCap(t.chain);
+
+  std::vector<uint8_t> depositExtra;
+  addLimitDepositToExtra(depositExtra, 1, 5 * parameters::COIN, parameters::ORDER_PRICE_TICK, 100000,
+                         hearthOrderId(140), hearthOrderId(141));
+  Transaction failing = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM),
+                                           commitmentOut(amount, parameters::DEPOSIT_TERM_POOL_XFG)}, depositExtra);
+  failing.inputs.clear();
+  auto block = VaultCoreTestAccess::blockWith(failing, 3100, BLOCK_MAJOR_VERSION_11);
+
+  const uint64_t pendingBefore = VaultCoreTestAccess::pendingXfg(t.chain);
+  VaultCoreTestAccess::setPendingXfg(t.chain, UINT64_MAX);
+  TEST(!VaultCoreTestAccess::pushTx(t.chain, block));
+  VaultCoreTestAccess::setPendingXfg(t.chain, pendingBefore);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == before);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain).eligibleCommitments(AssetType::HEAT, amount) == 0);
+}
+
+// The v25 block cache carries the cap. Spend counts injected through the test
+// access class cannot be rebuilt from the blocks, so they survive a reload only
+// if the cache wrote and read them; the eligible counts come from pushed
+// commitment outputs.
+void testLegacySpendCapSurvivesBlockCacheRoundTrip() {
+  Logging::LoggerGroup log;
+  Currency currency = TestChain::configuredCurrency(log, [](CurrencyBuilder& builder) { builder.testnet(true); });
+  RealTimeProvider timeProvider;
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() / ("fuego_core_tests_legacy_cap_cache_" + std::to_string(currentProcessId()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+
+  const uint64_t amount = 11 * parameters::COIN;
+  const SpendIndex keyIndex{SpendIndexKind::Key, AssetType::XFG, 7777};
+  const SpendIndex heatIndex{SpendIndexKind::Commitment, AssetType::HEAT, amount};
+  struct Node {
+    tx_memory_pool pool;
+    Blockchain chain;
+    Node(const Currency& currency, ITimeProvider& timeProvider, Logging::ILogger& log)
+        : pool(currency, chain, timeProvider, log), chain(currency, pool, log, false, false) {}
+  };
+  LegacySpendCap saved;
+  {
+    auto node = std::make_unique<Node>(currency, timeProvider, log);
+    Blockchain* chain = &node->chain;
+    TEST(chain->init(dir.string(), false));
+    Transaction created = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM),
+                                             commitmentOut(amount, parameters::DEPOSIT_TERM_LP)}, {});
+    created.inputs.clear();
+    auto creation = VaultCoreTestAccess::blockWith(created, 3200, BLOCK_MAJOR_VERSION_11);
+    TEST(VaultCoreTestAccess::pushTx(*chain, creation));
+    VaultCoreTestAccess::addLegacySpend(*chain, keyIndex);
+    VaultCoreTestAccess::addLegacySpend(*chain, heatIndex);
+    saved = VaultCoreTestAccess::legacyCap(*chain);
+    TEST(saved.eligibleCommitments(AssetType::HEAT, amount) == 1);
+    TEST(saved.eligibleCommitments(AssetType::LP, amount) == 1);
+    TEST(chain->storeCache());
+  }
+
+  Node reloaded(currency, timeProvider, log);
+  TEST(reloaded.chain.init(dir.string(), true));
+  TEST(VaultCoreTestAccess::legacyCap(reloaded.chain) == saved);
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 // From v11 a coinbase pays only key outputs: a commitment output would be HEAT,
 // CD principal or LP shares with nothing burned behind it.
 void testCoinbaseMintsOnlyKeyOutputsFromV11() {
@@ -4241,8 +5182,8 @@ void testPoolSettlementRefusesAliasTagAtV11() {
   const std::string funsaOwner = t.currency.subAddressAsString(owner.getAccountKeys().address);
   uint64_t fee = 0;
   TEST(!t.chain.checkTransactionSettlement(
-      settlementTx({2 * C}, {keyOut(C / 2)}, aliasRegistrationExtra(aliasRegistration("poolrefu", funsaOwner, owner))), fee));
-  TEST(t.chain.checkTransactionSettlement(settlementTx({2 * C}, {keyOut(C / 2)}, {}), fee));
+      settlementTx({2 * C}, {keyOut(C / 10)}, aliasRegistrationExtra(aliasRegistration("poolrefu", funsaOwner, owner))), fee));
+  TEST(t.chain.checkTransactionSettlement(settlementTx({2 * C}, {keyOut(C / 10)}, {}), fee));
 }
 
 // Block validation and pool admission both settle through validateSettlement
@@ -4298,13 +5239,13 @@ void testPoolDropsRegistrationFailingTheOwnerRule() {
   const std::string funsaOwner = t.currency.subAddressAsString(ownerKeys);
 
   const Transaction standardOwned =
-      settlementTx({2 * C}, {keyOut(C / 2)}, aliasRegistrationExtra(aliasRegistration("stdowner", standardOwner, owner)));
+      settlementTx({2 * C}, {keyOut(C / 10)}, aliasRegistrationExtra(aliasRegistration("stdowner", standardOwner, owner)));
   const Transaction funsaOwned =
-      settlementTx({2 * C}, {keyOut(C / 2)}, aliasRegistrationExtra(aliasRegistration("funsaown", funsaOwner, owner)));
+      settlementTx({2 * C}, {keyOut(C / 10)}, aliasRegistrationExtra(aliasRegistration("funsaown", funsaOwner, owner)));
   std::vector<uint8_t> releaseExtra;
   TEST(addAliasReleaseToExtra(releaseExtra, signedAliasRelease("stdowner", owner, standardOwner)));
-  const Transaction releasing = settlementTx({2 * C}, {keyOut(C / 2)}, releaseExtra);
-  const Transaction plain = settlementTx({2 * C}, {keyOut(C / 2)}, {});
+  const Transaction releasing = settlementTx({2 * C}, {keyOut(C / 10)}, releaseExtra);
+  const Transaction plain = settlementTx({2 * C}, {keyOut(C / 10)}, {});
 
   TEST(mineUpTo(t, miner, parameters::TESTNET_UPGRADE_HEIGHT_V11 + 2));
   TEST(t.chain.getBlockMajorVersionForHeight(t.chain.getCurrentBlockchainHeight()) == BLOCK_MAJOR_VERSION_11);
@@ -4346,11 +5287,11 @@ TransactionOutput payToNewMultisig(uint64_t amount, uint32_t term) {
 }
 
 Transaction withdrawalOfLegacyMultisig(const KeyPair& owner, uint64_t amount, uint32_t term, uint32_t outputIndex,
-                                       const TransactionOutput& payout) {
+                                       const std::vector<TransactionOutput>& payouts) {
   Transaction tx{};
   tx.version = TRANSACTION_VERSION_2;
   tx.inputs.push_back(MultisignatureInput{amount, 1, outputIndex, term});
-  tx.outputs.push_back(payout);
+  tx.outputs = payouts;
   Crypto::Signature signature;
   Crypto::generate_signature(getObjectHash(*static_cast<const TransactionPrefix*>(&tx)),
                              owner.publicKey, owner.secretKey, signature);
@@ -4378,7 +5319,30 @@ LegacyMultisigDeposit createLegacyDepositBeforeV11(TestChain& t, uint32_t term, 
 }
 
 Transaction withdrawal(const LegacyMultisigDeposit& deposit, const TransactionOutput& payout) {
-  return withdrawalOfLegacyMultisig(deposit.owner, deposit.amount, deposit.term, deposit.outputIndex, payout);
+  return withdrawalOfLegacyMultisig(deposit.owner, deposit.amount, deposit.term, deposit.outputIndex, {payout});
+}
+
+// From v11 the payout is the note split of the deposit less the fee the split
+// needs at the per-output floor; what is below the smallest note joins the fee,
+// which is returned.
+Transaction withdrawalPayingNotes(const Currency& currency, const LegacyMultisigDeposit& deposit, uint64_t& fee) {
+  std::vector<uint64_t> notes;
+  uint64_t feeReserve = currency.minimumFee(BLOCK_MAJOR_VERSION_11, 1);
+  for (;;) {
+    notes.clear();
+    splitIntoNotes(AssetType::XFG, deposit.amount - feeReserve, notes);
+    const uint64_t needed = currency.minimumFee(BLOCK_MAJOR_VERSION_11, notes.size());
+    if (needed <= feeReserve) break;
+    feeReserve = needed;
+  }
+  std::vector<TransactionOutput> payouts;
+  uint64_t paid = 0;
+  for (uint64_t note : notes) {
+    payouts.push_back(payToNewKey(note));
+    paid += note;
+  }
+  fee = deposit.amount - paid;
+  return withdrawalOfLegacyMultisig(deposit.owner, deposit.amount, deposit.term, deposit.outputIndex, payouts);
 }
 
 bool poolAccepts(TestChain& t, const Transaction& tx, bool keptByBlock = false) {
@@ -4472,8 +5436,9 @@ void testLegacyMultisigWithdrawsAtV11AndV12(bool termDeposit, uint32_t spendHeig
   });
   TEST(t.ok);
   const LegacyMultisigDeposit deposit = createLegacyDepositBeforeV11(t, termDeposit ? t.currency.depositMinTerm() : 0, 15);
-  const uint64_t fee = t.currency.minimumFee();
-  const Transaction toKey = withdrawal(deposit, payToNewKey(deposit.amount - fee));
+  uint64_t fee = 0;
+  const Transaction toKey = withdrawalPayingNotes(t.currency, deposit, fee);
+  TEST(t.currency.minimumFee(BLOCK_MAJOR_VERSION_11, toKey.outputs.size()) <= fee);
   if (termDeposit) {
     TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, toKey, BLOCK_MAJOR_VERSION_10));
   }
@@ -5062,6 +6027,16 @@ int main() {
   testHearthStateCommittedByProofOfWork();
   testSpotHistoryCoversDeepestRollback();
   testBlockConnectEnforcesHearthStateAndRemint();
+  testChainMinesThroughV11();
+  testV11BlockRefusesSpendBelowTheFloor();
+  testSwapEscrowSpendsFollowV11Rules();
+  testLegacySpendCapRefusesExcessSpendAtV11();
+  testBlockTemplateKeepsLegacySpendCap();
+  testLegacySpendCapOffBeforeV11();
+  testLegacySpendCapCountsOnlyRingSpendableCommitments();
+  testLegacySpendCapCountsCommitmentTransfers();
+  testFailedPushLeavesLegacySpendCapUnchanged();
+  testLegacySpendCapSurvivesBlockCacheRoundTrip();
   testLimitOrderAddressHashMatchesKeys();
   testRestingOrderListFollowsEveryChange();
   testRebuildCacheForgetsUnreplayedDeposits();
@@ -5104,6 +6079,10 @@ int main() {
   testV10MintFollowsTheReleasedNodeRule();
   testV10MintAuthArithmetic();
   testV10SwapTagTransactionIsHeldToPlainBalance();
+  testV11CoinbasePaysOnlyNotes();
+  testHeatDustSinksToAuntPolHearthFromV11();
+  testV11NoteOutputsAreOnTheTable();
+  testV11FeeFloorPerOutput();
   fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

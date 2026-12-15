@@ -1912,7 +1912,7 @@ TEST_F(WalletApi, createFusionTransactionCreatesValidFusionTransactionWithoutMix
 
   ASSERT_NE(WALLET_INVALID_TRANSACTION_ID, wallet.createFusionTransaction(FUSION_THRESHOLD, 0));
   ASSERT_TRUE(catchNode.caught);
-  ASSERT_TRUE(currency.isFusionTransaction(catchNode.transaction));
+  ASSERT_TRUE(currency.isFusionTransaction(catchNode.transaction, BLOCK_MAJOR_VERSION_1));
 
   wallet.shutdown();
 }
@@ -1927,7 +1927,7 @@ TEST_F(WalletApi, createFusionTransactionCreatesValidFusionTransactionWithMixin)
 
   ASSERT_NE(WALLET_INVALID_TRANSACTION_ID, wallet.createFusionTransaction(FUSION_THRESHOLD, 2));
   ASSERT_TRUE(catchNode.caught);
-  ASSERT_TRUE(currency.isFusionTransaction(catchNode.transaction));
+  ASSERT_TRUE(currency.isFusionTransaction(catchNode.transaction, BLOCK_MAJOR_VERSION_1));
 
   wallet.shutdown();
 }

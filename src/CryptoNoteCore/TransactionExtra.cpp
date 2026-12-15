@@ -94,7 +94,7 @@ namespace CryptoNote
     const bool parsed = parseTransactionExtra(transactionExtra, transactionExtraFields);
     if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) return parsed;
     for (auto it = transactionExtraFields.begin(); it != transactionExtraFields.end(); ++it) {
-      if (it->type() == typeid(TransactionExtraAuntPolFee)) {
+      if (it->type() == typeid(TransactionExtraAuntPolFee) || it->type() == typeid(TransactionExtraHeatDust)) {
         transactionExtraFields.erase(it, transactionExtraFields.end());
         return false;
       }
@@ -527,6 +527,16 @@ namespace CryptoNote
               break;
             }
 
+            case TX_EXTRA_HEAT_DUST:
+            {
+              TransactionExtraHeatDust dust;
+              dust.amountHeat = 0;
+              for (int i = 0; i < 8; ++i)
+                dust.amountHeat |= static_cast<uint64_t>(read<uint8_t>(iss)) << (i * 8);
+              transactionExtraFields.push_back(dust);
+              break;
+            }
+
             case TX_EXTRA_CD_CREATION_FEE:
             {
               TransactionExtraCdCreationFee cdFee;
@@ -815,6 +825,11 @@ namespace CryptoNote
     bool operator()(const TransactionExtraAuntPolFee &t)
     {
       return addAuntPolFeeToExtra(extra, t.amount, t.binding);
+    }
+
+    bool operator()(const TransactionExtraHeatDust &t)
+    {
+      return addHeatDustToExtra(extra, t.amountHeat);
     }
 
   };
@@ -1846,6 +1861,12 @@ namespace CryptoNote
     tx_extra.push_back(TX_EXTRA_AUNTPOL_FEE);
     for (int i = 0; i < 8; ++i) { tx_extra.push_back(static_cast<uint8_t>(amount & 0xFF)); amount >>= 8; }
     tx_extra.insert(tx_extra.end(), binding.data, binding.data + sizeof(binding.data));
+    return true;
+  }
+
+  bool addHeatDustToExtra(std::vector<uint8_t>& tx_extra, uint64_t amountHeat) {
+    tx_extra.push_back(TX_EXTRA_HEAT_DUST);
+    for (int i = 0; i < 8; ++i) { tx_extra.push_back(static_cast<uint8_t>(amountHeat & 0xFF)); amountHeat >>= 8; }
     return true;
   }
 

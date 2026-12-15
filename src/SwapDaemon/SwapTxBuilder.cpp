@@ -16,10 +16,14 @@
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/TransactionExtra.h"
+#include "CryptoNoteCore/WalletOutputs.h"
 #include "Common/StringTools.h"
 #include "Serialization/BinarySerializationTools.h"
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/SubaddressTx.h"
+#include "CryptoNoteCore/Currency.h"
+#include "CryptoNoteCore/NoteDenominations.h"
+#include "Logging/LoggerGroup.h"
 
 #include <algorithm>
 #include <cstring>
@@ -32,6 +36,121 @@ extern "C" {
 }
 
 namespace XfgSwap {
+
+
+// ─── escrow spend outputs ────────────────────────────────────────────
+
+namespace {
+
+const CryptoNote::Currency& defaultCurrency() {
+  static Logging::LoggerGroup logger;
+  static const CryptoNote::Currency currency = CryptoNote::CurrencyBuilder(logger).currency();
+  return currency;
+}
+
+uint64_t minimumFeeForOutputCount(size_t outputCount) {
+  return std::max(SwapTxBuilder::MIN_FEE,
+                  defaultCurrency().minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_11, outputCount));
+}
+
+uint64_t sumOf(const std::vector<uint64_t>& amounts) {
+  uint64_t total = 0;
+  for (uint64_t amount : amounts) total += amount;
+  return total;
+}
+
+std::vector<uint64_t> xfgNotesFor(uint64_t amount) {
+  std::vector<uint64_t> notes;
+  CryptoNote::splitIntoNotes(CryptoNote::AssetType::XFG, amount, notes);
+  return notes;
+}
+
+} // namespace
+
+bool SwapTxBuilder::planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t networkFee, EscrowSpendOutputs& plan) {
+  plan = EscrowSpendOutputs{};
+  if (escrowAmount > defaultCurrency().moneySupply()) return false;
+
+  uint64_t feeBudget = std::max(networkFee, MIN_FEE);
+  while (escrowAmount > feeBudget) {
+    plan.destinationAmounts = xfgNotesFor(escrowAmount - feeBudget);
+    plan.fee = escrowAmount - sumOf(plan.destinationAmounts);
+    const uint64_t required = minimumFeeForOutputCount(plan.destinationAmounts.size());
+    if (plan.fee >= required) return true;
+    feeBudget = required;
+  }
+  return false;
+}
+
+void SwapTxBuilder::appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
+                                             const Crypto::PublicKey& destinationKey) {
+  for (uint64_t amount : plan.destinationAmounts) {
+    CryptoNote::KeyOutput target;
+    target.key = destinationKey;
+    CryptoNote::TransactionOutput output;
+    output.amount = amount;
+    output.target = target;
+    tx.outputs.push_back(output);
+  }
+}
+
+bool SwapTxBuilder::buildSignedDirectRefundTx(const SwapParams& params, CryptoNote::Transaction& tx) {
+  EscrowSpendOutputs outputs;
+  if (!planEscrowSpendOutputs(params.xfgAmount, MIN_FEE, outputs)) return false;
+
+  tx = CryptoNote::Transaction{};
+  tx.version = CryptoNote::TRANSACTION_VERSION_2;
+  tx.unlockTime = 0;
+  CryptoNote::KeyPair txKey;
+  Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
+  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
+
+  CryptoNote::TransactionInputSwapEscrow in;
+  in.amount = params.xfgAmount;
+  in.escrowTxId = params.escrowTxHash;
+  in.escrowOutputIndex = 0;
+  in.mode = 1; // refund
+  in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 1);
+  tx.inputs.push_back(in);
+
+  appendEscrowSpendOutputs(tx, outputs, params.ourSwapPubKey);
+
+  Crypto::Hash prefixHash;
+  if (!CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) return false;
+  Crypto::Signature refundSig;
+  Crypto::generate_signature(prefixHash, params.ourSwapPubKey, params.ourSwapSecKey, refundSig);
+  tx.signatures.push_back(std::vector<Crypto::Signature>{refundSig});
+  return true;
+}
+
+std::string SwapTxBuilder::newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
+  if (CryptoNote::walletRulesVersion(currency, nextBlockHeight) < CryptoNote::BLOCK_MAJOR_VERSION_11) return "";
+  return "New swaps are refused: the escrow funding transaction (one exact input, no fee) is valid only before v11, and a "
+         "transaction built now can still be mined at v11, which starts at block height " +
+         std::to_string(currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1);
+}
+
+std::string SwapTxBuilder::newSwapRefusal(uint32_t nextBlockHeight) {
+  return newSwapRefusal(defaultCurrency(), nextBlockHeight);
+}
+
+bool SwapTxBuilder::refundNeedsRebuild(bool persistedMeetsNoteRules, NodeLookup persistedTx, SpentState escrow) {
+  if (persistedMeetsNoteRules) return false;
+  return persistedTx == NodeLookup::Missing && escrow == SpentState::Unspent;
+}
+
+bool SwapTxBuilder::escrowSpendMeetsNoteRules(const CryptoNote::Transaction& tx, uint64_t escrowAmount) {
+  uint64_t paidOut = 0;
+  for (const auto& output : tx.outputs) {
+    if (output.target.type() != typeid(CryptoNote::KeyOutput) ||
+        !CryptoNote::isCanonicalNote(CryptoNote::AssetType::XFG, output.amount) ||
+        output.amount > escrowAmount - paidOut) {
+      return false;
+    }
+    paidOut += output.amount;
+  }
+  return escrowAmount - paidOut >= minimumFeeForOutputCount(tx.outputs.size());
+}
 
 // ─── helpers ─────────────────────────────────────────────────────────
 
@@ -267,13 +386,9 @@ bool SwapTxBuilder::buildUnsignedEscrowSpend(
   std::memset(&input.keyImage, 0, sizeof(input.keyImage));
   tx.inputs.push_back(input);
 
-  // Output: send (amount - networkFee) to destination
-  CryptoNote::KeyOutput keyOut;
-  keyOut.key = destinationKey;
-  CryptoNote::TransactionOutput output;
-  output.amount = params.xfgAmount - fee;
-  output.target = keyOut;
-  tx.outputs.push_back(output);
+  EscrowSpendOutputs outputs;
+  if (!planEscrowSpendOutputs(params.xfgAmount, fee, outputs)) return false;
+  appendEscrowSpendOutputs(tx, outputs, destinationKey);
 
   // Empty signature slot (will be filled by ringRound2Finalize)
   tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
@@ -670,12 +785,9 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
   in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 0);
   tx.inputs.push_back(in);
 
-  CryptoNote::KeyOutput ko;
-  ko.key = destinationKey;
-  CryptoNote::TransactionOutput out;
-  out.amount = params.xfgAmount - MIN_FEE;
-  out.target = ko;
-  tx.outputs.push_back(out);
+  EscrowSpendOutputs outputs;
+  if (!planEscrowSpendOutputs(params.xfgAmount, MIN_FEE, outputs)) return false;
+  appendEscrowSpendOutputs(tx, outputs, destinationKey);
 
   if (!CryptoNote::getObjectHash(
           static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) {

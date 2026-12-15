@@ -18,6 +18,7 @@
 #include "Currency.h"
 #include "Common/Int128.h"
 #include <cctype>
+#include <limits>
 #include <numeric>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/math/special_functions/round.hpp>
@@ -33,6 +34,7 @@
 #include "TransactionExtra.h"
 #include "UpgradeDetector.h"
 #include "CommitmentIndex.h"
+#include "NoteDenominations.h"
 #include "../crypto/hash.h"
 #include "../crypto/keccak.h"
 #include <algorithm>
@@ -265,6 +267,15 @@ namespace CryptoNote
 		}
 	}
 
+	uint64_t Currency::minimumFee(uint8_t blockMajorVersion, size_t outputCount) const {
+		const uint64_t flatFee = minimumFee(blockMajorVersion);
+		if (blockMajorVersion < BLOCK_MAJOR_VERSION_11) {
+			return flatFee;
+		}
+		const uint64_t perOutputFee = parameters::MINIMUM_FEE_PER_OUTPUT * static_cast<uint64_t>(outputCount);
+		return std::max(flatFee, perOutputFee);
+	}
+
 void Currency::syncEternalFlame(uint64_t authoritativeTotal) {
   m_ethereal_xfg = std::min(authoritativeTotal, m_moneySupply);
 }
@@ -323,6 +334,12 @@ double Currency::getBurnPercentage() const {
 
     emissionChange = penalizedBaseReward - (fee - penalizedFee);
     reward = penalizedBaseReward + penalizedFee;
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) {
+      // A v11 coinbase pays whole notes; what it cannot pay stays on the emission curve.
+      const uint64_t unpayable = reward - roundDownToSmallestNote(AssetType::XFG, reward);
+      reward -= unpayable;
+      emissionChange -= static_cast<int64_t>(unpayable);
+    }
 
     return true;
   }
@@ -763,10 +780,7 @@ double Currency::getBurnPercentage() const {
     // Decompose miner reward into outputs
     std::vector<uint64_t> outAmounts;
     if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) {
-      // V11+: Uniform denomination decomposition for coinbase privacy.
-      // Produces multiple outputs at standard power-of-10 tiers so all coinbase
-      // outputs are indistinguishable across blocks regardless of reward amount.
-      decompose_amount_uniform(minerReward, m_defaultDustThreshold, outAmounts);
+      splitIntoNotes(AssetType::XFG, minerReward, outAmounts);
     } else {
       decompose_amount_into_digits(
           minerReward, m_defaultDustThreshold,
@@ -780,7 +794,8 @@ double Currency::getBurnPercentage() const {
       return false;
     }
 
-    while (maxOuts < outAmounts.size())
+    // Merging tail outputs would leave a v11 coinbase with a non-note amount.
+    while (blockMajorVersion < BLOCK_MAJOR_VERSION_11 && maxOuts < outAmounts.size())
     {
       outAmounts[outAmounts.size() - 2] += outAmounts.back();
       outAmounts.resize(outAmounts.size() - 1);
@@ -826,9 +841,17 @@ double Currency::getBurnPercentage() const {
       outputIndex++;
     }
 
-    if (remint > 0 && !appendDevFundOutput(tx, txkey.secretKey, outputIndex, remint)) {
-      logger(ERROR, BRIGHT_RED) << "Failed to add the alias re-mint output to the dev fund";
-      return false;
+    std::vector<uint64_t> remintAmounts;
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) {
+      splitIntoNotes(AssetType::XFG, remint, remintAmounts);
+    } else if (remint > 0) {
+      remintAmounts.push_back(remint);
+    }
+    for (uint64_t amount : remintAmounts) {
+      if (!appendDevFundOutput(tx, txkey.secretKey, outputIndex++, amount)) {
+        logger(ERROR, BRIGHT_RED) << "Failed to add the alias re-mint output to the dev fund";
+        return false;
+      }
     }
 
     // Validate: miner outputs sum to the miner reward.
@@ -848,7 +871,8 @@ double Currency::getBurnPercentage() const {
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size) const
+  bool Currency::isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size,
+                                     uint8_t blockMajorVersion) const
   {
     if (size > fusionTxMaxSize())
     {
@@ -868,7 +892,7 @@ double Currency::getBurnPercentage() const {
     uint64_t inputAmount = 0;
     for (auto amount : inputsAmounts)
     {
-      if (amount < defaultDustThreshold())
+      if (amount < defaultDustThreshold() || amount > std::numeric_limits<uint64_t>::max() - inputAmount)
       {
         return false;
       }
@@ -876,17 +900,20 @@ double Currency::getBurnPercentage() const {
       inputAmount += amount;
     }
 
+    if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) {
+      return isNoteSplitOf(AssetType::XFG, inputAmount, outputsAmounts);
+    }
+
     std::vector<uint64_t> expectedOutputsAmounts;
     expectedOutputsAmounts.reserve(outputsAmounts.size());
     decomposeAmount(inputAmount, defaultDustThreshold(), expectedOutputsAmounts);
     std::sort(expectedOutputsAmounts.begin(), expectedOutputsAmounts.end());
-
     return expectedOutputsAmounts == outputsAmounts;
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::isFusionTransaction(const Transaction &transaction, size_t size) const
+  bool Currency::isFusionTransaction(const Transaction &transaction, size_t size, uint8_t blockMajorVersion) const
   {
     assert(getObjectBinarySize(transaction) == size);
 
@@ -897,14 +924,14 @@ double Currency::getBurnPercentage() const {
       outputsAmounts.push_back(output.amount);
     }
 
-    return isFusionTransaction(getInputsAmounts(transaction), outputsAmounts, size);
+    return isFusionTransaction(getInputsAmounts(transaction), outputsAmounts, size, blockMajorVersion);
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::isFusionTransaction(const Transaction &transaction) const
+  bool Currency::isFusionTransaction(const Transaction &transaction, uint8_t blockMajorVersion) const
   {
-    return isFusionTransaction(transaction, getObjectBinarySize(transaction));
+    return isFusionTransaction(transaction, getObjectBinarySize(transaction), blockMajorVersion);
   }
 
   /* ---------------------------------------------------------------------------------------------------- */

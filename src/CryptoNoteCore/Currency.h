@@ -119,6 +119,7 @@ public:
 
   uint64_t minimumFee() const { return minimumFee(BLOCK_MAJOR_VERSION_10); } // Default to latest version (0.00008 XFG)
   uint64_t minimumFee(uint8_t blockMajorVersion) const;
+  uint64_t minimumFee(uint8_t blockMajorVersion, size_t outputCount) const;
   uint64_t minimumFeeV1() const { return m_minimumFeeV1; }
   uint64_t minimumFeeV2() const { return m_minimumFeeV2; }
   uint64_t minimumFeeBanking() const { return m_minimumFeeBanking; }
@@ -289,9 +290,12 @@ public:
                           const BinaryArray &extraNonce = BinaryArray(), size_t maxOuts = 1, uint64_t burnedCoinsOverride = UINT64_MAX,
                           uint64_t bankingFeesInBlock = 0, uint64_t remint = 0) const;
 
-  bool isFusionTransaction(const Transaction &transaction) const;
-  bool isFusionTransaction(const Transaction &transaction, size_t size) const;
-  bool isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size) const;
+  // A fusion pays its input total back as the digit split before v11 and as
+  // the note split from v11, outputs ascending, with no fee.
+  bool isFusionTransaction(const Transaction &transaction, uint8_t blockMajorVersion) const;
+  bool isFusionTransaction(const Transaction &transaction, size_t size, uint8_t blockMajorVersion) const;
+  bool isFusionTransaction(const std::vector<uint64_t> &inputsAmounts, const std::vector<uint64_t> &outputsAmounts, size_t size,
+                           uint8_t blockMajorVersion) const;
   bool isAmountApplicableInFusionTransactionInput(uint64_t amount, uint64_t threshold, uint32_t height) const;
   bool isAmountApplicableInFusionTransactionInput(uint64_t amount, uint64_t threshold, uint8_t &amountPowerOfTen, uint32_t height) const;
 

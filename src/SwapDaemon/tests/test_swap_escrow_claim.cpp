@@ -13,6 +13,10 @@
 #include "SwapDaemon/AdaptorSwap.h"
 #include "SwapDaemon/SwapTxBuilder.h"
 #include "SwapDaemon/SwapTypes.h"
+#include "SwapDaemon/SwapPeerProtocol.h"
+#include "CryptoNoteCore/Currency.h"
+#include "CryptoNoteCore/NoteDenominations.h"
+#include "Logging/LoggerGroup.h"
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -235,12 +239,129 @@ static bool test_serialization_roundtrip() {
   return true;
 }
 
+static uint64_t sumAmounts(const std::vector<uint64_t>& amounts) {
+  uint64_t total = 0;
+  for (uint64_t a : amounts) total += a;
+  return total;
+}
+
+static bool test_escrow_spend_outputs_are_notes_above_the_floor() {
+  std::cout << "[5] Escrow spend outputs: notes and the per-output floor\n";
+  const uint64_t amounts[] = {100000000, 12345678, 9999999, 20000000 + 1234, 3000000000ULL};
+  for (uint64_t amount : amounts) {
+    SwapTxBuilder::EscrowSpendOutputs plan;
+    CHECK(SwapTxBuilder::planEscrowSpendOutputs(amount, SwapTxBuilder::MIN_FEE, plan),
+          "plan exists for " + std::to_string(amount));
+    bool allNotes = true;
+    for (uint64_t note : plan.destinationAmounts) allNotes &= CryptoNote::isCanonicalNote(CryptoNote::AssetType::XFG, note);
+    CHECK(allNotes, "every output is a note");
+    CHECK(sumAmounts(plan.destinationAmounts) + plan.fee == amount, "outputs plus fee equal the escrow");
+    CHECK(plan.fee >= SwapTxBuilder::MIN_FEE && plan.fee >= 1000 * plan.destinationAmounts.size(),
+          "fee meets the per-output floor");
+    CHECK(plan.fee - SwapTxBuilder::MIN_FEE < 1000 + 1000 * plan.destinationAmounts.size(),
+          "the destination loses at most the sub-note remainder and the output floor");
+  }
+  SwapTxBuilder::EscrowSpendOutputs unaffordable;
+  CHECK(!SwapTxBuilder::planEscrowSpendOutputs(SwapTxBuilder::MIN_FEE, SwapTxBuilder::MIN_FEE, unaffordable),
+        "an escrow that only covers the network fee pays nothing and is refused");
+  return true;
+}
+
+static bool test_peer_without_the_note_rule_is_refused_before_funding() {
+  std::cout << "[6] Key exchange signed without the note-settlement marker does not verify\n";
+  SwapParams alice;
+  adaptor_generate_keys(alice);
+  PeerMessage kx{};
+  kx.type = PeerMessageType::KEY_EXCHANGE;
+  kx.swapId = "note-rule-gate";
+  kx.keyExchange.swapPubKey = alice.ourSwapPubKey;
+  kx.keyExchange.amountProtocolVersion = 2;
+  kx.keyExchange.pair = SwapPair::ETH;
+  kx.keyExchange.xfgAmount = 100000000;
+  kx.keyExchange.ctrAmount = 5;
+
+  std::vector<uint8_t> legacy;
+  legacy.push_back(static_cast<uint8_t>(kx.type));
+  const uint32_t idLength = static_cast<uint32_t>(kx.swapId.size());
+  for (unsigned i = 0; i < 4; ++i) legacy.push_back(static_cast<uint8_t>(idLength >> (8 * i)));
+  legacy.insert(legacy.end(), kx.swapId.begin(), kx.swapId.end());
+  const uint8_t* key = reinterpret_cast<const uint8_t*>(&kx.keyExchange.swapPubKey);
+  legacy.insert(legacy.end(), key, key + sizeof(Crypto::PublicKey));
+  legacy.push_back(2);
+  legacy.push_back(static_cast<uint8_t>(kx.keyExchange.pair));
+  for (unsigned i = 0; i < 8; ++i) legacy.push_back(static_cast<uint8_t>(kx.keyExchange.xfgAmount >> (8 * i)));
+  const auto amountBytes = atomicAmountToBigEndian(kx.keyExchange.ctrAmount);
+  legacy.insert(legacy.end(), amountBytes.begin(), amountBytes.end());
+  Crypto::Hash legacyDigest;
+  Crypto::cn_fast_hash(legacy.data(), legacy.size(), legacyDigest);
+
+  PeerMessage oldPeer = kx;
+  Crypto::generate_signature(legacyDigest, alice.ourSwapPubKey, alice.ourSwapSecKey, oldPeer.signature);
+  CHECK(!verifyPeerMessage(oldPeer, alice.ourSwapPubKey), "pre-note-rule key exchange is refused");
+
+  PeerMessage newPeer = kx;
+  signPeerMessage(newPeer, alice.ourSwapPubKey, alice.ourSwapSecKey);
+  CHECK(verifyPeerMessage(newPeer, alice.ourSwapPubKey), "current key exchange verifies");
+  return true;
+}
+
+static bool test_amount_above_the_money_supply_is_not_planned() {
+  std::cout << "[7] Escrow spend plan refuses an amount above the money supply\n";
+  Logging::LoggerGroup logger;
+  const uint64_t supply = CryptoNote::CurrencyBuilder(logger).currency().moneySupply();
+  SwapTxBuilder::EscrowSpendOutputs plan;
+  CHECK(SwapTxBuilder::planEscrowSpendOutputs(supply, SwapTxBuilder::MIN_FEE, plan),
+        "the whole money supply is planned");
+  CHECK(!SwapTxBuilder::planEscrowSpendOutputs(supply + 1, SwapTxBuilder::MIN_FEE, plan),
+        "one atomic unit above it is refused");
+  CHECK(plan.destinationAmounts.empty(), "the refusal splits nothing");
+  const uint64_t hostile = UINT64_MAX / 100;
+  CHECK(!SwapTxBuilder::planEscrowSpendOutputs(hostile, SwapTxBuilder::MIN_FEE, plan) &&
+        plan.destinationAmounts.empty(), "an amount that would split into millions of notes is refused unsplit");
+  return true;
+}
+
+static bool test_new_swaps_are_refused_from_two_pool_lifetimes_before_v11() {
+  std::cout << "[8] New swaps are refused from the wallet-rules margin before v11\n";
+  Logging::LoggerGroup logger;
+  const CryptoNote::Currency mainnet = CryptoNote::CurrencyBuilder(logger).currency();
+  const uint32_t fork = mainnet.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11);
+  CHECK(SwapTxBuilder::newSwapRefusal(mainnet, fork - 180).empty(), "allowed 180 blocks before the fork");
+  const std::string refusal = SwapTxBuilder::newSwapRefusal(mainnet, fork - 179);
+  CHECK(!refusal.empty(), "refused 179 blocks before the fork");
+  CHECK(refusal.find(std::to_string(fork + 1)) != std::string::npos, "the refusal names the first v11 height");
+  CHECK(!SwapTxBuilder::newSwapRefusal(mainnet, fork + 1000).empty(), "refused after the fork");
+  CHECK(SwapTxBuilder::newSwapRefusal(fork - 180).empty() && !SwapTxBuilder::newSwapRefusal(fork - 179).empty(),
+        "the daemon's default-currency overload agrees");
+  return true;
+}
+
+static bool test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow() {
+  std::cout << "[9] Persisted refund rebuild decision\n";
+  const NodeLookup lookups[] = {NodeLookup::Found, NodeLookup::Missing, NodeLookup::Error};
+  const SpentState spends[] = {SpentState::Unspent, SpentState::Spent, SpentState::Unknown};
+  for (NodeLookup lookup : lookups) {
+    for (SpentState spend : spends) {
+      const bool expected = lookup == NodeLookup::Missing && spend == SpentState::Unspent;
+      CHECK(SwapTxBuilder::refundNeedsRebuild(false, lookup, spend) == expected,
+            "old-shape refund, lookup " + std::to_string(int(lookup)) + ", escrow " + std::to_string(int(spend)));
+      CHECK(!SwapTxBuilder::refundNeedsRebuild(true, lookup, spend), "a refund that meets the v11 rules is kept");
+    }
+  }
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
   test_refund_signature();
   test_escrow_key_image_determinism();
   test_serialization_roundtrip();
+  test_escrow_spend_outputs_are_notes_above_the_floor();
+  test_peer_without_the_note_rule_is_refused_before_funding();
+  test_amount_above_the_money_supply_is_not_planned();
+  test_new_swaps_are_refused_from_two_pool_lifetimes_before_v11();
+  test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

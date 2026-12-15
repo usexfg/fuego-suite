@@ -1007,6 +1007,13 @@ bool SwapDaemon::initiate(SwapParams& params) {
     m_logger(Logging::ERROR) << "Invalid new-swap amount or amount protocol version";
     return false;
   }
+  {
+    const std::string refusal = newSwapRefusalFromNode();
+    if (!refusal.empty()) {
+      m_logger(Logging::ERROR) << refusal;
+      return false;
+    }
+  }
 
   // Gate A, exact amount. canStartNewSwap only proves the wallet is non-empty; this
   // proves it can cover THIS escrow plus its fees. Checked before anything is
@@ -1317,6 +1324,13 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     return {false, msg};
   }
 
+  {
+    const std::string refusal = newSwapRefusalFromNode();
+    if (!refusal.empty()) {
+      m_logger(Logging::ERROR) << refusal;
+      return {false, refusal};
+    }
+  }
   if (!canStartNewSwap(sm.params().pair, sm.params().role, nullptr, true)) {
     const std::string msg = "Counterparty chain is unavailable or not ready for new swaps";
     m_logger(Logging::ERROR) << msg;
@@ -1623,6 +1637,17 @@ bool SwapDaemon::fundEscrow(SwapParams& params) {
   } else {
     m_logger(Logging::ERROR) << "  Wallet RPC not configured";
     return false;
+  }
+
+  // The funding tx spends one exact-amount input and pays no fee. From v11 an
+  // exact input must be a note and every tx pays the per-output floor, so the
+  // chain refuses this shape; stop before the optimize tx is spent on it.
+  {
+    const std::string refusal = newSwapRefusalFromNode();
+    if (!refusal.empty()) {
+      m_logger(Logging::ERROR) << "  Refusing escrow funding: " << refusal;
+      return false;
+    }
   }
 
   // 1. Create a known output via optimize RPC
@@ -3635,6 +3660,33 @@ bool SwapDaemon::broadcastEscrowClaimDirect(SwapStateMachine& sm) {
   return true;
 }
 
+std::string SwapDaemon::newSwapRefusalFromNode() {
+  uint32_t nextBlockHeight = 0;
+  if (!m_rpc.getHeight(nextBlockHeight)) return "New swaps are refused: the node's chain height is unavailable";
+  return SwapTxBuilder::newSwapRefusal(nextBlockHeight);
+}
+
+SpentState SwapDaemon::escrowSpendState(const SwapParams& params) {
+  bool anyUnknown = false;
+  for (uint8_t mode : {uint8_t(0), uint8_t(1)}) {
+    const SpentState state = m_rpc.keyImageSpentState(SwapTxBuilder::swapEscrowKeyImage(params.escrowTxHash, 0, mode));
+    if (state == SpentState::Spent) return SpentState::Spent;
+    anyUnknown = anyUnknown || state == SpentState::Unknown;
+  }
+  return anyUnknown ? SpentState::Unknown : SpentState::Unspent;
+}
+
+bool SwapDaemon::persistedRefundNeedsRebuild(const SwapParams& params) {
+  CryptoNote::Transaction saved;
+  std::vector<uint8_t> blob;
+  const bool parses = Common::fromHex(params.escrowRefundTxHex, blob) && CryptoNote::fromBinaryArray(saved, blob);
+  if (parses && SwapTxBuilder::escrowSpendMeetsNoteRules(saved, params.xfgAmount)) return false;
+  std::vector<TxOutputInfo> knownToNode;
+  const NodeLookup persistedTx = parses ? m_rpc.lookupTransactionOutputs(params.escrowRefundTxId, knownToNode)
+                                        : NodeLookup::Missing;
+  return SwapTxBuilder::refundNeedsRebuild(false, persistedTx, escrowSpendState(params));
+}
+
 bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
   // Refund: Bob alone spends the escrow output after the refund timeout
   // with a plain Schnorr signature under his refund key.
@@ -3644,37 +3696,14 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
     return false;
   }
 
+  if (!params.escrowRefundTxHex.empty() && persistedRefundNeedsRebuild(params)) {
+    m_logger(Logging::INFO) << "  Persisted refund tx predates the v11 note rule and is unknown to the node; rebuilding";
+    params.escrowRefundTxHex.clear();
+  }
+
   if (params.escrowRefundTxHex.empty()) {
-    if (params.xfgAmount <= SwapTxBuilder::MIN_FEE) return false;
     CryptoNote::Transaction tx;
-    tx.version = CryptoNote::TRANSACTION_VERSION_2;
-    tx.unlockTime = 0;
-    CryptoNote::KeyPair txKey;
-    Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
-    CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-
-    CryptoNote::TransactionInputSwapEscrow in;
-    in.amount = params.xfgAmount;
-    in.escrowTxId = params.escrowTxHash;
-    in.escrowOutputIndex = 0;
-    in.mode = 1; // refund
-    in.keyImage = SwapTxBuilder::swapEscrowKeyImage(params.escrowTxHash, 0, 1);
-    tx.inputs.push_back(in);
-
-    CryptoNote::KeyOutput ko;
-    ko.key = params.ourSwapPubKey;
-    CryptoNote::TransactionOutput out;
-    out.amount = params.xfgAmount - SwapTxBuilder::MIN_FEE;
-    out.target = ko;
-    tx.outputs.push_back(out);
-
-    Crypto::Hash prefixHash;
-    if (!CryptoNote::getObjectHash(
-            static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) return false;
-    Crypto::Signature refundSig;
-    Crypto::generate_signature(prefixHash, params.ourSwapPubKey,
-                               params.ourSwapSecKey, refundSig);
-    tx.signatures.push_back(std::vector<Crypto::Signature>{refundSig});
+    if (!SwapTxBuilder::buildSignedDirectRefundTx(params, tx)) return false;
 
     const std::string txHex = SwapTxBuilder::serializeToHex(tx);
     Crypto::Hash txHash;

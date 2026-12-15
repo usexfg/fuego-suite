@@ -18,6 +18,7 @@
 #pragma once
 
 #include "CryptoNoteBasic.h"
+#include "LegacySpendCap.h"
 
 namespace CryptoNote {
 
@@ -55,12 +56,24 @@ namespace CryptoNote {
     // HEAT the next block may mint in total; block templates stop adding
     // mints once it is reached.
     virtual uint64_t blockMintCapHeat() { return UINT64_MAX; }
+    // Minimum fee the next block requires of a non-fusion transaction with
+    // `outputCount` outputs (none before v11); the pool's own floor applies
+    // when it is higher.
+    virtual uint64_t nextBlockMinimumFee(size_t outputCount) { return 0; }
+    // Major version of the next block, whose rules a fusion must follow.
+    virtual uint8_t nextBlockMajorVersion() { return BLOCK_MAJOR_VERSION_1; }
     // True when the chain is loaded at v11 or later and an alias tag of tx can
     // no longer apply to it (its alias or owner went to a confirmed claim).
     virtual bool aliasTagsCannotApply(const CryptoNote::Transaction& tx) { return false; }
     // Output rules of the block being built: a tx admitted under an earlier
     // version, or through keptByBlock, can fail them at the template height.
     virtual bool outputsValidForBlock(const CryptoNote::Transaction& tx, uint32_t height, uint8_t blockMajorVersion) { return true; }
+    // From v11 a ring index holds at most as many spent key images as it has
+    // outputs a ring can spend. True when tx still fits the next block beside
+    // the chain and `pending`, the spends of transactions the block template
+    // already took.
+    virtual bool legacySpendFitsBesides(const CryptoNote::Transaction& tx, const SpendTally& pending) { return true; }
+    virtual void tallyLegacySpends(const CryptoNote::Transaction& tx, SpendTally& pending) {}
   };
 
 }

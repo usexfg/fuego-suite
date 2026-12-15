@@ -243,6 +243,8 @@ namespace CryptoNote
 
   bool tx_memory_pool::add_tx(const Transaction &tx, /*const Crypto::Hash& tx_prefix_hash,*/ const Crypto::Hash &id, size_t blobSize, tx_verification_context &tvc, bool keptByBlock, uint32_t height)
   {
+    const bool judgedByItsBlock = keptByBlock && m_validator.nextBlockMajorVersion() >= BLOCK_MAJOR_VERSION_11;
+
     if (!check_inputs_types_supported(tx))
     {
       tvc.m_verification_failed = true;
@@ -295,13 +297,23 @@ namespace CryptoNote
     // against the tip and takes the XFG surplus; before v11 it is inputs minus
     // outputs. Admitting outputs above inputs for mint and swap tags let the
     // fee underflow into the block template's coinbase.
+    // From v11 a transaction of a received block is judged by pushBlock under
+    // that block's own version; the next block's rules here could refuse a valid
+    // block from a branch that forks below an upgrade height. Before v11 the
+    // pool refuses it as it always did.
     uint64_t fee = 0;
-    if (!m_validator.checkTransactionSettlement(tx, fee))
+    const bool settlesInNextBlock = m_validator.checkTransactionSettlement(tx, fee);
+    if (!settlesInNextBlock)
     {
-      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
-                                     << " rejected: outputs exceed inputs or its settlement is invalid";
-      tvc.m_verification_failed = true;
-      return false;
+      if (!judgedByItsBlock)
+      {
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
+                                       << " rejected: outputs exceed inputs or its settlement is invalid";
+        tvc.m_verification_failed = true;
+        return false;
+      }
+      fee = 0;
+      tvc.m_verification_impossible = true;
     }
 
     std::vector<TransactionExtraField> txExtraFields;
@@ -312,7 +324,8 @@ namespace CryptoNote
       ttl.ttl = 0;
     }
 
-    bool isFusionTransaction = fee == 0 && m_currency.isFusionTransaction(tx, blobSize);
+    bool isFusionTransaction = settlesInNextBlock && fee == 0 &&
+                               m_currency.isFusionTransaction(tx, blobSize, m_validator.nextBlockMajorVersion());
 
     if (ttl.ttl != 0 && !keptByBlock)
     {
@@ -340,9 +353,10 @@ namespace CryptoNote
 
     // Check minimum fee based on current block version
     // For mempool transactions, use the latest version rules
-    if (!isFusionTransaction && fee < m_currency.minimumFee()) {
+    const uint64_t minimumFee = std::max(m_currency.minimumFee(), m_validator.nextBlockMinimumFee(tx.outputs.size()));
+    if (!judgedByItsBlock && !isFusionTransaction && fee < minimumFee) {
       logger(DEBUGGING) << "transaction fee is not enough: " << m_currency.formatAmount(fee) <<
-        ", minimum fee: " << m_currency.formatAmount(m_currency.minimumFee());
+        ", minimum fee: " << m_currency.formatAmount(minimumFee);
       tvc.m_verification_failed = true;
       tvc.m_tx_fee_too_small = true;
       return false;
@@ -433,11 +447,12 @@ namespace CryptoNote
 
     if (height >= parameters::UPGRADE_HEIGHT_V8) {
       tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = inputsValid && (fee >= m_currency.minimumFee() || isFusionTransaction || isWithdrawalTransaction || ttl.ttl != 0);
+      tvc.m_should_be_relayed = inputsValid && settlesInNextBlock &&
+                                (fee >= minimumFee || isFusionTransaction || isWithdrawalTransaction || ttl.ttl != 0);
       tvc.m_verification_failed = true;
     } else {
       tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = inputsValid && (fee > 0 || isFusionTransaction || ttl.ttl != 0);
+      tvc.m_should_be_relayed = inputsValid && settlesInNextBlock && (fee > 0 || isFusionTransaction || ttl.ttl != 0);
       tvc.m_verification_failed = true;
     }
 
@@ -646,6 +661,7 @@ namespace CryptoNote
     uint64_t mintCapHeatLeft = m_validator.blockMintCapHeat();
     std::set<Crypto::Hash, HashLess> depositIds, withdrawIds, aliasAddressHashes;
     std::set<std::string> aliasNames;
+    SpendTally spendsInTemplate;
     auto claimsAliasTakenInTemplate = [&](const PoolTouch &touch) {
       return std::any_of(touch.aliasNames.begin(), touch.aliasNames.end(),
                          [&](const std::string &name) { return aliasNames.count(name) > 0; }) ||
@@ -668,6 +684,14 @@ namespace CryptoNote
       if (!m_validator.checkTransactionSettlement(txd.tx, txFee))
       {
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer settles and will not be included in the block template";
+        continue;
+      }
+      // Admitted before the v11 fork, a transaction may pay less than the
+      // per-output floor the template's block enforces.
+      if (txFee < m_validator.nextBlockMinimumFee(txd.tx.outputs.size()) &&
+          !(txFee == 0 && m_currency.isFusionTransaction(txd.tx, txd.blobSize, bl.majorVersion)))
+      {
+        logger(DEBUGGING) << "Transaction " << txd.id << " pays less than the next block's minimum fee and will not be included in the block template";
         continue;
       }
       // A tx admitted inside the F8 grace window may lack the janus base the
@@ -707,6 +731,14 @@ namespace CryptoNote
         continue;
       }
 
+      // Admitted against the tip alone, two transactions spending the last
+      // ring-spendable outputs of one index cannot both enter the block.
+      if (!m_validator.legacySpendFitsBesides(txd.tx, spendsInTemplate))
+      {
+        logger(DEBUGGING) << "Transaction " << txd.id << " would exceed the legacy spend cap beside the template's other spends and will not be included";
+        continue;
+      }
+
       TransactionCheckInfo checkInfo(txd);
       bool ready = is_transaction_ready_to_go(txd.tx, checkInfo);
 
@@ -714,6 +746,7 @@ namespace CryptoNote
       {
         total_size += txd.blobSize;
         fee += txFee;
+        m_validator.tallyLegacySpends(txd.tx, spendsInTemplate);
         reservesMoved = reservesMoved || touch.movesReserves;
         mintCapHeatLeft -= touch.mintHeat;
         if (touch.hasDeposit) depositIds.insert(touch.depositId);

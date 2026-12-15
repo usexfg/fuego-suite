@@ -124,6 +124,21 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
 ---
 
+## Note denominations, fee floor and legacy spend cap (PQ plan Phase 0)
+
+Plan: `docs/plans/2026-12-08-pq-public-amount-binned-notes.md` §9. Owner decision 2026-12-09: Phase 0 activates at v11, not v12. Blocks before 1,111,111 replay unchanged.
+
+- Every new XFG key output, HEAT output and swap-receive output is a canonical note (1 and 3 per decade: 0.0001 to 1000 XFG, 0.01 to 300 HEAT). A transaction with an off-table output is refused by the pool and by blocks. CD terms, LP shares, DIGM, pool markers, escrows and legacy multisig keep exact amounts. Legacy outputs stay spendable.
+- Coinbase pays the miner the note split of the reward rounded down to 0.0001 XFG; what it cannot pay is not generated. The quarterly re-mint payout is at most 12 notes, the rest stays due.
+- Minimum fee is max(0.0008 XFG, 0.0001 XFG per output), enforced by blocks as well as the pool. A fusion pays none and returns its input total as the note split.
+- HEAT below 0.01 that consensus fixes exactly (limit-order withdrawal, legacy HEAT input) leaves the transaction through the dust tag 0x10 into the AuntPoLHearth HEAT reserve.
+- A ring index (per input type, asset and amount) refuses a spend that would hold more spent key images than it has ring-spendable outputs.
+- Wallets build v11-shaped transactions from two pool lifetimes before the fork. Wallets older than this release build non-canonical outputs and below-floor fees; their transactions are refused from the first v11 block, so wallets, pools and exchanges must upgrade before height 1,111,111.
+- New SwapXFG escrow funding is refused from the same point: the funding transaction (one exact input, no fee) cannot meet the rules. Claims and refunds of escrows funded earlier pay note outputs above the floor. Peers that sign the key exchange without the note-settlement marker are refused before funding.
+- Block cache archive version 28: a cache from an earlier build is rebuilt.
+
+---
+
 ## Cross-Chain Atomic Swaps (SwapXFG) — continued
 
 - SwapXFG TUI adopts the swap daemon's dynamic pair catalog (46 ids: 25 ACTIVE,

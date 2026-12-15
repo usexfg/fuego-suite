@@ -38,6 +38,7 @@
 
 #include "CryptoNoteConfig.h"
 #include "SubaddressTx.h"
+#include "WalletOutputs.h"
 
 using namespace Logging;
 using namespace Crypto;
@@ -169,7 +170,7 @@ bool constructTransaction(
 
   // "Shuffle" outs
   std::vector<TransactionDestinationEntry> shuffled_dsts(destinations);
-  std::sort(shuffled_dsts.begin(), shuffled_dsts.end(), [](const TransactionDestinationEntry& de1, const TransactionDestinationEntry& de2) { return de1.amount < de2.amount; });
+  shuffleThenSortByAmount(shuffled_dsts, [](const TransactionDestinationEntry& destination) { return destination.amount; });
 
   SubaddressOutputPlan subPlan;
   if (!planSubaddressOutputs(

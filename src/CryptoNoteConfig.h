@@ -60,6 +60,9 @@ const uint64_t MINIMUM_FEE_V2 = UINT64_C(80000); /* 0.008 XFG  (80Kilofire) */
 const uint64_t MINIMUM_FEE_8KH =
     UINT64_C(8000); /* 0.0008 XFG (8Kilofire)  BMv10+ Flat Fee */
 const uint64_t MINIMUM_FEE = MINIMUM_FEE_8KH;
+// v11+: the minimum fee is also 0.0001 XFG per output, so a flood of notes
+// into the denomination bins costs in proportion to its size.
+const uint64_t MINIMUM_FEE_PER_OUTPUT = UINT64_C(1000);
 
 // MAINNET banking fees (0.1% of AMOUNT_TIER)
 const uint64_t BANK_FEE_TIER_0 =
@@ -410,6 +413,24 @@ const uint64_t HEAT_MINT_MIN_HEAT = 1000000; // 0.1 HEAT minimum mint
 // self-funding and needs no PWR transfer.
 const uint64_t HEAT_MINT_PREMIUM_BPS =
     100; // 1.0% of the burn → AuntPoLHearth XFG + HEAT legs (v11+)
+
+// v11+ note denominations, descending, atomic units: 1 and 3 per decade
+// (docs/plans/2026-12-08-pq-public-amount-binned-notes.md §5.2). From v11
+// every new note output of an asset is one of its values; larger amounts
+// repeat the top note.
+const std::vector<uint64_t> XFG_NOTE_DENOMINATIONS = {
+    10000000000, 3000000000, 1000000000, 300000000, 100000000, // 1000 .. 10 XFG
+    30000000,    10000000,   3000000,    1000000,   300000,    // 3 .. 0.03 XFG
+    100000,      30000,      10000,      3000,      1000,      // 0.01 .. 0.0001 XFG
+};
+// v11+: a quarter's re-mint payout is at most this many notes; the rest stays
+// due. A miner reward under 1000 XFG splits into at most 28 notes, so a
+// coinbase carries at most 40 outputs.
+const size_t REMINT_PAYOUT_MAX_NOTES = 12;
+const std::vector<uint64_t> HEAT_NOTE_DENOMINATIONS = {
+    3000000000, 1000000000, 300000000, 100000000, 30000000, // 300 .. 3 HEAT
+    10000000,   3000000,    1000000,   300000,    100000,   // 1 .. 0.01 HEAT
+};
 
 // HEAT output bill denominations (descending, in atomic units).
 // Every HEAT mint decomposes into these standard sizes so outputs pool

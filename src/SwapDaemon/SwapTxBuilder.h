@@ -23,6 +23,8 @@
 #include <vector>
 #include <string>
 
+namespace CryptoNote { class Currency; }
+
 namespace XfgSwap {
 
 // State for collaborative ring signature between Alice and Bob.
@@ -75,6 +77,43 @@ public:
   static constexpr size_t MIN_RING_SIZE = 9;
   // Minimum fee in atomic units (0.001 XFG)
   static constexpr uint64_t MIN_FEE = 10000;
+
+  // What an escrow spend pays out. From v11 every key output is a note, so the
+  // destination amount is a note split and whatever falls below the smallest
+  // note joins the network fee, which also covers the per-output floor. Notes
+  // are valid before v11 as well, so the plan is built unconditionally; both
+  // parties derive it from the agreed amounts alone.
+  struct EscrowSpendOutputs {
+    std::vector<uint64_t> destinationAmounts;
+    uint64_t fee = 0;
+  };
+
+  // False when the escrow cannot cover the network fee the outputs need.
+  static bool planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t networkFee, EscrowSpendOutputs& plan);
+
+  // Destination notes, largest first.
+  static void appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
+                                       const Crypto::PublicKey& destinationKey);
+
+  // The maker's unilateral refund after the timeout: pays the escrow minus the
+  // network fee back to our swap key, signed with a plain Schnorr signature.
+  static bool buildSignedDirectRefundTx(const SwapParams& params, CryptoNote::Transaction& tx);
+
+  // Empty when new swaps may start with the next block at `nextBlockHeight`;
+  // otherwise the reason, naming the first v11 height. Funding is valid only
+  // before v11, and a transaction built now can be mined up to two pool
+  // lifetimes later, so the refusal starts that early (walletRulesVersion).
+  static std::string newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
+  static std::string newSwapRefusal(uint32_t nextBlockHeight);
+
+  // A persisted refund is replaced only when it breaks the v11 note rules, the
+  // node answered that it does not have it, and the escrow is confirmed unspent.
+  // An RPC failure or a spent escrow keeps the persisted refund and its txid.
+  static bool refundNeedsRebuild(bool persistedMeetsNoteRules, NodeLookup persistedTx, SpentState escrow);
+
+  // True when every key output of the escrow spend is a note and its fee (the
+  // escrow amount less its outputs) meets the v11 floor for that output count.
+  static bool escrowSpendMeetsNoteRules(const CryptoNote::Transaction& tx, uint64_t escrowAmount);
 
   // F8: once the daemon's tip block is v11, a key-input tx carries the filler
   // 0x09 janus base of its tx secret. Fails if the daemon cannot be asked.

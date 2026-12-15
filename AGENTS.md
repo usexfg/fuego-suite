@@ -92,6 +92,16 @@ NOT protocol earnings:
 5. AMM backstop: unfilled user deposits vs constant-product curve at live spot, capped by `HEARTH_BACKSTOP_MAX_BPS`
 6. Write P_clear + depth stats to block header; AuntPoLHearth epoch work when the epoch closes
 
+### Phase 0 note rules (v11+, owner decision 2026-12-09)
+Plan: `docs/plans/2026-12-08-pq-public-amount-binned-notes.md` §9 Phase 0. All of it activates with v11 (mainnet 1,111,111); blocks before v11 replay unchanged.
+- **Canonical notes.** Every new XFG key output, HEAT commitment output (`HEAT_TERM`, term 0) and swap-receive XFG commitment is a note: 1 and 3 per decade (`XFG_NOTE_DENOMINATIONS` 0.0001 to 1000 XFG, `HEAT_NOTE_DENOMINATIONS` 0.01 to 300 HEAT; larger amounts repeat the top note). Positions keep exact amounts: CD terms, LP shares, DIGM, pool markers, swap escrows, legacy multisig. Legacy outputs stay spendable as inputs. `validateSettlement` and the pool refuse an off-table output.
+- **Coinbase.** The miner part is the note split of the reward rounded down to 0.0001 XFG; the part it cannot pay is never generated (`getBlockReward`, so `already_generated_coins` counts only what was paid). A quarter's re-mint payout is at most `REMINT_PAYOUT_MAX_NOTES` (12) notes, the rest stays due (`remintDue`).
+- **Fee floor.** Minimum fee = max(0.0008 XFG, 0.0001 XFG per output), enforced by blocks (`paysMinimumFee`) and the pool. A fusion pays none and returns its input total as the note split.
+- **HEAT dust sink.** Tag 0x10 (`TransactionExtraHeatDust`): HEAT below the smallest HEAT note (0.01), where consensus fixes the amount (limit-order withdrawal, legacy HEAT input), leaves the transaction into the AuntPoLHearth HEAT reserve (`m_auntPolHearthHeatReserve`, the same ledger as the 0xFF HEAT fund). Not on a mint, not twice, not zero, not on the coinbase, and not in a pre-v11 block (`parseTransactionExtraAt`).
+- **Legacy spend cap.** A ring index (key input, or commitment spend and transfer per asset class, per amount) refuses a spend that would hold more key images than it holds ring-spendable outputs (`LegacySpendCap`; block cache v28).
+- **Declared payouts** (HEAT mint, AMM output, LP minimums, CD claims) are upper bounds: wallets round them down to notes and the paying pool keeps the remainder. XFG below a note joins the fee.
+- **Wallets.** `walletRulesVersion` leads the fork by two pool lifetimes: wallets build v11-shaped transactions (notes, fee floor) that are valid before and after the fork. Forms only v11 accepts (HEAT dust tag, note fusion) are refused until the next block is v11. New swap funding is refused from the same point: the escrow funding transaction (one exact input, no fee) cannot meet the rules.
+
 ### Cryptographic Primitives
 - Ring signatures: MLSAG with OSPEAD decoy selection
 - Commitments: Pedersen (RingCT)

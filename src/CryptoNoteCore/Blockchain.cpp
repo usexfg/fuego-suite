@@ -43,6 +43,7 @@
 #include "../crypto/crypto.h"
 #include "../Common/StringTools.h"
 #include "CommitmentIndex.h"
+#include "NoteDenominations.h"
 #include "CryptoNoteConfig.h"
 #include "OrderbookIndex.h"
 #include "OrderbookMempool.h"
@@ -79,7 +80,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 27  // v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 28  // v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -173,6 +174,7 @@ bool isHeatwaveTag(const TransactionExtraField& f) {
          f.type() == typeid(TransactionExtraCdCreationFee) ||
          f.type() == typeid(TransactionExtraRemintBurn) ||
          f.type() == typeid(TransactionExtraAuntPolFee) ||
+         f.type() == typeid(TransactionExtraHeatDust) ||
          f.type() == typeid(TransactionExtraCdBonusClaim);
 }
 
@@ -309,6 +311,33 @@ uint64_t declaredAuntPolFee(const CryptoNote::Transaction& tx) {
   if (!parseTransactionExtra(tx.extra, fields)) return 0;
   for (const auto& f : fields) {
     if (f.type() == typeid(TransactionExtraAuntPolFee)) return boost::get<TransactionExtraAuntPolFee>(f).amount;
+  }
+  return 0;
+}
+
+// From v11 an output later spent in a ring of its amount is a note of its
+// asset. CD terms, LP shares and DIGM are ring-spendable by amount but are
+// positions that keep exact amounts by design, as are markers and escrows.
+bool followsNoteRule(const CryptoNote::Currency& currency, const CryptoNote::TransactionOutput& out) {
+  using namespace CryptoNote;
+  const auto& type = out.target.type();
+  if (type == typeid(KeyOutput)) return isCanonicalNote(AssetType::XFG, out.amount);
+  if (type == typeid(MultisignatureOutput) || type == typeid(TransactionOutputSwapEscrow)) return true;
+  if (type != typeid(TransactionOutputCommitment)) return false;
+  const uint32_t term = boost::get<TransactionOutputCommitment>(out.target).term;
+  if (term == parameters::HEAT_TERM || term == parameters::TERM_REGULAR) return isCanonicalNote(AssetType::HEAT, out.amount);
+  if (term == parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG) return isCanonicalNote(AssetType::XFG, out.amount);
+  return term == parameters::DEPOSIT_TERM_LP || term == parameters::DEPOSIT_TERM_POOL_XFG ||
+         term == parameters::DEPOSIT_TERM_POOL_HEAT || term == parameters::DIGM_TERM ||
+         (term >= currency.depositMinTerm() && term <= currency.depositMaxTerm());
+}
+
+uint64_t declaredHeatDust(const CryptoNote::Transaction& tx) {
+  using namespace CryptoNote;
+  std::vector<TransactionExtraField> fields;
+  if (!parseTransactionExtra(tx.extra, fields)) return 0;
+  for (const auto& f : fields) {
+    if (f.type() == typeid(TransactionExtraHeatDust)) return boost::get<TransactionExtraHeatDust>(f).amountHeat;
   }
   return 0;
 }
@@ -503,6 +532,9 @@ public:
 
       logger(INFO) << operation << "commitment outputs";
       s(m_bs.m_indexManager.commitmentOutputs().data(), "commitment_outputs");
+
+      logger(INFO) << operation << "legacy spend cap";
+      s(m_bs.m_legacySpendCap, "legacy_spend_cap");
 
       logger(INFO) << operation << "fee pool state";
       s(m_bs.m_feePoolBalance, "fee_pool_balance");
@@ -1405,6 +1437,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
 
     m_indexManager.setReady(false);
     m_indexManager.clear();
+    m_legacySpendCap.clear();
     m_blockIndex.clear();
     m_commitmentIndex.clear();
     m_bankingIndex = BankingIndex(static_cast<BankingIndex::DepositHeight>(m_blocks.size()));
@@ -1604,6 +1637,7 @@ bool CryptoNote::Blockchain::resetAndSetGenesisBlock(const Block& b) {
   m_blockIndex.clear();
   m_indexManager.setReady(false);
   m_indexManager.clear();
+  m_legacySpendCap.clear();
 
   m_indexManager.spentKeys().clear();
   m_alternative_chains.clear();
@@ -2174,6 +2208,12 @@ bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t
   uint64_t alreadyGeneratedCoins, uint64_t fee, uint64_t& reward, int64_t& emissionChange, const std::vector<Transaction>& blockTransactions,
   uint64_t remint) {
 
+  const uint8_t blockMajorVersion = getBlockMajorVersionForHeight(height);
+  if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11 && !coinbasePaysMinerNoteSplit(b.baseTransaction, remint)) {
+    logger(ERROR, BRIGHT_RED) << "Coinbase at height " << height << " does not pay the miner the note split of its reward";
+    return false;
+  }
+
   uint64_t coinbaseTotal = 0;
   for (auto& o : b.baseTransaction.outputs) {
     coinbaseTotal += o.amount;
@@ -2181,7 +2221,7 @@ bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t
   // The quarterly re-mint returns coins generated once already: it is
   // outside the block reward and outside emission.
   if (remint > 0) {
-    if (!coinbasePaysRemint(b.baseTransaction, remint)) {
+    if (!coinbasePaysRemint(b.baseTransaction, remint, blockMajorVersion)) {
       logger(ERROR, BRIGHT_RED) << "Coinbase at height " << height << " does not re-mint the "
                                 << m_currency.formatAmount(remint) << " XFG of re-mint burns to the dev fund";
       return false;
@@ -2204,8 +2244,6 @@ bool CryptoNote::Blockchain::validate_miner_transaction(const Block& b, uint32_t
   std::vector<size_t> lastBlocksSizes;
   get_last_n_blocks_sizes(lastBlocksSizes, m_currency.rewardBlocksWindow());
   size_t blocksSizeMedian = Common::medianValue(lastBlocksSizes);
-
-  auto blockMajorVersion = getBlockMajorVersionForHeight(height);
 
   // Use deterministic height-indexed burn amount for reward calculation
   // Burns through block N-1 determine the reward for block N
@@ -3057,6 +3095,82 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const Transaction& tx, const
       }
     }
 
+  return checkLegacySpendCap(tx, SpendTally(), blockMajorVersion);
+}
+
+bool CryptoNote::Blockchain::outputsCountAsRingSpendable(uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase) {
+  if (term == parameters::DEPOSIT_TERM_POOL_XFG || term == parameters::DEPOSIT_TERM_POOL_HEAT) {
+    return false;
+  }
+  const bool refusedFromV11 = term == parameters::DIGM_TERM || minedByCoinbase;
+  return !(creatingBlockVersion >= BLOCK_MAJOR_VERSION_11 && refusedFromV11);
+}
+
+bool CryptoNote::Blockchain::commitmentSpendIndex(uint64_t amount, const std::vector<uint32_t>& outputIndexes, SpendIndex& index) const {
+  auto amountOutputs = m_indexManager.commitmentOutputs().find(amount);
+  if (amountOutputs == m_indexManager.commitmentOutputs().end() || outputIndexes.empty() ||
+      outputIndexes.front() >= amountOutputs->second.size()) {
+    return false;
+  }
+  index = SpendIndex{SpendIndexKind::Commitment,
+                     classifyCommitmentTermAsset(amountOutputs->second[outputIndexes.front()].term), amount};
+  return true;
+}
+
+uint64_t CryptoNote::Blockchain::ringSpendableOutputs(const SpendIndex& index) const {
+  if (index.kind == SpendIndexKind::Commitment) {
+    return m_legacySpendCap.eligibleCommitments(index.asset, index.amount);
+  }
+  auto amountOutputs = m_indexManager.outputs().find(index.amount);
+  return amountOutputs == m_indexManager.outputs().end() ? 0 : amountOutputs->second.size();
+}
+
+void CryptoNote::Blockchain::tallyLegacySpends(const Transaction& tx, SpendTally& pending) {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  for (const auto& input : tx.inputs) {
+    SpendIndex index;
+    if (input.type() == typeid(KeyInput)) {
+      index = SpendIndex{SpendIndexKind::Key, AssetType::XFG, boost::get<KeyInput>(input).amount};
+    } else if (input.type() == typeid(TransactionInputCommitmentSpend)) {
+      const auto& spend = boost::get<TransactionInputCommitmentSpend>(input);
+      if (!commitmentSpendIndex(spend.amount, spend.outputIndexes, index)) {
+        continue;
+      }
+    } else if (input.type() == typeid(TransactionInputCommitmentTransfer)) {
+      const auto& transfer = boost::get<TransactionInputCommitmentTransfer>(input);
+      if (!commitmentSpendIndex(transfer.amount, transfer.outputIndexes, index)) {
+        continue;
+      }
+    } else {
+      continue;
+    }
+    uint64_t& spends = pending[index];
+    spends = spends == UINT64_MAX ? spends : spends + 1;
+  }
+}
+
+bool CryptoNote::Blockchain::legacySpendFitsBesides(const Transaction& tx, const SpendTally& pending) {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  return checkLegacySpendCap(tx, pending, nextBlockMajorVersion());
+}
+
+bool CryptoNote::Blockchain::checkLegacySpendCap(const Transaction& tx, const SpendTally& pending, uint8_t blockMajorVersion) {
+  const uint8_t version = blockMajorVersion != 0 ? blockMajorVersion : nextBlockMajorVersion();
+  if (version < BLOCK_MAJOR_VERSION_11) {
+    return true;
+  }
+  SpendTally spends;
+  tallyLegacySpends(tx, spends);
+  for (const auto& spend : spends) {
+    auto pendingSpends = pending.find(spend.first);
+    const uint64_t alreadyPending = pendingSpends == pending.end() ? 0 : pendingSpends->second;
+    const uint64_t newSpends = spend.second > UINT64_MAX - alreadyPending ? UINT64_MAX : spend.second + alreadyPending;
+    if (!m_legacySpendCap.admits(spend.first, newSpends, ringSpendableOutputs(spend.first))) {
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << getObjectHash(tx) << " spends more key images of amount "
+                                 << spend.first.amount << " than its ring index holds outputs";
+      return false;
+    }
+  }
   return true;
 }
 
@@ -4219,6 +4333,12 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
         logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " settlement rejected: "
                                    << settlementError;
       }
+    }
+
+    if (isTransactionValid && !paysMinimumFee(transactions[i], blob_size, txFee, block.bl.majorVersion)) {
+      isTransactionValid = false;
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " pays fee " << m_currency.formatAmount(txFee)
+                                 << ", below the v11 minimum for " << transactions[i].outputs.size() << " outputs";
     }
 
     if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_8 && transactions[i].version > TRANSACTION_VERSION_1) {
@@ -6957,7 +7077,12 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
     const uint64_t cdFee = declaredCdCreationFee(transaction.tx);
     m_auntPolHearthPendingXfg = m_auntPolHearthPendingXfg > UINT64_MAX - cdFee ? UINT64_MAX : m_auntPolHearthPendingXfg + cdFee;
   }
+  if (block.bl.majorVersion >= BLOCK_MAJOR_VERSION_11) {
+    const uint64_t heatDust = declaredHeatDust(transaction.tx);
+    m_auntPolHearthHeatReserve = m_auntPolHearthHeatReserve > UINT64_MAX - heatDust ? UINT64_MAX : m_auntPolHearthHeatReserve + heatDust;
+  }
 
+  std::vector<std::pair<AssetType, uint64_t>> eligibleCommitmentsCreated;
   transaction.m_global_output_indexes.resize(transaction.tx.outputs.size());
   for (uint16_t output = 0; output < transaction.tx.outputs.size(); ++output) {
     if (transaction.tx.outputs[output].target.type() == typeid(KeyOutput)) {
@@ -6984,6 +7109,10 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
       ref.commitKey           = commitOut.commitKey;
       ref.term                = commitOut.term;
       amountOutputs.push_back(ref);
+      if (outputsCountAsRingSpendable(commitOut.term, block.bl.majorVersion, transactionIndex.transaction == 0)) {
+        eligibleCommitmentsCreated.emplace_back(classifyCommitmentTermAsset(commitOut.term),
+                                                transaction.tx.outputs[output].amount);
+      }
       // Track total XFG locked in CDs
       m_totalCdLocked += transaction.tx.outputs[output].amount;
       // Track DIGM supply for DIGM colored coin outputs
@@ -7267,6 +7396,13 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
     }
   }
 
+  SpendTally spends;
+  tallyLegacySpends(transaction.tx, spends);
+  m_legacySpendCap.addSpends(spends);
+  for (const auto& created : eligibleCommitmentsCreated) {
+    m_legacySpendCap.addEligibleCommitment(created.first, created.second);
+  }
+
   guard.commit();
   return true;
 }
@@ -7402,6 +7538,10 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
         continue;
       }
 
+      const uint32_t poppedTerm = ::boost::get<TransactionOutputCommitment>(output.target).term;
+      if (outputsCountAsRingSpendable(poppedTerm, majorVersion, transactionIndex.transaction == 0)) {
+        m_legacySpendCap.removeEligibleCommitment(classifyCommitmentTermAsset(poppedTerm), output.amount);
+      }
       amountOutputs->second.pop_back();
       if (amountOutputs->second.empty()) {
         m_indexManager.commitmentOutputs().erase(amountOutputs);
@@ -7451,6 +7591,10 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       }
     }
   }
+
+  SpendTally spends;
+  tallyLegacySpends(transaction, spends);
+  m_legacySpendCap.removeSpends(spends);
 
   for (size_t inputIndex = 0; inputIndex < transaction.inputs.size(); ++inputIndex) {
     const auto& input = transaction.inputs[inputIndex];
@@ -7577,6 +7721,10 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
     m_remintBurnedXfg = m_remintBurnedXfg >= remintBurn ? m_remintBurnedXfg - remintBurn : 0;
     const uint64_t cdFee = declaredCdCreationFee(transaction);
     m_auntPolHearthPendingXfg = m_auntPolHearthPendingXfg >= cdFee ? m_auntPolHearthPendingXfg - cdFee : 0;
+  }
+  if (majorVersion >= BLOCK_MAJOR_VERSION_11) {
+    const uint64_t heatDust = declaredHeatDust(transaction);
+    m_auntPolHearthHeatReserve = m_auntPolHearthHeatReserve >= heatDust ? m_auntPolHearthHeatReserve - heatDust : 0;
   }
 
   m_paymentIdIndex.remove(transaction);
@@ -8306,7 +8454,12 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
   // it is not an output the sender keeps. Markers are held apart and must be
   // covered by what the transaction declares it deposits into the pool.
   uint64_t markerXfg = 0, markerHeat = 0;
+  const bool notesOnly = m_currency.blockMajorVersionAtHeight(height) >= BLOCK_MAJOR_VERSION_11;
   for (const auto& out : tx.outputs) {
+    if (notesOnly && !followsNoteRule(m_currency, out)) {
+      error = "output amount " + std::to_string(out.amount) + " is not a note of its asset, or its type has none";
+      return false;
+    }
     const bool commitment = out.target.type() == typeid(TransactionOutputCommitment);
     const uint32_t term = commitment ? boost::get<TransactionOutputCommitment>(out.target).term : 0;
     uint64_t* slot;
@@ -8430,6 +8583,39 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
     flows.heatSink = f.amount;
   }
   // HEAT sends and market buy/sell move nothing in or out: plain balance.
+
+  // HEAT dust (v11+): HEAT below the smallest note leaves to the AuntPoLHearth HEAT
+  // reserve. A mint scan values commitment spends as XFG (AssetType.h), so a
+  // mint may not move HEAT out this way.
+  {
+    const TransactionExtraHeatDust* dust = nullptr;
+    for (const auto& f : fields) {
+      if (f.type() != typeid(TransactionExtraHeatDust)) continue;
+      if (dust) {
+        error = "HEAT dust declared twice";
+        return false;
+      }
+      dust = &boost::get<TransactionExtraHeatDust>(f);
+    }
+    if (dust) {
+      if (m_currency.blockMajorVersionAtHeight(height) < BLOCK_MAJOR_VERSION_11) {
+        error = "HEAT dust before v11";
+        return false;
+      }
+      if (kind == typeid(TransactionExtraHeatMintAuth)) {
+        error = "HEAT dust on a mint";
+        return false;
+      }
+      if (dust->amountHeat == 0 || dust->amountHeat >= smallestNote(AssetType::HEAT)) {
+        error = "HEAT dust must be above zero and below the smallest HEAT note";
+        return false;
+      }
+      if (m_auntPolHearthHeatReserve > UINT64_MAX - dust->amountHeat || !addChecked(flows.heatSink, dust->amountHeat)) {
+        error = "HEAT dust overflow";
+        return false;
+      }
+    }
+  }
 
   if (markerXfg > poolSinkXfg || markerHeat > poolSinkHeat) {
     error = "pool marker output exceeds the declared pool deposit";
@@ -8996,23 +9182,55 @@ uint64_t CryptoNote::Blockchain::remintDue(uint32_t height, uint8_t blockMajorVe
   const uint64_t epochBlocks = m_currency.isTestnet()
       ? parameters::TESTNET_EPOCH_DURATION_BLOCKS : parameters::EPOCH_DURATION_BLOCKS;
   if (height % (parameters::FCI_EPOCHS_PER_QUARTER * epochBlocks) != 0) return 0;
-  return m_remintBurnedXfg > m_remintedXfg ? m_remintBurnedXfg - m_remintedXfg : 0;
+  const uint64_t due = m_remintBurnedXfg > m_remintedXfg ? m_remintBurnedXfg - m_remintedXfg : 0;
+  return payableInNotes(AssetType::XFG, due, parameters::REMINT_PAYOUT_MAX_NOTES);
 }
 
-bool CryptoNote::Blockchain::coinbasePaysRemint(const Transaction& coinbase, uint64_t amount) const {
-  if (coinbase.outputs.empty()) return false;
-  const size_t index = coinbase.outputs.size() - 1;
-  const TransactionOutput& out = coinbase.outputs[index];
-  if (out.amount != amount || out.target.type() != typeid(KeyOutput)) return false;
+// Before v11 the re-mint is the coinbase's last output; from v11 it is the
+// last outputs, one per note of its split.
+bool CryptoNote::Blockchain::coinbasePaysRemint(const Transaction& coinbase, uint64_t amount,
+                                                uint8_t blockMajorVersion) const {
+  std::vector<uint64_t> payout;
+  if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) {
+    if (splitIntoNotes(AssetType::XFG, amount, payout) != 0) return false;
+  } else {
+    payout.push_back(amount);
+  }
+  if (payout.empty() || coinbase.outputs.size() < payout.size()) return false;
   AccountPublicAddress devFund;
   Crypto::SecretKey devViewSecret;
   Crypto::KeyDerivation derivation;
-  Crypto::PublicKey expected;
-  return m_currency.devFundAddress(devFund) &&
-         Common::podFromHex(std::string(FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX), devViewSecret) &&
-         Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(coinbase.extra), devViewSecret, derivation) &&
-         Crypto::derive_public_key(derivation, index, devFund.spendPublicKey, expected) &&
-         expected == boost::get<KeyOutput>(out.target).key;
+  if (!m_currency.devFundAddress(devFund) ||
+      !Common::podFromHex(std::string(FUEGO_DEV_FUND_VIEW_SECRET_KEY_HEX), devViewSecret) ||
+      !Crypto::generate_key_derivation(getTransactionPublicKeyFromExtra(coinbase.extra), devViewSecret, derivation)) {
+    return false;
+  }
+  const size_t first = coinbase.outputs.size() - payout.size();
+  for (size_t i = 0; i < payout.size(); ++i) {
+    const TransactionOutput& out = coinbase.outputs[first + i];
+    Crypto::PublicKey expected;
+    if (out.amount != payout[i] || out.target.type() != typeid(KeyOutput) ||
+        !Crypto::derive_public_key(derivation, first + i, devFund.spendPublicKey, expected) ||
+        expected != boost::get<KeyOutput>(out.target).key) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool CryptoNote::Blockchain::coinbasePaysMinerNoteSplit(const Transaction& coinbase, uint64_t remint) const {
+  std::vector<uint64_t> remintNotes;
+  splitIntoNotes(AssetType::XFG, remint, remintNotes);
+  if (coinbase.outputs.size() < remintNotes.size()) return false;
+  std::vector<uint64_t> minerAscending;
+  uint64_t minerTotal = 0;
+  for (size_t i = coinbase.outputs.size() - remintNotes.size(); i-- > 0;) {
+    const TransactionOutput& out = coinbase.outputs[i];
+    if (out.target.type() != typeid(KeyOutput) || out.amount > UINT64_MAX - minerTotal) return false;
+    minerTotal += out.amount;
+    minerAscending.push_back(out.amount);
+  }
+  return isNoteSplitOf(AssetType::XFG, minerTotal, minerAscending);
 }
 
 void CryptoNote::Blockchain::recordRemint(uint32_t height, uint64_t amount) {
@@ -9030,6 +9248,25 @@ void CryptoNote::Blockchain::unrecordRemint(uint32_t height) {
 
 bool CryptoNote::Blockchain::outputsValidForBlock(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion) {
   return check_tx_outputs(tx, height, blockMajorVersion);
+}
+
+// From v11 a block enforces the minimum fee itself; before, only the pool did.
+// A fusion transaction pays none.
+bool CryptoNote::Blockchain::paysMinimumFee(const Transaction& tx, size_t blobSize, uint64_t fee,
+                                            uint8_t blockMajorVersion) const {
+  if (blockMajorVersion < BLOCK_MAJOR_VERSION_11) return true;
+  if (fee >= m_currency.minimumFee(blockMajorVersion, tx.outputs.size())) return true;
+  return fee == 0 && m_currency.isFusionTransaction(tx, blobSize, blockMajorVersion);
+}
+
+uint64_t CryptoNote::Blockchain::nextBlockMinimumFee(size_t outputCount) {
+  const uint8_t version = nextBlockMajorVersion();
+  return version >= BLOCK_MAJOR_VERSION_11 ? m_currency.minimumFee(version, outputCount) : 0;
+}
+
+uint8_t CryptoNote::Blockchain::nextBlockMajorVersion() {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  return getBlockMajorVersionForHeight(static_cast<uint32_t>(m_blocks.size()));
 }
 
 uint64_t CryptoNote::Blockchain::blockMintCapHeat() {

@@ -22,6 +22,16 @@ target_link_libraries(getblocktemplate_blob_tests PRIVATE
 add_test(NAME getblocktemplate_blob_tests COMMAND getblocktemplate_blob_tests)
 set_tests_properties(getblocktemplate_blob_tests PROPERTIES TIMEOUT 600)
 
+# get_network_summary (HTTP route and JSON-RPC method) composes the heat, amm, treasury and
+# price groups; each equals the standalone endpoint's response. Real testnet core.
+add_executable(network_summary_rpc_tests UnitTests/NetworkSummaryRpcTest.cpp)
+target_include_directories(network_summary_rpc_tests PRIVATE ${CMAKE_SOURCE_DIR}/external/gtest/include)
+target_link_libraries(network_summary_rpc_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES} gtest gtest_main)
+add_test(NAME network_summary_rpc_tests COMMAND network_summary_rpc_tests)
+set_tests_properties(network_summary_rpc_tests PROPERTIES TIMEOUT 600)
+
 # Epoch state is the same on a running node, after rebuildCache, after a block cache
 # load, and after popping the boundary block; no API can add swap fees to it.
 add_executable(epoch_swap_fee_tests CoreTests/EpochSwapFeeStateTests.cpp)

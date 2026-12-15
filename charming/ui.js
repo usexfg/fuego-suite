@@ -41,8 +41,8 @@ function row(label, value, title) {
   </div>`;
 }
 
-function card(title, rows, note) {
-  return `<section class="fuego-card">
+function card(title, rows, note, extraClass) {
+  return `<section class="fuego-card${extraClass ? ` ${extraClass}` : ''}">
     <h2 class="fuego-card-title">${esc(title)}</h2>
     <div class="fuego-rows">${rows.filter(Boolean).join('')}</div>
     ${note ? `<p class="fuego-note">${note}</p>` : ''}
@@ -3046,7 +3046,7 @@ function frame(inner, meta) {
       <div class="fuego-brand">
         <img class="fuego-logo" alt="Fuego emblem" src="${logoImg}">
         <div>
-          <h1 class="fuego-title">Fuego Network Stats</h1>
+          <h1 class="fuego-title">Fuego Reserve Network Stats</h1>
           <p class="fuego-sub">${meta}</p>
         </div>
       </div>
@@ -3168,8 +3168,6 @@ function renderSummary(summary) {
       : totalTvlXfg !== null && heatPerXfg
         ? totalTvlXfg * heatPerXfg
         : null;
-  const ammHeat = ammValueXfg !== null && heatPerXfg ? ammValueXfg * heatPerXfg : null;
-  const cdHeat = cdValueXfg !== null && heatPerXfg ? cdValueXfg * heatPerXfg : null;
 
   const epochDuration = dec(feePoolInfo.epoch_duration) ||
     (String(info.network || '').toLowerCase() === 'testnet' ? 10 : 900);
@@ -3186,11 +3184,9 @@ function renderSummary(summary) {
     <div class="fuego-hero-value">${tvlHeat !== null ? `${num(tvlHeat, 2)} HΞ∆Ŧ` : dash}</div>
     <div class="fuego-hero-sub">
       ${totalTvlUsd !== null ? `≈ $${num(totalTvlUsd, 2)}${hearthstone > 0 ? ` at HEARTHSTONE $${fixed(hearthstone, 4)}` : ''} · ` : ''}
-      AMM ${ammHeat !== null ? `${num(ammHeat, 2)} HΞ∆Ŧ` : '—'}
+      Hearth ${num(reserveXfg, 2)} XFG / ${num(reserveHeat, 2)} HΞ∆Ŧ
       <span class="fuego-sep">·</span>
-      locked CDs ${cdHeat !== null ? `${num(cdHeat, 2)} HΞ∆Ŧ` : '—'}
-      <span class="fuego-sep">·</span>
-      1 HΞ∆Ŧ = ${xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : '—'}
+      CDs ${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ
     </div>
     <p class="fuego-caveat">*HΞ∆Ŧ is used here only as a purchasing-power unit of account:
       TVL in USD ÷ HEARTHSTONE. It is a display reference and should not be conflated
@@ -3212,7 +3208,7 @@ function renderSummary(summary) {
       row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ`),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
       row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`),
-    ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault; the CD share is the protocol cut paid to CD holders.')}
+    ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault; the CD share is the protocol cut paid to CD holders.', 'fuego-card-wide')}
 
     ${card('HEAT', [
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),

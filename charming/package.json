@@ -5,7 +5,7 @@
   "type": "module",
   "dependencies": {},
   "charming": {
-    "name": "Fuego Network Stats",
+    "name": "Fuego Reserve Network Stats",
     "permissions": {
       "server": {
         "fetch": ["https://seducing-battered-exclusive.ngrok-free.dev"]

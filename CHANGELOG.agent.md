@@ -1,3 +1,28 @@
+## Charming app: Fuego Reserve Network Stats, full-width epoch audit, native Hearth numbers (rev 22)
+
+**Started**: 2026-12-14
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 22 published and rendered anonymously)
+**Scope**: `charming/{package.json,ui.js,styles.css}`
+
+Owner request: full-width epoch audit card, keep Hearth numbers in their native units (not "2,000 HΞ∆Ŧ"), and rename the app to Fuego Reserve Network Stats.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `card()` takes an optional extra class; the EPOCH AUDIT card gets `fuego-card-wide` so it spans the grid like the hero | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 2 | Hero sub-line keeps Hearth native: `Hearth 8,000 XFG / 1,000 HΞ∆Ŧ` and `CDs 0 HΞ∆Ŧ`; the AMM HEAT-nominal "2,000 HΞ∆Ŧ" component is removed (the TVL hero itself stays HΞ∆Ŧ nominal as requested earlier) | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 3 | Title renamed to "Fuego Reserve Network Stats" in the page heading and in `charming.name` | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 4 | Follow-up: on narrow screens the grid track was forced to the table's nowrap min-content width (horizontal page scroll). Add `min-width: 0` to grid children so every card, including the epoch audit, is truly full width and the table scrolls inside its wrapper | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 5 | Republish rev 21 then rev 22 and verify anonymously: no page overflow (`scrollWidth == clientWidth`), epoch/hero/grid all 425.8px at a 468px viewport, 100 table rows, title and Hearth sub-line correct, zero console errors | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-14 |
+| Tests pass | anonymous rev 22 render measurements above | DeepSeek V4.1 Flash 2026-12-14 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-14 |
+
+---
+
 ## Charming app: Sovereign Liquidity title over AuntPoL + PWR (rev 20)
 
 **Started**: 2026-12-14

@@ -20,6 +20,7 @@
 #include <future>
 #include <unordered_map>
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <limits>
 
@@ -2855,6 +2856,27 @@ bool RpcServer::on_get_fee_pool_info(const COMMAND_RPC_GET_FEE_POOL_INFO::reques
   res.total_cd_locked = m_core.get_blockchain_storage().getTotalCdLocked();
   res.current_epoch_number = (epochDuration > 0) ? (height / epochDuration) : 0;
   res.epoch_duration = epochDuration;
+
+  // Estimated CD APY from the last settled per-epoch rate. The rate is the
+  // CD yield share per epoch over locked HEAT, so compounding it over a year
+  // of epochs gives the estimate. Real yield only: a zero rate is a zero APY.
+  uint64_t epochFeeRate = 0;
+  const uint32_t rateEpoch = (res.current_epoch_number > 0)
+    ? static_cast<uint32_t>(res.current_epoch_number - 1) : 0;
+  m_core.getCommitmentEpochFeeRate(rateEpoch, epochFeeRate);
+  res.epoch_fee_rate = epochFeeRate;
+  {
+    const double perEpoch = static_cast<double>(epochFeeRate) /
+      static_cast<double>(CryptoNote::parameters::FEE_POOL_RATE_PRECISION);
+    const double epochsPerYear = (365.25 * 24.0 * 3600.0) /
+      (static_cast<double>(epochDuration) * static_cast<double>(CryptoNote::parameters::DIFFICULTY_TARGET));
+    const double apy = (perEpoch > 0.0 && epochsPerYear > 0.0)
+      ? (std::pow(1.0 + perEpoch, epochsPerYear) - 1.0) * 100.0 : 0.0;
+    char apyBuf[32];
+    snprintf(apyBuf, sizeof(apyBuf), "%.2f", apy);
+    res.est_apy = apyBuf;
+  }
+
   res.status = CORE_RPC_STATUS_OK;
   return true;
 }

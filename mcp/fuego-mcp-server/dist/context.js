@@ -411,7 +411,7 @@ get_network_summary
                   release_root: { merkle_root, count, status },
                   fee_pool_info: { fee_pool_balance, treasury_balance,
                   current_epoch_swap_fees, total_cd_locked, current_epoch_number,
-                  epoch_duration, ... },
+                  epoch_duration, epoch_fee_rate, est_apy, ... },
                   public_audit: { ... },
                   recent_blocks: [{ height, hash, timestamp, tx_count, difficulty,
                   cumul_size }, ...],

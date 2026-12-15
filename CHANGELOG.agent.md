@@ -1,3 +1,33 @@
+## fee_pool_info: CD fee rate + Est APY; Charming card consolidation (rev 25)
+
+**Started**: 2026-12-14
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (daemon rebuilt and restarted; rev 25 published and rendered anonymously)
+**Scope**: `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.cpp`, `mcp/fuego-mcp-server/src/context.ts` (+ rebuilt `dist`), `charming/ui.js`
+
+Owner request: swap fees are in XFG; no rollover vault; remove CD share and AuntPoL from the epoch card; merge the price stats into the Hearth Floor card, drop the price card and make Hearth Floor full width; remove burned/reminted from HEAT and add an Est APY; remove burned total from Protocol Held; add total burned and Eternal Flame to XFG SUPPLY; and find a better word than "burned" for XFG used to mint HΞ∆Ŧ.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `fee_pool_info` gains `epoch_fee_rate` (last settled per-epoch CD rate, fixed point) and `est_apy` (annualized percent, geometric over epochs per year from the 900-block epoch and 480 s target) | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 2 | EPOCH AUDIT: swap fees, CD yield pool and bonus vault shown in XFG; rollover vault, CD share and AuntPoL rows removed | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 3 | HEARTH FLOOR absorbs HEARTHSTONE and XFG spot; the PRICE card is removed; Hearth Floor is full width | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 4 | HEAT: burned and reminted removed, Est APY added | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 5 | PROTOCOL HELD: burned total removed | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 6 | XFG SUPPLY: total burned and Eternal Flame added, with the Eternal Flame share of burned | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 7 | Rebuild `make -j12`, restart the daemon, verify `est_apy` and `epoch_fee_rate` are served | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 8 | Republish rev 24 then rev 25 (epoch note still named the CD share) and verify anonymously: no PRICE card, epoch rows clean, fees in XFG, Est APY present, supply burn rows present, zero console errors | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+
+Naming: a shortlist for "total burned" is in the owner reply (mint input / mint volume / converted / committed / consumed / HEAT collateral / routed to mint); the owner has not picked one yet, so the row keeps its current label.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | full `make -j12` passed; `fuegod` relinked; MCP `npm run build` passed | DeepSeek V4.1 Flash 2026-12-14 |
+| Tests pass | live summary: `epoch_fee_rate 0`, `est_apy 0.00` (no CD locked, no fees yet); anonymous rev 25 render matches the requested card set and rows | DeepSeek V4.1 Flash 2026-12-14 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-14 |
+
+---
+
 ## get_network_summary: xfg_supply group; Charming supply-first layout, Protocol Held (rev 23)
 
 **Started**: 2026-12-14

@@ -3102,6 +3102,9 @@ function renderSummary(summary) {
   const auditTreasury = audit.treasury_accounts || {};
   const auditHearth = audit.hearth_pool || {};
   const pwr = audit.swf_accounts || {};
+  const totalBurnedXfg = fmtXfg(treasury.total_burned_xfg);
+  const eternalFlameXfg = fmtXfg(audit.eternal_flame_burn_total_xfg);
+  const eternalShare = totalBurnedXfg > 0 ? (eternalFlameXfg / totalBurnedXfg) * 100 : null;
 
   // HEAT/XFG both directions. The pool reserves are the source of truth and
   // keep the launch 8,000 XFG / 1,000 HΞ∆Ŧ seed at exactly 8 XFG per HΞ∆Ŧ.
@@ -3202,53 +3205,46 @@ function renderSummary(summary) {
       barRow('Progress', epochPct, epochPct !== null
         ? `${num(epochPct, 1)}% · ${num(epochBlocks, 0)}/${num(epochDuration, 0)} blocks`
         : dash),
-      row('Swap fees this epoch', heatCell(feePoolInfo.current_epoch_swap_fees)),
-      row('CD yield pool', heatCell(feePoolInfo.fee_pool_balance)),
-      row('Bonus vault', heatCell(feePoolInfo.bonus_vault_balance)),
-      row('Rollover vault', heatCell(feePoolInfo.rollover_vault_balance)),
+      row('Swap fees this epoch', `${num(fmtXfg(feePoolInfo.current_epoch_swap_fees), 2)} XFG`),
+      row('CD yield pool', `${num(fmtXfg(feePoolInfo.fee_pool_balance), 2)} XFG`),
+      row('Bonus vault', `${num(fmtXfg(feePoolInfo.bonus_vault_balance), 2)} XFG`),
       row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ`),
-      row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`),
-    ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault; the CD share is the protocol cut paid to CD holders.', 'fuego-card-wide')}
+    ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault.', 'fuego-card-wide')}
 
     ${card('XFG SUPPLY', [
       row('Emitted', `${num(fmtXfg(xfgSupply.total_supply), 2)} XFG`),
       row('Max supply', `${num(fmtXfg(xfgSupply.max_supply), 2)} XFG`),
       row('Unminted', `${num(fmtXfg(xfgSupply.remaining_supply), 2)} XFG`),
+      row('Total burned', `${num(totalBurnedXfg, 2)} XFG`),
+      row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}% of burned` : ''}`),
       row('Last block reward', `${num(fmtXfg(xfgSupply.last_block_reward), 7)} XFG`),
-    ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap. Burn tallies are reported separately under Protocol Held.')}
+    ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap. "Burned" XFG was used to mint HΞ∆Ŧ: half is recycled to the Eternal Flame and half to the Private Wealth Reserve, so it is not destruction in the usual sense.')}
 
     ${card('HEAT', [
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
       row('On deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
-      row('Burned', heatCell(heat.total_burned_xfg)),
-      row('Reminted', heatCell(heat.reminted_xfg)),
+      row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
       row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / HΞ∆Ŧ` : dash),
     ])}
 
     ${card('HEARTH FLOOR', [
       row('XFG reserve', `${num(reserveXfg, 2)} XFG`),
       row('HΞ∆Ŧ reserve', `${num(reserveHeat, 2)} HΞ∆Ŧ`),
+      row('HEARTHSTONE', hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash),
+      row('XFG spot', xfgSpotUsd > 0 ? `$${fixed(xfgSpotUsd, 4)}` : dash),
       row('1 HΞ∆Ŧ', xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : dash),
       row('1 XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} HΞ∆Ŧ` : dash),
       row('LP shares', num(amm.total_lp_shares, 0)),
-      row('Epoch swap fees', heatCell(amm.epoch_swap_fees)),
+      row('Epoch swap fees', `${num(fmtXfg(amm.epoch_swap_fees), 2)} XFG`),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-    ])}
+    ], 'Launch ratio 1 HΞ∆Ŧ = 8 XFG (8:1); the inverse is 0.125 HΞ∆Ŧ per XFG (1:8). The pool reserves set the spot.', 'fuego-card-wide')}
 
-    ${card('PRICE', [
-      row('HEARTHSTONE', hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash),
-      row('XFG spot', xfgSpotUsd > 0 ? `$${fixed(xfgSpotUsd, 4)}` : dash),
-      row('XFG / HΞ∆Ŧ', xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : dash),
-      row('HΞ∆Ŧ / XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} HΞ∆Ŧ` : dash),
-    ], 'Launch ratio 1 HΞ∆Ŧ = 8 XFG (8:1). The inverse is 0.125 HΞ∆Ŧ per XFG (1:8).')}
 
     ${card('PROTOCOL HELD', [
       row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`, 'Protocol-owned liquidity in the Hearth pool'),
       row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`, 'Protocol-owned HΞ∆Ŧ position'),
       row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
       row('PWR wealth reserve', pwrNominal !== null ? `${num(pwrNominal, 2)} HΞ∆Ŧ` : dash, `Private Wealth Reserve: ${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ vault + ${num(fmtXfg(pwr.vault_swf_xfg), 2)} XFG vault, valued at the Hearth spot`),
-      row('Burned total', heatCell(treasury.total_burned_xfg)),
       row('Removed from circulation', heatCell(audit.xfg_removed_from_circulation_total)),
     ], 'Protocol-held liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR).')}
 

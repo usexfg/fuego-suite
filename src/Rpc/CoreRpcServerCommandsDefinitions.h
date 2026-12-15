@@ -2059,6 +2059,8 @@ struct COMMAND_RPC_GET_FEE_POOL_INFO {
     uint64_t total_cd_locked;
     uint64_t current_epoch_number;
     uint64_t epoch_duration;            // blocks per epoch (mainnet 900, testnet 10)
+    uint64_t epoch_fee_rate;            // last settled CD rate per epoch, FEE_POOL_RATE_PRECISION fixed point
+    std::string est_apy;                // annualized estimate from that rate, percent
     std::string status;
 
     void serialize(ISerializer& s) {
@@ -2070,6 +2072,8 @@ struct COMMAND_RPC_GET_FEE_POOL_INFO {
       KV_MEMBER(total_cd_locked)
       KV_MEMBER(current_epoch_number)
       KV_MEMBER(epoch_duration)
+      KV_MEMBER(epoch_fee_rate)
+      KV_MEMBER(est_apy)
       KV_MEMBER(status)
     }
   };

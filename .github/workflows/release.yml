@@ -10,17 +10,16 @@ env:
 jobs:
   # ── macOS ──
   build-macos:
-    name: macOS (${{ matrix.arch }})
+    name: macOS (${{ matrix.os }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: macos-13
-            arch: intel
-            brew_prefix: /usr/local
-          - os: macos-14
+          - os: macos-15
             arch: apple
-            brew_prefix: /opt/homebrew
+          - os: macos-26
+            arch: apple
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
@@ -29,22 +28,23 @@ jobs:
         with: { go-version: stable }
 
       - name: Install dependencies
-        run: brew install boost@1.85 openssl@3 icu4c jsoncpp cmake ninja
+        run: brew install boost openssl@3 icu4c jsoncpp secp256k1 cmake ninja
 
       - name: Build C++
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch == 'intel' && 'x86_64' || 'arm64' }} \
-            -DBOOST_ROOT=${{ matrix.brew_prefix }}/opt/boost@1.85 \
-            -DOPENSSL_ROOT_DIR=${{ matrix.brew_prefix }}/opt/openssl@3 \
-            -DICU_ROOT=${{ matrix.brew_prefix }}/opt/icu4c
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DBOOST_ROOT="$(brew --prefix boost)" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DICU_ROOT="$(brew --prefix icu4c)" \
+            -DUSE_VENDORED_SECP256K1=OFF
           cmake --build build -j$(sysctl -n hw.logicalcpu)
 
       - name: Build Go
         run: |
           cd tui && go build -o ../fuego-tui && cd ..
-          cd swapxfg && go build -o ../swapxfg . && cd ..
+          cd swapxfg && go build -o ../swapxfg-bin . && cd ..
 
       - name: Package
         id: pkg
@@ -54,13 +54,16 @@ jobs:
           mkdir "$name"
           for f in build/src/*; do [[ -x $f && -f $f ]] && strip "$f" && cp "$f" "$name/"; done
           cp fuego-tui "$name/"
-          cp swapxfg "$name/"
+          cp swapxfg-bin "$name/swapxfg"
           zip -r "$name".zip "$name"
           sha=$(shasum -a 256 "$name".zip | awk '{print toupper($1)}')
           echo "asset=$name.zip" >> $GITHUB_OUTPUT
           echo "sha=$sha" >> $GITHUB_OUTPUT
 
+      # Both runners build arm64; publish one so the artifact name and release
+      # asset stay unique (upload-artifact@v4 rejects duplicate names).
       - uses: actions/upload-artifact@v4
+        if: matrix.os == 'macos-15'
         with:
           name: macos-${{ matrix.arch }}
           path: ${{ steps.pkg.outputs.asset }}
@@ -83,13 +86,16 @@ jobs:
 
       - name: Build C++
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
           make -C build -j$(nproc)
+
+      - name: Hash vectors (same flags as the shipped daemon)
+        run: ctest --test-dir build -R hash_vectors --output-on-failure --no-tests=error
 
       - name: Build Go
         run: |
           cd tui && go build -o ../fuego-tui && cd ..
-          cd swapxfg && go build -o ../swapxfg . && cd ..
+          cd swapxfg && go build -o ../swapxfg-bin . && cd ..
 
       - name: Package
         id: pkg
@@ -99,7 +105,7 @@ jobs:
           mkdir "$name"
           for f in build/src/*; do [[ -x $f && -f $f ]] && strip "$f" && cp "$f" "$name/"; done
           cp fuego-tui "$name/"
-          cp swapxfg "$name/"
+          cp swapxfg-bin "$name/swapxfg"
           tar -czf "$name".tar.gz "$name"
           sha=$(sha256sum "$name".tar.gz | awk '{print toupper($1)}')
           echo "asset=$name.tar.gz" >> $GITHUB_OUTPUT
@@ -122,7 +128,7 @@ jobs:
         with: { go-version: stable }
 
       - name: Add msbuild to PATH
-        uses: microsoft/setup-msbuild@v1.1
+        uses: microsoft/setup-msbuild@v2
 
       - name: Install OpenSSL
         shell: pwsh
@@ -168,7 +174,7 @@ jobs:
           $vcpkgDir = if (Test-Path "C:\vcpkg") { "C:\vcpkg" } else { "$env:VCPKG_INSTALLATION_ROOT" }
           $toolchain = Join-Path $vcpkgDir "scripts/buildsystems/vcpkg.cmake"
           cmake -S "${{ github.workspace }}" -B "${{ github.workspace }}/build" `
-            -G "Visual Studio 17 2022" -A x64 `
+            -G "Visual Studio 18 2026" -A x64 `
             -DCMAKE_TOOLCHAIN_FILE="$toolchain" `
             -DBOOST_ROOT="C:\boost" `
             -DBOOST_LIBRARYDIR="C:\boost\lib" `
@@ -206,61 +212,28 @@ jobs:
   # ── Raspberry Pi ARM64 ──
   build-raspberry-pi:
     name: Raspberry Pi ARM64
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
 
-      - name: Setup Go cross-compile
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with: { go-version: stable }
 
-      - name: Install cross-compilation tools
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
-
-      - name: Create toolchain file
-        run: |
-          cat > arm64-toolchain.cmake << 'EOF'
-          set(CMAKE_SYSTEM_NAME Linux)
-          set(CMAKE_SYSTEM_PROCESSOR aarch64)
-          set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
-          set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
-          set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
-          set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
-          set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
-          EOF
-
-      - name: Build Boost 1.85 for ARM64
-        run: |
-          BOOST_VER=1.85.0
-          BOOST_UNDER=${BOOST_VER//./_}
-          wget -q "https://archives.boost.io/release/${BOOST_VER}/source/boost_${BOOST_UNDER}.tar.bz2"
-          tar -xjf "boost_${BOOST_UNDER}.tar.bz2"
-          cd "boost_${BOOST_UNDER}"
-          echo "using gcc : arm : aarch64-linux-gnu-g++ ;" > user-config.jam
-          ./bootstrap.sh
-          ./b2 --user-config=user-config.jam toolset=gcc-arm target-os=linux \
-            architecture=arm address-model=64 --prefix=/tmp/boost-arm64 \
-            --with-filesystem --with-thread --with-date_time --with-chrono \
-            --with-regex --with-serialization --with-program-options \
-            --with-coroutine --with-context --with-atomic install -j$(nproc)
+          sudo apt-get install -y build-essential cmake libboost-all-dev libssl-dev libicu-dev libjsoncpp-dev
 
       - name: Build C++
         run: |
-          cmake -B build -DCMAKE_TOOLCHAIN_FILE=arm64-toolchain.cmake \
-            -DBOOST_ROOT=/tmp/boost-arm64 -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
           make -C build -j$(nproc)
 
       - name: Build Go
-        env:
-          GOOS: linux
-          GOARCH: arm64
-          CGO_ENABLED: 0
         run: |
           cd tui && go build -o ../fuego-tui && cd ..
-          cd swapxfg && go build -o ../swapxfg . && cd ..
+          cd swapxfg && go build -o ../swapxfg-bin . && cd ..
 
       - name: Package
         id: pkg
@@ -268,9 +241,9 @@ jobs:
           ver=${GITHUB_REF_NAME}
           name="xfg-linux-arm64-${ver}"
           mkdir "$name"
-          for f in build/src/*; do [[ -x $f && -f $f ]] && aarch64-linux-gnu-strip "$f" && cp "$f" "$name/"; done
+          for f in build/src/*; do [[ -x $f && -f $f ]] && strip "$f" && cp "$f" "$name/"; done
           cp fuego-tui "$name/"
-          cp swapxfg "$name/"
+          cp swapxfg-bin "$name/swapxfg"
           tar -czf "$name".tar.gz "$name"
           sha=$(sha256sum "$name".tar.gz | awk '{print toupper($1)}')
           echo "asset=$name.tar.gz" >> $GITHUB_OUTPUT
@@ -284,7 +257,7 @@ jobs:
   # ── AppImage ──
   build-appimage:
     name: AppImage Linux
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
@@ -292,15 +265,19 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake libboost-all-dev libssl-dev libicu-dev libjsoncpp-dev wget fuse
+          sudo apt-get install -y build-essential cmake libboost-all-dev libssl-dev libicu-dev libjsoncpp-dev wget
 
       - name: Download AppImageTool
         run: |
-          wget -O appimagetool https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          wget -q -O appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum -c -
           chmod +x appimagetool
 
       - name: Build
         id: build
+        env:
+          # appimagetool is itself an AppImage; runners have no FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
           ver=${GITHUB_REF_NAME}
           name="xfg-linux-appimage-${ver}"
@@ -346,15 +323,22 @@ jobs:
           path: ${{ steps.build.outputs.asset }}
 
   # ── Docker ──
+  # Each arch builds natively (a QEMU arm64 C++ build would exceed the job time
+  # limit); the tag job then stitches the per-arch images into one manifest.
   build-docker:
-    name: Docker Multi-Arch
-    runs-on: ubuntu-latest
+    name: Docker (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
         with: { submodules: recursive }
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -380,17 +364,18 @@ jobs:
             fuego/fuego
             ghcr.io/${{ github.repository }}
           tags: |
-            type=ref,event=tag
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag,suffix=-${{ matrix.arch }}
+            type=sha,suffix=-${{ matrix.arch }}
 
       - name: Create Dockerfile
         run: |
-          cat > Dockerfile << 'EOF'
-          FROM ubuntu:22.04 as builder
+          cat > Dockerfile.release << 'EOF'
+          FROM ubuntu:24.04 AS builder
+          ENV DEBIAN_FRONTEND=noninteractive
 
-          RUN apt-get update && apt-get install -y \
+          RUN apt-get update && apt-get install -y --no-install-recommends \
               build-essential cmake libboost-all-dev \
-              libssl-dev libicu-dev libjsoncpp-dev git \
+              libssl-dev libicu-dev libjsoncpp-dev git ca-certificates \
               && rm -rf /var/lib/apt/lists/*
 
           WORKDIR /src
@@ -399,22 +384,18 @@ jobs:
           RUN cmake -B build -DCMAKE_BUILD_TYPE=Release && \
               make -C build -j$(nproc)
 
-          FROM ubuntu:22.04
+          FROM ubuntu:24.04
+          ENV DEBIAN_FRONTEND=noninteractive
 
-          RUN apt-get update && apt-get install -y \
-              libboost-filesystem1.74.0 libboost-thread1.74.0 \
-              libboost-date-time1.74.0 libboost-chrono1.74.0 \
-              libboost-regex1.74.0 libboost-serialization1.74.0 \
-              libboost-program-options1.74.0 libboost-coroutine1.74.0 \
-              libboost-context1.74.0 libboost-atomic1.74.0 \
-              libssl3 libicu70 libjsoncpp25 ca-certificates \
+          # Boost is linked statically (Boost_USE_STATIC_LIBS ON).
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              libssl3t64 libicu74 libjsoncpp25 ca-certificates \
               && rm -rf /var/lib/apt/lists/*
 
-          COPY --from=builder /src/build/src/fuegod /usr/local/bin/
-          COPY --from=builder /src/build/src/fire_wallet /usr/local/bin/
-          COPY --from=builder /src/build/src/walletd /usr/local/bin/
-          COPY --from=builder /src/build/src/testnetd /usr/local/bin/
-          COPY --from=builder /src/build/src/test_wallet /usr/local/bin/
+          COPY --from=builder /src/build/src/fuegod /src/build/src/fire_wallet \
+               /src/build/src/walletd /src/build/src/testnetd /src/build/src/test_wallet /usr/local/bin/
+
+          RUN ! ldd /usr/local/bin/* | grep "not found"
 
           RUN useradd -m -u 1000 fuego
           USER fuego
@@ -427,21 +408,52 @@ jobs:
           CMD ["--data-dir=/home/fuego/.fuego"]
           EOF
 
-      - name: Build and push Docker images
-        uses: docker/build-push-action@v5
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          file: Dockerfile.release
+          platforms: linux/${{ matrix.arch }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
+
+  docker-manifest:
+    name: Docker Multi-Arch Manifest
+    needs: build-docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create multi-arch manifests
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          for image in fuego/fuego "ghcr.io/${GITHUB_REPOSITORY,,}"; do
+            docker buildx imagetools create \
+              -t "$image:$tag" -t "$image:latest" \
+              "$image:$tag-amd64" "$image:$tag-arm64"
+          done
 
   # ── Release ──
   release:
     name: Create Release
-    needs: [build-macos, build-ubuntu, build-windows, build-raspberry-pi, build-appimage, build-docker]
+    needs: [build-macos, build-ubuntu, build-windows, build-raspberry-pi, build-appimage, docker-manifest]
     runs-on: ubuntu-latest
     permissions:
       contents: write

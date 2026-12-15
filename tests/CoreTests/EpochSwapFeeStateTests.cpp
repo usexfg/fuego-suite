@@ -52,7 +52,7 @@
 #include "Logging/LoggerGroup.h"
 
 #include <ctime>
-#include <unistd.h>
+#include "../UniqueScratchDirectory.h"
 
 using namespace CryptoNote;
 
@@ -177,8 +177,7 @@ void writeFileBytes(const std::filesystem::path& path, const std::vector<char>& 
 }
 
 std::filesystem::path scratchDirectory(const std::string& tag) {
-  std::filesystem::path dir = std::filesystem::temp_directory_path() /
-      ("fuego_epoch_fee_" + tag + "_" + std::to_string(::getpid()));
+  std::filesystem::path dir = uniqueScratchDirectory("fuego_epoch_fee_" + tag + "_");
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
   return dir;

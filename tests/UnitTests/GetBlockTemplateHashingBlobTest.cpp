@@ -30,7 +30,7 @@
 #include "P2p/NetNode.h"
 #include "Rpc/RpcServer.h"
 #include "System/Dispatcher.h"
-#include <unistd.h>
+#include "../UniqueScratchDirectory.h"
 
 using namespace CryptoNote;
 
@@ -67,7 +67,7 @@ protected:
   uint64_t blockClock = static_cast<uint64_t>(std::time(nullptr)) - 20 * 60 * 60;
 
   void SetUp() override {
-    dataDir = std::filesystem::temp_directory_path() / ("fuego_template_blob_" + std::to_string(::getpid()));
+    dataDir = uniqueScratchDirectory("fuego_template_blob_");
     std::filesystem::remove_all(dataDir);
     std::filesystem::create_directories(dataDir);
 

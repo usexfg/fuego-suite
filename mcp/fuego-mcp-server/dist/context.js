@@ -415,6 +415,8 @@ get_network_summary
                   public_audit: { ... },
                   recent_blocks: [{ height, hash, timestamp, tx_count, difficulty,
                   cumul_size }, ...],
+                  xfg_supply: { total_supply, max_supply, remaining_supply,
+                  last_block_reward, status },
                   note }
   → Single pull composing heat_metrics + amm_pool_info + get_treasury_info +
     get_fuego_price plus every parameterless read-only single-node endpoint
@@ -425,7 +427,9 @@ get_network_summary
   → price.heat_per_xfg and price.xfg_per_heat state both directions (launch seed:
     0.125 HΞ∆Ŧ per XFG, 8 XFG per HΞ∆Ŧ). tvl values AMM reserves + locked CD HEAT
     at the pool spot in atomic XFG and USD (16,000 XFG at the launch seed).
-    recent_blocks lists the last 100 block headers, newest first.
+    recent_blocks lists the last 100 block headers, newest first. xfg_supply
+    carries the emitted total, the consensus max supply, the unminted
+    remainder and the last block reward.
 
 ### Mining
 \`\`\`

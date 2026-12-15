@@ -3089,6 +3089,7 @@ function renderSummary(summary) {
   const feePoolInfo = data.fee_pool_info || {};
   const audit = data.public_audit || {};
   const tvlInfo = data.tvl || {};
+  const xfgSupply = data.xfg_supply || {};
   const recentBlocks = Array.isArray(data.recent_blocks) ? data.recent_blocks : [];
 
   const status = data.status || 'unknown';
@@ -3210,6 +3211,13 @@ function renderSummary(summary) {
       row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`),
     ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault; the CD share is the protocol cut paid to CD holders.', 'fuego-card-wide')}
 
+    ${card('XFG SUPPLY', [
+      row('Emitted', `${num(fmtXfg(xfgSupply.total_supply), 2)} XFG`),
+      row('Max supply', `${num(fmtXfg(xfgSupply.max_supply), 2)} XFG`),
+      row('Unminted', `${num(fmtXfg(xfgSupply.remaining_supply), 2)} XFG`),
+      row('Last block reward', `${num(fmtXfg(xfgSupply.last_block_reward), 7)} XFG`),
+    ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap. Burn tallies are reported separately under Protocol Held.')}
+
     ${card('HEAT', [
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
       row('On deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
@@ -3235,14 +3243,14 @@ function renderSummary(summary) {
       row('HΞ∆Ŧ / XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} HΞ∆Ŧ` : dash),
     ], 'Launch ratio 1 HΞ∆Ŧ = 8 XFG (8:1). The inverse is 0.125 HΞ∆Ŧ per XFG (1:8).')}
 
-    ${card('SOVEREIGN LIQUIDITY', [
+    ${card('PROTOCOL HELD', [
       row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`, 'Protocol-owned liquidity in the Hearth pool'),
       row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`, 'Protocol-owned HΞ∆Ŧ position'),
       row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
       row('PWR wealth reserve', pwrNominal !== null ? `${num(pwrNominal, 2)} HΞ∆Ŧ` : dash, `Private Wealth Reserve: ${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ vault + ${num(fmtXfg(pwr.vault_swf_xfg), 2)} XFG vault, valued at the Hearth spot`),
       row('Burned total', heatCell(treasury.total_burned_xfg)),
       row('Removed from circulation', heatCell(audit.xfg_removed_from_circulation_total)),
-    ], 'Sovereign liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR).')}
+    ], 'Protocol-held liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR).')}
 
     ${card('ALIASES', [
       row('Registered', num(aliases.total ?? aliasList.length, 0)),

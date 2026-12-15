@@ -1,3 +1,29 @@
+## get_network_summary: xfg_supply group; Charming supply-first layout, Protocol Held (rev 23)
+
+**Started**: 2026-12-14
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (daemon rebuilt and restarted; rev 23 published and rendered anonymously)
+**Scope**: `src/Rpc/CoreRpcServerCommandsDefinitions.h`, `src/Rpc/RpcServer.cpp`, `docs/api-reference/overview.mdx`, `mcp/fuego-mcp-server/src/context.ts` (+ rebuilt `dist`), `charming/ui.js`
+
+Owner request: XFG supply stats were missing from the single pull; put them where the HEAT card was, move HEAT after them, and rename Sovereign Liquidity to Protocol Held.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Add `xfg_supply` (total/emitted, consensus max, unminted remainder, last block reward, status) to `COMMAND_RPC_GET_NETWORK_SUMMARY` and serialize it | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 2 | Fill it in `on_get_network_summary` from `m_core.getTotalGeneratedAmount()`, `parameters::MONEY_SUPPLY` and `get_info.last_block_reward`, with a saturating remainder | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 3 | Update the aggregate note, the API overview doc and the MCP reference; rebuild the MCP server | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 4 | `ui.js`: XFG SUPPLY card in the HEAT slot (Emitted, Max supply, Unminted, Last block reward), HEAT moved after it, and SOVEREIGN LIQUIDITY renamed PROTOCOL HELD | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 5 | Rebuild `make -j12`, restart the daemon on `:18182`, verify `total_supply + remaining_supply == max_supply` and the reward matches `get_info` | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 6 | Republish rev 23 and verify anonymously: card order EPOCH AUDIT → XFG SUPPLY → HEAT → HEARTH FLOOR → PRICE → PROTOCOL HELD → ALIASES → RECENT BLOCKS, supply values rendered, zero console errors | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | full `make -j12` passed; `fuegod` relinked; MCP `npm run build` passed | DeepSeek V4.1 Flash 2026-12-14 |
+| Tests pass | live summary: `total_supply 77,049,225,728,060` + `remaining 2,950,862,271,948` = `max 80,000,088,000,008`; `last_block_reward 2,814,164` equals `get_info.last_block_reward`; anonymous rev 23 render shows 7,704,922.57 / 8,000,008.8 / 295,086.23 XFG and 0.2814164 XFG | DeepSeek V4.1 Flash 2026-12-14 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-14 |
+
+---
+
 ## Charming app: Fuego Reserve Network Stats, full-width epoch audit, native Hearth numbers (rev 22)
 
 **Started**: 2026-12-14

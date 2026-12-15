@@ -2889,6 +2889,23 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     }
   };
 
+  // Emitted XFG and the emission headroom, in atomic units.
+  struct xfg_supply_info {
+    uint64_t total_supply = 0;      // emitted so far
+    uint64_t max_supply = 0;        // consensus money supply cap
+    uint64_t remaining_supply = 0;  // max_supply - total_supply
+    uint64_t last_block_reward = 0;
+    std::string status;
+
+    void serialize(ISerializer &s) {
+      KV_MEMBER(total_supply)
+      KV_MEMBER(max_supply)
+      KV_MEMBER(remaining_supply)
+      KV_MEMBER(last_block_reward)
+      KV_MEMBER(status)
+    }
+  };
+
   struct response {
     std::string status;
     uint64_t height = 0;
@@ -2909,6 +2926,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     COMMAND_RPC_GET_FEE_POOL_INFO::response fee_pool_info;
     COMMAND_RPC_PUBLIC_AUDIT_BALANCES::response public_audit;
     tvl_info tvl;
+    xfg_supply_info xfg_supply;
     std::vector<f_block_short_response> recent_blocks;
     std::string note;
 
@@ -2932,6 +2950,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
       KV_MEMBER(fee_pool_info)
       KV_MEMBER(public_audit)
       KV_MEMBER(tvl)
+      KV_MEMBER(xfg_supply)
       KV_MEMBER(recent_blocks)
       KV_MEMBER(note)
     }

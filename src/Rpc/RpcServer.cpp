@@ -3209,6 +3209,16 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
     on_get_info(COMMAND_RPC_GET_INFO::request(), get_info);
     res.get_info = get_info;
 
+    // XFG supply: emitted coins from the chain itself, the consensus cap, the
+    // headroom and the current block reward. Burn tallies stay in the audit.
+    res.xfg_supply.total_supply = m_core.getTotalGeneratedAmount();
+    res.xfg_supply.max_supply = parameters::MONEY_SUPPLY;
+    res.xfg_supply.remaining_supply =
+      (res.xfg_supply.max_supply > res.xfg_supply.total_supply)
+        ? (res.xfg_supply.max_supply - res.xfg_supply.total_supply) : 0;
+    res.xfg_supply.last_block_reward = get_info.last_block_reward;
+    res.xfg_supply.status = CORE_RPC_STATUS_OK;
+
     COMMAND_RPC_GET_HEIGHT::response get_height;
     on_get_height(COMMAND_RPC_GET_HEIGHT::request(), get_height);
     res.get_height = get_height;
@@ -3345,7 +3355,8 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
                "height, peers, fee address, ethereal), swap (active swaps), aliases "
                "(all aliases), commitments (stats, merkle root), releases (root), fee "
                "pool (info, epoch duration), public audit, tvl (AMM + locked CDs in "
-               "XFG and USD) and recent blocks (last 100 headers, newest first).";
+               "XFG and USD), xfg supply (emitted, max, unminted, block reward) and "
+               "recent blocks (last 100 headers, newest first).";
     return true;
   } catch (...) {
     res.status = "Failed";

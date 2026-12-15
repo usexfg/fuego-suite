@@ -51,23 +51,52 @@ Three RPC fields read the counters and now return 0:
 - `current_epoch_swap_fees` in `/get_fee_pool_info`
 - `swap_fees_collected` per epoch in `/get_epoch_history`
 
-The swap fee itself is unchanged: it is still paid on chain by the swap transactions. Only the report to the daemon is gone.
+The transactions that claim a swap are unchanged by this release. What they pay, as the code builds them:
+
+- Embedded escrow claim (`SwapTxBuilder::buildUnsignedEscrowSpend`, called from `SwapDaemon.cpp`): one output of the escrow amount minus `MIN_FEE` (10000 atomic units) to the destination key. The only fee is that network fee. It builds no output to a fee address.
+- Wallet AFK claim (`WalletLegacy::claim_afk_swap`): an output to the payout address, plus an output to `fee_address` when one is given and the computed fee-pool amount is above zero.
+
+Only the report to the daemon is gone.
 
 ### One-time cache rebuild
 
-`CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` goes from 10 to 11. On first start, a node with a block cache saved by an earlier version ignores it and replays the chain, so a cache that holds a nonzero swap-fee counter is rebuilt. Expect a longer first start. The block cache format is otherwise unchanged.
+`CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER` goes from 10 to 11. On first start, a node with a block cache saved by an earlier version ignores it and runs `rebuildCache`, which rebuilds the transaction, key-image, output, commitment and banking indexes from the stored blocks. It does not run block-connect transitions, so state kept only in the cache (HEAT supply, locked CD total, AMM pool, fee-pool and epoch counters) starts from its defaults. Mainnet is at v10, which has no HEAT, Hearth, LP, CD, alias or swap transactions, so none of that state has a source yet. A cache that holds a nonzero swap-fee counter is discarded. Expect a longer first start. The block cache format is otherwise unchanged.
+
+## Network summary RPC
+
+`/get_network_summary` (HTTP POST, empty JSON body) and the JSON-RPC method `get_network_summary` return one response with `status`, `height`, `note` and four groups: `heat` (the `/heat_metrics` response), `amm` (`/amm_pool_info`), `treasury` (`/get_treasury_info`) and `price` (`/get_fuego_price`). Each group equals the standalone endpoint's response. The handler only reads core state and changes nothing. Like the standalone routes it is open and allowed while the core is busy. Ported from master commits 1faf5add and 67699da5.
+
+Differences from master:
+
+- `/get_fuego_price` is new in this release line, ported with the summary. 1.10.11 has no Fuego Cost Index state, so `hearthstone` is the launch constant of 158 cents (`1.5800`) held in `RpcServer.cpp`. Master reads it from `getHearthstoneCents()`; under v11 that value is the same constant.
+- Master registers the route `/get_network_summary` only. This release also registers the JSON-RPC method name.
+- Group responses are value-initialized, so fields a handler does not set read 0 instead of uninitialized memory.
+- `price.height` is not set (reads 0), as on master.
+- The master dashboard changes in 1faf5add are skipped: `dashboard/` is not in this tree.
+
+`charming/` holds the Fuego Network Stats app from 67699da5. It calls `/get_network_summary` on `FUEGO_RPC_URL` (default `http://127.0.0.1:18180`). Fields that this release line does not return (`reminted_xfg`, `fee_pool_balance`, `bonus_vault_balance`, `hearth_cd_share_pct`) display as 0 or are omitted; the burned figure falls back to `heat.burned_xfg`. The `server.fetch` permission in its `package.json` still names the placeholder host from master and must be set to the node's URL before the app can fetch.
+
+`docs/api-reference/overview.mdx` and `mcp/fuego-mcp-server/src/context.ts` describe the route.
+
+## CI and build
+
+- `check.yml` and `release.yml`: Windows uses the `Visual Studio 18 2026` generator and `setup-msbuild@v2`; macOS builds on `macos-15` and `macos-26` (arm64, Homebrew boost and secp256k1); macos-13 is retired.
+- `release.yml`: `swapxfg` builds to `swapxfg-bin` because `swapxfg/` is a source directory; Raspberry Pi builds natively on `ubuntu-24.04-arm`; AppImage builds on `ubuntu-24.04` with a pinned `appimagetool`; Docker builds each architecture natively and joins them in a manifest job.
+- The Ubuntu check job and the Ubuntu release job configure `-DBUILD_TESTS=ON` and run `ctest -R hash_vectors` before packaging, so a miscompiled finalizer fails the job.
+- `hash_vectors_tests` rejects a malformed vector row (wrong digest length, odd-length or non-hex field, incomplete row) with a line number instead of reading it as a short digest.
+- The new tests use a random-suffix scratch directory instead of `getpid()`, so they no longer need `<unistd.h>`.
 
 ## Build fixes
 
 - `src/NodeRpcProxy/NodeRpcProxy.cpp`: explicit instantiation of `jsonCommand` for `COMMAND_RPC_GET_LIMIT_ORDERS` (the change from tag 1.10.12, commit 8d1de1f8). Without it `fire_wallet` fails to link on 1.10.11.
-- `src/Daemon/Daemon.cpp`: the embedded swap daemon dials the interface `--rpc-bind-ip` names, falling back to 127.0.0.1 for an empty, `0.0.0.0` or `::` bind (the `Daemon.cpp` part of master commit 22e7e264). Before, it always used 127.0.0.1, so nodes bound to a specific address logged "Cannot query fuegod height" on every 30-second tick. This does not touch consensus.
 - `BUILD_TESTS=ON` now sets `DO_TESTS`, so the vendored gtest is built. `tests/CMakeLists.txt` in 1.10.11 was an empty stub; it now registers only the tests listed below.
 
 ## Tests added
 
 - `hash_vectors_*` (5 ctest cases), described above.
+- `network_summary_rpc_tests`: a real testnet core driven through `RpcServer::processRequest`. Over HTTP and over JSON-RPC, it checks status `OK`, the height, and that each of the four groups equals the standalone endpoint's response; it also checks the hearthstone value and that the core height is unchanged by the calls.
 - `getblocktemplate_blob_tests`: a real testnet core driven through `RpcServer::processRequest`. It mines block 1 using only RPC fields, and checks `blockhashing_blob` against `get_block_hashing_blob` on a pre-v11 template and on a v11 template. The v11 case uses a currency whose upgrade heights are set to height 1, because testnet blocks from major version 4 have a difficulty floor of 10000 in 1.10.11, which makes mining a chain through v11 take minutes. A v11 block is not mined in this test.
-- `epoch_swap_fee_tests`: epoch state across a pre-v11 and a v11 testnet boundary equals the state after `rebuildCache`, after reloading the saved cache (a marker written into the counter survives the load), after loading a cache stamped with archive version 10 (the marker is gone, the chain replays) and after popping the boundary block. Blocks in this test are connected inside a checkpoint zone, which skips proof of work. Compile-time checks fail the build if `addSwapFee` returns on `Blockchain` or `core`.
+- `epoch_swap_fee_tests`: epoch state across a pre-v11 and a v11 testnet boundary equals the state after `rebuildCache`, after reloading the saved cache (a marker written into the counter survives the load), after loading a cache stamped with archive version 10 (`rebuildCache` runs and the marker is gone) and after popping the boundary block. Blocks in this test are connected inside a checkpoint zone, which skips proof of work. Compile-time checks fail the build if `addSwapFee` returns on `Blockchain` or `core`.
 
 ## Upgrade notes
 
@@ -75,3 +104,4 @@ The swap fee itself is unchanged: it is still paid on chain by the swap transact
 - Pools: nothing is required. `blockhashing_blob` is additive; read the limits on its use above.
 - Any script that calls `/addswapfee` receives HTTP 404.
 - The first start rebuilds the block cache (see above).
+- Known issue: a node bound to a specific IP with `--rpc-bind-ip` logs "Cannot query fuegod height" every 30 seconds from the embedded swap daemon, which dials 127.0.0.1. This is the 1.10.11 behaviour, is harmless, and is fixed properly in 1.11.00.

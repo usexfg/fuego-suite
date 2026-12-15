@@ -1,3 +1,26 @@
+## Charming app: Sovereign Liquidity title over AuntPoL + PWR (rev 20)
+
+**Started**: 2026-12-14
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 20 published and rendered anonymously)
+**Scope**: `charming/ui.js`
+
+Owner correction to rev 19: Sovereign Liquidity is the title of the combined AuntPoL and PWR card, not a separate PWR-only card, and PWR is listed as one row, "PWR wealth reserve".
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Merge back into one card titled SOVEREIGN LIQUIDITY: AuntPoL, AuntPoL_Hearth, AuntPoL XFG, one PWR wealth reserve row, burned total, removed from circulation | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 2 | PWR wealth reserve shown in HΞ∆Ŧ nominal (HΞ∆Ŧ vault + XFG vault at the Hearth spot); the row title carries both underlying vault amounts | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+| 3 | Republish rev 20 and verify anonymously: a single SOVEREIGN LIQUIDITY card, no AUNT POL title, the PWR row present and the old PWR rows gone, zero console errors | DeepSeek V4.1 Flash | 2026-12-14 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-14 |
+| Tests pass | anonymous rev 20 render matches the expected card order and rows | DeepSeek V4.1 Flash 2026-12-14 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-14 |
+
+---
+
 ## Charming app: Sovereign Liquidity card; bridge restarted (rev 19)
 
 **Started**: 2026-12-13

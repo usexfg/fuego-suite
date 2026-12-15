@@ -3119,6 +3119,12 @@ function renderSummary(summary) {
     return heatPerXfg ? 1 / heatPerXfg : null;
   })();
 
+  // PWR wealth reserve in HΞ∆Ŧ nominal: the HΞ∆Ŧ vault plus the XFG vault
+  // valued at the Hearth spot.
+  const pwrNominal = heatPerXfg
+    ? fmtHeat(pwr.vault_swf_heat) + fmtXfg(pwr.vault_swf_xfg) * heatPerXfg
+    : null;
+
   // Value nominal: HΞ∆Ŧ. An XFG amount is valued at the pool spot and shown
   // with the underlying XFG in a dim reference so nothing is lost.
   const heatCell = (xfgAtomic) => {
@@ -3233,20 +3239,14 @@ function renderSummary(summary) {
       row('HΞ∆Ŧ / XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} HΞ∆Ŧ` : dash),
     ], 'Launch ratio 1 HΞ∆Ŧ = 8 XFG (8:1). The inverse is 0.125 HΞ∆Ŧ per XFG (1:8).')}
 
-    ${card('AUNT POL', [
+    ${card('SOVEREIGN LIQUIDITY', [
       row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`, 'Protocol-owned liquidity in the Hearth pool'),
       row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`, 'Protocol-owned HΞ∆Ŧ position'),
       row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
+      row('PWR wealth reserve', pwrNominal !== null ? `${num(pwrNominal, 2)} HΞ∆Ŧ` : dash, `Private Wealth Reserve: ${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ vault + ${num(fmtXfg(pwr.vault_swf_xfg), 2)} XFG vault, valued at the Hearth spot`),
       row('Burned total', heatCell(treasury.total_burned_xfg)),
       row('Removed from circulation', heatCell(audit.xfg_removed_from_circulation_total)),
-    ])}
-
-    ${card('SOVEREIGN LIQUIDITY', [
-      row('HΞ∆Ŧ reserve', `${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ`),
-      row('XFG reserve', heatCell(pwr.vault_swf_xfg)),
-      row('Pending collateral', heatCell(pwr.collateral_pending_xfg)),
-      row('Permanently retired', heatCell(audit.swf_xfg_permanently_retired_total)),
-    ], 'Private Wealth Reserve (PWR): the sovereign liquidity the protocol holds outside the Hearth pool.')}
+    ], 'Sovereign liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR).')}
 
     ${card('ALIASES', [
       row('Registered', num(aliases.total ?? aliasList.length, 0)),

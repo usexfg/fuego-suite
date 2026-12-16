@@ -7,11 +7,14 @@
 // implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
 // PURPOSE. See file labeled LICENSE for more details.
 
+#include <sstream>
+
 #include <boost/utility/value_init.hpp>
 
 #include "gtest/gtest.h"
 
 #include "CryptoNoteConfig.h"
+#include "CryptoNoteCore/Core.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/Currency.h"
@@ -19,6 +22,7 @@
 #include "CryptoNoteCore/ITransactionValidator.h"
 #include "CryptoNoteCore/TransactionPool.h"
 #include "Logging/ConsoleLogger.h"
+#include "Logging/StreamLogger.h"
 #include "crypto/crypto.h"
 
 using namespace CryptoNote;
@@ -84,9 +88,9 @@ protected:
   PoolNextBlockRules()
       : logger(Logging::ERROR), currency(CurrencyBuilder(logger).currency()), pool(currency, validator, clock, logger) {}
 
-  tx_verification_context add(const Transaction& tx, bool keptByBlock) {
+  tx_verification_context add(const Transaction& tx, bool keptByBlock, uint8_t containingBlockMajorVersion = 0) {
     tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
-    pool.add_tx(tx, tvc, keptByBlock, 0);
+    pool.add_tx(tx, tvc, keptByBlock, 0, containingBlockMajorVersion);
     return tvc;
   }
 
@@ -154,15 +158,39 @@ TEST_F(PoolNextBlockRules, TransactionsOfAReceivedBlockSkipTheNextBlockRules) {
 // Before v12 the pool judges a received block's transactions as it always did.
 TEST_F(PoolNextBlockRules, TransactionsOfAReceivedBlockFaceTheNextBlockRulesBeforeV12) {
   validator.version = BLOCK_MAJOR_VERSION_11;
-  const tx_verification_context freeOfFee = add(spend({3 * C}, {3 * C}), true);
+  const tx_verification_context freeOfFee = add(spend({3 * C}, {3 * C}), true, BLOCK_MAJOR_VERSION_11);
   EXPECT_FALSE(freeOfFee.m_added_to_pool);
   EXPECT_TRUE(freeOfFee.m_tx_fee_too_small);
 
   validator.settles = false;
-  const tx_verification_context unsettled = add(spend({3 * C}, {C}), true);
+  const tx_verification_context unsettled = add(spend({3 * C}, {C}), true, BLOCK_MAJOR_VERSION_11);
   EXPECT_FALSE(unsettled.m_added_to_pool);
   EXPECT_TRUE(unsettled.m_verification_failed);
   EXPECT_FALSE(unsettled.m_verification_impossible);
+}
+
+// A v12 block is valid while the local next block is still v11 (the block sits
+// at the upgrade height). Its v12-only transactions must not drop the peer.
+TEST_F(PoolNextBlockRules, TransactionsOfAV12BlockSkipTheNextBlockRulesWhileTheNextBlockIsV11) {
+  validator.version = BLOCK_MAJOR_VERSION_11;
+  validator.settles = false;
+  const tx_verification_context unsettled = add(spend({3 * C}, {C}), true, BLOCK_MAJOR_VERSION_12);
+  EXPECT_TRUE(unsettled.m_added_to_pool);
+  EXPECT_FALSE(unsettled.m_verification_failed);
+  EXPECT_TRUE(unsettled.m_verification_impossible);
+
+  validator.settles = true;
+  const tx_verification_context freeOfFee = add(spend({4 * C}, {4 * C}), true, BLOCK_MAJOR_VERSION_12);
+  EXPECT_TRUE(freeOfFee.m_added_to_pool);
+  EXPECT_FALSE(freeOfFee.m_verification_failed);
+}
+
+TEST_F(PoolNextBlockRules, ARelayedTransactionIgnoresTheContainingBlockVersion) {
+  validator.version = BLOCK_MAJOR_VERSION_11;
+  validator.settles = false;
+  const tx_verification_context unsettled = add(spend({3 * C}, {C}), false, BLOCK_MAJOR_VERSION_12);
+  EXPECT_FALSE(unsettled.m_added_to_pool);
+  EXPECT_TRUE(unsettled.m_verification_failed);
 }
 
 // 14 inputs of 1 XFG: the digit split is {4, 10}, the note split {1, 3, 10}.
@@ -181,4 +209,35 @@ TEST_F(PoolNextBlockRules, AFusionFollowsTheNextBlockVersion) {
   const std::vector<Crypto::Hash> templated = templateHashes(BLOCK_MAJOR_VERSION_12);
   ASSERT_EQ(1u, templated.size());
   EXPECT_EQ(getObjectHash(noteFusion), templated.front()) << "the digit fusion pays no v12 floor";
+}
+
+// An alias tag is refused in a v11 block. A v12 block received while the local
+// next block is still v11 carries one legitimately.
+TEST(CoreAliasTagsOfAReceivedBlock, FollowTheContainingBlockVersion) {
+  std::ostringstream log;
+  Logging::StreamLogger logger(log, Logging::ERROR);
+  Currency currency(CurrencyBuilder(logger).currency());
+  core node(currency, nullptr, logger, false, false);
+
+  const uint32_t heightWhereNextBlockIsV11 = currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
+  ASSERT_EQ(BLOCK_MAJOR_VERSION_11, currency.blockMajorVersionAtHeight(heightWhereNextBlockIsV11));
+
+  Transaction tx = spend({3 * parameters::COIN}, {2 * parameters::COIN});
+  TransactionExtraAliasRelease release;
+  release.alias = "firenode";
+  release.aliasHash = Crypto::cn_fast_hash(release.alias.data(), release.alias.size());
+  release.ownerAddress = "owner";
+  ASSERT_TRUE(addAliasReleaseToExtra(tx.extra, release));
+
+  const std::string refusal = "tx alias owner rejected";
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  node.handleIncomingTransaction(tx, getObjectHash(tx), getObjectBinarySize(tx), tvc, true,
+                                 heightWhereNextBlockIsV11, 0);
+  EXPECT_NE(std::string::npos, log.str().find(refusal)) << "unknown containing block: the local next version judges";
+
+  log.str("");
+  tvc = boost::value_initialized<tx_verification_context>();
+  node.handleIncomingTransaction(tx, getObjectHash(tx), getObjectBinarySize(tx), tvc, true,
+                                 heightWhereNextBlockIsV11, BLOCK_MAJOR_VERSION_12);
+  EXPECT_EQ(std::string::npos, log.str().find(refusal)) << log.str();
 }

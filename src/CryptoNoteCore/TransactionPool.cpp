@@ -241,9 +241,10 @@ namespace CryptoNote
   {
   }
 
-  bool tx_memory_pool::add_tx(const Transaction &tx, /*const Crypto::Hash& tx_prefix_hash,*/ const Crypto::Hash &id, size_t blobSize, tx_verification_context &tvc, bool keptByBlock, uint32_t height)
+  bool tx_memory_pool::add_tx(const Transaction &tx, /*const Crypto::Hash& tx_prefix_hash,*/ const Crypto::Hash &id, size_t blobSize, tx_verification_context &tvc, bool keptByBlock, uint32_t height, uint8_t containingBlockMajorVersion)
   {
-    const bool judgedByItsBlock = keptByBlock && m_validator.nextBlockMajorVersion() >= BLOCK_MAJOR_VERSION_12;
+    const uint8_t newestKnownMajorVersion = std::max(containingBlockMajorVersion, m_validator.nextBlockMajorVersion());
+    const bool judgedByItsBlock = keptByBlock && newestKnownMajorVersion >= BLOCK_MAJOR_VERSION_12;
 
     if (!check_inputs_types_supported(tx))
     {
@@ -465,12 +466,12 @@ namespace CryptoNote
   }
 
   //---------------------------------------------------------------------------------
-  bool tx_memory_pool::add_tx(const Transaction &tx, tx_verification_context &tvc, bool keeped_by_block, uint32_t height)
+  bool tx_memory_pool::add_tx(const Transaction &tx, tx_verification_context &tvc, bool keeped_by_block, uint32_t height, uint8_t containingBlockMajorVersion)
   {
     Crypto::Hash h = NULL_HASH;
     size_t blobSize = 0;
     getObjectHash(tx, h, blobSize);
-    return add_tx(tx, h, blobSize, tvc, keeped_by_block, height);
+    return add_tx(tx, h, blobSize, tvc, keeped_by_block, height, containingBlockMajorVersion);
   }
   //---------------------------------------------------------------------------------
   bool tx_memory_pool::take_tx(const Crypto::Hash &id, Transaction &tx, size_t &blobSize, uint64_t &fee)

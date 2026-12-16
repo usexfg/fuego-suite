@@ -4054,7 +4054,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const Crypto::Has
   }
 
   if (!pushBlock(blockData, transactions, id, bvc, height)) {
-    saveTransactions(transactions, height);
+    saveTransactions(transactions, height, blockData.majorVersion);
     return false;
   }
 
@@ -6528,7 +6528,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
   }
 
   uint32_t height = m_blocks.size(); //height of popped block should be same as number of blocks
-  saveTransactions(transactions, height);
+  saveTransactions(transactions, height, m_blocks.back().bl.majorVersion);
 
   uint32_t poppedHeight = m_blocks.back().height;
   rollbackFciBlock(poppedHeight);
@@ -8301,7 +8301,7 @@ bool CryptoNote::Blockchain::loadTransactions(const Block& block, std::vector<Tr
     if (!m_tx_pool.take_tx(block.transactionHashes[i], transactions[i], transactionSize, fee)) {
       tx_verification_context context;
       for (size_t j = 0; j < i; ++j) {
-        if (!m_tx_pool.add_tx(transactions[i - 1 - j], context, true, height)) {
+        if (!m_tx_pool.add_tx(transactions[i - 1 - j], context, true, height, block.majorVersion)) {
           throw std::runtime_error("CryptoNote::Blockchain::loadTransactions, failed to add transaction to pool");
         }
       }
@@ -8313,10 +8313,10 @@ bool CryptoNote::Blockchain::loadTransactions(const Block& block, std::vector<Tr
   return true;
 }
 
-void CryptoNote::Blockchain::saveTransactions(const std::vector<Transaction>& transactions, uint32_t height) {
+void CryptoNote::Blockchain::saveTransactions(const std::vector<Transaction>& transactions, uint32_t height, uint8_t blockMajorVersion) {
   tx_verification_context context;
   for (size_t i = 0; i < transactions.size(); ++i) {
-    if (!m_tx_pool.add_tx(transactions[transactions.size() - 1 - i], context, true, height)) {
+    if (!m_tx_pool.add_tx(transactions[transactions.size() - 1 - i], context, true, height, blockMajorVersion)) {
       logger(WARNING, BRIGHT_MAGENTA) << "CryptoNote::Blockchain::saveTransactions, failed to add transaction to pool";
     }
   }

@@ -1007,7 +1007,7 @@ namespace CryptoNote {
     bool loadBlockchainIndices();
 
     bool loadTransactions(const Block& block, std::vector<Transaction>& transactions, uint32_t height);
-    void saveTransactions(const std::vector<Transaction>& transactions, uint32_t height);
+    void saveTransactions(const std::vector<Transaction>& transactions, uint32_t height, uint8_t blockMajorVersion);
 
     void sendMessage(const BlockchainMessage& message);
 

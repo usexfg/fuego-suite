@@ -306,6 +306,10 @@ int CryptoNoteProtocolHandler::handle_notify_new_block(int command, NOTIFY_NEW_B
     return 1;
   }
 
+  Block announcedBlock;
+  const uint8_t announcedBlockMajorVersion =
+      fromBinaryArray(announcedBlock, asBinaryArray(arg.b.block)) ? announcedBlock.majorVersion : 0;
+
   for (auto tx_blob_it = arg.b.txs.begin(); tx_blob_it != arg.b.txs.end(); tx_blob_it++)
   {
     CryptoNote::tx_verification_context tvc = boost::value_initialized<decltype(tvc)>();
@@ -314,7 +318,7 @@ int CryptoNoteProtocolHandler::handle_notify_new_block(int command, NOTIFY_NEW_B
     //Crypto::Hash transactionHash = Crypto::cn_fast_hash(transactionBinary.data(), transactionBinary.size());
     //logger(DEBUGGING) << "transaction " << transactionHash << " came in NOTIFY_NEW_BLOCK";
 
-    m_core.handle_incoming_tx(transactionBinary, tvc, true);
+    m_core.handle_incoming_tx(transactionBinary, tvc, true, announcedBlockMajorVersion);
     if (tvc.m_verification_failed)
     {
       logger(Logging::INFO) << context << "Block verification failed: transaction verification failed, dropping connection";
@@ -381,7 +385,7 @@ int CryptoNoteProtocolHandler::handle_notify_new_transactions(int command, NOTIF
       logger(DEBUGGING) << "transaction " << transactionHash << " came in NOTIFY_NEW_TRANSACTIONS";
 
       CryptoNote::tx_verification_context tvc = boost::value_initialized<decltype(tvc)>();
-      m_core.handle_incoming_tx(transactionBinary, tvc, false);
+      m_core.handle_incoming_tx(transactionBinary, tvc, false, 0);
       if (tvc.m_verification_failed)
       {
         logger(Logging::DEBUGGING) << context << "Tx verification failed";
@@ -602,7 +606,7 @@ int CryptoNoteProtocolHandler::processObjects(CryptoNoteConnectionContext& conte
       }
 
       tx_verification_context tvc = boost::value_initialized<decltype(tvc)>();
-      m_core.handle_incoming_tx(transactionBinary, tvc, true);
+      m_core.handle_incoming_tx(transactionBinary, tvc, true, block_entry.block.majorVersion);
       if (tvc.m_verification_failed) {
         logger(DEBUGGING) << context << "transaction verification failed on NOTIFY_RESPONSE_GET_OBJECTS, \r\ntx_id = "
           << Common::podToHex(transactionHash) << ", dropping connection";
@@ -1130,7 +1134,7 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
     {
       CryptoNote::tx_verification_context tvc = boost::value_initialized<decltype(tvc)>();
 
-      m_core.handle_incoming_tx(transactionBinary, tvc, true);
+      m_core.handle_incoming_tx(transactionBinary, tvc, true, b.majorVersion);
       if (tvc.m_verification_failed)
       {
         logger(Logging::INFO) << context << "Lite block verification failed: transaction verification failed, dropping connection";

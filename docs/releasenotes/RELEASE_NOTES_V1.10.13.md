@@ -19,6 +19,8 @@ In 1.10.11 the `/addswapfee` route has no authentication. Anyone who can reach a
 
 - **Crash from a small nested message.** About 40 KB of nested arrays in a portable-storage message (sent before the handshake, or to a `.bin` RPC endpoint) overflowed the stack and crashed the node. Nesting deeper than 32 levels is now refused; honest messages nest at most 11 levels.
 
+- **Crash from a small nested JSON body.** About 200 KB of nested `[` in a JSON body overflowed the stack and crashed a node. The JSON parser now refuses nesting deeper than 64 levels; honest JSON-RPC messages nest at most 12 levels. The walletd request check uses the same limit (it was 32).
+
 ## Mining pools
 
 ### Cause of the rejected blocks

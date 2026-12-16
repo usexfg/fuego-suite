@@ -8045,3 +8045,26 @@ Started 2026-12-16. Branch `claude/pr88-consensus-fixes`.
 | 1 | F3: the legacy spend cap no longer counts pre-v11 HEAT_TERM burns, DIGM and coinbase commitments that `isUnspendableAfterHeatwave` refuses as ring-spendable. `LegacySpendCap` keeps per commitment index live and retired counts plus spends made before v11; eligible = live + min(retired, spends before v11), so a burn consumed by a pre-v11 key image is not subtracted twice. `LEGACY_SPEND_CAP_MAJOR_VERSION` replaces the literal v12 in `checkLegacySpendCap`; block cache v26 -> v27. `testLegacySpendCapCountsOnlyRingSpendableCommitments` now expects the pre-v11 coinbase outputs to be retired (HEAT index eligible 2, not 4). New `testLegacySpendCapRetiresPreHeatwaveBurns` (2 pre-v11 burns + 1 v12 burn: eligible 1; with one pre-v11 spend: 2; pops restore the counters). Mutation (retired counted as live) fails both | Thread C (sonnet) | 2026-12-16 | DONE |
 | 2 | F7: the pool judged a received block's transactions by the local next-block version, so a valid v12 block at the upgrade height carrying v12-only dust was refused and its peer dropped. `containingBlockMajorVersion` now passes through `ICore::handle_incoming_tx`, `handleIncomingTransaction`, `check_tx_semantic`, `add_new_tx` and `tx_memory_pool::add_tx` (protocol handler passes the announced, pushed or lite block's version; reorg re-adds in `Blockchain::loadTransactions` / `saveTransactions` pass the block's own). A kept-by-block transaction is relaxed when the containing or the next block is v12 (never narrower than before); alias tags in `check_tx_semantic` follow the containing version. Tests `TransactionsOfAV12BlockSkipTheNextBlockRulesWhileTheNextBlockIsV11`, `ARelayedTransactionIgnoresTheContainingBlockVersion`, `CoreAliasTagsOfAReceivedBlock.FollowTheContainingBlockVersion`; `TransactionsOfAReceivedBlockFaceTheNextBlockRulesBeforeV12` now passes the v11 block version explicitly. Mutations (next version only, local height for alias) fail the first and the alias test. `tests/UnitTests/ICoreStub` is not built and keeps the old signatures | Thread C (sonnet) | 2026-12-16 | DONE |
 | 3 | F8: `fill_block_template` walked `m_fee_index.rbegin()`, which is the lowest fee per byte first (the comparator sorts highest first), and sized a transaction by its cached fee (0 for a deferred settlement). The template now collects candidates that still settle with their recomputed fee, sorts them highest fee per byte first through `tx_memory_pool::outranks` (shared with `TransactionPriorityComparator`, so the tie-break matches), and applies the median or maximum size limit by the recomputed fee. Tests `TheTemplateTakesTheHighestFeePerByteFirst`, `ADeferredTransactionIsSizedByItsRecomputedFee`; mutations (reverse order, cached fee for the size limit) each fail their own test | Thread C (sonnet) | 2026-12-16 | DONE |
+
+---
+
+
+## PR #88 wallet fixes (F10, F9-gap)
+
+**Started**: 2026-12-16
+**Agent**: Thread W (sonnet)
+**Status**: IN PROGRESS
+
+Assumptions:
+- HeatSell and LpRemove spend no wallet XFG, so their pending amount stays unchanged; adding the fee would underflow `calculatePendingBalance`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | F10: `greedyNoteCount`/`splitIsBounded` in `WalletOutputs.cpp` refuse any split whose full output count (remainder notes included) exceeds `kMaxNotesPerSplit`; 2 new `wallet_outputs_tests` cases fail without the fix | Thread W (sonnet) | 2026-12-16 | DONE |
+| 2 | F9-gap: HeatMint, XFG-in AmmSwap and limit cancel record the wallet-funded fee and its raise in the pending amount (`xfgSpentOnFees`); new `wallet_pending_balance_tests` (5 cases, 3 fail without the fix, HeatSell and LpRemove pinned unchanged) | Thread W (sonnet) | 2026-12-16 | DONE |
+
+| Gate | Result |
+|------|--------|
+| Build compiles | ninja in `build`: clean |
+| Tests pass | wallet_outputs 17, wallet_operations 9, wallet_input_reservation 15, wallet_pending_balance 5, core_tests 5453/5453 |
+| All tasks done | rows 1-2 |

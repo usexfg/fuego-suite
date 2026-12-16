@@ -1595,6 +1595,7 @@ namespace CryptoNote
     selectXfg(*context, xfgBurned, fee, heatNoteCount(heatMinted, version));
 
     context->isV10HeatMint = true;
+    context->xfgSpentOnFees = neededMoney;
     context->v10XfgBurned = xfgBurned;
     context->v10HeatMinted = heatMinted;
     context->dynamicRingSize = m_currency.isTestnet();  // allow bootstrap ring sizes on testnet
@@ -1626,7 +1627,8 @@ namespace CryptoNote
       std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
       const uint64_t unpaidHeat = addOwnHeatOutputs(*transaction, heatMinted, context->outputVersion);
       throwIf(unpaidHeat != 0, error::INTERNAL_WALLET_ERROR);
-      addOwnXfgChange(*transaction, *context, context->foundMoney - xfgBurned);
+      const uint64_t feeRaise = addOwnXfgChange(*transaction, *context, context->foundMoney - xfgBurned);
+      context->xfgSpentOnFees = getSumWithOverflowCheck(context->xfgSpentOnFees, feeRaise);
       transaction->setUnlockTime(0);
 
       // Build auth tag extra
@@ -1650,7 +1652,7 @@ namespace CryptoNote
         transaction->signInputKey(i, inputs[i], ephKeys[i]);
 
       Transaction lowlevelTransaction = convertTransaction(*transaction, static_cast<size_t>(m_upperTransactionSizeLimit));
-      m_transactionsCache.updateTransaction(context->transactionId, lowlevelTransaction, xfgBurned, context->selectedTransfers);
+      m_transactionsCache.updateTransaction(context->transactionId, lowlevelTransaction, context->xfgSpentOnFees, context->selectedTransfers);
       notifyBalanceChanged(events);
 
       return std::unique_ptr<WalletRequest>(new WalletRelayTransactionRequest(lowlevelTransaction,
@@ -1801,6 +1803,7 @@ namespace CryptoNote
 
     transactionId = recordSendHoldingInputs(*context, [&] { return m_transactionsCache.addNewTransaction(neededMoney, fee, std::string(), {}, 0, {}); });
     context->isV10AmmSwap = true;
+    context->xfgSpentOnFees = neededMoney;
     context->v10SwapDirection = direction;
     context->v10SwapInput = inputAmount;
     context->v10SwapOutput = outputAmount;
@@ -2420,7 +2423,8 @@ namespace CryptoNote
         transaction->addOutput(receiveAmount, receiveOut);
       }
 
-      addOwnXfgChange(*transaction, *context, context->foundMoney - inputAmount);
+      const uint64_t feeRaise = addOwnXfgChange(*transaction, *context, context->foundMoney - inputAmount);
+      context->xfgSpentOnFees = getSumWithOverflowCheck(context->xfgSpentOnFees, feeRaise);
       transaction->setUnlockTime(0);
 
       // Auth tag extra
@@ -2444,7 +2448,7 @@ namespace CryptoNote
         transaction->signInputKey(i, inputs[i], ephKeys[i]);
 
       Transaction lowlevelTransaction = convertTransaction(*transaction, static_cast<size_t>(m_upperTransactionSizeLimit));
-      m_transactionsCache.updateTransaction(context->transactionId, lowlevelTransaction, inputAmount, context->selectedTransfers);
+      m_transactionsCache.updateTransaction(context->transactionId, lowlevelTransaction, context->xfgSpentOnFees, context->selectedTransfers);
       notifyBalanceChanged(events);
 
       return std::unique_ptr<WalletRequest>(new WalletRelayTransactionRequest(lowlevelTransaction,
@@ -2515,6 +2519,7 @@ namespace CryptoNote
     // that here so change and payouts can be built deterministically below.
     selectXfg(*context, context->dustPolicy.dustThreshold, fee, cancelPayoutOutputs(*context));
 
+    context->xfgSpentOnFees = fee;
     transactionId = recordSendHoldingInputs(*context, [&] { return m_transactionsCache.addNewTransaction(0, fee, std::string(), {}, 0, {}); });
 
     Crypto::SecretKey transactionSK;
@@ -2594,7 +2599,8 @@ namespace CryptoNote
       for (uint64_t note : heatPayoutAmounts(payout.heat, context->outputVersion, unpaidHeat)) {
         addHeatCommitmentOutput(note);
       }
-      addOwnXfgChange(*transaction, *context, context->foundMoney);
+      const uint64_t feeRaise = addOwnXfgChange(*transaction, *context, context->foundMoney);
+      context->xfgSpentOnFees = getSumWithOverflowCheck(context->xfgSpentOnFees, feeRaise);
       m_transactionsCache.getTransaction(context->transactionId).fee += unpaidXfg;
 
       LimitOrderKeys orderKeys = deriveLimitOrderKeys(m_keys.spendSecretKey, orderId);
@@ -2631,7 +2637,7 @@ namespace CryptoNote
         transaction->signInputKey(i, inputs[i], ephKeys[i]);
 
       Transaction lowlevelTransaction = convertTransaction(*transaction, static_cast<size_t>(m_upperTransactionSizeLimit));
-      m_transactionsCache.updateTransaction(context->transactionId, lowlevelTransaction, 0, context->selectedTransfers);
+      m_transactionsCache.updateTransaction(context->transactionId, lowlevelTransaction, context->xfgSpentOnFees, context->selectedTransfers);
       notifyBalanceChanged(events);
 
       return std::unique_ptr<WalletRequest>(new WalletRelayTransactionRequest(lowlevelTransaction,

@@ -3213,26 +3213,21 @@ function renderSummary(summary) {
       row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ`),
     ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault.', 'fuego-card-wide')}
 
-    ${card('XFG SUPPLY', [
+    ${card('SUPPLY', [
       row('Emitted', `${num(fmtXfg(xfgSupply.total_supply), 2)} XFG`),
       row('Max supply', `${num(fmtXfg(xfgSupply.max_supply), 2)} XFG`),
       row('Unminted', `${num(fmtXfg(xfgSupply.remaining_supply), 2)} XFG`),
       row('Last block reward', `${num(fmtXfg(xfgSupply.last_block_reward), 7)} XFG`),
     ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap.')}
 
-    ${card('HEAT', [
+    ${card('HEAT COLLATERAL', [
+      row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, 'Total XFG used to mint HΞ∆Ŧ'),
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
       row('On deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
       row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
       row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / HΞ∆Ŧ` : dash),
-    ])}
-
-    ${card('HEAT COLLATERAL', [
-      row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, 'Total XFG used to mint HΞ∆Ŧ'),
-      row('HΞ∆Ŧ minted', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
       row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
       row('PWR', `${num(pwrLegXfg, 2)} XFG${pwrLegShare !== null ? ` · ${num(pwrLegShare, 1)}%` : ''}`),
-      row('HΞ∆Ŧ on deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
     ], 'XFG used to mint HΞ∆Ŧ: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.')}
 
     ${card('HEARTH FLOOR', [

@@ -1,3 +1,24 @@
+## Charming app: one HEAT COLLATERAL card, SUPPLY title (rev 28)
+
+**Started**: 2026-12-16
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 28 published and rendered anonymously)
+**Scope**: `charming/ui.js`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Fold the HEAT stats into HEAT COLLATERAL (Supply, On deposit, Est APY, Mint Rate) and drop the separate HEAT card, keeping one On deposit row | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 2 | Shorten the XFG SUPPLY card title to SUPPLY | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 3 | Republish rev 28 and verify anonymously: SUPPLY, one HEAT COLLATERAL card with all HEAT rows, zero console errors | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-16 |
+| Tests pass | anonymous rev 28 render: expected card order and HEAT COLLATERAL rows | DeepSeek V4.1 Flash 2026-12-16 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-16 |
+
+---
+
 ## Charming app: HEAT COLLATERAL card replaces the burn wording (rev 27)
 
 **Started**: 2026-12-15

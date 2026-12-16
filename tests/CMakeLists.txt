@@ -213,6 +213,29 @@ target_link_libraries(wallet_input_reservation_tests PRIVATE
 )
 add_test(NAME wallet_input_reservation_tests COMMAND wallet_input_reservation_tests)
 
+add_executable(wallet_pending_balance_tests
+    UnitTests/WalletPendingBalanceTest.cpp
+)
+target_include_directories(wallet_pending_balance_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(wallet_pending_balance_tests PRIVATE
+    Wallet
+    Transfers
+    CryptoNoteCore
+    Serialization
+    Logging
+    Common
+    Crypto
+    System
+    ${Boost_LIBRARIES}
+    gtest
+    gtest_main
+)
+add_test(NAME wallet_pending_balance_tests COMMAND wallet_pending_balance_tests)
+
 # What the console wallet's alias and dev-donation commands send, on the mainnet
 # schedule (testnet aliases pay no fee, so the e2e scenarios cannot cover it).
 add_executable(wallet_operations_tests

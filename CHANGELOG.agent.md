@@ -8035,3 +8035,24 @@ Open: walletd end to end; concurrent WalletLegacy sends can pick the same fee in
 | Mutation checks | DONE — removing the reservation fails the 3 send tests; each row 8 fix and the row 7 rollback fail their own test when reverted; the old testnet v12 height fails `testTestnetRunsV11PastTheBootstrap` |
 | Guardian review | Pass 1 (rows 4, 7) and pass 2 (fixes) adversarial; all findings fixed in rows 7, 8, 9; pass 3 findings fixed in row 12, pass 4 findings fixed in row 13, pass 5 PASS with low findings fixed in row 14, pass 6 findings fixed in row 15, pass 7 PASS, pass 8 (row 19) PASS WITH FINDINGS fixed in row 20, pass 9 (row 21) PASS WITH FINDINGS fixed in row 22, pass 10 (row 22) PASS WITH FINDINGS fixed in row 23, pass 11 (row 23) FAIL fixed in row 24, pass 12 (pushed row 24) and pass 13 PASS WITH FINDINGS fixed in row 25, pass 14 PASS WITH FINDINGS fixed in row 26, pass 15 FAIL fixed in row 27, pass 16 PASS WITH FINDINGS (nits; usage message fixed), pass 17 (row 28) FAIL (bootstrap one block short) fixed before commit, pass 18 PASS WITH FINDINGS (nits: one `callAuctionStartHeight` for both bootstrap paths, test checks the version boundary and the remaining count) fixed. Open, non-blocking: the V1 walletd loader (unreachable: no V1 writer, V1 predates commitments) keeps unlock jobs and uncommitted transactions on a cache rescan where V2 clears them; the consumer-state rollback has no dedicated test; one wallet test sleeps 2 s. From `master`, not changed here: 0xD5 deposit secrets are dropped when an extra is re-serialized (the F8 seal now does so too); `addMarketSellAuthToExtra` writes fixed-width values the parser reads as varints (no caller); a HEAT send to a subaddress is recognisable by its 0x06 tag |
 | Signed | Claude, 2026-11-19 |
+
+
+## PR #88 wallet fixes (F10, F9-gap)
+
+**Started**: 2026-12-16
+**Agent**: Thread W (sonnet)
+**Status**: IN PROGRESS
+
+Assumptions:
+- HeatSell and LpRemove spend no wallet XFG, so their pending amount stays unchanged; adding the fee would underflow `calculatePendingBalance`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | F10: `greedyNoteCount`/`splitIsBounded` in `WalletOutputs.cpp` refuse any split whose full output count (remainder notes included) exceeds `kMaxNotesPerSplit`; 2 new `wallet_outputs_tests` cases fail without the fix | Thread W (sonnet) | 2026-12-16 | DONE |
+| 2 | F9-gap: HeatMint, XFG-in AmmSwap and limit cancel record the wallet-funded fee and its raise in the pending amount (`xfgSpentOnFees`); new `wallet_pending_balance_tests` (5 cases, 3 fail without the fix, HeatSell and LpRemove pinned unchanged) | Thread W (sonnet) | 2026-12-16 | DONE |
+
+| Gate | Result |
+|------|--------|
+| Build compiles | ninja in `build`: clean |
+| Tests pass | wallet_outputs 17, wallet_operations 9, wallet_input_reservation 15, wallet_pending_balance 5, core_tests 5453/5453 |
+| All tasks done | rows 1-2 |

@@ -32,6 +32,8 @@ Anything not listed here needs an owner decision recorded in section 9 before an
 - `blockhashing_blob` in `getblocktemplate`, and the network summary RPC.
 - Windows build: the portable 128-bit integer, plus the SwapDaemon socket ports.
 - Bounded allocation in deserialization (thread D).
+- Nesting limit in the portable-storage parser (thread D follow-up): a pre-handshake stack overflow crashed nodes.
+- Refusal of half-built Heatwave transactions below v11, and the first-transaction balance check (thread H). This is a soft fork.
 - Nothing else. A finding in older code goes to 1.10.14 or 1.11.00 under section 6.
 
 ### 1.11.00 (integration branch `claude/v11-pq-package`)
@@ -128,12 +130,12 @@ Recorded decisions:
 - 0xFF carries HEAT only from v11.
 - v10 mainnet has had, and should have, no HEAT, Hearth, LP, CD, alias or swap transactions.
 - The out-of-memory fix (thread D) ships in 1.10.13 (2026-12-16).
+- 1.10.13 and 1.11.00 both refuse half-built Heatwave transactions below v11 (2026-12-16). Invariant 1 means the same refusal set on both sides. The owner runs fuego-chainscan on mainnet to confirm that none exist.
 
 Open:
 - The upgrade window (section 2; 30 days proposed).
 - Commit author identity.
 - macOS CI billing.
-- First-transaction inflation hole in 1.10.x.
 - CommitmentTransfer refusal.
 - The three remaining v10 differences from the earlier review.
 

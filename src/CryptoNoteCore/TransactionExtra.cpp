@@ -29,6 +29,8 @@
 #include "Serialization/BinaryOutputStreamSerializer.h"
 #include "Serialization/BinaryInputStreamSerializer.h"
 #include "crypto/keccak.h"
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -88,8 +90,42 @@ namespace CryptoNote
     }
   }
 
-  bool parseTransactionExtra(const std::vector<uint8_t> &transactionExtra, std::vector<TransactionExtraField> &transactionExtraFields)
+  namespace {
+    enum class ExtraTagTable { Release_1_10_13, Heatwave };
+
+    constexpr uint8_t RELEASE_1_10_13_EXTRA_TAGS[] = {
+      TX_EXTRA_TAG_PADDING, TX_EXTRA_TAG_PUBKEY, TX_EXTRA_NONCE, TX_EXTRA_MERGE_MINING_TAG,
+      TX_EXTRA_MESSAGE_TAG, TX_EXTRA_TTL, TX_EXTRA_HEAT_COMMITMENT, TX_EXTRA_COLD_MIGRATION,
+      TX_EXTRA_LEGACY_BOND, TX_EXTRA_LEGACY_BOND_CLAIM, TX_EXTRA_BURN_RECEIPT, TX_EXTRA_DEPOSIT_SECRET,
+      TX_EXTRA_AMM_SWAP, TX_EXTRA_AMM_ADD_LIQ, TX_EXTRA_AMM_REM_LIQ, TX_EXTRA_AMM_COMPOUND,
+      TX_EXTRA_AMM_CLAIM, TX_EXTRA_HEAT_MINT_AUTH, TX_EXTRA_HEAT_SEND_AUTH, TX_EXTRA_AMM_SWAP_AUTH,
+      TX_EXTRA_AMM_LP_ADD_AUTH, TX_EXTRA_AMM_LP_REM_AUTH, TX_EXTRA_ORDER_PLACE, TX_EXTRA_ORDER_CANCEL,
+      TX_EXTRA_MARKET_BUY_AUTH, TX_EXTRA_MARKET_SELL_AUTH, TX_EXTRA_LIMIT_DEPOSIT, TX_EXTRA_LIMIT_WITHDRAW,
+      TX_EXTRA_ALIAS_RELEASE, TX_EXTRA_ALIAS_TRANSFER};
+
+    bool tableKnowsTag(ExtraTagTable table, int tag) {
+      if (table == ExtraTagTable::Heatwave) return true;
+      return std::find(std::begin(RELEASE_1_10_13_EXTRA_TAGS), std::end(RELEASE_1_10_13_EXTRA_TAGS), tag) !=
+             std::end(RELEASE_1_10_13_EXTRA_TAGS);
+    }
+
+    uint64_t readLittleEndian64(Common::IInputStream& iss) {
+      uint64_t value = 0;
+      for (int i = 0; i < 8; ++i) value |= static_cast<uint64_t>(read<uint8_t>(iss)) << (i * 8);
+      return value;
+    }
+
+    uint32_t readLittleEndian32(Common::IInputStream& iss) {
+      uint32_t value = 0;
+      for (int i = 0; i < 4; ++i) value |= static_cast<uint32_t>(read<uint8_t>(iss)) << (i * 8);
+      return value;
+    }
+  }
+
+  static bool parseTransactionExtraWithTable(const std::vector<uint8_t> &transactionExtra, std::vector<TransactionExtraField> &transactionExtraFields,
+                                      ExtraTagTable table)
   {
+    const bool release11013 = table == ExtraTagTable::Release_1_10_13;
     transactionExtraFields.clear();
 
     if (transactionExtra.empty())
@@ -105,6 +141,10 @@ namespace CryptoNote
       while (!iss.endOfStream())
       {
         c = read<uint8_t>(iss);
+        if (!tableKnowsTag(table, c))
+        {
+          return false;
+        }
         switch (c)
         {
         case TX_EXTRA_TAG_PADDING:
@@ -246,8 +286,38 @@ namespace CryptoNote
         //   break;
         // }
 
-        // REMOVED: 0xCB legacy bond parsing (no bond claims exist)
-        // REMOVED: 0xCC legacy bond claim parsing (no bond claims exist)
+        case TX_EXTRA_COLD_MIGRATION:
+        {
+          if (!release11013) return false;
+          TransactionExtraColdMigration migration;
+          read(iss, migration.originalTxHash.data, sizeof(migration.originalTxHash.data));
+          read(iss, migration.commitment.data, sizeof(migration.commitment.data));
+          migration.amount = readLittleEndian64(iss);
+          migration.term = readLittleEndian32(iss);
+          migration.targetChainId = read<uint8_t>(iss);
+          transactionExtraFields.push_back(migration);
+          break;
+        }
+
+        case TX_EXTRA_LEGACY_BOND:
+        {
+          if (!release11013) return false;
+          TransactionExtraLegacyBond bond;
+          read(iss, bond.originalTxHash.data, sizeof(bond.originalTxHash.data));
+          bond.amount = readLittleEndian64(iss);
+          bond.originalCreationHeight = readLittleEndian32(iss);
+          transactionExtraFields.push_back(bond);
+          break;
+        }
+
+        case TX_EXTRA_LEGACY_BOND_CLAIM:
+        {
+          if (!release11013) return false;
+          TransactionExtraLegacyBondClaim claim;
+          claim.claimedInterest = readLittleEndian64(iss);
+          transactionExtraFields.push_back(claim);
+          break;
+        }
 
         case TX_EXTRA_CD_BONUS_CLAIM:
         {
@@ -436,8 +506,13 @@ namespace CryptoNote
 
             case TX_EXTRA_ORDER_CANCEL:
             {
-              TransactionExtraOrderCancel cancel;
+              TransactionExtraOrderCancel cancel{};
               read(iss, cancel.orderId.data, sizeof(cancel.orderId.data));
+              if (release11013)
+              {
+                transactionExtraFields.push_back(cancel);
+                break;
+              }
               read(iss, cancel.spendPublicKey.data, sizeof(cancel.spendPublicKey.data));
               read(iss, cancel.viewPublicKey.data, sizeof(cancel.viewPublicKey.data));
               read(iss, cancel.proof.data, sizeof(cancel.proof.data));
@@ -482,8 +557,13 @@ namespace CryptoNote
 
             case TX_EXTRA_LIMIT_WITHDRAW:
             {
-              TransactionExtraLimitWithdraw withdraw;
+              TransactionExtraLimitWithdraw withdraw{};
               read(iss, withdraw.orderId.data, sizeof(withdraw.orderId.data));
+              if (release11013)
+              {
+                transactionExtraFields.push_back(withdraw);
+                break;
+              }
               read(iss, withdraw.spendPublicKey.data, sizeof(withdraw.spendPublicKey.data));
               read(iss, withdraw.viewPublicKey.data, sizeof(withdraw.viewPublicKey.data));
               read(iss, withdraw.outputsHash.data, sizeof(withdraw.outputsHash.data));
@@ -547,7 +627,9 @@ namespace CryptoNote
             case TX_EXTRA_ALIAS_RELEASE:
            {
              TransactionExtraAliasRelease release;
-             if (readSizedExtraPayload(iss, transactionExtra.size(), release)) {
+             const bool parsed = release11013 ? getAliasReleaseFromExtra(transactionExtra, release)
+                                              : readSizedExtraPayload(iss, transactionExtra.size(), release);
+             if (parsed) {
                transactionExtraFields.push_back(release);
              } else {
                return false;
@@ -558,7 +640,9 @@ namespace CryptoNote
            case TX_EXTRA_ALIAS_TRANSFER:
            {
              TransactionExtraAliasTransfer transfer;
-             if (readSizedExtraPayload(iss, transactionExtra.size(), transfer)) {
+             const bool parsed = release11013 ? getAliasTransferFromExtra(transactionExtra, transfer)
+                                              : readSizedExtraPayload(iss, transactionExtra.size(), transfer);
+             if (parsed) {
                transactionExtraFields.push_back(transfer);
              } else {
                return false;
@@ -577,6 +661,18 @@ namespace CryptoNote
     }
 
     return true;
+  }
+
+  bool parseTransactionExtra(const std::vector<uint8_t> &transactionExtra, std::vector<TransactionExtraField> &transactionExtraFields)
+  {
+    return parseTransactionExtraWithTable(transactionExtra, transactionExtraFields, ExtraTagTable::Heatwave);
+  }
+
+  bool parseTransactionExtraAt(const std::vector<uint8_t> &transactionExtra, std::vector<TransactionExtraField> &transactionExtraFields,
+                               uint8_t blockMajorVersion)
+  {
+    const ExtraTagTable table = blockMajorVersion < BLOCK_MAJOR_VERSION_11 ? ExtraTagTable::Release_1_10_13 : ExtraTagTable::Heatwave;
+    return parseTransactionExtraWithTable(transactionExtra, transactionExtraFields, table);
   }
 
   struct ExtraSerializerVisitor : public boost::static_visitor<bool>
@@ -797,6 +893,21 @@ namespace CryptoNote
       return addRemintBurnToExtra(extra, t.amountXfg);
     }
 
+    bool operator()(const TransactionExtraColdMigration &)
+    {
+      return false;
+    }
+
+    bool operator()(const TransactionExtraLegacyBond &)
+    {
+      return false;
+    }
+
+    bool operator()(const TransactionExtraLegacyBondClaim &)
+    {
+      return false;
+    }
+
     bool operator()(const TransactionExtraHeatDust &t)
     {
       return addHeatDustToExtra(extra, t.amountHeat);
@@ -910,7 +1021,7 @@ namespace CryptoNote
   bool getMergeMiningTagFromExtra(const std::vector<uint8_t> &tx_extra, TransactionExtraMergeMiningTag &mm_tag)
   {
     std::vector<TransactionExtraField> tx_extra_fields;
-    parseTransactionExtra(tx_extra, tx_extra_fields);
+    parseTransactionExtraWithTable(tx_extra, tx_extra_fields, ExtraTagTable::Release_1_10_13);
 
     return findTransactionExtraFieldByType(tx_extra_fields, mm_tag);
   }

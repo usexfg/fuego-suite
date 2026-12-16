@@ -1322,7 +1322,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
       const BlockEntry &block = m_blocks[b];
       for (const auto &tx : block.transactions) {
         std::vector<TransactionExtraField> extraFields;
-        if (parseTransactionExtra(tx.tx.extra, extraFields)) {
+        if (parseTransactionExtraAt(tx.tx.extra, extraFields, block.bl.majorVersion)) {
           for (const auto& field : extraFields) {
             // Same burns, same routing as pushToBankingIndex.
             const uint64_t burned = bankedBurn(field, block.bl.majorVersion);
@@ -4251,7 +4251,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
       outAssets = m_currency.getTransactionOutputAssetAmounts(transactions[i]);
 
       std::vector<TransactionExtraField> tx_extra_fields;
-      if (parseTransactionExtra(transactions[i].extra, tx_extra_fields)) {
+      if (parseTransactionExtraAt(transactions[i].extra, tx_extra_fields, block.bl.majorVersion)) {
         for (const auto& field : tx_extra_fields) {
           if (field.type() == typeid(TransactionExtraHeatMintAuth)) {
             hasHeatMintAuth = true;
@@ -5362,7 +5362,7 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
     {
       // Parse transaction extra to detect burn types (0X08 0xEF)
       std::vector<TransactionExtraField> extraFields;
-      if (parseTransactionExtra(tx.tx.extra, extraFields)) {
+      if (parseTransactionExtraAt(tx.tx.extra, extraFields, block.bl.majorVersion)) {
         logger(DEBUGGING, "Blockchain") << "Transaction " << getObjectHash(tx.tx)
                                  << " extra: Found " << extraFields.size() << " fields";
         for (size_t i = 0; i < extraFields.size(); ++i) {
@@ -6565,7 +6565,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
   // credited. (Epoch-boundary blocks also restore it from their snapshot.)
   for (const auto& blockTx : m_blocks.back().transactions) {
     std::vector<TransactionExtraField> fields;
-    if (!parseTransactionExtra(blockTx.tx.extra, fields)) continue;
+    if (!parseTransactionExtraAt(blockTx.tx.extra, fields, m_blocks.back().bl.majorVersion)) continue;
     for (const auto& f : fields) {
       const uint64_t burned = bankedBurn(f, m_blocks.back().bl.majorVersion);
       const uint64_t swfShare = static_cast<uint64_t>(
@@ -7032,7 +7032,7 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   // HEAT it mints itself.)
   {
     std::vector<TransactionExtraField> supplyFields;
-    if (parseTransactionExtra(transaction.tx.extra, supplyFields)) {
+    if (parseTransactionExtraAt(transaction.tx.extra, supplyFields, block.bl.majorVersion)) {
       for (const auto& f : supplyFields) {
         if (f.type() == typeid(TransactionExtraHeatMintAuth)) {
           const auto& auth = boost::get<TransactionExtraHeatMintAuth>(f);
@@ -7708,7 +7708,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
     if (premiumIt != m_mintPremiumHeatByTx.end()) m_mintPremiumHeatByTx.erase(premiumIt);
 
     std::vector<TransactionExtraField> supplyFields;
-    if (parseTransactionExtra(transaction.extra, supplyFields)) {
+    if (parseTransactionExtraAt(transaction.extra, supplyFields, majorVersion)) {
       for (const auto& f : supplyFields) {
         if (f.type() == typeid(TransactionExtraHeatMintAuth)) {
           const auto& auth = boost::get<TransactionExtraHeatMintAuth>(f);
@@ -7749,7 +7749,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
 
   // Reverse AMM state mutations — swap settlement + LP operations
   std::vector<TransactionExtraField> tx_extra_fields;
-  if (parseTransactionExtra(transaction.extra, tx_extra_fields)) {
+  if (parseTransactionExtraAt(transaction.extra, tx_extra_fields, majorVersion)) {
     for (auto it = tx_extra_fields.rbegin(); it != tx_extra_fields.rend(); ++it) {
       const auto& field = *it;
       if (field.type() == typeid(TransactionExtraAmmSwapAuth)) {

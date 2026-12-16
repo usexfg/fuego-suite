@@ -472,7 +472,7 @@ TEST(SubaddressConsensus, AdditionalKeysNeedOneJanusBasePerOutput) {
   addAdditionalPubKeysToExtra(tx.extra, {randomPoint(), randomPoint()});
   addJanusBasesToExtra(tx.extra, {randomPoint(), randomPoint()});
   EXPECT_TRUE(validateSubaddressTxExtra(tx, BLOCK_MAJOR_VERSION_11, false, &error)) << error;
-  EXPECT_FALSE(validateSubaddressTxExtra(tx, BLOCK_MAJOR_VERSION_10, false, &error));
+  EXPECT_TRUE(validateSubaddressTxExtra(tx, BLOCK_MAJOR_VERSION_10, false, &error)) << error;
 }
 
 TEST(SubaddressConsensus, SingleKeyTransactionCarriesExactlyOneJanusBase) {
@@ -633,7 +633,7 @@ TEST(JanusBaseEverywhere, KeyInputTransactionNeedsJanusBaseOnceRequired) {
   Transaction sealed = bare;
   ASSERT_TRUE(addJanusFillerWhenMissing(sealed.extra, txKey.secretKey));
   EXPECT_TRUE(validateSubaddressTxExtra(sealed, BLOCK_MAJOR_VERSION_11, true, &error)) << error;
-  EXPECT_FALSE(validateSubaddressTxExtra(sealed, BLOCK_MAJOR_VERSION_10, false, &error));
+  EXPECT_TRUE(validateSubaddressTxExtra(sealed, BLOCK_MAJOR_VERSION_10, false, &error)) << error;
 }
 
 TEST(JanusBaseEverywhere, TransactionWithoutKeyInputsIsExempt) {

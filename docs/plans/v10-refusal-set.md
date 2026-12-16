@@ -100,7 +100,7 @@ An extra the parser rejects is never refused, because no 1.10.13 consumer acts o
 
 ## Carry-over for 1.11.00
 
-The 1.10.13 rules stop at block major version 11: `heatwaveRefusalActive` is false from v11. The first-transaction balance check and the plain-coinbase rule must also apply at v11 and later in 1.11.00; otherwise both return from block 1,111,111. Add this to `docs/V12_LAUNCH_TODO.md` on the master line (that file is not on the 1.10.x line).
+The 1.10.13 rules stop at block major version 11: `heatwaveRefusalActive` is false from v11. The first-transaction balance check and the plain-coinbase rule must also apply at v11 and later in 1.11.00; otherwise both return from block 1,111,112. Add this to `docs/V12_LAUNCH_TODO.md` on the master line (that file is not on the 1.10.x line).
 
 ## Testnet
 

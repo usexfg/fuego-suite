@@ -177,11 +177,7 @@ bool serializeVarintVector(std::vector<uint32_t>& vector, CryptoNote::ISerialize
     return false;
   }
 
-  vector.resize(size);
-
-  for (size_t i = 0; i < size; ++i) {
-    serializer(vector[i], "");
-  }
+  serializeArrayItems(vector, size, serializer);
 
   serializer.endArray();
   return true;
@@ -281,9 +277,11 @@ void serialize(Transaction& tx, ISerializer& serializer) {
       }
 
     } else {
-      std::vector<Crypto::Signature> signatures(signatureSize);
-      for (Crypto::Signature& sig : signatures) {
-        serializePod(sig, "", serializer);
+      std::vector<Crypto::Signature> signatures;
+      signatures.reserve(std::min(signatureSize, MAX_PREALLOCATED_BYTES / sizeof(Crypto::Signature)));
+      for (size_t signatureIndex = 0; signatureIndex < signatureSize; ++signatureIndex) {
+        signatures.emplace_back();
+        serializePod(signatures.back(), "", serializer);
       }
 
       tx.signatures[i] = std::move(signatures);

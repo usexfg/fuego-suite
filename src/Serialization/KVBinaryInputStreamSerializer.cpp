@@ -85,12 +85,7 @@ std::string readString(Common::IInputStream& s) {
     throw std::runtime_error("string size is too big");
   }
 
-  std::string str;
-  str.resize(size);
-  if (size) {
-    read(s, &str[0], size);
-  }
-  return str;
+  return readInChunks(s, size);
 }
 
 JsonValue readStringJson(Common::IInputStream& s) {

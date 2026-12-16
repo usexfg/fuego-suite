@@ -13,6 +13,14 @@
 #include <vector>
 
 #include "Common/MemoryInputStream.h"
+#include "P2p/LevinProtocol.h"
+#include "System/ContextGroup.h"
+#include "System/Dispatcher.h"
+#include "System/Event.h"
+#include "System/Ipv4Address.h"
+#include "System/TcpConnection.h"
+#include "System/TcpConnector.h"
+#include "System/TcpListener.h"
 #include "Common/VectorOutputStream.h"
 #include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "Serialization/BinaryInputStreamSerializer.h"
@@ -158,9 +166,61 @@ Bytes transactionDeclaringInputs(uint64_t inputCount) {
   return input;
 }
 
+#pragma pack(push, 1)
+struct LevinHeader {
+  uint64_t signature;
+  uint64_t payloadSize;
+  bool haveToReturnData;
+  uint32_t command;
+  int32_t returnCode;
+  uint32_t flags;
+  uint32_t protocolVersion;
+};
+#pragma pack(pop)
+
+void levinPeerDeclaringPacketThenClosing(uint64_t declaredPayloadSize, uint16_t port) {
+  System::Dispatcher dispatcher;
+  System::ContextGroup contexts(dispatcher);
+  System::Event finished(dispatcher);
+  std::string failure = "reader returned data";
+
+  contexts.spawn([&] {
+    try {
+      System::TcpConnection connection = System::TcpListener(dispatcher, System::Ipv4Address("127.0.0.1"), port).accept();
+      CryptoNote::LevinProtocol protocol(connection);
+      CryptoNote::LevinProtocol::Command command;
+      if (!protocol.readCommand(command)) {
+        failure = "readCommand returned false";
+      }
+    } catch (const std::exception& e) {
+      failure = e.what();
+    }
+    finished.set();
+  });
+
+  contexts.spawn([&] {
+    try {
+      dispatcher.yield();
+      System::TcpConnection connection = System::TcpConnector(dispatcher).connect(System::Ipv4Address("127.0.0.1"), port);
+      LevinHeader header = {0x0101010101012101ULL, declaredPayloadSize, true, 1, 0, 1, 1};
+      connection.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header));
+      const uint8_t payloadStart[10] = {};
+      connection.write(payloadStart, sizeof(payloadStart));
+    } catch (const std::exception&) {
+    }
+  });
+
+  finished.wait();
+  contexts.interrupt();
+  contexts.wait();
+  throw std::runtime_error(failure);
+}
+
 struct Case {
   const char* name;
   std::function<void()> parse;
+  long maxPeakGrowthKib = MAX_PEAK_GROWTH_KIB;
+  std::string expectedMessage = SHORT_READ_MESSAGE;
 };
 
 std::vector<Case> buildCases() {
@@ -211,6 +271,8 @@ std::vector<Case> buildCases() {
     CryptoNote::serialize(tx, serializer);
   }});
 
+  cases.push_back({"levin packet declares the 20 MiB maximum", []() { levinPeerDeclaringPacketThenClosing(20971520, 38271); }, 4 * 1024, "TcpConnection::read failed: End of file"});
+
   return cases;
 }
 
@@ -220,8 +282,8 @@ int main() {
   int failures = 0;
   for (const Case& testCase : buildCases()) {
     const Outcome outcome = runIsolated(testCase.parse);
-    const bool sameFailure = outcome.exceptionMessage == SHORT_READ_MESSAGE;
-    const bool bounded = outcome.peakGrowthKib >= 0 && outcome.peakGrowthKib < MAX_PEAK_GROWTH_KIB;
+    const bool sameFailure = outcome.exceptionMessage == testCase.expectedMessage;
+    const bool bounded = outcome.peakGrowthKib >= 0 && outcome.peakGrowthKib < testCase.maxPeakGrowthKib;
     std::cout << (sameFailure && bounded ? "PASS " : "FAIL ") << testCase.name
               << " | message: " << outcome.exceptionMessage
               << " | peak growth KiB: " << outcome.peakGrowthKib << std::endl;

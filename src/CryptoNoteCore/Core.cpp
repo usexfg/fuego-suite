@@ -16,6 +16,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "Core.h"
+#include "HeatwaveRefusal.h"
 
 #include <sstream>
 #include <unordered_set>
@@ -440,6 +441,11 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
       break;
     }
   }
+  if (blockMajorVersion < BLOCK_MAJOR_VERSION_11 && heatwaveTransactionRefusedBeforeV11(tx)) {
+    logger(ERROR) << "tx carries a Heatwave item refused below v11, rejected for tx id= " << getObjectHash(tx);
+    return false;
+  }
+
   if (!check_tx_mixin(tx, blockMajorVersion, keeped_by_block)) {
     logger(ERROR) << "tx with invalid mixin, rejected for tx id= " << getObjectHash(tx);
     return false;

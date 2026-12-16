@@ -4,7 +4,7 @@ Source: branch `claude/release-1.10.13-v10-refusal` (base 21073147, 1.10.13 line
 Parser: `parseTransactionExtra`, `src/CryptoNoteCore/TransactionExtra.cpp:43`. Every consumer acts only when the parse succeeds, so an extra holding any tag the parser does not list (default branch, line 460) is inert.
 Block handler: `Blockchain::pushBlock`, tx loop from line 2954. State handler: `pushToBankingIndex` (4,0xx lines) and `pushTransaction` (5060+).
 
-Classes: HEATWAVE (refuse), LEGACY (keep), UNCLASSIFIED (owner decision needed; nothing is refused for it yet).
+Classes: HEATWAVE (refuse), LEGACY (keep). Items first marked UNCLASSIFIED were decided by the owner on 2026-12-16; see Owner decisions.
 
 ## Extra tags the 1.10.13 parser reads
 
@@ -16,9 +16,9 @@ Classes: HEATWAVE (refuse), LEGACY (keep), UNCLASSIFIED (owner decision needed; 
 | 0x03 | merge mining | :104 | proof of work | LEGACY |
 | 0x04 | message | :112 | none | LEGACY |
 | 0x05 | TTL | :120 | pool, TransactionPool.cpp:220 | LEGACY |
-| 0x08 | HEAT commitment (XFG burn) | :130 | Blockchain.cpp:3926 banking fee, :3966 burn to Eternal Flame and SWF, commitment index | UNCLASSIFIED |
-| 0x18 | burn receipt | :191 | parse only; no handler in Blockchain.cpp | UNCLASSIFIED |
-| 0xD5 | deposit secret | :202 | read and discarded | UNCLASSIFIED (inert) |
+| 0x08 | HEAT commitment (XFG burn) | :130 | Blockchain.cpp:3926 banking fee, :3966 burn to Eternal Flame and SWF, commitment index | HEATWAVE (owner 2026-12-16: refuse) |
+| 0x18 | burn receipt | :191 | parse only; no handler in Blockchain.cpp | HEATWAVE (owner 2026-12-16: refuse) |
+| 0xD5 | deposit secret | :202 | read and discarded | LEGACY (owner 2026-12-16: keep) |
 | 0xCB | legacy bond | :164 | Blockchain.cpp:3319 claim check, :4073 register, :5555 pop | HEATWAVE |
 | 0xCC | legacy bond claim | :180 | Blockchain.cpp:3002 and :3289 claim validation, :4111 pool debit | HEATWAVE |
 | 0xCE | cold migration | :146 | Blockchain.cpp:4012 commitment index | HEATWAVE |
@@ -53,7 +53,7 @@ Classes: HEATWAVE (refuse), LEGACY (keep), UNCLASSIFIED (owner decision needed; 
 | 0x02 | key input | Blockchain.cpp:2150s | LEGACY |
 | 0x03 | multisignature input (deposit withdrawal) | Blockchain.cpp:5112 | LEGACY |
 | 0x04 | commitment spend (CD or HEAT note) | Blockchain.cpp:2199, :5117 | HEATWAVE |
-| 0x08 | commitment transfer | Blockchain.cpp:2223, :5157 | UNCLASSIFIED (charter section 9 lists "CommitmentTransfer refusal" as open) |
+| 0x08 | commitment transfer | Blockchain.cpp:2223, :5157 | HEATWAVE (owner 2026-12-16: refuse) |
 | 0x05 | unified input | already refused: "unsupported type", Blockchain.cpp:2248 | HEATWAVE (already refused) |
 
 ## Output types (CryptoNoteSerialization.cpp:130)
@@ -62,7 +62,7 @@ Classes: HEATWAVE (refuse), LEGACY (keep), UNCLASSIFIED (owner decision needed; 
 |-----|------|---------|-------|
 | 0x02 | key output | | LEGACY |
 | 0x03 | multisignature output, term 0 or deposit term | check_tx_outputs, Blockchain.cpp:2610 | LEGACY |
-| 0x03 | multisignature output, term HEAT_TERM at height >= 821000 | Blockchain.cpp:2619 | UNCLASSIFIED |
+| 0x03 | multisignature output, term HEAT_TERM at height >= 821000 | Blockchain.cpp:2619 | HEATWAVE (owner 2026-12-16: refuse) |
 | 0x04 | commitment output (CD, HEAT, DIGM, LP, pool terms) | Blockchain.cpp:5163 | HEATWAVE |
 | 0x05 | unified output | asset typing only, Currency.cpp:514; its input is refused | HEATWAVE |
 | 0x06 | order output | none | HEATWAVE |
@@ -71,11 +71,21 @@ Classes: HEATWAVE (refuse), LEGACY (keep), UNCLASSIFIED (owner decision needed; 
 
 Swap escrow input and output types, tags 0x1D and 0xFF (AuntPoL and treasury), and DIGM tags are not parsed or deserialized in this tree; a transaction carrying them is already refused or inert. HEAT and DIGM mints are the commitment outputs above plus tag 0xF5 (`HeatMintEngine`, `DigmMintEngine`; Blockchain.cpp:3161, :3207, :3240, :3254).
 
-## Why Part 1 stops here
+## Owner decisions (2026-12-16)
 
-Five items cannot be classified with certainty from the code:
-1. Tag 0x08 (and 0x18): the code treats it as a HEAT burn feeding the Eternal Flame, but an XFG burn for L2 HEAT is also the legacy Embers burn that mainnet may have used. Refusing it would break legacy burns; keeping it leaves Heatwave state (SWF balance, commitment index) reachable.
-2. Tag 0xD5: parsed and discarded, no state; classification is a naming question only.
-3. Input 0x08 commitment transfer: the owner left this open.
-4. Multisig output with HEAT_TERM: allowed by check_tx_outputs "for burn deposits (HEAT)"; legacy or Heatwave is not decidable from the code.
-5. Tags that fail to parse (list above): refusing them needs a tag walker that duplicates the parser, or a parser change; no 1.10.13 consumer acts on them.
+| Item | Decision | Reason |
+|------|----------|--------|
+| Tag 0x08 heat commitment and tag 0x18 burn receipt | REFUSE | Mainnet never used 0x08 or any burns |
+| Tag 0xD5 deposit secret | KEEP | Read and discarded; no state, so refusing only adds risk |
+| Input 0x08 commitment transfer | REFUSE | v11 HEAT-spend machinery; commitment outputs are already refused |
+| Multisig output with term HEAT_TERM | REFUSE | Same burn feature as tag 0x08, never used. Multisig deposits with other terms stay legacy and valid |
+| Tags the 1.10.13 parser cannot parse (0xEA, DIGM tags, the rest) | KEEP | Both lines ignore them the same way; refusing would only make v10 stricter |
+
+## Predicate
+
+`heatwaveTransactionRefusedBeforeV11` in `src/CryptoNoteCore/HeatwaveRefusal.h` refuses a transaction when any of these holds:
+- the extra parses (1.10.13 table) and holds a refused tag from the first table;
+- an input is a commitment spend, commitment transfer or unified input;
+- an output is a commitment, unified or order output, or a multisig output with term HEAT_TERM.
+
+An extra the parser rejects is never refused, because no 1.10.13 consumer acts on it. Tags 0xEC and 0xED never parse successfully (the parser does not advance past their payload), so no transaction can reach the alias entries; they stay so the list matches the table above.

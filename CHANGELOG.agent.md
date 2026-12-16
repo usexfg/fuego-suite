@@ -1,3 +1,29 @@
+## Charming app: design-taste pass, typography and a11y polish (rev 31)
+
+**Started**: 2026-12-16
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 31 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Applied the `design-taste-frontend` skill. It targets landing pages, portfolios and redesigns, not data dashboards, so only the transferable rules were applied. Design read: a public network-stats dashboard for operators and holders, premium dark-tech language, restrained custom CSS with a single gold accent. Dials for this context: DESIGN_VARIANCE 4, MOTION_INTENSITY 2, VISUAL_DENSITY 7 (dashboard override of the 8/6/4 baseline).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Typography: preferred grotesk stack (Geist, Satoshi, Cabinet Grotesk, Söhne) ahead of the system fallbacks, mono stack for hashes, fluid title and hero sizes with `text-wrap: balance` / `pretty` | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 2 | Color and contrast: keep one accent (gold), raise `--fuego-dim` from #6b7688 to #7f8a9e for readable secondary text on the card surface | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 3 | Materiality: replace the double card gradient with one surface plus a faint top highlight, one softer shadow, a documented radius token (cards 14, hero 16, pill/progress full) | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 4 | Meta discipline: drop the middle-dot separator chains in the header and hero sub lines in favour of gap-separated items, and remove the em dash from the footer | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 5 | Accessibility: `:focus-visible` ring, `prefers-reduced-motion` disables the progress transition, no em dash left in visible text (missing values read `n/a`) | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 6 | Republish rev 31 and verify anonymously: computed font/size/gaps applied, no em dash in the rendered text, no horizontal overflow, zero console errors | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-16 |
+| Tests pass | anonymous rev 31 render probe: title clamp active, hero sub and meta are flex with gaps, `hasEmDash: false`, `scrollWidth == clientWidth` | DeepSeek V4.1 Flash 2026-12-16 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-16 |
+
+---
+
 ## Charming app: HEAT COLLATERAL row order, logo alignment, node version label (rev 30)
 
 **Started**: 2026-12-16

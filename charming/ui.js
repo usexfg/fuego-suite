@@ -13,17 +13,17 @@ const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (v, max = 4) => {
   const n = Number(v);
-  if (!Number.isFinite(n)) return '—';
+  if (!Number.isFinite(n)) return 'n/a';
   return n.toLocaleString(undefined, { maximumFractionDigits: max });
 };
 const fixed = (v, digits) => {
   const n = Number(v);
   return Number.isFinite(n) ? n.toFixed(digits) : null;
 };
-const show = (v, fallback = '—') => (v === null || v === undefined || v === '' ? fallback : String(v));
+const show = (v, fallback = 'n/a') => (v === null || v === undefined || v === '' ? fallback : String(v));
 const shortHash = (s) => {
   const str = String(s || '');
-  return str.length > 20 ? `${str.slice(0, 12)}…${str.slice(-8)}` : str || '—';
+  return str.length > 20 ? `${str.slice(0, 12)}…${str.slice(-8)}` : str || 'n/a';
 };
 const mintRateOf = (heat) => {
   const viaPrice = dec(heat.redemption_price_num) / Math.max(1, dec(heat.redemption_price_denom));
@@ -49,7 +49,7 @@ function card(title, rows, note, extraClass) {
   </section>`;
 }
 
-const dash = '<span class="fuego-dim">—</span>';
+const dash = '<span class="fuego-dim">n/a</span>';
 
 // Recent blocks: a compact explorer table, newest first. Hidden on nodes
 // that predate the recent_blocks group.
@@ -60,7 +60,7 @@ function blocksCard(blocks) {
     const when = ts > 0 ? new Date(ts * 1000) : null;
     const time = when
       ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      : '—';
+      : 'n/a';
     return `<tr>
       <td class="fuego-num">${num(b.height, 0)}</td>
       <td><code title="${esc(b.hash)}">${esc(shortHash(b.hash))}</code></td>
@@ -3055,7 +3055,7 @@ function frame(inner, meta) {
     <footer class="fuego-foot">
       Data source: <code>fuegod</code> · <code>get_network_summary</code> single-pull aggregate
       (HΞ∆Ŧ nominal values, TVL and epoch audit).<br>
-      Auto-refreshes when a new block arrives — the chain tip is checked once a minute and the full
+      Auto-refreshes when a new block arrives. The chain tip is checked once a minute and the full
       summary is re-pulled only when the height advances.
     </footer>
   </main>`;
@@ -3190,10 +3190,9 @@ function renderSummary(summary) {
     <div class="fuego-hero-label">Total value locked · HΞ∆Ŧ nominal</div>
     <div class="fuego-hero-value">${tvlHeat !== null ? `${num(tvlHeat, 2)} HΞ∆Ŧ` : dash}</div>
     <div class="fuego-hero-sub">
-      ${totalTvlUsd !== null ? `≈ $${num(totalTvlUsd, 2)}${hearthstone > 0 ? ` at HEARTHSTONE $${fixed(hearthstone, 4)}` : ''} · ` : ''}
-      Hearth ${num(reserveXfg, 2)} XFG / ${num(reserveHeat, 2)} HΞ∆Ŧ
-      <span class="fuego-sep">·</span>
-      CDs ${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ
+      ${totalTvlUsd !== null ? `<span>≈ $${num(totalTvlUsd, 2)}${hearthstone > 0 ? ` at HEARTHSTONE $${fixed(hearthstone, 4)}` : ''}</span>` : ''}
+      <span>Hearth ${num(reserveXfg, 2)} XFG / ${num(reserveHeat, 2)} HΞ∆Ŧ</span>
+      <span>CDs ${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ</span>
     </div>
     <p class="fuego-caveat">*HΞ∆Ŧ is used here only as a purchasing-power unit of account:
       TVL in USD ÷ HEARTHSTONE. It is a display reference and should not be conflated
@@ -3273,10 +3272,10 @@ function renderSummary(summary) {
   frame(
     inner,
     `<span class="fuego-pill fuego-pill-${esc(String(status).toLowerCase())}">${esc(status)}</span>
-     at height <strong>${height ? num(height, 0) : '—'}</strong>
-     <span class="fuego-sep">·</span> node v${esc(show(info.version, '—'))}
-     <span class="fuego-sep">·</span> updated ${esc(updated)}
-     <span class="fuego-sep">·</span> ${peerList.length} peers · ${num(info.tx_count, 0)} txs`
+     <span class="fuego-meta">at height <strong>${height ? num(height, 0) : 'n/a'}</strong></span>
+     <span class="fuego-meta">node v${esc(show(info.version, 'n/a'))}</span>
+     <span class="fuego-meta">updated ${esc(updated)}</span>
+     <span class="fuego-meta">${peerList.length} peers, ${num(info.tx_count, 0)} txs</span>`
   );
 }
 

@@ -3045,8 +3045,8 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
       logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " carries a Heatwave item that is refused below v11";
     }
 
-    // v10 per-asset balance check — skip coinbase (block reward creates coins from nothing)
-    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10 && i > 0) {
+    // v10 per-asset balance check for every regular transaction; the coinbase is validated separately
+    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10) {
       uint64_t xfgFee = fee;
       if (hasHeatMintAuth) {
         if (inAssets.xfg < outAssets.xfg + xfgFee + authXfgBurned ||

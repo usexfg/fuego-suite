@@ -343,6 +343,25 @@ void testBlocksAndPoolBelowV11() {
   TEST(connected.transactionHashes[0] == getObjectHash(legacyTransfer));
 }
 
+void testFirstTransactionOfBlockMustBalance() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(FIRST_V10_HEIGHT));
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
+  Transaction inflating = node.signedSpend(source, source.amount, {});
+  inflating.outputs[0].amount = source.amount + 1000000;
+  node.signAgain(inflating, source);
+
+  TEST(!node.blockWithTransactionsConnects({inflating}));
+  TEST(node.height() == FIRST_V10_HEIGHT);
+
+  Transaction balanced = node.signedSpend(source, source.amount, {});
+  TEST(node.blockWithTransactionsConnects({balanced}));
+  TEST(node.height() == FIRST_V10_HEIGHT + 1);
+}
+
 }  // namespace
 
 int main() {
@@ -351,6 +370,7 @@ int main() {
   testPredicateSeparatesHeatTermDepositFromLegacyDeposit();
   testPredicateKeepsLegacyAndInertItems();
   testBlocksAndPoolBelowV11();
+  testFirstTransactionOfBlockMustBalance();
   fprintf(stderr, "=== Heatwave refusal tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

@@ -669,10 +669,14 @@ namespace CryptoNote
              std::any_of(touch.aliasAddressHashes.begin(), touch.aliasAddressHashes.end(),
                          [&](const Crypto::Hash &hash) { return aliasAddressHashes.count(hash) > 0; });
     };
-    for (auto it = m_fee_index.rbegin(); it != m_fee_index.rend(); ++it)
+    struct SettledCandidate
     {
-      const auto &txd = *it;
-
+      const TransactionDetails *details;
+      uint64_t fee;
+    };
+    std::vector<SettledCandidate> candidates;
+    for (const auto &txd : m_fee_index)
+    {
       if (m_ttlIndex.count(txd.id) > 0)
       {
         continue;
@@ -681,12 +685,22 @@ namespace CryptoNote
       // Re-check against the current tip: v11 settlement reads pool and order
       // state that moves every block, and the fee must be the one pushBlock
       // will count for this transaction.
-      uint64_t txFee = 0;
-      if (!m_validator.checkTransactionSettlement(txd.tx, txFee))
+      uint64_t settledFee = 0;
+      if (!m_validator.checkTransactionSettlement(txd.tx, settledFee))
       {
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer settles and will not be included in the block template";
         continue;
       }
+      candidates.push_back({&txd, settledFee});
+    }
+    std::stable_sort(candidates.begin(), candidates.end(), [](const SettledCandidate &lhs, const SettledCandidate &rhs) {
+      return outranks(*lhs.details, lhs.fee, *rhs.details, rhs.fee);
+    });
+
+    for (const SettledCandidate &candidate : candidates)
+    {
+      const TransactionDetails &txd = *candidate.details;
+      const uint64_t txFee = candidate.fee;
       // Admitted before the v12 fork, a transaction may pay less than the
       // per-output floor the template's block enforces.
       if (txFee < m_validator.nextBlockMinimumFee(txd.tx.outputs.size()) &&
@@ -721,7 +735,7 @@ namespace CryptoNote
         continue;
       }
 
-      size_t blockSizeLimit = (txd.fee == 0) ? median_size : max_total_size;
+      size_t blockSizeLimit = (txFee == 0) ? median_size : max_total_size;
       if (blockSizeLimit < total_size + txd.blobSize)
       {
         continue;

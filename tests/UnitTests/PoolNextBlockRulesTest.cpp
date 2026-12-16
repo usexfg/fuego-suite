@@ -35,6 +35,8 @@ public:
   uint8_t version = BLOCK_MAJOR_VERSION_11;
   uint64_t floor = 0;
   bool settles = true;
+  bool reportsFixedFee = false;
+  uint64_t fixedFee = 0;
 
   bool checkTransactionInputs(const Transaction&, BlockInfo&) override { return true; }
   bool checkTransactionInputs(const Transaction&, BlockInfo&, BlockInfo&) override { return true; }
@@ -43,7 +45,7 @@ public:
   bool checkTransactionSettlement(const Transaction& tx, uint64_t& fee) override {
     uint64_t inputs = 0;
     get_inputs_money_amount(tx, inputs);
-    fee = inputs - get_outs_money_amount(tx);
+    fee = reportsFixedFee ? fixedFee : inputs - get_outs_money_amount(tx);
     return settles;
   }
   uint64_t nextBlockMinimumFee(size_t) override { return floor; }
@@ -103,6 +105,16 @@ protected:
     uint64_t fee = 0;
     uint32_t height = 0;
     EXPECT_TRUE(pool.fill_block_template(block, 100000, 1000000, 0, totalSize, fee, height));
+    return block.transactionHashes;
+  }
+
+  std::vector<Crypto::Hash> templateWithSizeLimit(size_t median, size_t maxCumulative) {
+    Block block{};
+    block.majorVersion = BLOCK_MAJOR_VERSION_12;
+    size_t totalSize = 0;
+    uint64_t fee = 0;
+    uint32_t height = 0;
+    EXPECT_TRUE(pool.fill_block_template(block, median, maxCumulative, 0, totalSize, fee, height));
     return block.transactionHashes;
   }
 
@@ -209,6 +221,46 @@ TEST_F(PoolNextBlockRules, AFusionFollowsTheNextBlockVersion) {
   const std::vector<Crypto::Hash> templated = templateHashes(BLOCK_MAJOR_VERSION_12);
   ASSERT_EQ(1u, templated.size());
   EXPECT_EQ(getObjectHash(noteFusion), templated.front()) << "the digit fusion pays no v12 floor";
+}
+
+// Only one of the two transactions fits the block: the template must take the
+// one paying more per byte, not the one that pays least.
+TEST_F(PoolNextBlockRules, TheTemplateTakesTheHighestFeePerByteFirst) {
+  const uint64_t fee = currency.minimumFee();
+  const Transaction poor = spend({2 * C}, {2 * C - fee});
+  const Transaction rich = spend({2 * C}, {2 * C - 5 * fee});
+  ASSERT_TRUE(add(rich, false).m_added_to_pool);
+  ASSERT_TRUE(add(poor, false).m_added_to_pool);
+  const size_t oneTransaction = getObjectBinarySize(rich);
+  ASSERT_EQ(oneTransaction, getObjectBinarySize(poor));
+  const size_t median = (oneTransaction + currency.minerTxBlobReservedSize()) * 100 / 125 + 1;
+
+  const std::vector<Crypto::Hash> templated = templateWithSizeLimit(median, 1000000);
+  ASSERT_EQ(1u, templated.size());
+  EXPECT_EQ(getObjectHash(rich), templated.front());
+}
+
+// A transaction of a received block whose settlement was impossible when it was
+// pooled is cached with fee 0. The template recomputes its real fee, and that
+// fee, not the cached 0, decides which size limit applies.
+TEST_F(PoolNextBlockRules, ADeferredTransactionIsSizedByItsRecomputedFee) {
+  validator.version = BLOCK_MAJOR_VERSION_12;
+  validator.floor = 0;
+  const uint64_t fee = currency.minimumFee();
+  Transaction wide = spend({200 * C}, std::vector<uint64_t>(120, C));
+  wide.outputs.back().amount = 200 * C - 119 * C - fee;
+  const size_t wideSize = getObjectBinarySize(wide);
+  const size_t median = wideSize - 1;
+  ASSERT_GT(125 * median / 100, wideSize + currency.minerTxBlobReservedSize());
+
+  validator.settles = false;
+  ASSERT_TRUE(add(wide, true, BLOCK_MAJOR_VERSION_12).m_added_to_pool);
+  validator.settles = true;
+  EXPECT_EQ(1u, templateWithSizeLimit(median, 1000000).size());
+
+  validator.reportsFixedFee = true;
+  validator.fixedFee = 0;
+  EXPECT_EQ(0u, templateWithSizeLimit(median, 1000000).size()) << "a real fee of 0 keeps the median limit";
 }
 
 // An alias tag is refused in a v11 block. A v12 block received while the local

@@ -154,15 +154,13 @@ namespace CryptoNote {
 
   private:
 
-    struct TransactionPriorityComparator {
-      // lhs > hrs
-      bool operator()(const TransactionDetails& lhs, const TransactionDetails& rhs) const {
-        // price(lhs) = lhs.fee / lhs.blobSize
+    static bool outranks(const TransactionDetails& lhs, uint64_t lhsFee, const TransactionDetails& rhs, uint64_t rhsFee) {
+        // price(lhs) = lhsFee / lhs.blobSize
         // price(lhs) > price(rhs) -->
-        // lhs.fee / lhs.blobSize > rhs.fee / rhs.blobSize -->
-        // lhs.fee * rhs.blobSize > rhs.fee * lhs.blobSize
-        uint64_t lhs_hi, lhs_lo = mul128(lhs.fee, rhs.blobSize, &lhs_hi);
-        uint64_t rhs_hi, rhs_lo = mul128(rhs.fee, lhs.blobSize, &rhs_hi);
+        // lhsFee / lhs.blobSize > rhsFee / rhs.blobSize -->
+        // lhsFee * rhs.blobSize > rhsFee * lhs.blobSize
+        uint64_t lhs_hi, lhs_lo = mul128(lhsFee, rhs.blobSize, &lhs_hi);
+        uint64_t rhs_hi, rhs_lo = mul128(rhsFee, lhs.blobSize, &rhs_hi);
 
         return
           // prefer more profitable transactions
@@ -172,6 +170,12 @@ namespace CryptoNote {
           (lhs_hi == rhs_hi && lhs_lo == rhs_lo && lhs.blobSize <  rhs.blobSize) ||
           // prefer older
           (lhs_hi == rhs_hi && lhs_lo == rhs_lo && lhs.blobSize == rhs.blobSize && lhs.receiveTime < rhs.receiveTime);
+    }
+
+    struct TransactionPriorityComparator {
+      // lhs > hrs
+      bool operator()(const TransactionDetails& lhs, const TransactionDetails& rhs) const {
+        return outranks(lhs, lhs.fee, rhs, rhs.fee);
       }
     };
 

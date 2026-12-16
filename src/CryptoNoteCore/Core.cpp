@@ -192,6 +192,8 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
     return false;
   }
 
+  dropRefusedTransactionsFromLoadedPool();
+
   r = m_miner->init(minerConfig);
   if (!(r)) {
     logger(ERROR, BRIGHT_RED) << "Failed to initialize blockchain storage";
@@ -203,6 +205,23 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
 
 bool core::set_genesis_block(const Block& b) {
   return m_blockchain.resetAndSetGenesisBlock(b);
+}
+
+void core::dropRefusedTransactionsFromLoadedPool() {
+  if (getCurrentBlockMajorVersion() >= BLOCK_MAJOR_VERSION_11) {
+    return;
+  }
+  std::list<Transaction> pooled;
+  m_mempool.get_transactions(pooled);
+  for (const Transaction& tx : pooled) {
+    if (heatwaveTransactionRefusedBeforeV11(tx)) {
+      Transaction removed;
+      size_t blobSize = 0;
+      uint64_t fee = 0;
+      m_mempool.take_tx(getObjectHash(tx), removed, blobSize, fee);
+      logger(INFO) << "Dropped pooled transaction " << getObjectHash(tx) << " carrying a Heatwave item refused below v11";
+    }
+  }
 }
 
 bool core::load_state_data() {
@@ -441,7 +460,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
       break;
     }
   }
-  if (blockMajorVersion < BLOCK_MAJOR_VERSION_11 && heatwaveTransactionRefusedBeforeV11(tx)) {
+  if (m_blockchain.getBlockMajorVersionForHeight(height) < BLOCK_MAJOR_VERSION_11 && heatwaveTransactionRefusedBeforeV11(tx)) {
     logger(ERROR) << "tx carries a Heatwave item refused below v11, rejected for tx id= " << getObjectHash(tx);
     return false;
   }

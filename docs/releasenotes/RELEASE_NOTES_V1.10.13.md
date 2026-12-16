@@ -107,11 +107,11 @@ Differences from master:
 
 ## Heatwave transactions refused below v11
 
-Blocks and the pool below version 11 refuse every transaction type that 1.10.x shipped for Heatwave before its rules were finished: the HEAT burn, burn receipt, legacy bond, cold migration, AMM, mint and send, limit and market order and alias tags, commitment spend and transfer inputs, commitment, unified and order outputs, and multisig outputs with the HEAT term. Mainnet has never carried one. This is a soft fork: every block 1.10.13 produces is valid on 1.10.11. The list is in `docs/plans/v10-refusal-set.md`. Test: `heatwave_refusal_tests`.
+Blocks and the pool below version 11 refuse every transaction type that 1.10.x shipped for Heatwave before its rules were finished: the HEAT burn, burn receipt, legacy bond, cold migration, AMM, mint and send, limit and market order and alias tags, commitment spend and transfer inputs, unified inputs, commitment, unified and order outputs, and multisig outputs with the HEAT term. Mainnet has never carried one. The coinbase is covered too: below v11 a block is refused when its coinbase carries any of these items or has an output that is not a key output. The pool uses the same version mapping as block validation, including at the upgrade height, and drops refused transactions when it loads a saved pool file. This is a soft fork: every block 1.10.13 produces is valid on 1.10.11. The list is in `docs/plans/v10-refusal-set.md`. Test: `heatwave_refusal_tests`.
 
 ## First transaction of a v10 block is balance-checked
 
-The v10 per-asset balance check skipped the first regular transaction of a block, so a miner could include one that creates XFG from nothing. Every transaction is now checked. This is a soft fork. It ships only if the mainnet chainscan finds no historical block whose first transaction fails the check.
+The v10 per-asset balance check now runs for every regular transaction in a block, including the first. This is a soft fork. It ships only if the mainnet chainscan finds no historical block whose first transaction fails the check.
 
 ## Upgrade notes
 

@@ -88,4 +88,8 @@ Swap escrow input and output types, tags 0x1D and 0xFF (AuntPoL and treasury), a
 - an input is a commitment spend, commitment transfer or unified input;
 - an output is a commitment, unified or order output, or a multisig output with term HEAT_TERM.
 
+The coinbase is checked separately by `coinbaseIsPlainBeforeV11`, called from `prevalidate_miner_transaction` for blocks below v11: it must pass the predicate and every output must be a key output. `pushBlock` and the alternative-chain path both reach that function.
+
+The pool and block validation share one version mapping (`getBlockMajorVersionForHeight`), so the predicate stops applying at the same height in both. A saved pool file is filtered when the node starts.
+
 An extra the parser rejects is never refused, because no 1.10.13 consumer acts on it. Tags 0xEC and 0xED never parse successfully (the parser does not advance past their payload), so no transaction can reach the alias entries; they stay so the list matches the table above.

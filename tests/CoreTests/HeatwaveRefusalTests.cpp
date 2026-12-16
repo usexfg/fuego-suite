@@ -1,3 +1,4 @@
+#include <any>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -13,6 +14,7 @@
 
 #define private public
 #include "CryptoNoteCore/Blockchain.h"
+#include "CryptoNoteCore/Core.h"
 #undef private
 
 #include "CryptoNoteCore/Account.h"
@@ -74,10 +76,26 @@ struct TestNode {
   uint64_t blockClock = static_cast<uint64_t>(std::time(nullptr)) - 24 * 60 * 60;
   bool ok = false;
 
-  TestNode() : currency((log.addLogger(logSink), CurrencyBuilder(log).testnet(true).currency())) {
-    dir = uniqueScratchDirectory("fuego_heatwave_refusal_");
-    std::error_code ec;
-    std::filesystem::remove_all(dir, ec);
+  bool keepDirectory = false;
+
+  static Currency makeCurrency(Logging::LoggerGroup& group, uint32_t v11Height) {
+    Currency built = CurrencyBuilder(group).testnet(true).currency();
+    if (v11Height != 0) {
+      built.m_upgradeHeightV11 = v11Height;
+      built.m_upgradeHeightV12 = v11Height + 150;
+    }
+    return built;
+  }
+
+  explicit TestNode(uint32_t v11Height = 0, const std::filesystem::path& existingDir = {}, bool loadExisting = false)
+      : currency((log.addLogger(logSink), makeCurrency(log, v11Height))) {
+    if (existingDir.empty()) {
+      dir = uniqueScratchDirectory("fuego_heatwave_refusal_");
+      std::error_code ec;
+      std::filesystem::remove_all(dir, ec);
+    } else {
+      dir = existingDir;
+    }
     std::filesystem::create_directories(dir);
     minerAccount.generate();
     daemonCore.reset(new core(currency, nullptr, log, false, false));
@@ -87,13 +105,15 @@ struct TestNode {
     CoreConfig coreConfig;
     coreConfig.configFolder = dir.string();
     MinerConfig minerConfig;
-    ok = daemonCore->init(coreConfig, minerConfig, false);
+    ok = daemonCore->init(coreConfig, minerConfig, loadExisting);
   }
 
   ~TestNode() {
     if (daemonCore) daemonCore->deinit();
-    std::error_code ec;
-    std::filesystem::remove_all(dir, ec);
+    if (!keepDirectory) {
+      std::error_code ec;
+      std::filesystem::remove_all(dir, ec);
+    }
   }
 
   Blockchain& chain() { return daemonCore->get_blockchain_storage(); }
@@ -176,24 +196,37 @@ struct TestNode {
     return out;
   }
 
-  Transaction signedSpend(const SpendableOutput& spendable, uint64_t paid, const std::vector<uint8_t>& extra) {
+  Transaction signedSpend(const std::vector<SpendableOutput>& spendables, uint64_t paid, const std::vector<uint8_t>& extra) {
     Transaction tx;
     Crypto::SecretKey txSecret;
+    std::vector<TransactionSourceEntry> sources;
+    for (const SpendableOutput& spendable : spendables) sources.push_back(spendable.source);
     std::vector<TransactionDestinationEntry> destinations{TransactionDestinationEntry(paid, minerAddress())};
-    constructTransaction(minerAccount.getAccountKeys(), {spendable.source}, destinations, extra, tx, 0, log, txSecret);
+    constructTransaction(minerAccount.getAccountKeys(), sources, destinations, extra, tx, 0, log, txSecret);
     return tx;
   }
 
-  void signAgain(Transaction& tx, const SpendableOutput& spendable) {
-    KeyPair ephemeral;
-    Crypto::KeyImage image;
-    generate_key_image_helper(minerAccount.getAccountKeys(), spendable.source.realTransactionPublicKey,
-                              spendable.source.realOutputIndexInTransaction, ephemeral, image);
+  Transaction signedSpend(const SpendableOutput& spendable, uint64_t paid, const std::vector<uint8_t>& extra) {
+    return signedSpend(std::vector<SpendableOutput>{spendable}, paid, extra);
+  }
+
+  void signAgain(Transaction& tx, const std::vector<SpendableOutput>& spendables) {
     Crypto::Hash prefixHash;
     getObjectHash(*static_cast<TransactionPrefix*>(&tx), prefixHash);
-    const Crypto::PublicKey* ring[] = {&spendable.source.outputs[0].second};
-    tx.signatures.assign(1, std::vector<Crypto::Signature>(1));
-    Crypto::generate_ring_signature(prefixHash, image, ring, 1, ephemeral.secretKey, 0, tx.signatures[0].data());
+    tx.signatures.clear();
+    for (size_t i = 0; i < spendables.size(); ++i) {
+      KeyPair ephemeral;
+      Crypto::KeyImage image;
+      generate_key_image_helper(minerAccount.getAccountKeys(), spendables[i].source.realTransactionPublicKey,
+                                spendables[i].source.realOutputIndexInTransaction, ephemeral, image);
+      const Crypto::PublicKey* ring[] = {&spendables[i].source.outputs[0].second};
+      tx.signatures.push_back(std::vector<Crypto::Signature>(1));
+      Crypto::generate_ring_signature(prefixHash, image, ring, 1, ephemeral.secretKey, 0, tx.signatures[i].data());
+    }
+  }
+
+  void signAgain(Transaction& tx, const SpendableOutput& spendable) {
+    signAgain(tx, std::vector<SpendableOutput>{spendable});
   }
 };
 
@@ -428,6 +461,183 @@ void testCoinbaseBelowV11() {
   TEST(node.height() == FIRST_V10_HEIGHT + 1);
 }
 
+std::vector<SpendableOutput> twoSpendables(TestNode& node) {
+  return {node.largestCoinbaseOutputOfBlock(1), node.largestCoinbaseOutputOfBlock(2)};
+}
+
+bool blockAtHeightHolds(TestNode& node, uint32_t blockHeight, const Crypto::Hash& txHash) {
+  Block block;
+  node.chain().getBlockByHash(node.chain().getBlockIdByHeight(blockHeight), block);
+  for (const Crypto::Hash& hash : block.transactionHashes) {
+    if (hash == txHash) return true;
+  }
+  return false;
+}
+
+void testPoolMatchesBlockVersionAtUpgradeHeight() {
+  TestNode node;
+  TEST(node.ok);
+  const uint32_t v11Height = node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(node.mineUpTo(v11Height));
+  TEST(node.height() == v11Height);
+  TEST(node.chain().getBlockMajorVersionForHeight(v11Height) == BLOCK_MAJOR_VERSION_10);
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  const uint64_t minimumFee = node.currency.minimumFee(BLOCK_MAJOR_VERSION_10);
+  const SpendableOutput heatwaveSource = node.largestCoinbaseOutputOfBlock(1);
+  Transaction compound = node.signedSpend(heatwaveSource, heatwaveSource.amount - minimumFee, extraHolding(TransactionExtraAmmCompound{}));
+  const size_t refusalsBefore = node.predicateRefusals();
+  TEST(!node.poolAccepts(compound));
+  TEST(node.predicateRefusals() == refusalsBefore + 1);
+
+  const SpendableOutput legacySource = node.largestCoinbaseOutputOfBlock(2);
+  Transaction legacy = node.signedSpend(legacySource, legacySource.amount - minimumFee, {});
+  TEST(node.poolAccepts(legacy));
+  TEST(node.mineNext());
+  TEST(node.height() == v11Height + 1);
+  TEST(blockAtHeightHolds(node, v11Height, getObjectHash(legacy)));
+}
+
+void testPredicateDoesNotApplyAtV11() {
+  TestNode node;
+  TEST(node.ok);
+  const uint32_t v11Height = node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(node.mineUpTo(v11Height + 2));
+  TEST(node.nextTemplate().majorVersion >= BLOCK_MAJOR_VERSION_11);
+
+  const uint64_t minimumFee = node.currency.minimumFee(BLOCK_MAJOR_VERSION_11);
+  const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
+  Transaction compound = node.signedSpend(source, source.amount - minimumFee, extraHolding(TransactionExtraAmmCompound{}));
+  TEST(heatwaveTransactionRefusedBeforeV11(compound));
+  const size_t refusalsBefore = node.predicateRefusals();
+  TEST(node.poolAccepts(compound));
+  const uint32_t heightBefore = node.height();
+  TEST(node.mineNext());
+  TEST(node.predicateRefusals() == refusalsBefore);
+  TEST(blockAtHeightHolds(node, heightBefore, getObjectHash(compound)));
+}
+
+void testLegacyDepositAndWithdrawalStillMine() {
+  const uint32_t v11Height = 200;
+  TestNode node(v11Height);
+  TEST(node.ok);
+  TEST(node.mineUpTo(FIRST_V10_HEIGHT));
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  const uint64_t minimumFee = node.currency.minimumFee(BLOCK_MAJOR_VERSION_10);
+  const uint32_t term = static_cast<uint32_t>(node.currency.depositMinTerm());
+  const std::vector<SpendableOutput> sources = twoSpendables(node);
+  const uint64_t funded = sources[0].amount + sources[1].amount;
+  const uint64_t depositAmount = funded - minimumFee;
+  TEST(depositAmount >= node.currency.depositMinAmount());
+
+  Crypto::PublicKey ownerPublic;
+  Crypto::SecretKey ownerSecret;
+  Crypto::generate_keys(ownerPublic, ownerSecret);
+
+  Transaction deposit = node.signedSpend(sources, depositAmount, {});
+  MultisignatureOutput lock = boost::value_initialized<MultisignatureOutput>();
+  lock.keys.push_back(ownerPublic);
+  lock.requiredSignatureCount = 1;
+  lock.term = term;
+  deposit.version = TRANSACTION_VERSION_2;
+  deposit.outputs[0].target = lock;
+  node.signAgain(deposit, sources);
+  TEST(!heatwaveTransactionRefusedBeforeV11(deposit));
+  TEST(node.poolAccepts(deposit));
+  const uint32_t depositHeight = node.height();
+  TEST(node.mineNext());
+  TEST(blockAtHeightHolds(node, depositHeight, getObjectHash(deposit)));
+
+  TEST(node.mineUpTo(depositHeight + term + 2));
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  Transaction withdrawal = boost::value_initialized<Transaction>();
+  withdrawal.version = TRANSACTION_VERSION_2;
+  MultisignatureInput unlock = boost::value_initialized<MultisignatureInput>();
+  unlock.amount = depositAmount;
+  unlock.signatureCount = 1;
+  unlock.outputIndex = 0;
+  unlock.term = term;
+  withdrawal.inputs.push_back(unlock);
+  Crypto::PublicKey payoutKey;
+  Crypto::SecretKey payoutSecret;
+  Crypto::generate_keys(payoutKey, payoutSecret);
+  TransactionOutput payout;
+  payout.amount = depositAmount - minimumFee;
+  KeyOutput payoutTarget;
+  payoutTarget.key = payoutKey;
+  payout.target = payoutTarget;
+  withdrawal.outputs.push_back(payout);
+  Crypto::Hash prefixHash;
+  getObjectHash(*static_cast<TransactionPrefix*>(&withdrawal), prefixHash);
+  withdrawal.signatures.assign(1, std::vector<Crypto::Signature>(1));
+  Crypto::generate_signature(prefixHash, ownerPublic, ownerSecret, withdrawal.signatures[0][0]);
+  TEST(!heatwaveTransactionRefusedBeforeV11(withdrawal));
+  TEST(node.poolAccepts(withdrawal));
+  const uint32_t withdrawalHeight = node.height();
+  TEST(node.mineNext());
+  TEST(blockAtHeightHolds(node, withdrawalHeight, getObjectHash(withdrawal)));
+}
+
+void testPaymentIdAndPaddingStillMine() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(FIRST_V10_HEIGHT));
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  const uint64_t minimumFee = node.currency.minimumFee(BLOCK_MAJOR_VERSION_10);
+  const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
+  Transaction tx = node.signedSpend(source, source.amount - minimumFee, {});
+  std::vector<uint8_t> paymentIdAndPadding = {TX_EXTRA_NONCE, 33, 0x00};
+  paymentIdAndPadding.insert(paymentIdAndPadding.end(), 32, 0xAB);
+  paymentIdAndPadding.insert(paymentIdAndPadding.end(), 6, 0x00);
+  tx.extra.insert(tx.extra.end(), paymentIdAndPadding.begin(), paymentIdAndPadding.end());
+  node.signAgain(tx, source);
+
+  std::vector<TransactionExtraField> fields;
+  TEST(parseTransactionExtra(tx.extra, fields));
+  TEST(!heatwaveTransactionRefusedBeforeV11(tx));
+  TEST(node.poolAccepts(tx));
+  const uint32_t heightBefore = node.height();
+  TEST(node.mineNext());
+  TEST(blockAtHeightHolds(node, heightBefore, getObjectHash(tx)));
+}
+
+void testLoadedPoolDropsRefusedTransactions() {
+  const std::filesystem::path dir = uniqueScratchDirectory("fuego_heatwave_pool_reload_");
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  Crypto::Hash legacyHash;
+  {
+    TestNode first(0, dir, false);
+    first.keepDirectory = true;
+    TEST(first.ok);
+    TEST(first.mineUpTo(FIRST_V10_HEIGHT));
+    const uint64_t minimumFee = first.currency.minimumFee(BLOCK_MAJOR_VERSION_10);
+    const SpendableOutput heatwaveSource = first.largestCoinbaseOutputOfBlock(1);
+    Transaction compound = first.signedSpend(heatwaveSource, heatwaveSource.amount - minimumFee, extraHolding(TransactionExtraAmmCompound{}));
+    const SpendableOutput legacySource = first.largestCoinbaseOutputOfBlock(2);
+    Transaction legacy = first.signedSpend(legacySource, legacySource.amount - minimumFee, {});
+    legacyHash = getObjectHash(legacy);
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    TEST(first.daemonCore->m_mempool.add_tx(compound, tvc, false, first.height()));
+    TEST(first.poolAccepts(legacy));
+    TEST(first.daemonCore->m_mempool.get_transactions_count() == 2);
+  }
+  {
+    TestNode second(0, dir, true);
+    second.keepDirectory = true;
+    TEST(second.ok);
+    TEST(second.height() == FIRST_V10_HEIGHT);
+    std::list<Transaction> pooled;
+    second.daemonCore->m_mempool.get_transactions(pooled);
+    TEST(pooled.size() == 1);
+    TEST(!pooled.empty() && getObjectHash(pooled.front()) == legacyHash);
+  }
+  std::filesystem::remove_all(dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -437,6 +647,11 @@ int main() {
   testPredicateKeepsLegacyAndInertItems();
   testCoinbaseBelowV11();
   testBlocksAndPoolBelowV11();
+  testPoolMatchesBlockVersionAtUpgradeHeight();
+  testPredicateDoesNotApplyAtV11();
+  testLegacyDepositAndWithdrawalStillMine();
+  testPaymentIdAndPaddingStillMine();
+  testLoadedPoolDropsRefusedTransactions();
   testFirstTransactionOfBlockMustBalance();
   fprintf(stderr, "=== Heatwave refusal tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

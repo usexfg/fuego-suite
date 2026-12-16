@@ -31,11 +31,17 @@ namespace {
 using Bytes = std::vector<uint8_t>;
 using CryptoNote::BinaryInputStreamSerializer;
 
-constexpr uint64_t ADDRESS_SPACE_LIMIT_BYTES = 6ULL << 30;
+constexpr uint64_t SPECIAL_ADDRESS_SPACE_LIMIT_BYTES = 6ULL << 30;
+constexpr uint64_t BULK_ADDRESS_SPACE_LIMIT_BYTES = 256ULL << 20;
 constexpr uint64_t BULK_DECLARED_LIMIT = 1ULL << 16;
 constexpr uint64_t SPECIAL_DECLARED_MIN = 1ULL << 22;
 constexpr uint64_t SPECIAL_DECLARED_MAX = 1ULL << 26;
 constexpr size_t SPECIAL_CASE_COUNT = 200;
+
+void setAddressSpaceLimit(uint64_t bytes) {
+  rlimit limit{bytes, bytes};
+  setrlimit(RLIMIT_AS, &limit);
+}
 
 struct Digest {
   uint64_t value = 1469598103934665603ULL;
@@ -347,8 +353,7 @@ int main(int argc, char** argv) {
   const bool verbose = std::string(argv[5]) != "-";
   if (verbose) textOut.open(argv[5]);
 
-  rlimit limit{ADDRESS_SPACE_LIMIT_BYTES, ADDRESS_SPACE_LIMIT_BYTES};
-  setrlimit(RLIMIT_AS, &limit);
+  setAddressSpaceLimit(SPECIAL_ADDRESS_SPACE_LIMIT_BYTES);
 
   std::vector<Bytes> corpus;
   loadHashVectorBlobs(vectorDirectory, corpus);
@@ -362,6 +367,7 @@ int main(int argc, char** argv) {
   std::map<std::string, uint64_t> outcomeCounts;
   for (uint64_t index = 0; index < caseCount; ++index) {
     const bool special = index < SPECIAL_CASE_COUNT;
+    if (index == SPECIAL_CASE_COUNT) setAddressSpaceLimit(BULK_ADDRESS_SPACE_LIMIT_BYTES);
     Bytes blob = corpus[rng() % corpus.size()];
     const uint64_t rounds = 1 + rng() % 3;
     for (uint64_t round = 0; round < rounds; ++round) {

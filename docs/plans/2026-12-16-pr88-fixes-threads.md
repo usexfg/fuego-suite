@@ -82,3 +82,38 @@ Tasks:
 3. Full ctest with `hash_vectors` and `int128_differential`.
 
 Commit locally only. Nothing is pushed until the orchestrator's guardian pass. Stop and report if any site cannot be made consensus-neutral.
+
+## Thread H: refuse half-built Heatwave transactions at v10 (owner decision 2026-12-16)
+Owner decision: 1.10.13 and 1.11.00 both refuse, below v11, every transaction type 1.10.x shipped for Heatwave before its rules were finished. Parity then means both sides refuse the same set, not that 1.11.00 copies 1.10.13's half-built rules. This replaces the P2 claim-gate port (d720cda5, held).
+
+Part 1, release line. Worktree `/home/user/fuego-v10refuse`, branch `claude/release-1.10.13-v10-refusal`, base 21073147. Checkpoint `/tmp/claude-0/s/837618810137/scratchpad/v10refuse-progress.md`.
+1. **Inventory.** From the 1.10.13 code, list every tx extra tag, input type and output type whose handling at v10 creates or moves Heatwave state:
+   - HEAT and DIGM mint;
+   - Hearth LP and AMM;
+   - limit orders (deposit, cancel 0x0F, withdraw 0xFE);
+   - legacy bonds 0xCB/0xCC;
+   - cold 0xCE;
+   - aliases 0xEA/0xEC/0xED;
+   - swap escrow;
+   - treasury and AuntPoL tags;
+   - anything else.
+
+   Write the list to `docs/plans/v10-refusal-set.md`, one line per item with the 1.10.13 file:line that handles it.
+   - Classify each item as **Heatwave** (refuse) or **legacy CryptoNote** (keep). Legacy deposits and multisig withdrawals that mainnet has used are legacy.
+   - **Stop and report any item you cannot classify with certainty.** Do not decide it.
+2. **One predicate.** `heatwaveTransactionRefusedBeforeV11(const Transaction&)` in a single new file with no dependencies beyond tx extra parsing, so the master line and fuego-chainscan can carry an identical copy. Apply it in block validation and in the pool for blocks below v11. A refused transaction makes its block invalid.
+3. **Close the first-transaction balance hole:** 1.10.13 skips the per-asset balance check for the first transaction of a v10 block (`i>0`). Find it, check every transaction, and test that an inflating first transaction is refused.
+4. Tests:
+   - each refused item, built as a real v10 transaction, is refused in a block and in the pool;
+   - a legacy transfer, deposit and withdrawal still pass;
+   - hash_vectors and the full ctest pass.
+   - Mutation: drop one item from the predicate and its test fails.
+
+Part 2, master line, after Part 1 is reviewed. Base `claude/epic-knuth-uki43q`, branch `claude/v10-refusal-master`.
+5. Copy the predicate file byte-identical. Apply it below v11 in place of the P2 legacy-bond port.
+6. Add a `refused-before-v11` finding to fuego-chainscan using the same predicate, with per-item counts in the totals.
+7. A differential test feeds the same transaction vectors to both copies of the predicate. CI fails if the two files differ.
+
+Known risk: fuego-chainscan reads `/getblocks.bin`, which AGENTS.md records as hanging on every binary tested. Part 2 must run the scanner against a real local node, report whether it completes, and fix it or move it to a working endpoint if not.
+
+Rules: local commits only, nothing pushed before the orchestrator's guardian pass. Checkpoint after every step. Answer under 300 words.

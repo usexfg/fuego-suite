@@ -44,6 +44,10 @@
   max-width: 1180px;
   margin: 0 auto;
   padding: clamp(22px, 4vw, 40px) clamp(14px, 3vw, 24px) 56px;
+  /* Dark textured substrate for the foil: warm off-black with faint
+     fractal grain (cotton-rag / matte substrate), opacity baked in. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+  background-repeat: repeat;
 }
 
 #app .fuego-head {
@@ -75,9 +79,103 @@
   font-size: clamp(24px, 3.2vw, 34px);
   line-height: 1.1;
   font-weight: 700;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
   color: var(--fuego-text);
   text-wrap: balance;
+}
+
+/* Gold-leaf typography (title + hero value only; data text stays flat).
+   Layer order: metallic gradient fill on the element, Z-extrusion on
+   ::before (data-text, behind), specular glint sweep on ::after.
+   The bevel is computed by the single hidden SVG filter #gold-leaf-emboss
+   in the DOM (see ui.js frame()). No text-shadow on the gradient element
+   itself: it would render over the transparent fill and muddy the gold. */
+#app .fuego-gold {
+  position: relative;
+  isolation: isolate;
+  --glint-pos: 120%;
+  /* sRGB fallback: 8 alternating bronze/champagne stops */
+  background-image: linear-gradient(
+    135deg,
+    #5e3a0c 0%,
+    #c8963e 18%,
+    #f7e488 36%,
+    #fff9db 46%,
+    #8a5c18 54%,
+    #e5be5c 74%,
+    #fff3b8 88%,
+    #69420e 100%
+  );
+  /* Wide-gamut upgrade: interpolated in oklch with display-p3 peaks.
+     Avoids the dull olive midtones of sRGB hex interpolation. */
+  background-image: linear-gradient(
+    in oklch 135deg,
+    oklch(38% 0.09 65) 0%,
+    oklch(71% 0.14 82) 18%,
+    oklch(90% 0.16 92) 36%,
+    color(display-p3 1 0.97 0.78) 46%,
+    oklch(48% 0.11 70) 54%,
+    oklch(81% 0.15 88) 74%,
+    color(display-p3 1 0.95 0.72) 88%,
+    oklch(40% 0.09 65) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: url(#gold-leaf-emboss);
+}
+
+/* Extrusion: same glyphs via data-text, pushed behind the foil layer.
+   Bright top-left catch-light, stacked bronze steps, contact shadow. */
+#app .fuego-gold::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: #7a521a;
+  text-shadow:
+    0 -1px 1px rgba(255, 248, 214, 0.65),
+    0 1px 0 #6e4512,
+    0 2px 0 #4d2e09,
+    0 3px 0 #331d04,
+    0 8px 16px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+/* Glint: diagonal specular sweep, driven by --glint-pos (scroll/pointer). */
+#app .fuego-gold::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background-image: linear-gradient(
+    115deg,
+    transparent calc(var(--glint-pos) - 22%),
+    rgba(255, 250, 220, 0.55) var(--glint-pos),
+    transparent calc(var(--glint-pos) + 22%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  pointer-events: none;
+}
+
+@media (max-width: 480px) {
+  #app .fuego-gold {
+    -webkit-text-stroke: 0.35px rgba(212, 166, 76, 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app .fuego-gold::after {
+    /* Static sheen: no sweep for reduced-motion users (JS also skips). */
+    background-image: linear-gradient(
+      115deg,
+      transparent 30%,
+      rgba(255, 250, 220, 0.18) 50%,
+      transparent 70%
+    );
+  }
 }
 
 #app .fuego-sub {

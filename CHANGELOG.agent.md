@@ -1,3 +1,29 @@
+## Charming app: gold-leaf typography on title and TVL hero (rev 33)
+
+**Started**: 2026-12-16
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 33 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner request: apply the pasted `gold-leaf-typography` skill ("yes use this"), after the earlier `liquid-glass-design` request. Gold leaf was applied to the wordmark and the TVL hero value only; all data text stays flat and tabular for legibility. No external font fetch was added: the Charming app is self-contained/text-only, so the existing preferred grotesk stack is kept and the metallic treatment is carried by gradient, bevel filter and extrusion.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Wide-gamut foil gradient on `.fuego-gold`: 8-stop sRGB fallback, then `in oklch` gradient with `display-p3` specular peaks, `background-clip: text` with transparent fill | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 2 | Single hidden SVG filter `#gold-leaf-emboss` injected once in `frame()`: `feTurbulence` foil crinkle blended into blurred glyph alpha, `feSpecularLighting` Phong rim, composited over the fill, contact drop shadow | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 3 | Z-extrusion on `::before` via `data-text` (catch-light plus stacked bronze steps, `z-index: -1`) and diagonal glint sweep on `::after` (`z-index: 3`); no `text-shadow` on the gradient element itself | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 4 | Interactive light tracking in `initGoldLeaf()` (installed once, queries live DOM): `pointermove` drives the `fePointLight` x/y via rAF, scroll progress drives `--glint-pos`; skipped entirely under `prefers-reduced-motion` (static sheen fallback in CSS) | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 5 | Dark textured substrate: faint fractal grain (baked 0.04 opacity SVG noise) on the content surface; mobile `-webkit-text-stroke` optical gain under 480px | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 6 | Apply to title (`data-text="Fuego Reserve Network Stats"`) and hero value (dynamic `data-text`; plain styling kept for the `n/a` state). Republish rev 33 and verify anonymously | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | Muse Ember 1.1 Free 2026-12-16 |
+| Tests pass | anonymous rev 33 render: computed clip/filter/bg (oklch + display-p3), `::before`/`::after` contents match `data-text`, exactly one `#gold-leaf-emboss`, pointermove moved light x 300 to 40, glint-pos set, logo loaded, overflow 0, zero console errors | Muse Ember 1.1 Free 2026-12-16 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-16 |
+
+---
+
 ## Charming app: palette matched to the gold G emblem (rev 32)
 
 **Started**: 2026-12-16

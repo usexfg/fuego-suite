@@ -3039,14 +3039,79 @@ function barRow(label, pct, text) {
 let lastHeight = null;
 let watching = false;
 
+// Gold-leaf bevel filter: included exactly once in the DOM (in frame()).
+// Builds a textured height map from the glyph alpha (feTurbulence crinkle
+// blended into a blurred alpha), computes Phong specular highlights from
+// a movable point light, composites them over the gradient fill, and adds
+// a contact drop shadow. The light position is driven by initGoldLeaf().
+const goldLeafSvg = `<svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none;">
+  <defs>
+    <filter id="gold-leaf-emboss" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.042" numOctaves="3" seed="11" result="foilCrinkle" />
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.9" result="glyphBevel" />
+      <feComposite in="glyphBevel" in2="foilCrinkle" operator="arithmetic" k1="0" k2="0.88" k3="0.12" k4="0" result="texturedHeightMap" />
+      <feSpecularLighting in="texturedHeightMap" surfaceScale="5.5" specularConstant="1.2" specularExponent="26" lighting-color="#fff5c8" result="specularRim">
+        <fePointLight id="gold-point-light" x="300" y="-60" z="75" />
+      </feSpecularLighting>
+      <feComposite in="specularRim" in2="SourceAlpha" operator="in" result="clippedSpecular" />
+      <feComposite in="SourceGraphic" in2="clippedSpecular" operator="arithmetic" k1="0" k2="1" k3="0.85" k4="0" result="gildedSurface" />
+      <feDropShadow dx="0" dy="2" stdDeviation="1.2" flood-color="#0d0600" flood-opacity="0.85" />
+    </filter>
+  </defs>
+</svg>`;
+
+// Interactive light tracking for the gold leaf: pointer position tilts the
+// SVG point light, scroll progress sweeps the ::after glint (--glint-pos).
+// Listeners are installed once on window and query the live DOM per event,
+// because frame() replaces the content on every refresh.
+let goldLeafInit = false;
+function initGoldLeaf() {
+  if (goldLeafInit) return;
+  goldLeafInit = true;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let lastX = null;
+  let lastY = null;
+  let queued = false;
+  const update = () => {
+    queued = false;
+    const els = document.querySelectorAll('.fuego-gold');
+    if (!els.length) return;
+    const light = document.getElementById('gold-point-light');
+    const vh = window.innerHeight || 800;
+    els.forEach((el, i) => {
+      const r = el.getBoundingClientRect();
+      const prog = Math.max(0, Math.min(1, (vh - r.top) / (vh + r.height || 1)));
+      el.style.setProperty('--glint-pos', `${(-20 + prog * 140).toFixed(1)}%`);
+      if (light && i === 0 && lastX !== null) {
+        const lx = Math.max(-50, Math.min(r.width + 50, lastX - r.left));
+        const ly = Math.max(-60, Math.min(r.height + 60, lastY - r.top));
+        light.setAttribute('x', String(Math.round(lx)));
+        light.setAttribute('y', String(Math.round(ly)));
+      }
+    });
+  };
+  const schedule = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(update);
+  };
+  window.addEventListener('pointermove', (e) => {
+    lastX = e.clientX;
+    lastY = e.clientY;
+    schedule();
+  }, { passive: true });
+  window.addEventListener('scroll', schedule, { passive: true });
+  schedule();
+}
+
 function frame(inner, meta) {
   const root = document.getElementById('app');
-  root.innerHTML = `<main class="fuego">
+  root.innerHTML = `${goldLeafSvg}<main class="fuego">
     <header class="fuego-head">
       <div class="fuego-brand">
         <img class="fuego-logo" alt="Fuego emblem" src="${logoImg}">
         <div>
-          <h1 class="fuego-title">Fuego Reserve Network Stats</h1>
+          <h1 class="fuego-title fuego-gold" data-text="Fuego Reserve Network Stats">Fuego Reserve Network Stats</h1>
           <p class="fuego-sub">${meta}</p>
         </div>
       </div>
@@ -3059,6 +3124,7 @@ function frame(inner, meta) {
       summary is re-pulled only when the height advances.
     </footer>
   </main>`;
+  initGoldLeaf();
 }
 
 function renderError(message) {
@@ -3186,9 +3252,12 @@ function renderSummary(summary) {
     : `${num(fmtXfg(ethereal.ethereal_xfg), 7)} XFG`;
   const aliasAddress = (a) => (a.address ? shortHash(a.address) : 'address pending sync');
 
+  const heroText = tvlHeat !== null ? `${num(tvlHeat, 2)} HΞ∆Ŧ` : null;
   const hero = `<section class="fuego-hero">
     <div class="fuego-hero-label">Total value locked · HΞ∆Ŧ nominal</div>
-    <div class="fuego-hero-value">${tvlHeat !== null ? `${num(tvlHeat, 2)} HΞ∆Ŧ` : dash}</div>
+    ${heroText !== null
+      ? `<div class="fuego-hero-value fuego-gold" data-text="${esc(heroText)}">${esc(heroText)}</div>`
+      : `<div class="fuego-hero-value">${dash}</div>`}
     <div class="fuego-hero-sub">
       ${totalTvlUsd !== null ? `<span>≈ $${num(totalTvlUsd, 2)}${hearthstone > 0 ? ` at HEARTHSTONE $${fixed(hearthstone, 4)}` : ''}</span>` : ''}
       <span>Hearth ${num(reserveXfg, 2)} XFG / ${num(reserveHeat, 2)} HΞ∆Ŧ</span>

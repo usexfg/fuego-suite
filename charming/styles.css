@@ -2,16 +2,17 @@
    Self-contained: does not rely on the host shell's utility CSS. */
 
 #app {
-  --fuego-bg: #0b0f17;
-  --fuego-card: #121826;
-  --fuego-card-2: #161d2e;
-  --fuego-border: #263044;
-  --fuego-text: #e6e9ef;
-  --fuego-muted: #9aa4b6;
-  --fuego-dim: #7f8a9e;
-  --fuego-accent: #f59e0b;
-  --fuego-ok: #34d399;
-  --fuego-bad: #f87171;
+  --fuego-bg: #080807;
+  --fuego-card: #100f0c;
+  --fuego-card-2: #16140f;
+  --fuego-border: #2b261c;
+  --fuego-text: #f4efe4;
+  --fuego-muted: #b0a692;
+  --fuego-dim: #8c8270;
+  --fuego-accent: #d4af5f;
+  --fuego-accent-bright: #f0d38a;
+  --fuego-ok: #86c9a5;
+  --fuego-bad: #e07a6a;
   --fuego-radius: 14px;
   --fuego-font: "Geist", "Satoshi", "Cabinet Grotesk", "Söhne", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --fuego-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -75,7 +76,7 @@
   line-height: 1.1;
   font-weight: 700;
   letter-spacing: -0.03em;
-  color: #ffffff;
+  color: var(--fuego-text);
   text-wrap: balance;
 }
 
@@ -107,26 +108,26 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  background: #1f2937;
+  background: #1c1913;
   color: var(--fuego-muted);
   border: 1px solid var(--fuego-border);
 }
 
 #app .fuego-pill-ok {
-  background: rgba(52, 211, 153, 0.12);
-  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(134, 201, 165, 0.12);
+  border-color: rgba(134, 201, 165, 0.35);
   color: var(--fuego-ok);
 }
 
 #app .fuego-pill-failed {
-  background: rgba(248, 113, 113, 0.12);
-  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(224, 122, 106, 0.12);
+  border-color: rgba(224, 122, 106, 0.35);
   color: var(--fuego-bad);
 }
 
 #app .fuego-pill-unknown {
-  background: rgba(154, 164, 182, 0.12);
-  border-color: rgba(154, 164, 182, 0.3);
+  background: rgba(176, 166, 146, 0.12);
+  border-color: rgba(176, 166, 146, 0.3);
   color: var(--fuego-muted);
 }
 
@@ -161,11 +162,13 @@
 
 #app .fuego-hero {
   grid-column: 1 / -1;
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(18, 24, 38, 0.96) 52%);
-  border: 1px solid rgba(245, 158, 11, 0.32);
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(240, 211, 138, 0.1), transparent 55%),
+    linear-gradient(135deg, rgba(212, 175, 95, 0.1), rgba(16, 15, 12, 0.96) 52%);
+  border: 1px solid rgba(212, 175, 95, 0.32);
   border-radius: 16px;
   padding: clamp(20px, 3vw, 26px) clamp(18px, 3vw, 28px) clamp(18px, 2.4vw, 22px);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 20px 44px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 1px 0 rgba(240, 211, 138, 0.08) inset, 0 20px 44px rgba(0, 0, 0, 0.34);
 }
 
 #app .fuego-hero-label {
@@ -182,7 +185,7 @@
   line-height: 1.05;
   font-weight: 700;
   letter-spacing: -0.03em;
-  color: #ffffff;
+  color: #f7f2e6;
   font-variant-numeric: tabular-nums;
 }
 
@@ -229,12 +232,12 @@
 #app .fuego-progress-fill {
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  background: linear-gradient(90deg, #b9913f, var(--fuego-accent-bright));
   transition: width 0.4s ease;
 }
 
 #app .fuego-progress-warn .fuego-progress-fill {
-  background: linear-gradient(90deg, #f97316, #f87171);
+  background: linear-gradient(90deg, #d97b4a, #e07a6a);
 }
 
 #app .fuego-card-wide {
@@ -272,7 +275,7 @@
 
 #app .fuego-table td {
   padding: 7px 10px;
-  border-bottom: 1px dashed rgba(38, 48, 68, 0.55);
+  border-bottom: 1px dashed rgba(43, 38, 28, 0.65);
   color: var(--fuego-text);
   white-space: nowrap;
 }
@@ -282,7 +285,7 @@
 }
 
 #app .fuego-table tbody tr:hover td {
-  background: rgba(245, 158, 11, 0.05);
+  background: rgba(212, 175, 95, 0.06);
 }
 
 #app .fuego-table .fuego-num {
@@ -292,7 +295,7 @@
 #app .fuego-table code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.92em;
-  color: #c9d3e3;
+  color: #ded4bf;
 }
 
 #app .fuego-card {
@@ -325,7 +328,7 @@
   gap: 14px;
   font-size: 13.5px;
   line-height: 1.35;
-  border-bottom: 1px dashed rgba(38, 48, 68, 0.55);
+  border-bottom: 1px dashed rgba(43, 38, 28, 0.65);
   padding-bottom: 6px;
 }
 
@@ -352,7 +355,7 @@
 #app .fuego-foot code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.92em;
-  color: #c9d3e3;
+  color: #ded4bf;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: 5px;

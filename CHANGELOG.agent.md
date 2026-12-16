@@ -1,3 +1,30 @@
+## Charming app: palette matched to the gold G emblem (rev 32)
+
+**Started**: 2026-12-16
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 32 published and rendered anonymously)
+**Scope**: `charming/styles.css`
+
+Owner request: the colors did not match the logo. The emblem is a champagne-to-bronze gold G on near-black, so the cool navy/orange palette was replaced with a warm black and gold one.
+
+Applied the `3d-web-experience` skill's material discipline (3D only where it enhances; lighting and surface over spectacle): no WebGL scene was added to a data dashboard, but the logo's metallic light language drove the surface treatment.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Tokens: background #080807, card #100f0c, raised #16140f, warm border #2b261c, warm text #f4efe4, muted #b0a692, dim #8c8270, accent champagne #d4af5f with a bright #f0d38a | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 2 | Status colors warmed (sage ok, terracotta bad) so they sit in the same family as the gold | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 3 | Hero gets a gold radial sheen plus a warm gradient and inset highlight, echoing the emblem's lighting; progress bar uses the champagne-to-bronze range | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 4 | Warm the remaining cool tones (row hairlines, hash/code text, table hover) and the title/hero whites | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 5 | Republish rev 32 and verify anonymously: tokens resolve to the new values, no horizontal overflow, zero console errors | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app) | DeepSeek V4.1 Flash 2026-12-16 |
+| Tests pass | anonymous rev 32 render: `--fuego-bg #080807`, `--fuego-accent #d4af5f`, card `rgb(16,15,12)`, hero border rgba(212,175,95,0.32), overflow 0 | DeepSeek V4.1 Flash 2026-12-16 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-16 |
+
+---
+
 ## Charming app: design-taste pass, typography and a11y polish (rev 31)
 
 **Started**: 2026-12-16

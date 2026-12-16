@@ -19,6 +19,7 @@
 
 #include "Blockchain.h"
 #include "DigmMintEngine.h"
+#include "HeatwaveRefusal.h"
 
 #include <algorithm>
 #include <cstring>
@@ -72,7 +73,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 10  // v10: treasury splits, 1:1 pool seed
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 11  // v11: the epoch swap-fee counters (current_epoch_swap_fees, total_swap_fees_collected) were fed by an RPC no block carries, so a cache built with a nonzero value replays. v10: treasury splits, 1:1 pool seed
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -1412,6 +1413,12 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
 
   if (!check_outs_overflow(b.baseTransaction)) {
     logger(INFO, BRIGHT_RED) << "miner transaction has money overflow in block " << get_block_hash(b);
+    return false;
+  }
+
+  if (m_currency.heatwaveRefusalActive(height, b.majorVersion) && !coinbaseIsPlainBeforeV11(b.baseTransaction)) {
+    logger(INFO, BRIGHT_RED) << "miner transaction in block " << get_block_hash(b)
+                             << " carries a Heatwave item refused below v11";
     return false;
   }
 
@@ -3039,8 +3046,14 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
     bool isTransactionValid = true;
 
-    // v10 per-asset balance check — skip coinbase (block reward creates coins from nothing)
-    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10 && i > 0) {
+    const bool heatwaveRefusalActive = m_currency.heatwaveRefusalActive(block.height, block.bl.majorVersion);
+    if (heatwaveRefusalActive && heatwaveTransactionRefusedBeforeV11(transactions[i])) {
+      isTransactionValid = false;
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " carries a Heatwave item that is refused below v11";
+    }
+
+    // v10 per-asset balance check; the coinbase is validated separately. Before the refusal height the first regular transaction stays unchecked, as in 1.10.12.
+    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10 && (i > 0 || heatwaveRefusalActive)) {
       uint64_t xfgFee = fee;
       if (hasHeatMintAuth) {
         if (inAssets.xfg < outAssets.xfg + xfgFee + authXfgBurned ||
@@ -5934,12 +5947,6 @@ bool CryptoNote::Blockchain::withdrawBootstrapRepaymentVault(uint64_t amount) {
   m_bootstrapRepaymentVault -= amount;
   m_treasuryBalance += amount;
   return true;
-}
-
-void CryptoNote::Blockchain::addSwapFee(uint64_t amount) {
-  if (amount == 0) return;
-  m_currentEpochSwapFees += amount;
-  m_totalSwapFeesCollected += amount;
 }
 
 CryptoNote::AssetType CryptoNote::Blockchain::classifyInputAsset(const TransactionInput& in) const {

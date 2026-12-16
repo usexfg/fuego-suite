@@ -2244,22 +2244,6 @@ bool SwapDaemon::buildAndBroadcastEscrowTx(SwapParams& params,
 
   m_logger(Logging::INFO) << "  " << txType << " tx broadcast successfully!";
 
-  // Phase 2: 1% claim fee — the ONLY protocol-level swap fee.
-  // The initiation surcharge (1%) goes to the claimant via the HTLC, not the protocol.
-  if (params.xfgAmount > 0) {
-    if (params.xfgAmount > UINT64_MAX / CryptoNote::parameters::SWAP_FEE_RATE_BPS) {
-      m_logger(Logging::ERROR) << "Claim fee multiplication overflow on swap";
-      return false;
-    }
-    uint64_t claimFee = (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS)
-                      / CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-    if (claimFee > 0) {
-      m_rpc.addSwapFee(claimFee);
-      m_logger(Logging::INFO) << "  Swap claim fee (1%): " << claimFee
-                               << " XFG reported to daemon fee pool (sole protocol fee)";
-    }
-  }
-
   return true;
 }
 

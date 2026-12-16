@@ -16,6 +16,9 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "LevinProtocol.h"
+#include "Common/CapacityGrowth.h"
+
+#include <algorithm>
 #include <System/TcpConnection.h>
 
 using namespace CryptoNote;
@@ -88,9 +91,13 @@ bool LevinProtocol::readCommand(Command& cmd) {
 
   BinaryArray buf;
 
-  if (head.m_cb != 0) {
-    buf.resize(head.m_cb);
-    if (!readStrict(&buf[0], head.m_cb)) {
+  constexpr size_t CHUNK_SIZE = 64 * 1024;
+  while (buf.size() < head.m_cb) {
+    const size_t offset = buf.size();
+    const size_t chunk = std::min<size_t>(CHUNK_SIZE, head.m_cb - offset);
+    Common::growCapacityTowards(buf, head.m_cb, CHUNK_SIZE);
+    buf.resize(offset + chunk);
+    if (!readStrict(&buf[offset], chunk)) {
       return false;
     }
   }

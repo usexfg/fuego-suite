@@ -398,6 +398,19 @@ send_raw_transaction
   → Response: { status: string }
 \`\`\`
 
+### HEAT / AMM / Aggregate Stats
+
+get_network_summary
+  → Response: { status, height, heat: { heat_supply, heat_on_deposit, burned_xfg,
+                  redemption_price_num, redemption_price_denom, ... },
+                  amm: { reserve_xfg, reserve_heat, spot_price, epoch_swap_fees, ... },
+                  treasury: { treasury_balance, status },
+                  price: { xfg_heat_ratio, hearthstone, xfg_spot_usd, ... },
+                  note }
+  → Single pull composing heat_metrics + amm_pool_info + get_treasury_info +
+    get_fuego_price into one response. HTTP POST /get_network_summary or JSON-RPC
+    method get_network_summary. Read-only.
+
 ### Mining
 \`\`\`
 get_block_template

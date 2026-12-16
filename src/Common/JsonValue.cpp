@@ -747,7 +747,26 @@ void JsonValue::destructValue() {
   }
 }
 
+namespace {
+
+thread_local size_t currentNestingDepth = 0;
+
+class NestingDepthGuard {
+public:
+  NestingDepthGuard() {
+    if (++currentNestingDepth > JsonValue::MAX_NESTING_DEPTH) {
+      --currentNestingDepth;
+      throw std::runtime_error("JSON nesting is too deep");
+    }
+  }
+
+  ~NestingDepthGuard() { --currentNestingDepth; }
+};
+
+}
+
 void JsonValue::readArray(std::istream& in) {
+  NestingDepthGuard nestingDepthGuard;
   JsonValue::Array value;
   char c = readNonWsChar(in);
 
@@ -895,6 +914,7 @@ void JsonValue::readNumber(std::istream& in, char c) {
 }
 
 void JsonValue::readObject(std::istream& in) {
+  NestingDepthGuard nestingDepthGuard;
   char c = readNonWsChar(in);
   JsonValue::Object value;
 

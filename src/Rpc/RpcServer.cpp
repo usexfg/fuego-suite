@@ -161,12 +161,13 @@ std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction
   { "/start_mining", { jsonMethod<COMMAND_RPC_START_MINING>(&RpcServer::on_start_mining), false } },
   { "/stop_mining", { jsonMethod<COMMAND_RPC_STOP_MINING>(&RpcServer::on_stop_mining), false } },
   { "/stop_daemon", { jsonMethod<COMMAND_RPC_STOP_DAEMON>(&RpcServer::on_stop_daemon), true } },
-  { "/addswapfee",  { jsonMethod<COMMAND_RPC_ADD_SWAP_FEE>(&RpcServer::on_add_swap_fee), false } },
 
   // HEAT / Hearth AMM endpoints (v11+)
   { "/heat_metrics", { jsonMethod<COMMAND_RPC_GET_HEAT_METRICS>(&RpcServer::on_get_heat_metrics), true } },
   { "/amm_quote",    { jsonMethod<COMMAND_RPC_AMM_QUOTE>(&RpcServer::on_amm_quote), true } },
   { "/amm_pool_info", { jsonMethod<COMMAND_RPC_AMM_POOL_INFO>(&RpcServer::on_amm_pool_info), true } },
+  { "/get_network_summary", { jsonMethod<COMMAND_RPC_GET_NETWORK_SUMMARY>(&RpcServer::on_get_network_summary), true } },
+  { "/get_fuego_price", { jsonMethod<COMMAND_RPC_GET_FUEGO_PRICE>(&RpcServer::on_get_fuego_price), true } },
 
   // Limit order endpoints
   { "/get_limit_orders", { jsonMethod<COMMAND_RPC_GET_LIMIT_ORDERS>(&RpcServer::on_get_limit_orders), true } },
@@ -266,7 +267,8 @@ bool RpcServer::processJsonRpcRequest(const HttpRequest& request, HttpResponse& 
         {"submitblock", {makeMemberMethod(&RpcServer::on_submitblock), false}},
         {"getlastblockheader", {makeMemberMethod(&RpcServer::on_get_last_block_header), false}},
         {"getblockheaderbyhash", {makeMemberMethod(&RpcServer::on_get_block_header_by_hash), false}},
-        {"getblockheaderbyheight", {makeMemberMethod(&RpcServer::on_get_block_header_by_height), false}}};
+        {"getblockheaderbyheight", {makeMemberMethod(&RpcServer::on_get_block_header_by_height), false}},
+        {"get_network_summary", {makeMemberMethod(&RpcServer::on_get_network_summary), true}}};
 
     auto it = jsonRpcHandlers.find(jsonRequest.getMethod());
     if (it == jsonRpcHandlers.end()) {
@@ -1905,7 +1907,14 @@ bool RpcServer::on_getblocktemplate(const COMMAND_RPC_GETBLOCKTEMPLATE::request&
     res.reserved_offset = 0;
   }
 
+  BinaryArray hashing_blob;
+  if (!get_block_hashing_blob(b, hashing_blob)) {
+    logger(ERROR) << "Failed to build block hashing blob";
+    throw JsonRpc::JsonRpcError{ CORE_RPC_ERROR_CODE_INTERNAL_ERROR, "Internal error: failed to build block hashing blob" };
+  }
+
   res.blocktemplate_blob = toHex(block_blob);
+  res.blockhashing_blob = toHex(hashing_blob);
   res.status = CORE_RPC_STATUS_OK;
 
   return true;
@@ -2591,6 +2600,77 @@ bool RpcServer::on_amm_pool_info(const COMMAND_RPC_AMM_POOL_INFO::request& req,
   return true;
 }
 
+bool RpcServer::on_get_fuego_price(const COMMAND_RPC_GET_FUEGO_PRICE::request& /*req*/,
+                                   COMMAND_RPC_GET_FUEGO_PRICE::response& res) {
+  try {
+    constexpr uint64_t HEARTHSTONE_LAUNCH_CENTS = 158;
+    constexpr uint64_t CENTS_PER_USD = 100;
+
+    auto info = m_core.getAmmPoolInfo();
+    auto metrics = m_core.getHeatMetrics();
+
+    res.reserve_xfg = info.reserveXfg;
+    res.reserve_heat = info.reserveHeat;
+    res.spot_price = info.spotPrice;
+    res.redemption_price_num = metrics.redemptionPriceNum;
+    res.redemption_price_denom = metrics.redemptionPriceDenom;
+
+    const double ratio = (info.spotPrice > 0)
+      ? static_cast<double>(info.spotPrice) / static_cast<double>(parameters::COIN) : 0.0;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.8f", ratio);
+    res.xfg_heat_ratio = buf;
+
+    const double hearthstoneUsd = static_cast<double>(HEARTHSTONE_LAUNCH_CENTS) / CENTS_PER_USD;
+    snprintf(buf, sizeof(buf), "%.4f", hearthstoneUsd);
+    res.hearthstone = buf;
+
+    const double xfgSpotUsd = ratio * hearthstoneUsd;
+    snprintf(buf, sizeof(buf), "%.4f", xfgSpotUsd);
+    res.xfg_spot_usd = buf;
+
+    res.status = CORE_RPC_STATUS_OK;
+  } catch (...) {
+    res.status = "Failed";
+  }
+  return true;
+}
+
+bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::request& /*req*/,
+                                      COMMAND_RPC_GET_NETWORK_SUMMARY::response& res) {
+  try {
+    COMMAND_RPC_GET_HEAT_METRICS::response heat{};
+    on_get_heat_metrics(COMMAND_RPC_GET_HEAT_METRICS::request(), heat);
+    res.heat = heat;
+
+    COMMAND_RPC_AMM_POOL_INFO::response amm{};
+    on_amm_pool_info(COMMAND_RPC_AMM_POOL_INFO::request(), amm);
+    res.amm = amm;
+
+    COMMAND_RPC_GET_TREASURY_INFO::response treasury{};
+    on_get_treasury_info(COMMAND_RPC_GET_TREASURY_INFO::request(), treasury);
+    res.treasury = treasury;
+
+    COMMAND_RPC_GET_FUEGO_PRICE::response price{};
+    on_get_fuego_price(COMMAND_RPC_GET_FUEGO_PRICE::request(), price);
+    res.price = price;
+
+    res.height = m_core.get_current_blockchain_height();
+    res.status = (heat.status == CORE_RPC_STATUS_OK && amm.status == CORE_RPC_STATUS_OK &&
+                  treasury.status == CORE_RPC_STATUS_OK && price.status == CORE_RPC_STATUS_OK)
+                     ? CORE_RPC_STATUS_OK
+                     : "Failed";
+    res.note = "Single-pull aggregate of HEAT metrics, AMM pool, price and treasury. "
+               "Groups: heat (HEAT supply, burn/mint volume, redemption rate), "
+               "amm (pool reserves, spot price, swap fees, LP shares), price (XFG/HEAT "
+               "ratio, HEARTHSTONE USD, implied XFG USD), treasury (treasury balance).";
+    return true;
+  } catch (...) {
+    res.status = "Failed";
+    return false;
+  }
+}
+
 bool RpcServer::on_get_limit_orders(const COMMAND_RPC_GET_LIMIT_ORDERS::request& req,
                                     COMMAND_RPC_GET_LIMIT_ORDERS::response& res) {
   const auto& deposits = m_core.get_blockchain_storage().getLimitDeposits();
@@ -2606,17 +2686,6 @@ bool RpcServer::on_get_limit_orders(const COMMAND_RPC_GET_LIMIT_ORDERS::request&
     if (kv.second.expired) info.withdrawn = true;
     res.orders.push_back(std::move(info));
   }
-  res.status = CORE_RPC_STATUS_OK;
-  return true;
-}
-
-bool RpcServer::on_add_swap_fee(const COMMAND_RPC_ADD_SWAP_FEE::request& req,
-                                 COMMAND_RPC_ADD_SWAP_FEE::response& res) {
-  if (req.amount == 0 || req.amount > 100000000000000ULL) {
-    res.status = "Invalid fee amount";
-    return false;
-  }
-  m_core.addSwapFee(req.amount);
   res.status = CORE_RPC_STATUS_OK;
   return true;
 }

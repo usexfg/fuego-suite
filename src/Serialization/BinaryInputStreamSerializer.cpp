@@ -107,11 +107,7 @@ bool BinaryInputStreamSerializer::operator()(std::string& value, Common::StringV
   if (size > 10000LL * 1024 * 1024) {
     throw std::runtime_error("string size is too big");
   } else if (size > 0) {
-    std::vector<char> temp;
-    temp.resize(size);
-    checkedRead(&temp[0], size);
-    value.reserve(size);
-    value.assign(&temp[0], size);
+    value = readInChunks(stream, size);
   } else {
     value.clear();
   }

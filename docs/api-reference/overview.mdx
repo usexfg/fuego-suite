@@ -59,6 +59,10 @@ On error, `status` contains an error message instead of `"OK"`.
   </Card>
 </Columns>
 
+## Aggregate stats
+
+`/get_network_summary` (HTTP POST, empty JSON body) and the JSON-RPC method `get_network_summary` return one response that composes `/heat_metrics`, `/amm_pool_info`, `/get_treasury_info` and `/get_fuego_price`. The response holds `status`, `height`, the groups `heat`, `amm`, `treasury` and `price`, and a `note`. Each group equals the standalone endpoint's response. The call is read-only.
+
 ## Units
 
 Amounts are always in atomic units. 1 XFG = 1,000,000,000 atomic units.

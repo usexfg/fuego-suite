@@ -18,7 +18,9 @@
 #pragma once
 
 #include "ISerializer.h"
+#include "../Common/CapacityGrowth.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <list>
@@ -110,6 +112,64 @@ serializeAsBinary(std::list<T> &value, Common::StringView name, CryptoNote::ISer
   }
 }
 
+constexpr size_t MAX_PREALLOCATED_BYTES = 1024 * 1024;
+constexpr size_t MAX_PREALLOCATED_MAP_ENTRIES = 16 * 1024;
+
+template <typename T>
+constexpr size_t preallocatedElements()
+{
+  return std::max<size_t>(1, MAX_PREALLOCATED_BYTES / sizeof(T));
+}
+
+template <typename Cont>
+void growContainerCapacity(Cont &, size_t)
+{
+}
+
+template <typename T, typename Alloc>
+void growContainerCapacity(std::vector<T, Alloc> &value, size_t declaredCount)
+{
+  Common::growCapacityTowards(value, declaredCount, preallocatedElements<T>());
+}
+
+template <typename Cont>
+void reserveDeclaredCount(Cont &, size_t)
+{
+}
+
+template <typename T, typename Alloc>
+void reserveDeclaredCount(std::vector<T, Alloc> &value, size_t declaredCount)
+{
+  value.reserve(std::min(declaredCount, preallocatedElements<T>()));
+}
+
+template <typename Cont>
+void serializeArrayItems(Cont &value, size_t size, CryptoNote::ISerializer &serializer)
+{
+  if (serializer.type() == CryptoNote::ISerializer::INPUT)
+  {
+    if (value.size() > size)
+    {
+      value.resize(size);
+    }
+    reserveDeclaredCount(value, size);
+  }
+
+  size_t index = 0;
+  for (auto &item : value)
+  {
+    serializer(const_cast<typename Cont::value_type &>(item), "");
+    ++index;
+  }
+
+  for (; index < size; ++index)
+  {
+    growContainerCapacity(value, size);
+    value.emplace_back();
+    serializer(value.back(), "");
+  }
+}
+
 template <typename Cont>
 bool serializeContainer(Cont &value, Common::StringView name, CryptoNote::ISerializer &serializer)
 {
@@ -120,12 +180,7 @@ bool serializeContainer(Cont &value, Common::StringView name, CryptoNote::ISeria
     return false;
   }
 
-  value.resize(size);
-
-  for (auto &item : value)
-  {
-    serializer(const_cast<typename Cont::value_type &>(item), "");
-  }
+  serializeArrayItems(value, size, serializer);
 
   serializer.endArray();
   return true;
@@ -178,7 +233,7 @@ bool serializeMap(MapT &value, Common::StringView name, CryptoNote::ISerializer 
 
   if (serializer.type() == CryptoNote::ISerializer::INPUT)
   {
-    reserve(size);
+    reserve(std::min(size, MAX_PREALLOCATED_MAP_ENTRIES));
 
     for (size_t i = 0; i < size; ++i)
     {

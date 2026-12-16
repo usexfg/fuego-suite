@@ -6,19 +6,68 @@
 
 #include "Common/JsonValue.h"
 
-#include <arpa/inet.h>
+#include "Common/WinCompat.h"
+
 #include <cerrno>
 #include <cstring>
+#ifndef _WIN32
 #include <fcntl.h>
-#include <netdb.h>
 #include <poll.h>
-#include <sys/socket.h>
 #include <sys/types.h>
-#include <unistd.h>
+#endif
 
 #include <sstream>
 
 namespace XfgSwap {
+
+namespace {
+
+void setSocketNonBlocking(int fd, bool nonBlocking) {
+#ifdef _WIN32
+  u_long mode = nonBlocking ? 1 : 0;
+  ioctlsocket(static_cast<SOCKET>(fd), FIONBIO, &mode);
+#else
+  const int flags = fcntl(fd, F_GETFL, 0);
+  fcntl(fd, F_SETFL, nonBlocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK));
+#endif
+}
+
+bool connectIsInProgress() {
+#ifdef _WIN32
+  return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+  return errno == EINPROGRESS;
+#endif
+}
+
+int waitUntilWritable(int fd, int timeoutMs) {
+#ifdef _WIN32
+  WSAPOLLFD pfd {};
+  pfd.fd = static_cast<SOCKET>(fd);
+  pfd.events = POLLOUT;
+  return WSAPoll(&pfd, 1, timeoutMs);
+#else
+  struct pollfd pfd {};
+  pfd.fd = fd;
+  pfd.events = POLLOUT;
+  return poll(&pfd, 1, timeoutMs);
+#endif
+}
+
+void setSocketTimeouts(int fd, int seconds) {
+#ifdef _WIN32
+  const DWORD timeoutMs = static_cast<DWORD>(seconds) * 1000;
+  setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+  setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+#else
+  struct timeval tv {};
+  tv.tv_sec = seconds;
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
+}
+
+}  // namespace
 
 ElectrumConnection::ElectrumConnection() {}
 
@@ -47,25 +96,19 @@ bool ElectrumConnection::connect(const std::string& host, uint16_t port) {
     return false;
   }
 
-  // Set non-blocking for connect timeout
-  int flags = fcntl(m_fd, F_GETFL, 0);
-  fcntl(m_fd, F_SETFL, flags | O_NONBLOCK);
+  setSocketNonBlocking(m_fd, true);
 
-  rc = ::connect(m_fd, res->ai_addr, res->ai_addrlen);
+  rc = ::connect(m_fd, res->ai_addr, static_cast<int>(res->ai_addrlen));
   freeaddrinfo(res);
 
-  if (rc < 0 && errno != EINPROGRESS) {
+  if (rc < 0 && !connectIsInProgress()) {
     ::close(m_fd);
     m_fd = -1;
     return false;
   }
 
   if (rc < 0) {
-    // EINPROGRESS — wait with poll
-    struct pollfd pfd {};
-    pfd.fd = m_fd;
-    pfd.events = POLLOUT;
-    int pollRc = poll(&pfd, 1, static_cast<int>(m_connectTimeout * 1000));
+    int pollRc = waitUntilWritable(m_fd, static_cast<int>(m_connectTimeout * 1000));
     if (pollRc <= 0) {
       ::close(m_fd);
       m_fd = -1;
@@ -73,7 +116,7 @@ bool ElectrumConnection::connect(const std::string& host, uint16_t port) {
     }
     int sockErr = 0;
     socklen_t errLen = sizeof(sockErr);
-    getsockopt(m_fd, SOL_SOCKET, SO_ERROR, &sockErr, &errLen);
+    getsockopt(m_fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&sockErr), &errLen);
     if (sockErr != 0) {
       ::close(m_fd);
       m_fd = -1;
@@ -81,14 +124,8 @@ bool ElectrumConnection::connect(const std::string& host, uint16_t port) {
     }
   }
 
-  // Restore blocking mode
-  fcntl(m_fd, F_SETFL, flags);
-
-  // Set read/write timeouts
-  struct timeval tv {};
-  tv.tv_sec = m_readTimeout;
-  setsockopt(m_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  setsockopt(m_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+  setSocketNonBlocking(m_fd, false);
+  setSocketTimeouts(m_fd, static_cast<int>(m_readTimeout));
 
   return true;
 }
@@ -123,7 +160,7 @@ std::string ElectrumConnection::call(const std::string& method, const std::strin
   // Send request
   size_t sent = 0;
   while (sent < request.size()) {
-    ssize_t n = ::send(m_fd, request.data() + sent, request.size() - sent, MSG_NOSIGNAL);
+    const int n = ::send(m_fd, request.data() + sent, static_cast<int>(request.size() - sent), MSG_NOSIGNAL);
     if (n < 0) {
       return "";
     }
@@ -135,7 +172,7 @@ std::string ElectrumConnection::call(const std::string& method, const std::strin
   std::string response;
   while (true) {
     char buf[4096];
-    ssize_t n = ::recv(m_fd, buf, sizeof(buf) - 1, 0);
+    const int n = ::recv(m_fd, buf, static_cast<int>(sizeof(buf) - 1), 0);
     if (n < 0) {
       return "";
     }

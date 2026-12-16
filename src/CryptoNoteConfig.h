@@ -317,6 +317,7 @@ namespace CryptoNote
 	const uint32_t UPGRADE_HEIGHT_V8                             = 800000; //Dragonborne (emission|deposits)
         const uint32_t UPGRADE_HEIGHT_V9                             = 826420; //{Godflame}  (emission|UPX2|Fuego)
         const uint32_t UPGRADE_HEIGHT_V10                            = 1003000; //{Wildfire}  (@fire aliases|dynamaxin|dandelion+|SwapXFG)
+        const uint32_t V10_HEATWAVE_REFUSAL_HEIGHT                   = 1036000; // below v11, refuse Heatwave transactions and balance-check every transaction from here
         const uint32_t UPGRADE_HEIGHT_V11                            = 1111111; //{HEATWAVE}  HEAT + HEARTH exchange
         const uint32_t UPGRADE_HEIGHT_V12                            = 2666666; //{SILENTFIRE}  HEAT CDs + unified outputs + hidden amounts + MLSAG + BP+
 // upgradekit

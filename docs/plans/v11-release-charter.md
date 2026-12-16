@@ -18,7 +18,9 @@ v12 (height 2,666,666) is out of scope here, except that nothing in 1.11.00 may 
 - Block target: 480 s.
 - Days to the fork: `(1,111,111 - current height) * 480 / 86400`.
 - Release deadline: the fork minus the **upgrade window**. Proposed: 30 days, for exchanges, pools and mining software.
-- Current height: **not recorded yet**. This session's network cannot reach the seed nodes or the stats page. The owner fills in the height and date here.
+- Height 1,034,320 on 2026-12-16 (owner). 76,791 blocks to go, about 427 days at target: the fork lands near **2028-02-15**.
+- Release deadline with a 30-day window: **2028-01-16**. Real block times drift, so recompute monthly.
+- The deadline leaves room to do this properly. It is no reason to widen scope.
 
 ## 3. Frozen scope
 
@@ -29,15 +31,21 @@ Anything not listed here needs an owner decision recorded in section 9 before an
 - Removal of the unauthenticated `/addswapfee` route, which could fork nodes.
 - `blockhashing_blob` in `getblocktemplate`, and the network summary RPC.
 - Windows build: the portable 128-bit integer, plus the SwapDaemon socket ports.
+- Bounded allocation in deserialization (thread D).
 - Nothing else. A finding in older code goes to 1.10.14 or 1.11.00 under section 6.
 
 ### 1.11.00 (integration branch `claude/v11-pq-package`)
 - HEAT mint and burn, Hearth call auction plus AMM, pool depth band, limit orders.
-- AuntPoL, the keyless LP manager, as one record:
-  - fields `hearthXfg`, `hearthHeat`, `lpXfgCommitted`, `feeCarryXfg`;
-  - the four dead counters deleted;
-  - "treasury" removed everywhere;
-  - tag 0x1D carries the AuntPoL fee, and 0xFF carries HEAT only.
+- AuntPoL, the keyless LP manager, held as one record:
+  - `hearthPendingXfg`: the XFG leg waiting to be paired. At v11 it is credited by the withheld mint premium.
+  - `hearthHeatReserve`: the HEAT leg waiting to be paired. At v11 it is credited by the premium HEAT and by 0xFF donations.
+  - `lpShares` (now `m_protocolLpShares`): AuntPoL's share of the Hearth pool. This is its actual liquidity position.
+  - `lpXfgContributed` (now `m_auntPolHearthReserve`): the lifetime XFG paired into the pool. It is reporting only.
+  - `feeCarryXfg`: 0x1D fee XFG not yet spent on HEAT at an epoch close.
+  - Delete the counters nothing ever credits: `m_auntPolBalance`, `m_auntPolSwapFeeXfg`, `m_auntPolHearthYield`, `m_auntPolHearthXfgReserve` and `m_totalAuntPolAccrued`. Also delete the uncalled `withdrawAuntPolHearth`.
+  - Bump the cache archive version.
+  - `/heat_metrics` reports the record and the pool share in place of `auntpol_balance`, which always read 0.
+  - "Treasury" is removed everywhere. Tag 0x1D carries the AuntPoL fee, and 0xFF carries HEAT only.
 - Swap fee routing at 80% CD yield and 20% bonus vault. There are no CDs at v11, so the pools only accrue.
 - FCI records miner votes and runs every step, but does not move the hearthstone.
 - Re-mint burn (0x1D-style withholding, paid to the dev fund each quarter).
@@ -101,7 +109,7 @@ A release is done when its scope is complete and:
 
 | Item | Severity | Introduced | Target |
 |---|---|---|---|
-| Deserialization allocates by declared size, from P2P (thread D) | HIGH | before 1.10.11 | 1.10.14, or 1.11.00 at the latest |
+| Deserialization allocates by declared size, from P2P (thread D) | HIGH | before 1.10.11 | 1.10.13 |
 | v10 legacy bond (0xCB/0xCC/0xCE) validity differs from 1.10.13 (thread P2) | CRITICAL for 1.11.00 | master | 1.11.00 |
 | Escrow variants and the v10 AMM/LP checks: parity not yet proven (thread P2) | open | master | 1.11.00 |
 | F7: a peer-announced block version is trusted before PoW (pool only) | MEDIUM | PR #88 fix | 1.11.00 |
@@ -119,10 +127,10 @@ Recorded decisions:
 - AuntPoL is keyless; "treasury" is removed everywhere; PWR is credited only by the collateral half of the mint burn.
 - 0xFF carries HEAT only from v11.
 - v10 mainnet has had, and should have, no HEAT, Hearth, LP, CD, alias or swap transactions.
+- The out-of-memory fix (thread D) ships in 1.10.13 (2026-12-16).
 
 Open:
-- Current mainnet height and the upgrade window (section 2).
-- Whether the out-of-memory fix goes into 1.10.13 or 1.10.14.
+- The upgrade window (section 2; 30 days proposed).
 - Commit author identity.
 - macOS CI billing.
 - First-transaction inflation hole in 1.10.x.

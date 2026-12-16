@@ -51,3 +51,14 @@ target_link_libraries(epoch_swap_fee_tests PRIVATE
     upnpc-static ${Boost_LIBRARIES})
 add_test(NAME epoch_swap_fee_tests COMMAND epoch_swap_fee_tests)
 set_tests_properties(epoch_swap_fee_tests PROPERTIES TIMEOUT 600)
+
+# A few declared bytes must not make a deserializer allocate the declared size.
+# Each case runs in a forked child: the exception must stay "Failed to read" and
+# the child's peak RSS growth must stay under 64 MiB.
+add_executable(alloc_bound_tests Serialization/AllocationBoundTests.cpp)
+target_include_directories(alloc_bound_tests PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(alloc_bound_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME alloc_bound_tests COMMAND alloc_bound_tests)
+set_tests_properties(alloc_bound_tests PROPERTIES TIMEOUT 600)

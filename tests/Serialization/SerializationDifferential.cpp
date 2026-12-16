@@ -21,7 +21,9 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "Logging/ConsoleLogger.h"
 #include "Serialization/BinaryInputStreamSerializer.h"
+#include "Common/VectorOutputStream.h"
 #include "Serialization/KVBinaryInputStreamSerializer.h"
+#include "Serialization/KVBinaryOutputStreamSerializer.h"
 #include "Serialization/SerializationOverloads.h"
 
 namespace {
@@ -249,6 +251,24 @@ CryptoNote::Block randomBlock(std::mt19937_64& rng) {
   return block;
 }
 
+Bytes randomKeyValueStorage(std::mt19937_64& rng) {
+  std::string name(rng() % 20, 'n');
+  uint32_t nonce = rng();
+  std::vector<std::string> list(rng() % 4);
+  for (auto& item : list) item.assign(rng() % 30, 'x');
+  std::vector<uint32_t> numbers(rng() % 6);
+  for (auto& number : numbers) number = rng();
+  Bytes serialized;
+  Common::VectorOutputStream stream(serialized);
+  CryptoNote::KVBinaryOutputStreamSerializer serializer;
+  serializer(name, "name");
+  serializer(nonce, "nonce");
+  serializer(list, "list");
+  serializer(numbers, "numbers");
+  serializer.dump(stream);
+  return serialized;
+}
+
 void loadHashVectorBlobs(const std::string& directory, std::vector<Bytes>& corpus) {
   for (const char* name : {"fast", "extra-blake", "extra-groestl", "extra-jh", "extra-skein", "slow", "tree"}) {
     std::ifstream file(directory + "/tests-" + name + ".txt");
@@ -336,6 +356,7 @@ int main(int argc, char** argv) {
   addGenesisBlobs(corpus);
   for (int i = 0; i < 3000; ++i) corpus.push_back(CryptoNote::toBinaryArray(randomTransaction(rng)));
   for (int i = 0; i < 3000; ++i) corpus.push_back(CryptoNote::toBinaryArray(randomBlock(rng)));
+  for (int i = 0; i < 2000; ++i) corpus.push_back(randomKeyValueStorage(rng));
   std::cerr << "corpus: " << hashVectorBlobs << " hash vector blobs, " << corpus.size() - hashVectorBlobs << " structured\n";
 
   std::map<std::string, uint64_t> outcomeCounts;

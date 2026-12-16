@@ -45,7 +45,7 @@ ul{padding-left:20px;max-width:85ch}
 
 <h2>Map</h2>
 <figure>
-<svg viewBox="0 0 1200 690" role="img" aria-label="Flow from atomic swap fees and Hearth taker fees to the CD yield pool and bonus vault, and from there to CD interest at v12">
+<svg viewBox="0 0 1200 930" role="img" aria-label="Flow from atomic swap fees and Hearth taker fees to the CD yield pool and bonus vault, and from there to CD interest at v12">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
 <g font-family="Red Hat Text,system-ui,sans-serif" font-size="13" fill="currentColor">
 <text x="20" y="28" font-weight="700" font-size="15">A. Atomic swap fee (1% at initiation + 1% at claim)</text>
@@ -99,12 +99,34 @@ ul{padding-left:20px;max-width:85ch}
 </g>
 <text x="938" y="62">80%</text><text x="900" y="150">20%</text>
 <text x="604" y="155">unspent</text><text x="510" y="155">next epoch</text>
-<text x="842" y="160">spent XFG</text>
+<text x="760" y="160">spent XFG</text>
 <text x="700" y="434">minted into the CD pool</text><text x="700" y="451">at epoch close</text>
 <text x="1104" y="420">bonus</text><text x="1170" y="350">base</text>
+<text x="20" y="718" font-weight="700" font-size="15">C. AuntPoL's own liquidity (not interest): the XFG leg and the HEAT leg</text>
+<g fill="none" stroke="currentColor" stroke-width="1.4">
+<rect x="20" y="735" width="190" height="78" rx="6"/>
+<rect x="250" y="800" width="200" height="62" rx="6"/>
+<rect x="20" y="850" width="190" height="62" rx="6"/>
+<rect x="730" y="780" width="200" height="78" rx="6"/>
+<rect x="980" y="780" width="200" height="78" rx="6"/>
+</g>
+<rect x="490" y="735" width="200" height="62" rx="6" fill="none" stroke="#e0115f" stroke-width="2.4"/>
+<rect x="490" y="830" width="200" height="62" rx="6" fill="none" stroke="#e0115f" stroke-width="2.4"/>
+<text x="32" y="758" font-weight="600">HEAT mint, 1% premium</text><text x="32" y="778">withheld inside the burn;</text><text x="32" y="796">not a fee, not revenue</text>
+<text x="262" y="823" font-weight="600">Premium HEAT</text><text x="262" y="843">bought at the oracle price</text>
+<text x="32" y="873" font-weight="600">0xFF donation</text><text x="32" y="893">HEAT only, from v11</text>
+<text x="502" y="758" font-weight="700" fill="#e0115f">AuntPoL XFG leg</text><text x="502" y="778">hearthPendingXfg</text>
+<text x="502" y="853" font-weight="700" fill="#e0115f">AuntPoL HEAT leg</text><text x="502" y="873">hearthHeatReserve</text>
+<text x="742" y="803" font-weight="600">Epoch pairing</text><text x="742" y="823">both legs at the pool ratio;</text><text x="742" y="841">excess of either waits</text>
+<text x="992" y="803" font-weight="600">Hearth pool</text><text x="992" y="823">reserveXfg + reserveHeat;</text><text x="992" y="841">AuntPoL holds lpShares</text>
+<g stroke="currentColor" stroke-width="1.4" fill="none" marker-end="url(#a)">
+<path d="M210 760H486"/><path d="M210 800H230V830H246"/><path d="M450 845H486"/><path d="M210 880H486"/>
+<path d="M690 766H710V800H726"/><path d="M690 861H710V835H726"/><path d="M930 819H976"/>
+</g>
+<text x="300" y="752">premium XFG</text>
 </g>
 </svg>
-<figcaption>Solid boxes hold value; the dashed box is the fee carry. Accent boxes are the two HEAT pools that fund interest. At v11 no CDs exist, so both pools only accrue until v12.</figcaption>
+<figcaption>Solid boxes hold value; the dashed box is the fee carry. Accent boxes in lanes A and B are the two HEAT pools that fund interest; in lane C they are AuntPoL's two legs. At v11 no CDs exist, so both pools only accrue until v12.</figcaption>
 </figure>
 
 <h2>What holds each step</h2>

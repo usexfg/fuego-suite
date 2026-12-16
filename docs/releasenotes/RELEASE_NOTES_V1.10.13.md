@@ -15,6 +15,8 @@ In 1.10.11 the `/addswapfee` route has no authentication. Anyone who can reach a
 - A node that stalled with "Coinbase mismatch" recovers by upgrading to 1.10.13: the cache version bump discards the bad state and the chain replays.
 - Until you upgrade, firewall the RPC port of any 1.10.11 node, or bind RPC to 127.0.0.1.
 
+- **Memory exhaustion from a few bytes.** A peer could declare a string, array or Levin packet of up to 10 GB in a few bytes and the node allocated it before reading the data (a 6-byte transaction extra pushed a test node to 3 GB). Deserializers now allocate as bytes arrive. Parse results are unchanged: the same inputs succeed or fail with the same bytes and messages (differential over 1,000,000 inputs, new test `alloc_bound_tests`).
+
 ## Mining pools
 
 ### Cause of the rejected blocks

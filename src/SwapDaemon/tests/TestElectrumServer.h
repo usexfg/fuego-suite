@@ -8,19 +8,23 @@
 #pragma once
 
 #include "Common/JsonValue.h"
+#include "Common/WinCompat.h"
 
-#include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <mutex>
+#ifndef _WIN32
 #include <poll.h>
+#endif
 #include <string>
 #include <thread>
-#include <unistd.h>
-#include <sys/socket.h>
+
+#ifdef _WIN32
+#define poll WSAPoll
+#endif
 
 namespace XfgSwap {
 
@@ -50,7 +54,7 @@ public:
     }
 
     int opt = 1;
-    setsockopt(m_listenFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(m_listenFd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
 
     struct sockaddr_in addr {};
     addr.sin_family = AF_INET;

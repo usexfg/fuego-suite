@@ -113,6 +113,13 @@ Bytes declaredCount(uint64_t count) {
   return input;
 }
 
+Bytes keyInputDeclaringOffsets(uint64_t offsetCount) {
+  Bytes input;
+  appendVarint(input, 1);
+  appendVarint(input, offsetCount);
+  return input;
+}
+
 Bytes portableStorageWithString(uint64_t declaredLength) {
   Bytes input;
   appendPod(input, CryptoNote::PORTABLE_STORAGE_SIGNATUREA);
@@ -185,7 +192,7 @@ std::vector<Case> buildCases() {
     s(value, "m");
   })});
 
-  cases.push_back({"key input declares 2^29 offsets", overBinaryInput(declaredCount(1ULL << 29), [](BinaryInputStreamSerializer& s) {
+  cases.push_back({"key input declares 2^29 offsets", overBinaryInput(keyInputDeclaringOffsets(1ULL << 29), [](BinaryInputStreamSerializer& s) {
     CryptoNote::KeyInput value;
     CryptoNote::serialize(value, s);
   })});

@@ -729,6 +729,42 @@ void testMainnetActivationHeight() {
   TEST(!mainnet.heatwaveRefusalActive(mainnet.upgradeHeight(BLOCK_MAJOR_VERSION_11), BLOCK_MAJOR_VERSION_11));
 }
 
+void testPoolTransactionAdmittedBelowTheHeightDoesNotStallMining() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT - 1));
+  const Transaction compound = compoundSpend(node, node.largestCoinbaseOutputOfBlock(1));
+  TEST(node.poolAccepts(compound));
+  TEST(node.daemonCore->m_mempool.get_transactions_count() == 1);
+
+  Block emptyBlock = node.nextTemplate();
+  emptyBlock.transactionHashes.clear();
+  TEST(node.submitBlock(emptyBlock));
+  TEST(node.height() == TESTNET_REFUSAL_HEIGHT);
+  TEST(node.daemonCore->m_mempool.get_transactions_count() == 0);
+
+  TEST(node.mineNext());
+  TEST(node.height() == TESTNET_REFUSAL_HEIGHT + 1);
+  TEST(!blockAtHeightHolds(node, TESTNET_REFUSAL_HEIGHT, getObjectHash(compound)));
+}
+
+void testRefusedTransactionReturnedToPoolDoesNotStallMining() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT));
+  const Transaction compound = compoundSpend(node, node.largestCoinbaseOutputOfBlock(1));
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  TEST(node.daemonCore->m_mempool.add_tx(compound, tvc, true, TESTNET_REFUSAL_HEIGHT - 1));
+  TEST(node.daemonCore->m_mempool.get_transactions_count() == 1);
+
+  TEST(node.mineNext());
+  TEST(node.height() == TESTNET_REFUSAL_HEIGHT + 1);
+  TEST(!blockAtHeightHolds(node, TESTNET_REFUSAL_HEIGHT, getObjectHash(compound)));
+  TEST(node.daemonCore->m_mempool.get_transactions_count() == 0);
+  TEST(node.mineNext());
+  TEST(node.height() == TESTNET_REFUSAL_HEIGHT + 2);
+}
+
 }  // namespace
 
 int main() {
@@ -741,6 +777,8 @@ int main() {
   testRulesAreOffBelowTheRefusalHeight();
   testPoolAcceptsRefusedTransactionBelowTheRefusalHeight();
   testRulesApplyAtTheRefusalHeight();
+  testPoolTransactionAdmittedBelowTheHeightDoesNotStallMining();
+  testRefusedTransactionReturnedToPoolDoesNotStallMining();
   testBlocksAndPoolBelowV11();
   testPoolMatchesBlockVersionAtUpgradeHeight();
   testPredicateDoesNotApplyAtV11();

@@ -37,6 +37,7 @@
 #include "Transfers/TransfersContainer.h"
 #include "IWallet.h"
 #include "Blockchain.h"
+#include "HeatwaveRefusal.h"
 #include "TransactionExtra.h"
 
 using namespace Logging;
@@ -561,6 +562,11 @@ namespace CryptoNote
       const auto &txd = *it;
 
       if (m_ttlIndex.count(txd.id) > 0)
+      {
+        continue;
+      }
+
+      if (m_currency.heatwaveRefusalActive(height, bl.majorVersion) && heatwaveTransactionRefusedBeforeV11(txd.tx))
       {
         continue;
       }

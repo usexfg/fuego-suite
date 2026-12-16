@@ -192,7 +192,7 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
     return false;
   }
 
-  dropRefusedTransactionsFromLoadedPool();
+  dropRefusedTransactionsFromPool();
 
   r = m_miner->init(minerConfig);
   if (!(r)) {
@@ -207,7 +207,7 @@ bool core::set_genesis_block(const Block& b) {
   return m_blockchain.resetAndSetGenesisBlock(b);
 }
 
-void core::dropRefusedTransactionsFromLoadedPool() {
+void core::dropRefusedTransactionsFromPool() {
   if (!m_currency.heatwaveRefusalActive(get_current_blockchain_height(), getCurrentBlockMajorVersion())) {
     return;
   }
@@ -1040,6 +1040,7 @@ bool core::removeObserver(ICoreObserver* observer) {
 }
 
 void core::blockchainUpdated() {
+  dropRefusedTransactionsFromPool();
   m_observerManager.notify(&ICoreObserver::blockchainUpdated);
 }
 

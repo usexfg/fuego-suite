@@ -62,3 +62,11 @@ target_link_libraries(alloc_bound_tests PRIVATE
     upnpc-static ${Boost_LIBRARIES})
 add_test(NAME alloc_bound_tests COMMAND alloc_bound_tests)
 set_tests_properties(alloc_bound_tests PROPERTIES TIMEOUT 600)
+
+# Parses seeded structured, mutated and random blobs and prints one digest per blob.
+# Built from the base commit and from the fix, the two digest files must be identical.
+add_executable(serialization_differential Serialization/SerializationDifferential.cpp)
+target_include_directories(serialization_differential PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(serialization_differential PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})

@@ -32,10 +32,10 @@ using Bytes = std::vector<uint8_t>;
 using CryptoNote::BinaryInputStreamSerializer;
 
 constexpr uint64_t ADDRESS_SPACE_LIMIT_BYTES = 6ULL << 30;
-constexpr uint64_t BULK_DECLARED_LIMIT = 1ULL << 22;
-constexpr uint64_t SPECIAL_DECLARED_MIN = 1ULL << 24;
-constexpr uint64_t SPECIAL_DECLARED_MAX = 1ULL << 27;
-constexpr size_t SPECIAL_CASE_COUNT = 300;
+constexpr uint64_t BULK_DECLARED_LIMIT = 1ULL << 16;
+constexpr uint64_t SPECIAL_DECLARED_MIN = 1ULL << 22;
+constexpr uint64_t SPECIAL_DECLARED_MAX = 1ULL << 26;
+constexpr size_t SPECIAL_CASE_COUNT = 200;
 
 struct Digest {
   uint64_t value = 1469598103934665603ULL;

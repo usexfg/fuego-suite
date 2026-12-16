@@ -16,6 +16,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "Core.h"
+#include "HeatwaveRefusal.h"
 
 #include <sstream>
 #include <unordered_set>
@@ -191,6 +192,8 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
     return false;
   }
 
+  dropRefusedTransactionsFromPool();
+
   r = m_miner->init(minerConfig);
   if (!(r)) {
     logger(ERROR, BRIGHT_RED) << "Failed to initialize blockchain storage";
@@ -202,6 +205,23 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
 
 bool core::set_genesis_block(const Block& b) {
   return m_blockchain.resetAndSetGenesisBlock(b);
+}
+
+void core::dropRefusedTransactionsFromPool() {
+  if (!m_currency.heatwaveRefusalActive(get_current_blockchain_height(), getCurrentBlockMajorVersion())) {
+    return;
+  }
+  std::list<Transaction> pooled;
+  m_mempool.get_transactions(pooled);
+  for (const Transaction& tx : pooled) {
+    if (heatwaveTransactionRefusedBeforeV11(tx)) {
+      Transaction removed;
+      size_t blobSize = 0;
+      uint64_t fee = 0;
+      m_mempool.take_tx(getObjectHash(tx), removed, blobSize, fee);
+      logger(INFO) << "Dropped pooled transaction " << getObjectHash(tx) << " carrying a Heatwave item refused below v11";
+    }
+  }
 }
 
 bool core::load_state_data() {
@@ -440,6 +460,11 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
       break;
     }
   }
+  if (m_currency.heatwaveRefusalActive(height, m_blockchain.getBlockMajorVersionForHeight(height)) && heatwaveTransactionRefusedBeforeV11(tx)) {
+    logger(ERROR) << "tx carries a Heatwave item refused below v11, rejected for tx id= " << getObjectHash(tx);
+    return false;
+  }
+
   if (!check_tx_mixin(tx, blockMajorVersion, keeped_by_block)) {
     logger(ERROR) << "tx with invalid mixin, rejected for tx id= " << getObjectHash(tx);
     return false;
@@ -1015,6 +1040,7 @@ bool core::removeObserver(ICoreObserver* observer) {
 }
 
 void core::blockchainUpdated() {
+  dropRefusedTransactionsFromPool();
   m_observerManager.notify(&ICoreObserver::blockchainUpdated);
 }
 

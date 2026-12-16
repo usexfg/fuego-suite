@@ -70,3 +70,14 @@ target_include_directories(serialization_differential PRIVATE ${CMAKE_SOURCE_DIR
 target_link_libraries(serialization_differential PRIVATE
     Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
     upnpc-static ${Boost_LIBRARIES})
+
+# Below v11, blocks and the pool refuse every transaction type 1.10.x shipped for
+# Heatwave (docs/plans/v10-refusal-set.md), and the first transaction of a block
+# is balance-checked like the rest.
+add_executable(heatwave_refusal_tests CoreTests/HeatwaveRefusalTests.cpp)
+target_include_directories(heatwave_refusal_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(heatwave_refusal_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME heatwave_refusal_tests COMMAND heatwave_refusal_tests)
+set_tests_properties(heatwave_refusal_tests PROPERTIES TIMEOUT 600)

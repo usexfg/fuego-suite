@@ -19,6 +19,7 @@
 
 #include "Blockchain.h"
 #include "DigmMintEngine.h"
+#include "HeatwaveRefusal.h"
 
 #include <algorithm>
 #include <cstring>
@@ -1412,6 +1413,12 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
 
   if (!check_outs_overflow(b.baseTransaction)) {
     logger(INFO, BRIGHT_RED) << "miner transaction has money overflow in block " << get_block_hash(b);
+    return false;
+  }
+
+  if (m_currency.heatwaveRefusalActive(height, b.majorVersion) && !coinbaseIsPlainBeforeV11(b.baseTransaction)) {
+    logger(INFO, BRIGHT_RED) << "miner transaction in block " << get_block_hash(b)
+                             << " carries a Heatwave item refused below v11";
     return false;
   }
 
@@ -3039,8 +3046,14 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
     bool isTransactionValid = true;
 
-    // v10 per-asset balance check — skip coinbase (block reward creates coins from nothing)
-    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10 && i > 0) {
+    const bool heatwaveRefusalActive = m_currency.heatwaveRefusalActive(block.height, block.bl.majorVersion);
+    if (heatwaveRefusalActive && heatwaveTransactionRefusedBeforeV11(transactions[i])) {
+      isTransactionValid = false;
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " carries a Heatwave item that is refused below v11";
+    }
+
+    // v10 per-asset balance check; the coinbase is validated separately. Before the refusal height the first regular transaction stays unchecked, as in 1.10.12.
+    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10 && (i > 0 || heatwaveRefusalActive)) {
       uint64_t xfgFee = fee;
       if (hasHeatMintAuth) {
         if (inAssets.xfg < outAssets.xfg + xfgFee + authXfgBurned ||

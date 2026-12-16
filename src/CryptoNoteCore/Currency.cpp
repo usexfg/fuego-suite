@@ -91,6 +91,7 @@ namespace CryptoNote
 			m_upgradeHeightV8 = 18;
 		m_upgradeHeightV9 = 19;
 		m_upgradeHeightV10 = 25;
+		m_v10HeatwaveRefusalHeight = 28;
 		m_upgradeHeightV11 = 30;
 		m_upgradeHeightV12 = 180;
 		m_bootstrapBlocks = TESTNET_BOOTSTRAP_BLOCKS;
@@ -1636,6 +1637,7 @@ double Currency::getBurnPercentage() const {
     upgradeHeightV8(parameters::UPGRADE_HEIGHT_V8);
     upgradeHeightV9(parameters::UPGRADE_HEIGHT_V9);
     upgradeHeightV10(parameters::UPGRADE_HEIGHT_V10); // upgradekit
+    v10HeatwaveRefusalHeight(parameters::V10_HEATWAVE_REFUSAL_HEIGHT);
     upgradeHeightV11(parameters::UPGRADE_HEIGHT_V11); // HearthAMM+HEAT
     upgradeHeightV12(parameters::UPGRADE_HEIGHT_V12); // CDs + unified outputs
 

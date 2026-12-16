@@ -675,6 +675,7 @@ const uint8_t BLOCK_MAJOR_VERSION_10 = 10;
 const uint8_t BLOCK_MAJOR_VERSION_11 = 11;
 const uint8_t BLOCK_MAJOR_VERSION_12 =
     12; // HEAT CDs + unified output/input types + hidden amounts + MLSAG
+const uint8_t LEGACY_SPEND_CAP_MAJOR_VERSION = BLOCK_MAJOR_VERSION_12;
 const uint8_t BLOCK_MAJOR_VERSION_13 = 13; // Deprecated: orderbook moved to v11
 
 inline bool funsaSubaddressActivated(uint8_t blockMajorVersion) {

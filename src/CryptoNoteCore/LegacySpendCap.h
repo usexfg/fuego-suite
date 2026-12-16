@@ -40,7 +40,10 @@ using SpendTally = std::map<SpendIndex, uint64_t>;
 // Consensus state of the v12 legacy spend cap: no index may carry more spent
 // key images than it holds outputs a ring can spend. Spent counts cover every
 // block since genesis; eligible counts are kept for commitment indexes only
-// (key indexes read the output index). Counts are pushed with a transaction
+// (key indexes read the output index). A retired commitment is one a ring can
+// no longer spend; a key image may have consumed it before the retirement, so
+// an index keeps min(retired, spends before retirement) of them eligible.
+// Counts are pushed with a transaction
 // and popped with it, so a reorg or a replay reaches the same values.
 class LegacySpendCap {
 public:
@@ -49,10 +52,12 @@ public:
   uint64_t spentCount(const SpendIndex& index) const;
   uint64_t eligibleCommitments(AssetType asset, uint64_t amount) const;
 
-  void addSpends(const SpendTally& spends);
-  void removeSpends(const SpendTally& spends);
+  void addSpends(const SpendTally& spends, bool beforeRetirement = false);
+  void removeSpends(const SpendTally& spends, bool beforeRetirement = false);
   void addEligibleCommitment(AssetType asset, uint64_t amount);
   void removeEligibleCommitment(AssetType asset, uint64_t amount);
+  void addRetiredCommitment(AssetType asset, uint64_t amount);
+  void removeRetiredCommitment(AssetType asset, uint64_t amount);
 
   // True when `newSpends` more key images fit beside the recorded ones.
   bool admits(const SpendIndex& index, uint64_t newSpends, uint64_t eligible) const;
@@ -74,6 +79,8 @@ private:
 
   std::map<SpendIndex, uint64_t> m_spent;
   std::map<SpendIndex, uint64_t> m_eligibleCommitments;
+  std::map<SpendIndex, uint64_t> m_retiredCommitments;
+  std::map<SpendIndex, uint64_t> m_commitmentSpendsBeforeRetirement;
 };
 
 }  // namespace CryptoNote

@@ -385,11 +385,18 @@ add_test(NAME walletd_subaddress_rpc_tests COMMAND walletd_subaddress_rpc_tests)
 # fuego-chainscan per-transaction checks (F1).
 add_executable(chain_scan_findings_tests
     UnitTests/ChainScanFindingsTest.cpp
+    UnitTests/ChainScanHeatwaveTest.cpp
+    UnitTests/HeatwaveRefusalDifferentialTest.cpp
+    UnitTests/ReleasedHeatwaveRefusal.cpp
+    UnitTests/LocalBlockSourceTest.cpp
 )
 target_include_directories(chain_scan_findings_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/gtest/include
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/tests/UnitTests
+    ${CMAKE_SOURCE_DIR}/src/CryptoNoteCore
+    ${CMAKE_SOURCE_DIR}/src/CryptoNoteCore
 )
 target_link_libraries(chain_scan_findings_tests PRIVATE
     ChainScanFindings

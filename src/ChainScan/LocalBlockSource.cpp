@@ -124,14 +124,14 @@ Crypto::Hash LocalBlockSource::hashAt(uint32_t height) {
     throw std::runtime_error("stored block " + std::to_string(height) + " does not reparse");
   }
   const Crypto::Hash hash = get_block_hash(block);
-  m_heightsByHash[hash] = height;
+  m_heightsByHash[Common::podToHex(hash)] = height;
   return hash;
 }
 
 BlockBatch LocalBlockSource::blocksFrom(const Crypto::Hash& knownHash) {
   uint64_t start = 0;
   if (knownHash != m_currency.genesisBlockHash()) {
-    const auto known = m_heightsByHash.find(knownHash);
+    const auto known = m_heightsByHash.find(Common::podToHex(knownHash));
     if (known == m_heightsByHash.end()) {
       throw std::runtime_error("scan asked for a block this source did not hand out");
     }

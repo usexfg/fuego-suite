@@ -34,7 +34,7 @@ private:
   std::ifstream m_items;
   std::vector<uint32_t> m_itemSizes;
   std::vector<uint64_t> m_itemOffsets;
-  std::map<Crypto::Hash, uint64_t> m_heightsByHash;
+  std::map<std::string, uint64_t> m_heightsByHash;
 };
 
 } // namespace CryptoNote

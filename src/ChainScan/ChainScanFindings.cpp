@@ -51,14 +51,26 @@ bool refusedWithOutput(const TransactionOutput& output) {
   return heatwaveTransactionRefusedBeforeV11(probe);
 }
 
+bool fieldIsRefusedBeforeV11(const TransactionExtraField& field) {
+  return HeatwaveRefusalDetail::holdsAnyOf<
+    TransactionExtraHeatCommitment, TransactionExtraBurnReceipt,
+    TransactionExtraColdMigration, TransactionExtraLegacyBond, TransactionExtraLegacyBondClaim,
+    TransactionExtraAmmSwap, TransactionExtraAmmAddLiquidity, TransactionExtraAmmRemoveLiquidity,
+    TransactionExtraAmmCompound, TransactionExtraAmmClaim,
+    TransactionExtraHeatMintAuth, TransactionExtraHeatSendAuth, TransactionExtraAmmSwapAuth,
+    TransactionExtraLpAddAuth, TransactionExtraLpRemoveAuth,
+    TransactionExtraOrderPlace, TransactionExtraOrderCancel,
+    TransactionExtraMarketBuyAuth, TransactionExtraMarketSellAuth,
+    TransactionExtraLimitDeposit, TransactionExtraLimitWithdraw,
+    TransactionExtraAliasRelease, TransactionExtraAliasTransfer>(field);
+}
+
 bool extraRefusedByReleasedParser(const std::vector<uint8_t>& extra) {
   std::vector<TransactionExtraField> releasedFields;
   if (!parseTransactionExtraAt(extra, releasedFields, BLOCK_MAJOR_VERSION_10)) {
     return false;
   }
-  Transaction probe;
-  probe.extra = extra;
-  return heatwaveTransactionRefusedBeforeV11(probe);
+  return std::any_of(releasedFields.begin(), releasedFields.end(), fieldIsRefusedBeforeV11);
 }
 
 std::vector<std::string> heatwaveRefusalReasons(const Transaction& tx) {

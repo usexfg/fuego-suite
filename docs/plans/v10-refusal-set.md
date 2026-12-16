@@ -97,3 +97,11 @@ The coinbase is checked separately by `coinbaseIsPlainBeforeV11`, called from `p
 The pool and block validation share one version mapping (`getBlockMajorVersionForHeight`), so the predicate stops applying at the same height in both. A saved pool file is filtered when the node starts.
 
 An extra the parser rejects is never refused, because no 1.10.13 consumer acts on it. Tags 0xEC and 0xED never parse successfully (the parser does not advance past their payload), so no transaction can reach the alias entries; they stay so the list matches the table above.
+
+## Carry-over for 1.11.00
+
+The 1.10.13 rules stop at block major version 11: `heatwaveRefusalActive` is false from v11. The first-transaction balance check and the plain-coinbase rule must also apply at v11 and later in 1.11.00; otherwise both return from block 1,111,111. Add this to `docs/V12_LAUNCH_TODO.md` on the master line (that file is not on the 1.10.x line).
+
+## Testnet
+
+The testnet will be reset for v11, so the testnet refusal height 28 and the v10 range 26 to 30 exist for the tests only.

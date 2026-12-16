@@ -3222,11 +3222,11 @@ function renderSummary(summary) {
     ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap.')}
 
     ${card('HEAT COLLATERAL', [
-      row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, 'Total XFG used to mint HΞ∆Ŧ'),
-      row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
       row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / HΞ∆Ŧ` : dash),
-      row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
+      row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
+      row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, 'Total XFG used to mint HΞ∆Ŧ'),
       row('PWR', `${num(pwrLegXfg, 2)} XFG${pwrLegShare !== null ? ` · ${num(pwrLegShare, 1)}%` : ''}`),
+      row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
     ], 'XFG used to mint HΞ∆Ŧ: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.')}
 
     ${card('CDs', [
@@ -3274,7 +3274,7 @@ function renderSummary(summary) {
     inner,
     `<span class="fuego-pill fuego-pill-${esc(String(status).toLowerCase())}">${esc(status)}</span>
      at height <strong>${height ? num(height, 0) : '—'}</strong>
-     <span class="fuego-sep">·</span> v${esc(show(info.version, '—'))}
+     <span class="fuego-sep">·</span> node v${esc(show(info.version, '—'))}
      <span class="fuego-sep">·</span> updated ${esc(updated)}
      <span class="fuego-sep">·</span> ${peerList.length} peers · ${num(info.tx_count, 0)} txs`
   );

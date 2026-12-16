@@ -37,7 +37,7 @@
 
 #app .fuego-brand {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 14px;
   min-width: 0;
 }
@@ -46,6 +46,7 @@
   width: 52px;
   height: 52px;
   flex: none;
+  margin-top: -6px;
   border-radius: 12px;
   filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
 }

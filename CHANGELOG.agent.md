@@ -1,3 +1,25 @@
+## Charming app: HEAT COLLATERAL row order, logo alignment, node version label (rev 30)
+
+**Started**: 2026-12-16
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 30 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | HEAT COLLATERAL rows reordered: Mint Rate, Supply, Total XFG, PWR, Eternal Flame | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 2 | Logo aligned to the title line (brand `align-items: flex-start`, logo nudged up 6px) instead of centred against title + sub | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 3 | The `v1.11.00` figure is the fuegod suite version from `version.h` (1.11.00, master lineage), not the app revision; label it `node v…` in the meta line | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 4 | Republish rev 30 and verify anonymously: row order, logo 6px above the title top, `node v1.11.00`, zero console errors | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-16 |
+| Tests pass | anonymous rev 30 render measurements above | DeepSeek V4.1 Flash 2026-12-16 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-16 |
+
+---
+
 ## Charming app: CDs card, PWR circulation note (rev 29)
 
 **Started**: 2026-12-16

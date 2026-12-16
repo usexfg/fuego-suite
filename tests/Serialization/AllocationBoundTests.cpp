@@ -29,6 +29,9 @@
 #include "Serialization/KVBinaryInputStreamSerializer.h"
 #include "Serialization/SerializationOverloads.h"
 #include "CryptoNote.h"
+#include "Rpc/CoreRpcServerCommandsDefinitions.h"
+#include "Serialization/SerializationTools.h"
+#include <pthread.h>
 
 namespace {
 
@@ -216,6 +219,201 @@ void levinPeerDeclaringPacketThenClosing(uint64_t declaredPayloadSize, uint16_t 
   throw std::runtime_error(failure);
 }
 
+constexpr size_t KV_NESTING_LIMIT = 32;
+constexpr size_t SMALL_COROUTINE_STACK_BYTES = 4 * 1024 * 1024;
+constexpr char NESTING_MESSAGE[] = "portable storage nesting is too deep";
+constexpr char NO_EXCEPTION[] = "no exception";
+
+Bytes portableStorageHeader() {
+  Bytes input;
+  appendPod(input, CryptoNote::PORTABLE_STORAGE_SIGNATUREA);
+  appendPod(input, CryptoNote::PORTABLE_STORAGE_SIGNATUREB);
+  input.push_back(CryptoNote::PORTABLE_STORAGE_FORMAT_VER);
+  return input;
+}
+
+void appendKvByteVarint(Bytes& out, uint8_t value) {
+  out.push_back(static_cast<uint8_t>(value << 2));
+}
+
+Bytes portableStorageWithNestedSections(size_t totalDepth) {
+  Bytes input = portableStorageHeader();
+  for (size_t level = 1; level < totalDepth; ++level) {
+    appendKvByteVarint(input, 1);
+    input.push_back(1);
+    input.push_back('a');
+    input.push_back(CryptoNote::BIN_KV_SERIALIZE_TYPE_OBJECT);
+  }
+  appendKvByteVarint(input, 0);
+  return input;
+}
+
+Bytes portableStorageWithNestedArrays(size_t totalDepth) {
+  Bytes input = portableStorageHeader();
+  appendKvByteVarint(input, 1);
+  input.push_back(1);
+  input.push_back('a');
+  input.push_back(CryptoNote::BIN_KV_SERIALIZE_FLAG_ARRAY | CryptoNote::BIN_KV_SERIALIZE_TYPE_ARRAY);
+  for (size_t level = 2; level < totalDepth; ++level) {
+    appendKvByteVarint(input, 1);
+  }
+  appendKvByteVarint(input, 0);
+  return input;
+}
+
+struct StackRun {
+  std::function<void()> work;
+  std::string exceptionMessage = NO_EXCEPTION;
+};
+
+void* runOnThread(void* argument) {
+  StackRun* run = static_cast<StackRun*>(argument);
+  try {
+    run->work();
+  } catch (const std::exception& e) {
+    run->exceptionMessage = e.what();
+  }
+  return nullptr;
+}
+
+void rethrowFromSmallStack(const std::function<void()>& work) {
+  StackRun run{work};
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, SMALL_COROUTINE_STACK_BYTES);
+  pthread_t thread;
+  pthread_create(&thread, &attributes, runOnThread, &run);
+  pthread_join(thread, nullptr);
+  if (run.exceptionMessage != NO_EXCEPTION) {
+    throw std::runtime_error(run.exceptionMessage);
+  }
+}
+
+std::function<void()> parsePortableStorageOnSmallStack(const Bytes& input) {
+  return [input]() {
+    rethrowFromSmallStack([&input]() {
+      Common::MemoryInputStream stream(input.data(), input.size());
+      CryptoNote::KVBinaryInputStreamSerializer serializer(stream);
+    });
+  };
+}
+
+struct DepthWalker {
+  const Bytes& bytes;
+  size_t position = 0;
+  size_t deepest = 0;
+
+  uint8_t next() { return bytes.at(position++); }
+
+  uint64_t varint() {
+    const uint8_t first = next();
+    const size_t extra = (size_t[]){0, 1, 3, 7}[first & 3];
+    uint64_t value = first;
+    for (size_t i = 1; i <= extra; ++i) value |= static_cast<uint64_t>(next()) << (8 * i);
+    return value >> 2;
+  }
+
+  void skipScalar(uint8_t type) {
+    static const size_t widths[] = {0, 8, 4, 2, 1, 8, 4, 2, 1, 8, 0, 1};
+    if (type == CryptoNote::BIN_KV_SERIALIZE_TYPE_STRING) position += varint();
+    else position += widths[type];
+  }
+
+  void value(uint8_t type, size_t depth) {
+    if (type == CryptoNote::BIN_KV_SERIALIZE_TYPE_OBJECT) section(depth + 1);
+    else if (type == CryptoNote::BIN_KV_SERIALIZE_TYPE_ARRAY) array(type, depth + 1);
+    else skipScalar(type);
+  }
+
+  void array(uint8_t itemType, size_t depth) {
+    deepest = std::max(deepest, depth);
+    for (uint64_t count = varint(); count > 0; --count) value(itemType, depth);
+  }
+
+  void section(size_t depth) {
+    deepest = std::max(deepest, depth);
+    for (uint64_t count = varint(); count > 0; --count) {
+      position += next();
+      uint8_t type = next();
+      if (type & CryptoNote::BIN_KV_SERIALIZE_FLAG_ARRAY) array(type & ~CryptoNote::BIN_KV_SERIALIZE_FLAG_ARRAY, depth + 1);
+      else value(type, depth);
+    }
+  }
+};
+
+size_t deepestNesting(const std::string& storage) {
+  Bytes bytes(storage.begin(), storage.end());
+  DepthWalker walker{bytes};
+  walker.position = sizeof(CryptoNote::KVBinaryStorageBlockHeader);
+  walker.section(1);
+  return walker.deepest;
+}
+
+CryptoNote::BlockShortInfo blockWithEveryInputAndOutputVariant() {
+  CryptoNote::TransactionPrefixInfo info;
+  std::memset(&info.txHash, 0, sizeof(info.txHash));
+  CryptoNote::TransactionPrefix& prefix = info.txPrefix;
+  prefix.version = 1;
+  prefix.unlockTime = 0;
+  prefix.inputs = {CryptoNote::BaseInput{1}, CryptoNote::KeyInput{1, {1, 2}, {}}, CryptoNote::MultisignatureInput{1, 2, 3, 4},
+                   CryptoNote::TransactionInputCommitmentSpend{1, {1, 2}, {}, 0},
+                   CryptoNote::TransactionInputCommitmentTransfer{1, {1, 2}, {}, 5},
+                   CryptoNote::TransactionInputUnified{{1, 2}, {}, {}, {}}};
+  CryptoNote::MultisignatureOutput multisignature;
+  multisignature.keys.resize(2);
+  multisignature.requiredSignatureCount = 2;
+  multisignature.term = 1;
+  prefix.outputs = {{1, CryptoNote::KeyOutput{}}, {1, multisignature}, {1, CryptoNote::TransactionOutputCommitment{}},
+                    {1, CryptoNote::TransactionOutputUnified{}}, {1, CryptoNote::TransactionOutputOrder{}}};
+  CryptoNote::BlockShortInfo block;
+  std::memset(&block.blockId, 0, sizeof(block.blockId));
+  block.block = "block";
+  block.txPrefixes = {info, info};
+  return block;
+}
+
+bool honestMessagesStayWithinNestingLimit() {
+  CryptoNote::COMMAND_RPC_QUERY_BLOCKS_LITE::response lite;
+  lite.status = "OK";
+  lite.items = {blockWithEveryInputAndOutputVariant()};
+  const size_t deepest = deepestNesting(CryptoNote::storeToBinaryKeyValue(lite));
+  std::cout << ((deepest <= KV_NESTING_LIMIT) ? "PASS " : "FAIL ") << "deepest honest portable storage nesting (queryblockslite) = "
+            << deepest << ", limit " << KV_NESTING_LIMIT << std::endl;
+  return deepest <= KV_NESTING_LIMIT;
+}
+
+struct CapacityProbe {
+  size_t size;
+  size_t capacity;
+};
+
+template <typename T>
+CapacityProbe loadedVectorCapacity(size_t elementCount) {
+  Bytes input = declaredCount(elementCount);
+  input.resize(input.size() + elementCount * sizeof(T), 7);
+  std::vector<T> loaded;
+  Common::MemoryInputStream stream(input.data(), input.size());
+  CryptoNote::BinaryInputStreamSerializer serializer(stream);
+  serializer(loaded, "v");
+  return {loaded.size(), loaded.capacity()};
+}
+
+bool loadedContainersNeverExceedDeclaredCapacity() {
+  const CapacityProbe small = loadedVectorCapacity<uint8_t>(1000003);
+  const CapacityProbe large = loadedVectorCapacity<uint64_t>(1000003);
+  std::string text = Bytes(1000003, 'x') == Bytes() ? "" : std::string(1000003, 'x');
+  Bytes stringInput = declaredCount(text.size());
+  stringInput.insert(stringInput.end(), text.begin(), text.end());
+  Common::MemoryInputStream stream(stringInput.data(), stringInput.size());
+  CryptoNote::BinaryInputStreamSerializer serializer(stream);
+  std::string loaded;
+  serializer(loaded, "s");
+  const bool ok = small.capacity <= small.size && large.capacity <= large.size && loaded.capacity() <= loaded.size();
+  std::cout << (ok ? "PASS " : "FAIL ") << "capacity after loading 1000003 elements: uint8 " << small.capacity
+            << ", uint64 " << large.capacity << ", string " << loaded.capacity() << std::endl;
+  return ok;
+}
+
 struct Case {
   const char* name;
   std::function<void()> parse;
@@ -273,6 +471,13 @@ std::vector<Case> buildCases() {
 
   cases.push_back({"levin packet declares the 20 MiB maximum", []() { levinPeerDeclaringPacketThenClosing(20971520, 38271); }, 4 * 1024, "TcpConnection::read failed: End of file"});
 
+  cases.push_back({"nested sections at the depth limit parse", parsePortableStorageOnSmallStack(portableStorageWithNestedSections(KV_NESTING_LIMIT)), MAX_PEAK_GROWTH_KIB, NO_EXCEPTION});
+  cases.push_back({"nested sections one past the depth limit throw", parsePortableStorageOnSmallStack(portableStorageWithNestedSections(KV_NESTING_LIMIT + 1)), MAX_PEAK_GROWTH_KIB, NESTING_MESSAGE});
+  cases.push_back({"nested arrays at the depth limit parse", parsePortableStorageOnSmallStack(portableStorageWithNestedArrays(KV_NESTING_LIMIT)), MAX_PEAK_GROWTH_KIB, NO_EXCEPTION});
+  cases.push_back({"nested arrays one past the depth limit throw", parsePortableStorageOnSmallStack(portableStorageWithNestedArrays(KV_NESTING_LIMIT + 1)), MAX_PEAK_GROWTH_KIB, NESTING_MESSAGE});
+  cases.push_back({"40000 nested arrays on a 4 MiB stack", parsePortableStorageOnSmallStack(portableStorageWithNestedArrays(40000)), MAX_PEAK_GROWTH_KIB, NESTING_MESSAGE});
+  cases.push_back({"40000 nested sections on a 4 MiB stack", parsePortableStorageOnSmallStack(portableStorageWithNestedSections(40000)), MAX_PEAK_GROWTH_KIB, NESTING_MESSAGE});
+
   return cases;
 }
 
@@ -291,5 +496,7 @@ int main() {
       ++failures;
     }
   }
+  if (!honestMessagesStayWithinNestingLimit()) ++failures;
+  if (!loadedContainersNeverExceedDeclaredCapacity()) ++failures;
   return failures == 0 ? 0 : 1;
 }

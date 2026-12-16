@@ -278,8 +278,9 @@ void serialize(Transaction& tx, ISerializer& serializer) {
 
     } else {
       std::vector<Crypto::Signature> signatures;
-      signatures.reserve(std::min(signatureSize, MAX_PREALLOCATED_BYTES / sizeof(Crypto::Signature)));
+      signatures.reserve(std::min(signatureSize, preallocatedElements<Crypto::Signature>()));
       for (size_t signatureIndex = 0; signatureIndex < signatureSize; ++signatureIndex) {
+        Common::growCapacityTowards(signatures, signatureSize, preallocatedElements<Crypto::Signature>());
         signatures.emplace_back();
         serializePod(signatures.back(), "", serializer);
       }

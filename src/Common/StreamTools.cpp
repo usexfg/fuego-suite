@@ -18,6 +18,7 @@
 #include "StreamTools.h"
 #include <algorithm>
 #include <stdexcept>
+#include "CapacityGrowth.h"
 #include "IInputStream.h"
 #include "IOutputStream.h"
 
@@ -37,14 +38,15 @@ void read(IInputStream& in, void* data, size_t size) {
 
 std::string readInChunks(IInputStream& in, size_t size) {
   constexpr size_t CHUNK_SIZE = 64 * 1024;
-  std::string result;
-  while (result.size() < size) {
-    const size_t chunk = std::min(CHUNK_SIZE, size - result.size());
-    const size_t offset = result.size();
-    result.resize(offset + chunk);
-    read(in, &result[offset], chunk);
+  std::vector<char> arrived;
+  while (arrived.size() < size) {
+    const size_t chunk = std::min(CHUNK_SIZE, size - arrived.size());
+    const size_t offset = arrived.size();
+    growCapacityTowards(arrived, size, CHUNK_SIZE);
+    arrived.resize(offset + chunk);
+    read(in, &arrived[offset], chunk);
   }
-  return result;
+  return std::string(arrived.begin(), arrived.end());
 }
 
 void read(IInputStream& in, int8_t& value) {

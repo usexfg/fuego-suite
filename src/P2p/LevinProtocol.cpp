@@ -16,6 +16,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "LevinProtocol.h"
+#include "Common/CapacityGrowth.h"
 
 #include <algorithm>
 #include <System/TcpConnection.h>
@@ -94,6 +95,7 @@ bool LevinProtocol::readCommand(Command& cmd) {
   while (buf.size() < head.m_cb) {
     const size_t offset = buf.size();
     const size_t chunk = std::min<size_t>(CHUNK_SIZE, head.m_cb - offset);
+    Common::growCapacityTowards(buf, head.m_cb, CHUNK_SIZE);
     buf.resize(offset + chunk);
     if (!readStrict(&buf[offset], chunk)) {
       return false;

@@ -18,6 +18,7 @@
 #pragma once
 
 #include "ISerializer.h"
+#include "../Common/CapacityGrowth.h"
 
 #include <algorithm>
 #include <array>
@@ -114,6 +115,23 @@ serializeAsBinary(std::list<T> &value, Common::StringView name, CryptoNote::ISer
 constexpr size_t MAX_PREALLOCATED_BYTES = 1024 * 1024;
 constexpr size_t MAX_PREALLOCATED_MAP_ENTRIES = 16 * 1024;
 
+template <typename T>
+constexpr size_t preallocatedElements()
+{
+  return std::max<size_t>(1, MAX_PREALLOCATED_BYTES / sizeof(T));
+}
+
+template <typename Cont>
+void growContainerCapacity(Cont &, size_t)
+{
+}
+
+template <typename T, typename Alloc>
+void growContainerCapacity(std::vector<T, Alloc> &value, size_t declaredCount)
+{
+  Common::growCapacityTowards(value, declaredCount, preallocatedElements<T>());
+}
+
 template <typename Cont>
 void reserveDeclaredCount(Cont &, size_t)
 {
@@ -122,7 +140,7 @@ void reserveDeclaredCount(Cont &, size_t)
 template <typename T, typename Alloc>
 void reserveDeclaredCount(std::vector<T, Alloc> &value, size_t declaredCount)
 {
-  value.reserve(std::min(declaredCount, MAX_PREALLOCATED_BYTES / sizeof(T)));
+  value.reserve(std::min(declaredCount, preallocatedElements<T>()));
 }
 
 template <typename Cont>
@@ -146,6 +164,7 @@ void serializeArrayItems(Cont &value, size_t size, CryptoNote::ISerializer &seri
 
   for (; index < size; ++index)
   {
+    growContainerCapacity(value, size);
     value.emplace_back();
     serializer(value.back(), "");
   }

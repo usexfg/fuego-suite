@@ -992,7 +992,10 @@ namespace CryptoNote {
     bool checkLegacySpendCap(const Transaction& tx, const SpendTally& pending, uint8_t blockMajorVersion);
     uint64_t ringSpendableOutputs(const SpendIndex& index) const;
     bool commitmentSpendIndex(uint64_t amount, const std::vector<uint32_t>& outputIndexes, SpendIndex& index) const;
-    static bool outputsCountAsRingSpendable(uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase);
+    enum class RingSpendability { Never, Live, RetiredAtHeatwave };
+    static RingSpendability ringSpendabilityOf(uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase);
+    void addCreatedCommitment(RingSpendability spendability, AssetType asset, uint64_t amount);
+    void removeCreatedCommitment(RingSpendability spendability, AssetType asset, uint64_t amount);
     LegacySpendCap m_legacySpendCap;
     static bool isTimeLockedRingMember(const CommitmentOutputRef& ref, uint8_t blockMajorVersion);
     bool removeLastBlock();
@@ -1004,7 +1007,7 @@ namespace CryptoNote {
     bool loadBlockchainIndices();
 
     bool loadTransactions(const Block& block, std::vector<Transaction>& transactions, uint32_t height);
-    void saveTransactions(const std::vector<Transaction>& transactions, uint32_t height);
+    void saveTransactions(const std::vector<Transaction>& transactions, uint32_t height, uint8_t blockMajorVersion);
 
     void sendMessage(const BlockchainMessage& message);
 

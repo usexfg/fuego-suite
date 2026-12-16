@@ -433,7 +433,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
   }
 
   std::vector<TransactionExtraField> tx_extra_fields;
-  if (parseTransactionExtra(tx.extra, tx_extra_fields)) {
+  if (parseTransactionExtraAt(tx.extra, tx_extra_fields, extraMajorVersion)) {
     for (const auto& field : tx_extra_fields) {
       if (field.type() == typeid(TransactionExtraAmmSwapAuth)) {
         hasAmmSwapAuth = true;

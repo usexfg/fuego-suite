@@ -145,7 +145,7 @@ TEST(SubaddressV2, JanusCheckPositiveAndNegative) {
   EXPECT_FALSE(janusCheck(R1, rG, sub2.spendSecretKey));
 }
 
-TEST(SubaddressV2, ExtraRejectedBeforeV11) {
+TEST(SubaddressV2, ExtraUnparsedBeforeV11AsIn1_10_13) {
   Transaction tx;
   tx.outputs.resize(1);
   PublicKey pk{};
@@ -155,8 +155,8 @@ TEST(SubaddressV2, ExtraRejectedBeforeV11) {
   ASSERT_TRUE(addJanusBasesToExtra(tx.extra, {pk}));
 
   std::string err;
-  EXPECT_FALSE(validateSubaddressTxExtra(tx, BLOCK_MAJOR_VERSION_10, false, &err));
-  EXPECT_TRUE(validateSubaddressTxExtra(tx, BLOCK_MAJOR_VERSION_11, false, &err));
+  EXPECT_TRUE(validateSubaddressTxExtra(tx, BLOCK_MAJOR_VERSION_10, false, &err)) << err;
+  EXPECT_TRUE(validateSubaddressTxExtra(tx, BLOCK_MAJOR_VERSION_11, false, &err)) << err;
 }
 
 TEST(SubaddressV2, AdditionalCountMustMatchOutputs) {

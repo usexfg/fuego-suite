@@ -317,7 +317,7 @@ namespace CryptoNote
     }
 
     std::vector<TransactionExtraField> txExtraFields;
-    parseTransactionExtra(tx.extra, txExtraFields);
+    parseTransactionExtraAt(tx.extra, txExtraFields, m_validator.nextBlockMajorVersion());
     TransactionExtraTTL ttl;
     if (!findTransactionExtraFieldByType(txExtraFields, ttl))
     {

@@ -1,3 +1,32 @@
+## v10 tx extra parse parity with 1.10.13
+
+**Started**: 2026-12-15
+**Agent**: Claude Code (subagent)
+**Status**: DONE (parse table); consumer divergences listed under Open
+**Scope**: guardian finding F1 (PR #88). Mainnet stays at block major version 10 until height 1,111,111 and runs 1.10.11/1.10.13, so every consensus parse of a pre-v11 block must succeed, fail and return fields as tag 1.10.13 (b8e8400a) does.
+
+Assumptions:
+- The reference is tag 1.10.13; fuego-hotfix HEAD carries the same TransactionExtra, serialization, Blockchain and Currency sources.
+- A parent block coinbase never carries Heatwave tags, so the merge-mining lookup uses the 1.10.13 table at every version.
+- Pool-only policy (`carriesHeatwaveTag` relay refusal, `getPoolTouch`) and v11-gated sites keep the unversioned parse.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Audit every extra parse reachable for a block below v11 (pushBlock, banking index, pop, init rescan, push/pop transaction, subaddress rule, `check_tx_semantic`, pool, merge-mining lookup, FCI, alias rules) against 1.10.13 | Claude Code (subagent) | 2026-12-15 | DONE |
+| 2 | `parseTransactionExtraAt(extra, fields, blockMajorVersion)`: below v11 a whitelist of the 30 tags 1.10.13 parses (later tags such as 0x10, 0x1D, 0xFF excluded automatically), 1.10.13 layouts for 0x0F, 0xFE, 0xEC, 0xED, and 0xCB/0xCC/0xCE parsed again (field types restored, parse-only); v11+ unchanged. `getMergeMiningTagFromExtra` uses the 1.10.13 table. Routed: pushBlock v10 tag scan, `pushToBankingIndex`, `popBlock`, init burn rescan, `pushTransaction` supply credit, `popTransaction`, `validateSubaddressTxExtra`, `check_tx_semantic`, pool TTL | Claude Code (subagent) | 2026-12-15 | DONE |
+| 3 | `extra_parse_parity_tests`: vendored 1.10.13 parser (`tests/UnitTests/Release11013TransactionExtra.*`) against the pre-v11 parse at versions 1 and 10; every lead byte 0x00-0xFF with truncations, overruns and filler, every tag pair, 1,000,000 seeded random sequences (1,136,067 comparisons, 118,452 accepted by 1.10.13), v11/v12 unchanged, merge-mining lead 0x10 rejected, v10 subaddress check with 0x10/0x06/0x09 accepts as 1.10.13. Mutations fail it: HEAT_DUST in the table, 0x0F v11 layout pre-v11, merge-mining on the Heatwave table, unversioned subaddress parse, 0xEC stream layout pre-v11 | Claude Code (subagent) | 2026-12-15 | DONE |
+| 4 | Tests that asserted the v10 soft-fork rule (0x06/0x09 refused at v10) now assert 1.10.13 acceptance: `SubaddressV2.ExtraUnparsedBeforeV11AsIn1_10_13`, two `subaddress_scanner_tests` lines, `ChainScanFindings.JanusBaseBeforeV11IsReportedNotRejected`, `ChainScannerLoop.PagesThroughTheWholeChainOnce` | Claude Code (subagent) | 2026-12-15 | DONE |
+
+Open (not parse-table, not fixed): 1.10.13 validates 0xCC legacy bond claims at v10 (refuses a claim without a legacy bond input, adjusts the fee) and registers 0xCB/0xCE in pushTransaction; this branch parses those tags pre-v11 but no consumer reads them, as before. FCI records v10 coinbase 0x38 votes (1.10.13 has no FCI). Swap escrow input/output variant tags deserialize at every version. Audit table: session scratchpad `pr88/parity-audit.md`.
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS (ninja 691+ targets, Release) | Claude Code (subagent) 2026-12-16 |
+| Tests pass | core_tests 5453/5453; extra_parse_parity_tests 8/8; ctest 83/87, failing test_price_status, test_sol_e2e, test_xmr_live_e2e (network) and heat_e2e_tests (port bind under parallel ctest, as at baseline); heat_e2e_tests alone 33/33 | Claude Code (subagent) 2026-12-16 |
+| All tasks done | PASS for tasks 1-4; open items above | Claude Code (subagent) 2026-12-16 |
+
+---
+
 ## Phase 0 (v12): canonical notes, coinbase rounding, HEAT dust sink, fee floor, legacy cap, seed format
 
 **Started**: 2026-12-08

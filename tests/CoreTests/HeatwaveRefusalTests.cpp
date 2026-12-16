@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,6 +25,7 @@
 #include "CryptoNoteCore/HeatwaveRefusal.h"
 #include "CryptoNoteCore/Miner.h"
 #include "Logging/LoggerGroup.h"
+#include "Logging/StreamLogger.h"
 #include "../UniqueScratchDirectory.h"
 
 using namespace CryptoNote;
@@ -59,8 +61,12 @@ struct SpendableOutput {
   uint64_t amount;
 };
 
+constexpr const char* REFUSAL_LOG_MARK = "refused below v11";
+
 struct TestNode {
   Logging::LoggerGroup log;
+  std::ostringstream logText;
+  Logging::StreamLogger logSink{logText, Logging::DEBUGGING};
   Currency currency;
   std::filesystem::path dir;
   std::unique_ptr<core> daemonCore;
@@ -68,7 +74,7 @@ struct TestNode {
   uint64_t blockClock = static_cast<uint64_t>(std::time(nullptr)) - 24 * 60 * 60;
   bool ok = false;
 
-  TestNode() : currency(CurrencyBuilder(log).testnet(true).currency()) {
+  TestNode() : currency((log.addLogger(logSink), CurrencyBuilder(log).testnet(true).currency())) {
     dir = uniqueScratchDirectory("fuego_heatwave_refusal_");
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
@@ -93,6 +99,21 @@ struct TestNode {
   Blockchain& chain() { return daemonCore->get_blockchain_storage(); }
   AccountPublicAddress minerAddress() { return minerAccount.getAccountKeys().address; }
   uint32_t height() { return chain().getCurrentBlockchainHeight(); }
+
+  size_t predicateRefusals() {
+    const std::string text = logText.str();
+    size_t count = 0;
+    for (size_t at = text.find(REFUSAL_LOG_MARK); at != std::string::npos; at = text.find(REFUSAL_LOG_MARK, at + 1)) {
+      ++count;
+    }
+    return count;
+  }
+
+  bool submitBlock(const Block& block) {
+    block_verification_context bvc = boost::value_initialized<block_verification_context>();
+    return daemonCore->handle_incoming_block_blob(toBinaryArray(block), bvc, false, false) &&
+           bvc.m_added_to_main_chain && !bvc.m_verification_failed;
+  }
 
   Block nextTemplate() {
     Block block = boost::value_initialized<Block>();
@@ -327,8 +348,11 @@ void testBlocksAndPoolBelowV11() {
     Transaction tx = node.signedSpend(refusedSource, refusedSource.amount - minimumFee, {});
     tx.extra = item.extra;
     node.signAgain(tx, refusedSource);
+    const size_t refusalsBefore = node.predicateRefusals();
     TEST_NAMED(item.label, !node.blockWithTransactionsConnects({tx}));
+    TEST_NAMED(item.label, node.predicateRefusals() == refusalsBefore + 1);
     TEST_NAMED(item.label, !node.poolAccepts(tx));
+    TEST_NAMED(item.label, node.predicateRefusals() == refusalsBefore + 2);
     TEST_NAMED(item.label, node.height() == FIRST_V10_HEIGHT);
   }
 
@@ -362,6 +386,48 @@ void testFirstTransactionOfBlockMustBalance() {
   TEST(node.height() == FIRST_V10_HEIGHT + 1);
 }
 
+void testCoinbaseBelowV11() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(FIRST_V10_HEIGHT));
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  Block burnCoinbase = node.nextTemplate();
+  const std::vector<uint8_t> burn = extraHolding(TransactionExtraHeatCommitment{{{1}}, 5000000000000000, {}});
+  burnCoinbase.baseTransaction.extra.insert(burnCoinbase.baseTransaction.extra.end(), burn.begin(), burn.end());
+  TEST(heatwaveTransactionRefusedBeforeV11(burnCoinbase.baseTransaction));
+  size_t refusalsBefore = node.predicateRefusals();
+  TEST(!node.submitBlock(burnCoinbase));
+  TEST(node.predicateRefusals() == refusalsBefore + 1);
+  TEST(node.height() == FIRST_V10_HEIGHT);
+
+  Block commitmentCoinbase = node.nextTemplate();
+  TransactionOutputCommitment heatOutput = boost::value_initialized<TransactionOutputCommitment>();
+  Crypto::SecretKey ignoredSecret;
+  Crypto::generate_keys(heatOutput.commitKey, ignoredSecret);
+  heatOutput.term = parameters::HEAT_TERM;
+  commitmentCoinbase.baseTransaction.version = TRANSACTION_VERSION_2;
+  commitmentCoinbase.baseTransaction.outputs[0].target = heatOutput;
+  refusalsBefore = node.predicateRefusals();
+  TEST(!node.submitBlock(commitmentCoinbase));
+  TEST(node.predicateRefusals() == refusalsBefore + 1);
+  TEST(node.height() == FIRST_V10_HEIGHT);
+
+  Block multisigCoinbase = node.nextTemplate();
+  MultisignatureOutput plainMultisig = boost::value_initialized<MultisignatureOutput>();
+  plainMultisig.requiredSignatureCount = 1;
+  plainMultisig.keys.push_back(heatOutput.commitKey);
+  multisigCoinbase.baseTransaction.version = TRANSACTION_VERSION_2;
+  multisigCoinbase.baseTransaction.outputs[0].target = plainMultisig;
+  refusalsBefore = node.predicateRefusals();
+  TEST(!node.submitBlock(multisigCoinbase));
+  TEST(node.predicateRefusals() == refusalsBefore + 1);
+  TEST(node.height() == FIRST_V10_HEIGHT);
+
+  TEST(node.mineNext());
+  TEST(node.height() == FIRST_V10_HEIGHT + 1);
+}
+
 }  // namespace
 
 int main() {
@@ -369,6 +435,7 @@ int main() {
   testPredicateRefusesInputAndOutputVariants();
   testPredicateSeparatesHeatTermDepositFromLegacyDeposit();
   testPredicateKeepsLegacyAndInertItems();
+  testCoinbaseBelowV11();
   testBlocksAndPoolBelowV11();
   testFirstTransactionOfBlockMustBalance();
   fprintf(stderr, "=== Heatwave refusal tests ===\nPassed: %d / %d\n", tests_passed, tests_run);

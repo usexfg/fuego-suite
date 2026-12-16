@@ -72,4 +72,13 @@ inline bool heatwaveTransactionRefusedBeforeV11(const Transaction& tx) {
   return HeatwaveRefusalDetail::extraCarriesHeatwaveField(tx.extra);
 }
 
+inline bool coinbaseIsPlainBeforeV11(const Transaction& coinbase) {
+  for (const TransactionOutput& output : coinbase.outputs) {
+    if (output.target.type() != typeid(KeyOutput)) {
+      return false;
+    }
+  }
+  return !heatwaveTransactionRefusedBeforeV11(coinbase);
+}
+
 }  // namespace CryptoNote

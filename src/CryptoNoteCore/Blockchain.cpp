@@ -1416,6 +1416,12 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
     return false;
   }
 
+  if (b.majorVersion < BLOCK_MAJOR_VERSION_11 && !coinbaseIsPlainBeforeV11(b.baseTransaction)) {
+    logger(INFO, BRIGHT_RED) << "miner transaction in block " << get_block_hash(b)
+                             << " carries a Heatwave item refused below v11";
+    return false;
+  }
+
   return true;
 }
 

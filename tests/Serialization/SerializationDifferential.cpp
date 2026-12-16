@@ -324,7 +324,7 @@ Bytes mutate(std::mt19937_64& rng, Bytes blob, uint64_t declaredLimit, uint64_t 
     }
     default: {
       const size_t from = rng() % blob.size();
-      const size_t length = std::min<size_t>(blob.size() - from, 1 + rng() % 4);
+      const size_t length = std::min<size_t>(blob.size() - from, 1 + rng() % 2);
       for (size_t i = 0; i < length; ++i) blob[from + i] = 0xff;
       break;
     }

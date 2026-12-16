@@ -408,11 +408,11 @@ void testFirstTransactionOfBlockMustBalance() {
   TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
 
   const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
-  Transaction inflating = node.signedSpend(source, source.amount, {});
-  inflating.outputs[0].amount = source.amount + 1000000;
-  node.signAgain(inflating, source);
+  Transaction unbalanced = node.signedSpend(source, source.amount, {});
+  unbalanced.outputs[0].amount = source.amount + 1000000;
+  node.signAgain(unbalanced, source);
 
-  TEST(!node.blockWithTransactionsConnects({inflating}));
+  TEST(!node.blockWithTransactionsConnects({unbalanced}));
   TEST(node.height() == FIRST_V10_HEIGHT);
 
   Transaction balanced = node.signedSpend(source, source.amount, {});
@@ -646,7 +646,7 @@ Block burnCoinbaseBlock(TestNode& node) {
   return block;
 }
 
-Transaction inflatingSpend(TestNode& node, const SpendableOutput& source) {
+Transaction unbalancedSpend(TestNode& node, const SpendableOutput& source) {
   Transaction tx = node.signedSpend(source, source.amount, {});
   tx.outputs[0].amount = source.amount + 1000000;
   node.signAgain(tx, source);
@@ -674,14 +674,14 @@ void testRulesAreOffBelowTheRefusalHeight() {
   TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT - 1));
   TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
 
-  const Transaction inflating = inflatingSpend(node, node.largestCoinbaseOutputOfBlock(1));
+  const Transaction unbalanced = unbalancedSpend(node, node.largestCoinbaseOutputOfBlock(1));
   const Transaction compound = compoundSpend(node, node.largestCoinbaseOutputOfBlock(2));
   TEST(heatwaveTransactionRefusedBeforeV11(compound));
   const Block burn = burnCoinbaseBlock(node);
   TEST(heatwaveTransactionRefusedBeforeV11(burn.baseTransaction));
 
   const size_t refusalsBefore = node.predicateRefusals();
-  TEST(blockWithCoinbaseAndTransactionsConnects(node, burn, {inflating, compound}));
+  TEST(blockWithCoinbaseAndTransactionsConnects(node, burn, {unbalanced, compound}));
   TEST(node.predicateRefusals() == refusalsBefore);
   TEST(node.height() == TESTNET_REFUSAL_HEIGHT);
 }
@@ -704,7 +704,7 @@ void testRulesApplyAtTheRefusalHeight() {
   TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT));
   TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
 
-  const Transaction inflating = inflatingSpend(node, node.largestCoinbaseOutputOfBlock(1));
+  const Transaction unbalanced = unbalancedSpend(node, node.largestCoinbaseOutputOfBlock(1));
   const Transaction compound = compoundSpend(node, node.largestCoinbaseOutputOfBlock(2));
   const Block burn = burnCoinbaseBlock(node);
 
@@ -715,7 +715,7 @@ void testRulesApplyAtTheRefusalHeight() {
   TEST(node.predicateRefusals() == refusalsBefore + 2);
   TEST(!node.poolAccepts(compound));
   TEST(node.predicateRefusals() == refusalsBefore + 3);
-  TEST(!node.blockWithTransactionsConnects({inflating}));
+  TEST(!node.blockWithTransactionsConnects({unbalanced}));
   TEST(node.height() == TESTNET_REFUSAL_HEIGHT);
 }
 

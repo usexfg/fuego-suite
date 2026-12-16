@@ -6,6 +6,9 @@
 
 #include <algorithm>
 
+#include "CryptoNoteConfig.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
+#include "CryptoNoteCore/HeatwaveRefusal.h"
 #include "CryptoNoteCore/SubaddressTx.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 
@@ -36,7 +39,80 @@ void addCommitmentOutputs(const Transaction& tx, std::vector<ChainScanFinding>& 
   }
 }
 
+bool refusedWithInput(const TransactionInput& input) {
+  Transaction probe;
+  probe.inputs.push_back(input);
+  return heatwaveTransactionRefusedBeforeV11(probe);
+}
+
+bool refusedWithOutput(const TransactionOutput& output) {
+  Transaction probe;
+  probe.outputs.push_back(output);
+  return heatwaveTransactionRefusedBeforeV11(probe);
+}
+
+bool extraRefusedByReleasedParser(const std::vector<uint8_t>& extra) {
+  std::vector<TransactionExtraField> releasedFields;
+  if (!parseTransactionExtraAt(extra, releasedFields, BLOCK_MAJOR_VERSION_10)) {
+    return false;
+  }
+  Transaction probe;
+  probe.extra = extra;
+  return heatwaveTransactionRefusedBeforeV11(probe);
+}
+
+std::vector<std::string> heatwaveRefusalReasons(const Transaction& tx) {
+  std::vector<std::string> reasons;
+  for (size_t i = 0; i < tx.inputs.size(); ++i) {
+    if (refusedWithInput(tx.inputs[i])) {
+      reasons.push_back("input " + std::to_string(i));
+    }
+  }
+  for (size_t i = 0; i < tx.outputs.size(); ++i) {
+    if (refusedWithOutput(tx.outputs[i])) {
+      reasons.push_back("output " + std::to_string(i));
+    }
+  }
+  if (extraRefusedByReleasedParser(tx.extra)) {
+    reasons.push_back("extra");
+  }
+  return reasons;
+}
+
 } // namespace
+
+std::vector<ChainScanFinding> inspectHeatwaveRefusal(const Transaction& tx) {
+  std::vector<ChainScanFinding> findings;
+  for (const std::string& reason : heatwaveRefusalReasons(tx)) {
+    findings.push_back({ChainScanFindingKind::RefusedBeforeV11, reason});
+  }
+  return findings;
+}
+
+std::vector<ChainScanFinding> inspectCoinbaseIsPlain(const Transaction& coinbase) {
+  std::vector<ChainScanFinding> findings;
+  for (size_t i = 0; i < coinbase.outputs.size(); ++i) {
+    if (coinbase.outputs[i].target.type() != typeid(KeyOutput)) {
+      findings.push_back({ChainScanFindingKind::CoinbaseNotPlain, "output " + std::to_string(i) + " is not a key output"});
+    }
+  }
+  for (const std::string& reason : heatwaveRefusalReasons(coinbase)) {
+    findings.push_back({ChainScanFindingKind::CoinbaseNotPlain, reason});
+  }
+  return findings;
+}
+
+std::vector<ChainScanFinding> inspectFirstTransactionBalance(const Currency& currency, const Transaction& tx,
+                                                             uint32_t height) {
+  std::vector<ChainScanFinding> findings;
+  const uint64_t inputs = currency.getTransactionAllInputsAmount(tx, height);
+  const uint64_t outputs = getOutputAmount(tx);
+  if (inputs < outputs) {
+    findings.push_back({ChainScanFindingKind::FirstTxUnbalanced,
+                        "inputs " + std::to_string(inputs) + " outputs " + std::to_string(outputs)});
+  }
+  return findings;
+}
 
 std::vector<ChainScanFinding> inspectTransaction(const Transaction& tx, uint8_t blockMajorVersion,
                                                  bool janusBaseRequired, bool isCoinbase) {
@@ -56,6 +132,9 @@ const char* findingName(ChainScanFindingKind kind) {
     case ChainScanFindingKind::JanusBase: return "0x09";
     case ChainScanFindingKind::CommitmentOutput: return "commitment-output";
     case ChainScanFindingKind::RejectedByRules: return "rejected";
+    case ChainScanFindingKind::RefusedBeforeV11: return "refused-before-v11";
+    case ChainScanFindingKind::CoinbaseNotPlain: return "coinbase-not-plain";
+    case ChainScanFindingKind::FirstTxUnbalanced: return "first-tx-unbalanced";
   }
   return "unknown";
 }

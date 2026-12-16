@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "Common/StringTools.h"
+#include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 
@@ -26,26 +27,42 @@ public:
       throw std::runtime_error("block at height " + std::to_string(height) + " does not parse");
     }
     const bool janusBaseRequired = m_currency.janusBaseRequiredAtHeight(height);
+    const bool beforeV11 = block.majorVersion < BLOCK_MAJOR_VERSION_11;
     inspectTransaction(block.baseTransaction, height, block.majorVersion, janusBaseRequired, true);
+    if (beforeV11) {
+      report(height, block.baseTransaction, inspectCoinbaseIsPlain(block.baseTransaction));
+    }
+    bool first = true;
     for (const std::string& txBlob : entry.txs) {
       Transaction tx;
       if (!fromBinaryArray(tx, Common::asBinaryArray(txBlob))) {
         throw std::runtime_error("a transaction at height " + std::to_string(height) + " does not parse");
       }
       inspectTransaction(tx, height, block.majorVersion, janusBaseRequired, false);
+      if (beforeV11) {
+        report(height, tx, inspectHeatwaveRefusal(tx));
+        if (first) {
+          report(height, tx, inspectFirstTransactionBalance(m_currency, tx, height));
+        }
+      }
+      first = false;
     }
     ++m_totals.blocks;
     return get_block_hash(block);
   }
 
 private:
-  void inspectTransaction(const Transaction& tx, uint32_t height, uint8_t majorVersion, bool janusBaseRequired,
-                          bool isCoinbase) {
-    ++m_totals.transactions;
-    for (const ChainScanFinding& finding : CryptoNote::inspectTransaction(tx, majorVersion, janusBaseRequired, isCoinbase)) {
+  void report(uint32_t height, const Transaction& tx, const std::vector<ChainScanFinding>& findings) {
+    for (const ChainScanFinding& finding : findings) {
       ++m_totals.findings[finding.kind];
       m_reportFinding(height, getObjectHash(tx), finding);
     }
+  }
+
+  void inspectTransaction(const Transaction& tx, uint32_t height, uint8_t majorVersion, bool janusBaseRequired,
+                          bool isCoinbase) {
+    ++m_totals.transactions;
+    report(height, tx, CryptoNote::inspectTransaction(tx, majorVersion, janusBaseRequired, isCoinbase));
   }
 
   const Currency& m_currency;

@@ -2,7 +2,7 @@
 //
 // This file is part of Fuego.
 //
-// fuego-chainscan: walks a node's chain over RPC and prints every transaction a
+// fuego-chainscan: walks a node's chain, from its data directory or over RPC, and prints every transaction a
 // node built from this tree would refuse for its subaddress extra, every parsed
 // 0x06 / 0x09 field, and every commitment output. Exit status: 0 nothing found,
 // 1 findings, 2 the scan could not complete.
@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -26,6 +27,7 @@
 #include "System/Dispatcher.h"
 
 #include "ChainScanner.h"
+#include "LocalBlockSource.h"
 
 using namespace CryptoNote;
 
@@ -35,13 +37,14 @@ struct ScanOptions {
   std::string host = "127.0.0.1";
   uint16_t port = static_cast<uint16_t>(RPC_DEFAULT_PORT);
   bool testnet = false;
+  std::string dataDir;
   uint32_t fromHeight = 0;
   uint32_t toHeight = UINT32_MAX;
 };
 
 
 void printUsage() {
-  std::cerr << "usage: fuego-chainscan [--daemon-address HOST:PORT] [--testnet] [--from HEIGHT] [--to HEIGHT]\n";
+  std::cerr << "usage: fuego-chainscan (--data-dir PATH | [--daemon-address HOST:PORT]) [--testnet] [--from HEIGHT] [--to HEIGHT]\n";
 }
 
 uint32_t parseHeight(const std::string& text) {
@@ -77,6 +80,8 @@ ScanOptions parseOptions(int argc, char** argv) {
     } else if (arg == "--daemon-address" && hasValue) {
       parseAddress(argv[++i], options);
       addressGiven = true;
+    } else if (arg == "--data-dir" && hasValue) {
+      options.dataDir = argv[++i];
     } else if (arg == "--from" && hasValue) {
       options.fromHeight = parseHeight(argv[++i]);
     } else if (arg == "--to" && hasValue) {
@@ -84,6 +89,9 @@ ScanOptions parseOptions(int argc, char** argv) {
     } else {
       throw std::invalid_argument("unknown or incomplete option: " + arg);
     }
+  }
+  if (!options.dataDir.empty() && addressGiven) {
+    throw std::invalid_argument("--data-dir and --daemon-address are alternatives");
   }
   if (options.testnet && !addressGiven) {
     options.port = static_cast<uint16_t>(RPC_DEFAULT_PORT_TESTNET);
@@ -160,7 +168,12 @@ int main(int argc, char** argv) {
     const Currency currency = CurrencyBuilder(logger).testnet(options.testnet).currency();
     System::Dispatcher dispatcher;
     HttpClient client(dispatcher, options.host, options.port);
-    RpcBlockSource source(client, currency);
+    RpcBlockSource rpcSource(client, currency);
+    std::unique_ptr<LocalBlockSource> localSource;
+    if (!options.dataDir.empty()) {
+      localSource.reset(new LocalBlockSource(options.dataDir, currency));
+    }
+    IBlockSource& source = localSource ? static_cast<IBlockSource&>(*localSource) : rpcSource;
     const ScanTotals totals = scanChain(source, currency, ScanRange{options.fromHeight, options.toHeight},
                                         printFinding, printProgress);
 

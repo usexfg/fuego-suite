@@ -1416,7 +1416,7 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
     return false;
   }
 
-  if (b.majorVersion < BLOCK_MAJOR_VERSION_11 && !coinbaseIsPlainBeforeV11(b.baseTransaction)) {
+  if (m_currency.heatwaveRefusalActive(height, b.majorVersion) && !coinbaseIsPlainBeforeV11(b.baseTransaction)) {
     logger(INFO, BRIGHT_RED) << "miner transaction in block " << get_block_hash(b)
                              << " carries a Heatwave item refused below v11";
     return false;
@@ -3046,13 +3046,14 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
     bool isTransactionValid = true;
 
-    if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 && heatwaveTransactionRefusedBeforeV11(transactions[i])) {
+    const bool heatwaveRefusalActive = m_currency.heatwaveRefusalActive(block.height, block.bl.majorVersion);
+    if (heatwaveRefusalActive && heatwaveTransactionRefusedBeforeV11(transactions[i])) {
       isTransactionValid = false;
       logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " carries a Heatwave item that is refused below v11";
     }
 
-    // v10 per-asset balance check for every regular transaction; the coinbase is validated separately
-    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10) {
+    // v10 per-asset balance check; the coinbase is validated separately. Before the refusal height the first regular transaction stays unchecked, as in 1.10.12.
+    if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10 && (i > 0 || heatwaveRefusalActive)) {
       uint64_t xfgFee = fee;
       if (hasHeatMintAuth) {
         if (inAssets.xfg < outAssets.xfg + xfgFee + authXfgBurned ||

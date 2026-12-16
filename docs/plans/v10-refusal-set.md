@@ -81,6 +81,10 @@ Swap escrow input and output types, tags 0x1D and 0xFF (AuntPoL and treasury), a
 | Multisig output with term HEAT_TERM | REFUSE | Same burn feature as tag 0x08, never used. Multisig deposits with other terms stay legacy and valid |
 | Tags the 1.10.13 parser cannot parse (0xEA, DIGM tags, the rest) | KEEP | Both lines ignore them the same way; refusing would only make v10 stricter |
 
+## Activation
+
+`V10_HEATWAVE_REFUSAL_HEIGHT` (`CryptoNoteConfig.h`, `Currency::v10HeatwaveRefusalHeight`): mainnet 1,036,000; testnet 28 (inside the v10 range 26 to 30). `Currency::heatwaveRefusalActive(height, majorVersion)` is true when `height >= V10_HEATWAVE_REFUSAL_HEIGHT` and the major version is below 11. Block validation, the coinbase check, the first-transaction balance check, the pool and the pool-load filter all call it, so they cannot drift. Below the height, behaviour is that of 1.10.12.
+
 ## Predicate
 
 `heatwaveTransactionRefusedBeforeV11` in `src/CryptoNoteCore/HeatwaveRefusal.h` refuses a transaction when any of these holds:

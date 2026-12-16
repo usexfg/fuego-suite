@@ -105,13 +105,17 @@ Differences from master:
 - `getblocktemplate_blob_tests`: a real testnet core driven through `RpcServer::processRequest`. It mines block 1 using only RPC fields, and checks `blockhashing_blob` against `get_block_hashing_blob` on a pre-v11 template and on a v11 template. The v11 case uses a currency whose upgrade heights are set to height 1, because testnet blocks from major version 4 have a difficulty floor of 10000 in 1.10.11, which makes mining a chain through v11 take minutes. A v11 block is not mined in this test.
 - `epoch_swap_fee_tests`: epoch state across a pre-v11 and a v11 testnet boundary equals the state after `rebuildCache`, after reloading the saved cache (a marker written into the counter survives the load), after loading a cache stamped with archive version 10 (`rebuildCache` runs and the marker is gone) and after popping the boundary block. Blocks in this test are connected inside a checkpoint zone, which skips proof of work. Compile-time checks fail the build if `addSwapFee` returns on `Blockchain` or `core`.
 
-## Heatwave transactions refused below v11
+## Heatwave transactions refused below v11 (from height 1,036,000)
 
-Blocks and the pool below version 11 refuse every transaction type that 1.10.x shipped for Heatwave before its rules were finished: the HEAT burn, burn receipt, legacy bond, cold migration, AMM, mint and send, limit and market order and alias tags, commitment spend and transfer inputs, unified inputs, commitment, unified and order outputs, and multisig outputs with the HEAT term. Mainnet has never carried one. The coinbase is covered too: below v11 a block is refused when its coinbase carries any of these items or has an output that is not a key output. The pool uses the same version mapping as block validation, including at the upgrade height, and drops refused transactions when it loads a saved pool file. This is a soft fork: every block 1.10.13 produces is valid on 1.10.11. The list is in `docs/plans/v10-refusal-set.md`. Test: `heatwave_refusal_tests`.
+From height **1,036,000** until v11, blocks and the pool refuse every transaction type that 1.10.x shipped for Heatwave before its rules were finished: the HEAT burn, burn receipt, legacy bond, cold migration, AMM, mint and send, limit and market order and alias tags, commitment spend and transfer inputs, unified inputs, commitment, unified and order outputs, and multisig outputs with the HEAT term. Mainnet has never carried one. The coinbase is covered too: from that height a block is refused when its coinbase carries any of these items or has an output that is not a key output. Below 1,036,000 the 1.10.11 rules apply unchanged, so a node syncing from scratch accepts every historical block.
 
-## First transaction of a v10 block is balance-checked
+The v10 per-asset balance check also runs for every regular transaction in a block, including the first, from the same height. The mainnet chainscan is a confirmation run for these rules, not a condition for shipping.
 
-The v10 per-asset balance check now runs for every regular transaction in a block, including the first. This is a soft fork. It ships only if the mainnet chainscan finds no historical block whose first transaction fails the check.
+The pool uses the same height and version mapping as block validation, including at the upgrade height, and drops refused transactions when it loads a saved pool file. The height constant is `V10_HEATWAVE_REFUSAL_HEIGHT`.
+
+**Every pool and miner must upgrade before height 1,036,000.** That is about 9 days after tip 1,034,320 (2026-12-16) at 480 s per block, so upgrade immediately. This is a soft fork: every block 1.10.13 produces is valid on 1.10.11. A node or miner still on 1.10.11 after 1,036,000 can accept a block that 1.10.13 refuses and so follow a different chain.
+
+The list is in `docs/plans/v10-refusal-set.md`. Test: `heatwave_refusal_tests`.
 
 ## Upgrade notes
 

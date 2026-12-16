@@ -208,7 +208,7 @@ bool core::set_genesis_block(const Block& b) {
 }
 
 void core::dropRefusedTransactionsFromLoadedPool() {
-  if (getCurrentBlockMajorVersion() >= BLOCK_MAJOR_VERSION_11) {
+  if (!m_currency.heatwaveRefusalActive(get_current_blockchain_height(), getCurrentBlockMajorVersion())) {
     return;
   }
   std::list<Transaction> pooled;
@@ -460,7 +460,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
       break;
     }
   }
-  if (m_blockchain.getBlockMajorVersionForHeight(height) < BLOCK_MAJOR_VERSION_11 && heatwaveTransactionRefusedBeforeV11(tx)) {
+  if (m_currency.heatwaveRefusalActive(height, m_blockchain.getBlockMajorVersionForHeight(height)) && heatwaveTransactionRefusedBeforeV11(tx)) {
     logger(ERROR) << "tx carries a Heatwave item refused below v11, rejected for tx id= " << getObjectHash(tx);
     return false;
   }

@@ -56,7 +56,8 @@ static int tests_passed = 0;
 namespace {
 
 constexpr uint32_t CHECKPOINT_ZONE_HEIGHT = 100000;
-constexpr uint32_t FIRST_V10_HEIGHT = 26;
+constexpr uint32_t FIRST_V10_HEIGHT = 28;
+constexpr uint32_t TESTNET_REFUSAL_HEIGHT = 28;
 
 struct SpendableOutput {
   TransactionSourceEntry source;
@@ -638,6 +639,96 @@ void testLoadedPoolDropsRefusedTransactions() {
   std::filesystem::remove_all(dir, ec);
 }
 
+Block burnCoinbaseBlock(TestNode& node) {
+  Block block = node.nextTemplate();
+  const std::vector<uint8_t> burn = extraHolding(TransactionExtraHeatCommitment{{{3}}, 5000000000000000, {}});
+  block.baseTransaction.extra.insert(block.baseTransaction.extra.end(), burn.begin(), burn.end());
+  return block;
+}
+
+Transaction inflatingSpend(TestNode& node, const SpendableOutput& source) {
+  Transaction tx = node.signedSpend(source, source.amount, {});
+  tx.outputs[0].amount = source.amount + 1000000;
+  node.signAgain(tx, source);
+  return tx;
+}
+
+Transaction compoundSpend(TestNode& node, const SpendableOutput& source) {
+  const uint64_t minimumFee = node.currency.minimumFee(BLOCK_MAJOR_VERSION_10);
+  return node.signedSpend(source, source.amount - minimumFee, extraHolding(TransactionExtraAmmCompound{}));
+}
+
+bool blockWithCoinbaseAndTransactionsConnects(TestNode& node, Block block, const std::vector<Transaction>& transactions) {
+  block.transactionHashes.clear();
+  for (const Transaction& tx : transactions) block.transactionHashes.push_back(getObjectHash(tx));
+  block_verification_context bvc = boost::value_initialized<block_verification_context>();
+  const uint32_t blockHeight = node.height();
+  std::lock_guard<decltype(node.chain().m_blockchain_lock)> lock(node.chain().m_blockchain_lock);
+  return node.chain().pushBlock(block, transactions, get_block_hash(block), bvc, blockHeight) && bvc.m_added_to_main_chain;
+}
+
+void testRulesAreOffBelowTheRefusalHeight() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.currency.v10HeatwaveRefusalHeight() == TESTNET_REFUSAL_HEIGHT);
+  TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT - 1));
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  const Transaction inflating = inflatingSpend(node, node.largestCoinbaseOutputOfBlock(1));
+  const Transaction compound = compoundSpend(node, node.largestCoinbaseOutputOfBlock(2));
+  TEST(heatwaveTransactionRefusedBeforeV11(compound));
+  const Block burn = burnCoinbaseBlock(node);
+  TEST(heatwaveTransactionRefusedBeforeV11(burn.baseTransaction));
+
+  const size_t refusalsBefore = node.predicateRefusals();
+  TEST(blockWithCoinbaseAndTransactionsConnects(node, burn, {inflating, compound}));
+  TEST(node.predicateRefusals() == refusalsBefore);
+  TEST(node.height() == TESTNET_REFUSAL_HEIGHT);
+}
+
+void testPoolAcceptsRefusedTransactionBelowTheRefusalHeight() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT - 1));
+  const Transaction compound = compoundSpend(node, node.largestCoinbaseOutputOfBlock(1));
+  const size_t refusalsBefore = node.predicateRefusals();
+  TEST(node.poolAccepts(compound));
+  TEST(node.predicateRefusals() == refusalsBefore);
+  TEST(node.mineNext());
+  TEST(node.height() == TESTNET_REFUSAL_HEIGHT);
+}
+
+void testRulesApplyAtTheRefusalHeight() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT));
+  TEST(node.nextTemplate().majorVersion == BLOCK_MAJOR_VERSION_10);
+
+  const Transaction inflating = inflatingSpend(node, node.largestCoinbaseOutputOfBlock(1));
+  const Transaction compound = compoundSpend(node, node.largestCoinbaseOutputOfBlock(2));
+  const Block burn = burnCoinbaseBlock(node);
+
+  size_t refusalsBefore = node.predicateRefusals();
+  TEST(!node.submitBlock(burn));
+  TEST(node.predicateRefusals() == refusalsBefore + 1);
+  TEST(!node.blockWithTransactionsConnects({compound}));
+  TEST(node.predicateRefusals() == refusalsBefore + 2);
+  TEST(!node.poolAccepts(compound));
+  TEST(node.predicateRefusals() == refusalsBefore + 3);
+  TEST(!node.blockWithTransactionsConnects({inflating}));
+  TEST(node.height() == TESTNET_REFUSAL_HEIGHT);
+}
+
+void testMainnetActivationHeight() {
+  Logging::LoggerGroup group;
+  const Currency mainnet = CurrencyBuilder(group).currency();
+  TEST(mainnet.v10HeatwaveRefusalHeight() == 1036000);
+  TEST(!mainnet.heatwaveRefusalActive(1035999, BLOCK_MAJOR_VERSION_10));
+  TEST(mainnet.heatwaveRefusalActive(1036000, BLOCK_MAJOR_VERSION_10));
+  TEST(!mainnet.heatwaveRefusalActive(1036000, BLOCK_MAJOR_VERSION_11));
+  TEST(!mainnet.heatwaveRefusalActive(mainnet.upgradeHeight(BLOCK_MAJOR_VERSION_11), BLOCK_MAJOR_VERSION_11));
+}
+
 }  // namespace
 
 int main() {
@@ -646,6 +737,10 @@ int main() {
   testPredicateSeparatesHeatTermDepositFromLegacyDeposit();
   testPredicateKeepsLegacyAndInertItems();
   testCoinbaseBelowV11();
+  testMainnetActivationHeight();
+  testRulesAreOffBelowTheRefusalHeight();
+  testPoolAcceptsRefusedTransactionBelowTheRefusalHeight();
+  testRulesApplyAtTheRefusalHeight();
   testBlocksAndPoolBelowV11();
   testPoolMatchesBlockVersionAtUpgradeHeight();
   testPredicateDoesNotApplyAtV11();

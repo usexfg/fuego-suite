@@ -61,3 +61,24 @@ A block below v11 must be valid on this branch exactly when it is valid on 1.10.
 5. Full `core_tests`, ctest and `extra_parse_parity_tests`. Run a mutation on every fix.
 
 Stop and report if exact parity is impossible without changing a fee split, emission, or a v11+ rule.
+
+## Thread D: bounded allocation in deserialization (HIGH, mainnet 1.10.x)
+Worktree `/home/user/fuego-alloc`, branch `claude/release-1.10.13-alloc-bound`, base 21073147 (PR #90 head). Checkpoint: `/tmp/claude-0/s/837618810137/scratchpad/alloc-progress.md`. Evidence: guardian probe in `/tmp/claude-0/s/837618810137/scratchpad/guardian/pr88c/` (a 6-byte extra declaring 3 GiB pushed RSS to 3075 MB).
+
+Each deserializer allocates whatever size or count the input declares before it reads the bytes. Any peer can make a node allocate up to 10 GB with a few bytes. Sites:
+- `BinaryInputStreamSerializer::operator()(std::string&)` (string and blob)
+- `KVBinaryInputStreamSerializer.cpp` `readString` (portable storage, reachable from any P2P connection before a handshake)
+- `SerializationOverloads.h` container `value.resize(size)` after `beginArray`, and map `reserve(size)`
+- `CryptoNoteSerialization.cpp` resizes from declared counts: vector ~195, `tx.signatures` ~271, `baseTransactionBranch` ~475, `blockchainBranch` ~500
+- any other resize or reserve from an untrusted count that a grep of `src/Serialization`, `src/CryptoNoteCore/*Serialization*` and the levin and portable-storage readers finds
+
+**Rule: consensus-neutral.** For every input, the result must be identical before and after the fix: success or failure, the bytes produced, and the exception path. Only peak memory may change. Do not add new size limits that refuse an input which used to parse.
+- Strings and blobs: read in bounded chunks (64 KiB), growing the buffer only as bytes arrive.
+- Containers: grow element by element, or reserve at most min(declared, a bound), instead of resizing to the declared count.
+
+Tasks:
+1. Fix every site. Check: a test per site with a tiny input declaring a huge size. It must fail the same way as before, with peak RSS (`getrusage` maxrss delta) under 64 MiB. Mutation: restore the old resize and the test fails.
+2. Differential: run the old and new deserializers over the hash-vector blocks, the core_tests generated chain, and 1,000,000 seeded random and mutated tx/block/portable-storage blobs. Outcome and bytes must be identical.
+3. Full ctest with `hash_vectors` and `int128_differential`.
+
+Commit locally only. Nothing is pushed until the orchestrator's guardian pass. Stop and report if any site cannot be made consensus-neutral.

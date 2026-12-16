@@ -46,3 +46,18 @@ Worktree `/home/user/fuego-pr88-wallet` (detached at 5d970017, with uncommitted 
 - Any change to fee splits, emission, or fork heights.
 - Moving a gate between v11 and v12. The v11 branch re-maps the gates when it merges this work.
 - Deleting tests other than replacing an assertion that pins the old buggy behavior.
+
+## Thread P2: v10 validity parity beyond the parse table (CRITICAL)
+Worktree `/home/user/fuego-pr88-parity` (detached at dc1461f5; create branch `claude/pr88-parity-fixes`). Checkpoint: `/tmp/claude-0/s/837618810137/scratchpad/pr88/parity2-progress.md`. Evidence: `.../pr88/parity-audit.md`, `.../pr88/parity-fix-progress.md`. Reference: tag 1.10.13 (b8e8400a).
+
+A block below v11 must be valid on this branch exactly when it is valid on 1.10.13. If this branch accepts more, a miner on it can produce a block that 1.10.13 rejects. If it accepts less, the reverse. Either one splits the chain while mainnet is still at v10.
+
+1. **Legacy bonds (0xCB, 0xCC, 0xCE).** Before v11, 1.10.13 refuses a transaction carrying 0xCC unless it has a matching legacy bond input. A valid claim changes the fee and is capped by the legacy bond yield pool. 0xCB registers bonds and 0xCE registers cold migrations in `pushTransaction`. Port that validation and state exactly, gated to blocks before v11, with symmetric pop. If the port needs new persisted state, bump the block cache archive version.
+   - Check: a differential test against 1.10.13 behaviour covering a claim with no bond, a valid claim (fee and cap), a claim over the cap, registration followed by claim, and pop.
+2. **Swap escrow input/output variants.** These deserialize at every version. Find out whether anything refuses them before v11. 1.10.13 cannot deserialize them, so a v10 transaction carrying one must be invalid here as well.
+   - Check: a test that a v10 block carrying one is refused.
+3. **v10 AMM/LP checks in `pushBlock`.** Compare their validity outcomes against 1.10.13, not just their parsing. Fix any accept or refuse difference.
+4. **FCI 0x38 votes from v10 coinbases.** Confirm they cannot change validity or state that consensus reads before v12. Report; change nothing unless validity differs.
+5. Full `core_tests`, ctest and `extra_parse_parity_tests`. Run a mutation on every fix.
+
+Stop and report if exact parity is impossible without changing a fee split, emission, or a v11+ rule.

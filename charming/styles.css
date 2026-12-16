@@ -336,6 +336,11 @@
   color: var(--fuego-dim);
 }
 
+#app .fuego-warn {
+  color: var(--fuego-accent);
+  font-weight: 700;
+}
+
 #app .fuego-note {
   margin: 12px 0 0;
   font-size: 12px;

@@ -3107,6 +3107,7 @@ function renderSummary(summary) {
   const eternalShare = totalBurnedXfg > 0 ? (eternalFlameXfg / totalBurnedXfg) * 100 : null;
   const pwrLegXfg = totalBurnedXfg > eternalFlameXfg ? totalBurnedXfg - eternalFlameXfg : 0;
   const pwrLegShare = totalBurnedXfg > 0 ? (pwrLegXfg / totalBurnedXfg) * 100 : null;
+  const legacyDeposits = fmtXfg(info.full_deposit_amount);
 
   // HEAT/XFG both directions. The pool reserves are the source of truth and
   // keep the launch 8,000 XFG / 1,000 HΞ∆Ŧ seed at exactly 8 XFG per HΞ∆Ŧ.
@@ -3223,12 +3224,18 @@ function renderSummary(summary) {
     ${card('HEAT COLLATERAL', [
       row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, 'Total XFG used to mint HΞ∆Ŧ'),
       row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
-      row('On deposit', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
-      row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
       row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / HΞ∆Ŧ` : dash),
       row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
       row('PWR', `${num(pwrLegXfg, 2)} XFG${pwrLegShare !== null ? ` · ${num(pwrLegShare, 1)}%` : ''}`),
     ], 'XFG used to mint HΞ∆Ŧ: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.')}
+
+    ${card('CDs', [
+      row('HΞ∆Ŧ in CDs', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
+      row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
+      row('Legacy deposits (withdraw!)', legacyDeposits > 0
+        ? `<span class="fuego-warn">${num(legacyDeposits, 2)} XFG</span>`
+        : `${num(legacyDeposits, 2)} XFG`, 'Pre-HEAT deposits: withdraw them'),
+    ], 'HΞ∆Ŧ locked in certificates of deposit. Legacy deposits predate the HEAT CD system and should be withdrawn.')}
 
     ${card('HEARTH FLOOR', [
       row('XFG reserve', `${num(reserveXfg, 2)} XFG`),
@@ -3248,8 +3255,7 @@ function renderSummary(summary) {
       row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`, 'Protocol-owned HΞ∆Ŧ position'),
       row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
       row('PWR wealth reserve', pwrNominal !== null ? `${num(pwrNominal, 2)} HΞ∆Ŧ` : dash, `Private Wealth Reserve: ${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ vault + ${num(fmtXfg(pwr.vault_swf_xfg), 2)} XFG vault, valued at the Hearth spot`),
-      row('Removed from circulation', heatCell(audit.xfg_removed_from_circulation_total)),
-    ], 'Protocol-held liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR).')}
+    ], 'Protocol-held liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR). PWR XFG is removed from circulation, not from supply; the Eternal Flame share is recycled as future block rewards.')}
 
     ${card('ALIASES', [
       row('Registered', num(aliases.total ?? aliasList.length, 0)),

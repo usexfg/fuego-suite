@@ -1,3 +1,27 @@
+## Charming app: CDs card, PWR circulation note (rev 29)
+
+**Started**: 2026-12-16
+**Agent**: DeepSeek V4.1 Flash (OpenCode)
+**Status**: DONE (rev 29 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner request: drop the duplicate "Removed from circulation" row under Protocol Held in favour of a note, and make a CDs section with HEAT in CDs, Est APY and legacy deposits (withdraw!).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove the Removed-from-circulation row from PROTOCOL HELD; its note now says PWR XFG is removed from circulation, not from supply, and the Eternal Flame share is recycled as future block rewards | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 2 | New CDs card: HΞ∆Ŧ in CDs (`heat_on_deposit`), Est APY, and Legacy deposits (withdraw!) from `get_info.full_deposit_amount` (the banking index legacy deposit total), highlighted when non-zero | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 3 | Move On deposit and Est APY out of HEAT COLLATERAL so each stat has one home | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+| 4 | Republish rev 29 and verify anonymously: CDs card present, legacy deposits 254,250 XFG in the warn style, Protocol Held has no removed row and carries the note, zero console errors | DeepSeek V4.1 Flash | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | DeepSeek V4.1 Flash 2026-12-16 |
+| Tests pass | anonymous rev 29 render: expected card order and rows; legacy deposits read 254,250 XFG from the live node | DeepSeek V4.1 Flash 2026-12-16 |
+| All tasks done | DONE | DeepSeek V4.1 Flash 2026-12-16 |
+
+---
+
 ## Charming app: one HEAT COLLATERAL card, SUPPLY title (rev 28)
 
 **Started**: 2026-12-16

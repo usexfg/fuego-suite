@@ -6,6 +6,7 @@
 #include <iostream>
 #include <map>
 #include <random>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -352,6 +353,12 @@ int main(int argc, char** argv) {
   std::ofstream textOut;
   const bool verbose = std::string(argv[5]) != "-";
   if (verbose) textOut.open(argv[5]);
+  std::set<uint64_t> verboseIndices;
+  if (argc > 6) {
+    std::ifstream indexFile(argv[6]);
+    uint64_t wanted;
+    while (indexFile >> wanted) verboseIndices.insert(wanted);
+  }
 
   setAddressSpaceLimit(SPECIAL_ADDRESS_SPACE_LIMIT_BYTES);
 
@@ -383,7 +390,11 @@ int main(int argc, char** argv) {
                   static_cast<unsigned long long>(record.strict.value),
                   static_cast<unsigned long long>(record.loose.value));
     digestOut << line;
-    if (verbose) textOut << "case " << index << " size " << blob.size() << "\n" << record.text;
+    const bool allocationFailure = record.text.find("alloc") != std::string::npos ||
+                                   record.text.find("vector::") != std::string::npos ||
+                                   record.text.find("basic_string") != std::string::npos ||
+                                   record.text.find("length_error") != std::string::npos;
+    if (verbose && (argc > 6 ? verboseIndices.count(index) > 0 : allocationFailure)) textOut << "case " << index << " size " << blob.size() << "\n" << record.text;
     std::istringstream lines(record.text);
     std::string text;
     while (std::getline(lines, text)) {

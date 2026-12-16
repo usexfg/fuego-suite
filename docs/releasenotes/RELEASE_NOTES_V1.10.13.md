@@ -17,6 +17,8 @@ In 1.10.11 the `/addswapfee` route has no authentication. Anyone who can reach a
 
 - **Memory exhaustion from a few bytes.** A peer could declare a string, array or Levin packet of up to 10 GB in a few bytes and the node allocated it before reading the data (a 6-byte transaction extra pushed a test node to 3 GB). Deserializers now allocate as bytes arrive. Parse results are unchanged: the same inputs succeed or fail with the same bytes and messages (differential over 1,000,000 inputs, new test `alloc_bound_tests`).
 
+- **Crash from a small nested message.** About 40 KB of nested arrays in a portable-storage message (sent before the handshake, or to a `.bin` RPC endpoint) overflowed the stack and crashed the node. Nesting deeper than 32 levels is now refused; honest messages nest at most 11 levels.
+
 ## Mining pools
 
 ### Cause of the rejected blocks

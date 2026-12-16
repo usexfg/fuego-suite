@@ -75,8 +75,7 @@ void JsonRpcServer::processRequest(const CryptoNote::HttpRequest& req, CryptoNot
             if (depth > 0) depth--;
           }
         }
-        constexpr int MAX_JSON_NESTING_DEPTH = 32;
-        if (maxDepth > MAX_JSON_NESTING_DEPTH) {
+        if (maxDepth > static_cast<int>(Common::JsonValue::MAX_NESTING_DEPTH)) {
           logger(Logging::WARNING) << "Rejected JSON request: nesting depth " << maxDepth;
           resp.setStatus(CryptoNote::HttpResponse::STATUS_400);
           return;

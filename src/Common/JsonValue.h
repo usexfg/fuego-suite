@@ -132,6 +132,8 @@ public:
 
   size_t erase(const Key& key);
 
+  static constexpr size_t MAX_NESTING_DEPTH = 64;
+
   static JsonValue fromString(const std::string& source);
   static JsonValue fromStringWithWhiteSpaces(const std::string& source);
   std::string toString() const;

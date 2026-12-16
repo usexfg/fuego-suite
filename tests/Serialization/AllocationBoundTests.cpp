@@ -30,6 +30,7 @@
 #include "Serialization/SerializationOverloads.h"
 #include "CryptoNote.h"
 #include "Rpc/CoreRpcServerCommandsDefinitions.h"
+#include "Common/JsonValue.h"
 #include "Serialization/SerializationTools.h"
 #include <pthread.h>
 
@@ -414,6 +415,63 @@ bool loadedContainersNeverExceedDeclaredCapacity() {
   return ok;
 }
 
+constexpr size_t JSON_NESTING_LIMIT = Common::JsonValue::MAX_NESTING_DEPTH;
+constexpr char JSON_NESTING_MESSAGE[] = "JSON nesting is too deep";
+
+std::string nestedJsonArrays(size_t depth) {
+  return std::string(depth, '[') + std::string(depth, ']');
+}
+
+std::string nestedJsonObjects(size_t depth) {
+  std::string body;
+  for (size_t level = 1; level < depth; ++level) body += "{\"a\":";
+  body += "{}";
+  for (size_t level = 1; level < depth; ++level) body += "}";
+  return body;
+}
+
+std::string alternatingJsonContainers(size_t depth) {
+  std::string opening, closing;
+  for (size_t level = 0; level < depth; ++level) {
+    opening += level % 2 == 0 ? "[" : "{\"a\":";
+    closing = (level % 2 == 0 ? "]" : "}") + closing;
+  }
+  return opening + "1" + closing;
+}
+
+std::function<void()> parseJsonOnSmallStack(const std::string& body) {
+  return [body]() {
+    rethrowFromSmallStack([&body]() { Common::JsonValue::fromString(body); });
+  };
+}
+
+size_t nestingOfJsonText(const std::string& text) {
+  size_t depth = 0, deepest = 0;
+  bool inString = false, escaped = false;
+  for (char c : text) {
+    if (escaped) { escaped = false; continue; }
+    if (c == '\\') { escaped = true; continue; }
+    if (c == '"') { inString = !inString; continue; }
+    if (inString) continue;
+    if (c == '{' || c == '[') deepest = std::max(deepest, ++depth);
+    else if ((c == '}' || c == ']') && depth > 0) --depth;
+  }
+  return deepest;
+}
+
+bool honestJsonStaysWithinNestingLimit() {
+  CryptoNote::COMMAND_RPC_QUERY_BLOCKS_LITE::response lite;
+  lite.status = "OK";
+  lite.items = {blockWithEveryInputAndOutputVariant()};
+  Common::JsonValue reply(Common::JsonValue::OBJECT);
+  reply.insert("jsonrpc", Common::JsonValue("2.0"));
+  reply.insert("result", CryptoNote::storeToJsonValue(lite));
+  const size_t deepest = nestingOfJsonText(reply.toString());
+  std::cout << ((deepest <= JSON_NESTING_LIMIT) ? "PASS " : "FAIL ") << "deepest honest JSON-RPC reply (queryblockslite as JSON) = "
+            << deepest << ", limit " << JSON_NESTING_LIMIT << std::endl;
+  return deepest <= JSON_NESTING_LIMIT;
+}
+
 struct Case {
   const char* name;
   std::function<void()> parse;
@@ -478,6 +536,15 @@ std::vector<Case> buildCases() {
   cases.push_back({"40000 nested arrays on a 4 MiB stack", parsePortableStorageOnSmallStack(portableStorageWithNestedArrays(40000)), MAX_PEAK_GROWTH_KIB, NESTING_MESSAGE});
   cases.push_back({"40000 nested sections on a 4 MiB stack", parsePortableStorageOnSmallStack(portableStorageWithNestedSections(40000)), MAX_PEAK_GROWTH_KIB, NESTING_MESSAGE});
 
+  cases.push_back({"JSON arrays at the depth limit parse", parseJsonOnSmallStack(nestedJsonArrays(JSON_NESTING_LIMIT)), MAX_PEAK_GROWTH_KIB, NO_EXCEPTION});
+  cases.push_back({"JSON arrays one past the depth limit throw", parseJsonOnSmallStack(nestedJsonArrays(JSON_NESTING_LIMIT + 1)), MAX_PEAK_GROWTH_KIB, JSON_NESTING_MESSAGE});
+  cases.push_back({"JSON objects at the depth limit parse", parseJsonOnSmallStack(nestedJsonObjects(JSON_NESTING_LIMIT)), MAX_PEAK_GROWTH_KIB, NO_EXCEPTION});
+  cases.push_back({"JSON objects one past the depth limit throw", parseJsonOnSmallStack(nestedJsonObjects(JSON_NESTING_LIMIT + 1)), MAX_PEAK_GROWTH_KIB, JSON_NESTING_MESSAGE});
+  cases.push_back({"JSON mixed at the depth limit parse", parseJsonOnSmallStack(alternatingJsonContainers(JSON_NESTING_LIMIT)), MAX_PEAK_GROWTH_KIB, NO_EXCEPTION});
+  cases.push_back({"JSON mixed one past the depth limit throw", parseJsonOnSmallStack(alternatingJsonContainers(JSON_NESTING_LIMIT + 1)), MAX_PEAK_GROWTH_KIB, JSON_NESTING_MESSAGE});
+  cases.push_back({"100000 nested JSON arrays on a 4 MiB stack", parseJsonOnSmallStack(std::string(100000, '[')), MAX_PEAK_GROWTH_KIB, JSON_NESTING_MESSAGE});
+  cases.push_back({"100000 nested JSON objects on a 4 MiB stack", parseJsonOnSmallStack(nestedJsonObjects(100000)), MAX_PEAK_GROWTH_KIB, JSON_NESTING_MESSAGE});
+
   return cases;
 }
 
@@ -497,6 +564,7 @@ int main() {
     }
   }
   if (!honestMessagesStayWithinNestingLimit()) ++failures;
+  if (!honestJsonStaysWithinNestingLimit()) ++failures;
   if (!loadedContainersNeverExceedDeclaredCapacity()) ++failures;
   return failures == 0 ? 0 : 1;
 }

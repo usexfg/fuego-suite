@@ -131,12 +131,12 @@ Recorded decisions:
 - v10 mainnet has had, and should have, no HEAT, Hearth, LP, CD, alias or swap transactions.
 - The out-of-memory fix (thread D) ships in 1.10.13 (2026-12-16).
 - 1.10.13 and 1.11.00 both refuse half-built Heatwave transactions below v11 (2026-12-16). Invariant 1 means the same refusal set on both sides. The owner runs fuego-chainscan on mainnet to confirm that none exist.
+- Mainnet never used 0x08 or any burns (2026-12-16). Burn tags 0x08/0x18, HEAT_TERM multisig outputs and CommitmentTransfer inputs are refused below v11. The full list is in `docs/plans/v10-refusal-set.md`.
 
 Open:
 - The upgrade window (section 2; 30 days proposed).
 - Commit author identity.
 - macOS CI billing.
-- CommitmentTransfer refusal.
 - The three remaining v10 differences from the earlier review.
 
 ## 10. Rules for agents

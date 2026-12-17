@@ -164,6 +164,8 @@ New wallets can be created from a 26-word seed (24 entropy words, a version word
 
 GUI and mobile wallets cannot restore 26 words yet, so this seed type is a CLI and walletd feature for now. Format and key derivation: `docs/wallets/seed-26.md`.
 
+A build without seed support does not open a seed wallet file. walletd reports an unsupported wallet version. An older fire_wallet reports "The password is wrong" and leaves the file untouched.
+
 ## Infrastructure & tooling
 
 - `IndexManager` delegates blockchain indices; async `rebuildCache`.

@@ -1,7 +1,28 @@
+## v12 activation height 2,000,000
+
+**Started**: 2026-12-16
+**Agent**: Claude Opus 5.5 (orchestrator, guardian)
+**Status**: DONE
+**Scope**: owner decision 2026-12-16: mainnet `UPGRADE_HEIGHT_V12` moves from 2,666,666 to 2,000,000. Testnet heights unchanged.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `src/CryptoNoteConfig.h`: `UPGRADE_HEIGHT_V12 = 2000000`; `CD_ACTIVATION_HEIGHT` follows it. Every consumer (`Currency::upgradeHeightV12`, `cdActivationHeight`, the version ladder in `Blockchain.cpp`, `TreasuryCoreTests`, `WalletOutputsTest`) reads the constant; no other source or test hardcodes 2,666,666 | Claude Opus 5.5 | 2026-12-16 | DONE |
+| 2 | Docs: `docs/plans/v11-release-charter.md`, `docs/releasenotes/RELEASE_NOTES_V11.md` | Claude Opus 5.5 | 2026-12-16 | DONE |
+| 3 | Guardian (depth 1, reasoned): v11 to v12 is 888,889 blocks, about 13.5 years at 480 s; no assertion or epoch/quarter anchor depends on the v12 value; testnet keeps v12 after 1000 | Claude Opus 5.5 | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `ninja -j2`: 266/266 | Claude Opus 5.5 2026-12-16 |
+| Tests pass | `core_tests` 5459/5459; `ctest` fails only `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (network, as before) | Claude Opus 5.5 2026-12-16 |
+| All tasks done | PASS | Claude Opus 5.5 2026-12-16 |
+
+---
+
 ## v10 tx extra parse parity with 1.10.13
 
 **Started**: 2026-12-15
-**Agent**: Claude Code (subagent)
+**Agent**: Claude Sonnet 5.5 (Thread P2)
 **Status**: DONE (parse table); consumer divergences listed under Open
 **Scope**: guardian finding F1 (PR #88). Mainnet stays at block major version 10 until height 1,111,111 and runs 1.10.11/1.10.13, so every consensus parse of a pre-v11 block must succeed, fail and return fields as tag 1.10.13 (b8e8400a) does.
 
@@ -12,18 +33,18 @@ Assumptions:
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | Audit every extra parse reachable for a block below v11 (pushBlock, banking index, pop, init rescan, push/pop transaction, subaddress rule, `check_tx_semantic`, pool, merge-mining lookup, FCI, alias rules) against 1.10.13 | Claude Code (subagent) | 2026-12-15 | DONE |
-| 2 | `parseTransactionExtraAt(extra, fields, blockMajorVersion)`: below v11 a whitelist of the 30 tags 1.10.13 parses (later tags such as 0x10, 0x1D, 0xFF excluded automatically), 1.10.13 layouts for 0x0F, 0xFE, 0xEC, 0xED, and 0xCB/0xCC/0xCE parsed again (field types restored, parse-only); v11+ unchanged. `getMergeMiningTagFromExtra` uses the 1.10.13 table. Routed: pushBlock v10 tag scan, `pushToBankingIndex`, `popBlock`, init burn rescan, `pushTransaction` supply credit, `popTransaction`, `validateSubaddressTxExtra`, `check_tx_semantic`, pool TTL | Claude Code (subagent) | 2026-12-15 | DONE |
-| 3 | `extra_parse_parity_tests`: vendored 1.10.13 parser (`tests/UnitTests/Release11013TransactionExtra.*`) against the pre-v11 parse at versions 1 and 10; every lead byte 0x00-0xFF with truncations, overruns and filler, every tag pair, 1,000,000 seeded random sequences (1,136,067 comparisons, 118,452 accepted by 1.10.13), v11/v12 unchanged, merge-mining lead 0x10 rejected, v10 subaddress check with 0x10/0x06/0x09 accepts as 1.10.13. Mutations fail it: HEAT_DUST in the table, 0x0F v11 layout pre-v11, merge-mining on the Heatwave table, unversioned subaddress parse, 0xEC stream layout pre-v11 | Claude Code (subagent) | 2026-12-15 | DONE |
-| 4 | Tests that asserted the v10 soft-fork rule (0x06/0x09 refused at v10) now assert 1.10.13 acceptance: `SubaddressV2.ExtraUnparsedBeforeV11AsIn1_10_13`, two `subaddress_scanner_tests` lines, `ChainScanFindings.JanusBaseBeforeV11IsReportedNotRejected`, `ChainScannerLoop.PagesThroughTheWholeChainOnce` | Claude Code (subagent) | 2026-12-15 | DONE |
+| 1 | Audit every extra parse reachable for a block below v11 (pushBlock, banking index, pop, init rescan, push/pop transaction, subaddress rule, `check_tx_semantic`, pool, merge-mining lookup, FCI, alias rules) against 1.10.13 | Claude Sonnet 5.5 (Thread P2) | 2026-12-15 | DONE |
+| 2 | `parseTransactionExtraAt(extra, fields, blockMajorVersion)`: below v11 a whitelist of the 30 tags 1.10.13 parses (later tags such as 0x10, 0x1D, 0xFF excluded automatically), 1.10.13 layouts for 0x0F, 0xFE, 0xEC, 0xED, and 0xCB/0xCC/0xCE parsed again (field types restored, parse-only); v11+ unchanged. `getMergeMiningTagFromExtra` uses the 1.10.13 table. Routed: pushBlock v10 tag scan, `pushToBankingIndex`, `popBlock`, init burn rescan, `pushTransaction` supply credit, `popTransaction`, `validateSubaddressTxExtra`, `check_tx_semantic`, pool TTL | Claude Sonnet 5.5 (Thread P2) | 2026-12-15 | DONE |
+| 3 | `extra_parse_parity_tests`: vendored 1.10.13 parser (`tests/UnitTests/Release11013TransactionExtra.*`) against the pre-v11 parse at versions 1 and 10; every lead byte 0x00-0xFF with truncations, overruns and filler, every tag pair, 1,000,000 seeded random sequences (1,136,067 comparisons, 118,452 accepted by 1.10.13), v11/v12 unchanged, merge-mining lead 0x10 rejected, v10 subaddress check with 0x10/0x06/0x09 accepts as 1.10.13. Mutations fail it: HEAT_DUST in the table, 0x0F v11 layout pre-v11, merge-mining on the Heatwave table, unversioned subaddress parse, 0xEC stream layout pre-v11 | Claude Sonnet 5.5 (Thread P2) | 2026-12-15 | DONE |
+| 4 | Tests that asserted the v10 soft-fork rule (0x06/0x09 refused at v10) now assert 1.10.13 acceptance: `SubaddressV2.ExtraUnparsedBeforeV11AsIn1_10_13`, two `subaddress_scanner_tests` lines, `ChainScanFindings.JanusBaseBeforeV11IsReportedNotRejected`, `ChainScannerLoop.PagesThroughTheWholeChainOnce` | Claude Sonnet 5.5 (Thread P2) | 2026-12-15 | DONE |
 
 Open (not parse-table, not fixed): 1.10.13 validates 0xCC legacy bond claims at v10 (refuses a claim without a legacy bond input, adjusts the fee) and registers 0xCB/0xCE in pushTransaction; this branch parses those tags pre-v11 but no consumer reads them, as before. FCI records v10 coinbase 0x38 votes (1.10.13 has no FCI). Swap escrow input/output variant tags deserialize at every version. Audit table: session scratchpad `pr88/parity-audit.md`.
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | PASS (ninja 691+ targets, Release) | Claude Code (subagent) 2026-12-16 |
-| Tests pass | core_tests 5453/5453; extra_parse_parity_tests 8/8; ctest 83/87, failing test_price_status, test_sol_e2e, test_xmr_live_e2e (network) and heat_e2e_tests (port bind under parallel ctest, as at baseline); heat_e2e_tests alone 33/33 | Claude Code (subagent) 2026-12-16 |
-| All tasks done | PASS for tasks 1-4; open items above | Claude Code (subagent) 2026-12-16 |
+| Build compiles | PASS (ninja 691+ targets, Release) | Claude Sonnet 5.5 (Thread P2) 2026-12-16 |
+| Tests pass | core_tests 5453/5453; extra_parse_parity_tests 8/8; ctest 83/87, failing test_price_status, test_sol_e2e, test_xmr_live_e2e (network) and heat_e2e_tests (port bind under parallel ctest, as at baseline); heat_e2e_tests alone 33/33 | Claude Sonnet 5.5 (Thread P2) 2026-12-16 |
+| All tasks done | PASS for tasks 1-4; open items above | Claude Sonnet 5.5 (Thread P2) 2026-12-16 |
 
 ---
 
@@ -8071,9 +8092,9 @@ Started 2026-12-16. Branch `claude/pr88-consensus-fixes`.
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | F3: the legacy spend cap no longer counts pre-v11 HEAT_TERM burns, DIGM and coinbase commitments that `isUnspendableAfterHeatwave` refuses as ring-spendable. `LegacySpendCap` keeps per commitment index live and retired counts plus spends made before v11; eligible = live + min(retired, spends before v11), so a burn consumed by a pre-v11 key image is not subtracted twice. `LEGACY_SPEND_CAP_MAJOR_VERSION` replaces the literal v12 in `checkLegacySpendCap`; block cache v26 -> v27. `testLegacySpendCapCountsOnlyRingSpendableCommitments` now expects the pre-v11 coinbase outputs to be retired (HEAT index eligible 2, not 4). New `testLegacySpendCapRetiresPreHeatwaveBurns` (2 pre-v11 burns + 1 v12 burn: eligible 1; with one pre-v11 spend: 2; pops restore the counters). Mutation (retired counted as live) fails both | Thread C (sonnet) | 2026-12-16 | DONE |
-| 2 | F7: the pool judged a received block's transactions by the local next-block version, so a valid v12 block at the upgrade height carrying v12-only dust was refused and its peer dropped. `containingBlockMajorVersion` now passes through `ICore::handle_incoming_tx`, `handleIncomingTransaction`, `check_tx_semantic`, `add_new_tx` and `tx_memory_pool::add_tx` (protocol handler passes the announced, pushed or lite block's version; reorg re-adds in `Blockchain::loadTransactions` / `saveTransactions` pass the block's own). A kept-by-block transaction is relaxed when the containing or the next block is v12 (never narrower than before); alias tags in `check_tx_semantic` follow the containing version. Tests `TransactionsOfAV12BlockSkipTheNextBlockRulesWhileTheNextBlockIsV11`, `ARelayedTransactionIgnoresTheContainingBlockVersion`, `CoreAliasTagsOfAReceivedBlock.FollowTheContainingBlockVersion`; `TransactionsOfAReceivedBlockFaceTheNextBlockRulesBeforeV12` now passes the v11 block version explicitly. Mutations (next version only, local height for alias) fail the first and the alias test. `tests/UnitTests/ICoreStub` is not built and keeps the old signatures | Thread C (sonnet) | 2026-12-16 | DONE |
-| 3 | F8: `fill_block_template` walked `m_fee_index.rbegin()`, which is the lowest fee per byte first (the comparator sorts highest first), and sized a transaction by its cached fee (0 for a deferred settlement). The template now collects candidates that still settle with their recomputed fee, sorts them highest fee per byte first through `tx_memory_pool::outranks` (shared with `TransactionPriorityComparator`, so the tie-break matches), and applies the median or maximum size limit by the recomputed fee. Tests `TheTemplateTakesTheHighestFeePerByteFirst`, `ADeferredTransactionIsSizedByItsRecomputedFee`; mutations (reverse order, cached fee for the size limit) each fail their own test | Thread C (sonnet) | 2026-12-16 | DONE |
+| 1 | F3: the legacy spend cap no longer counts pre-v11 HEAT_TERM burns, DIGM and coinbase commitments that `isUnspendableAfterHeatwave` refuses as ring-spendable. `LegacySpendCap` keeps per commitment index live and retired counts plus spends made before v11; eligible = live + min(retired, spends before v11), so a burn consumed by a pre-v11 key image is not subtracted twice. `LEGACY_SPEND_CAP_MAJOR_VERSION` replaces the literal v12 in `checkLegacySpendCap`; block cache v26 -> v27. `testLegacySpendCapCountsOnlyRingSpendableCommitments` now expects the pre-v11 coinbase outputs to be retired (HEAT index eligible 2, not 4). New `testLegacySpendCapRetiresPreHeatwaveBurns` (2 pre-v11 burns + 1 v12 burn: eligible 1; with one pre-v11 spend: 2; pops restore the counters). Mutation (retired counted as live) fails both | Claude Sonnet 5.5 (Thread C) | 2026-12-16 | DONE |
+| 2 | F7: the pool judged a received block's transactions by the local next-block version, so a valid v12 block at the upgrade height carrying v12-only dust was refused and its peer dropped. `containingBlockMajorVersion` now passes through `ICore::handle_incoming_tx`, `handleIncomingTransaction`, `check_tx_semantic`, `add_new_tx` and `tx_memory_pool::add_tx` (protocol handler passes the announced, pushed or lite block's version; reorg re-adds in `Blockchain::loadTransactions` / `saveTransactions` pass the block's own). A kept-by-block transaction is relaxed when the containing or the next block is v12 (never narrower than before); alias tags in `check_tx_semantic` follow the containing version. Tests `TransactionsOfAV12BlockSkipTheNextBlockRulesWhileTheNextBlockIsV11`, `ARelayedTransactionIgnoresTheContainingBlockVersion`, `CoreAliasTagsOfAReceivedBlock.FollowTheContainingBlockVersion`; `TransactionsOfAReceivedBlockFaceTheNextBlockRulesBeforeV12` now passes the v11 block version explicitly. Mutations (next version only, local height for alias) fail the first and the alias test. `tests/UnitTests/ICoreStub` is not built and keeps the old signatures | Claude Sonnet 5.5 (Thread C) | 2026-12-16 | DONE |
+| 3 | F8: `fill_block_template` walked `m_fee_index.rbegin()`, which is the lowest fee per byte first (the comparator sorts highest first), and sized a transaction by its cached fee (0 for a deferred settlement). The template now collects candidates that still settle with their recomputed fee, sorts them highest fee per byte first through `tx_memory_pool::outranks` (shared with `TransactionPriorityComparator`, so the tie-break matches), and applies the median or maximum size limit by the recomputed fee. Tests `TheTemplateTakesTheHighestFeePerByteFirst`, `ADeferredTransactionIsSizedByItsRecomputedFee`; mutations (reverse order, cached fee for the size limit) each fail their own test | Claude Sonnet 5.5 (Thread C) | 2026-12-16 | DONE |
 
 ---
 
@@ -8081,7 +8102,7 @@ Started 2026-12-16. Branch `claude/pr88-consensus-fixes`.
 ## PR #88 wallet fixes (F10, F9-gap)
 
 **Started**: 2026-12-16
-**Agent**: Thread W (sonnet)
+**Agent**: Claude Sonnet 5.5 (Thread W)
 **Status**: IN PROGRESS
 
 Assumptions:
@@ -8089,8 +8110,8 @@ Assumptions:
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 1 | F10: `greedyNoteCount`/`splitIsBounded` in `WalletOutputs.cpp` refuse any split whose full output count (remainder notes included) exceeds `kMaxNotesPerSplit`; 2 new `wallet_outputs_tests` cases fail without the fix | Thread W (sonnet) | 2026-12-16 | DONE |
-| 2 | F9-gap: HeatMint, XFG-in AmmSwap and limit cancel record the wallet-funded fee and its raise in the pending amount (`xfgSpentOnFees`); new `wallet_pending_balance_tests` (5 cases, 3 fail without the fix, HeatSell and LpRemove pinned unchanged) | Thread W (sonnet) | 2026-12-16 | DONE |
+| 1 | F10: `greedyNoteCount`/`splitIsBounded` in `WalletOutputs.cpp` refuse any split whose full output count (remainder notes included) exceeds `kMaxNotesPerSplit`; 2 new `wallet_outputs_tests` cases fail without the fix | Claude Sonnet 5.5 (Thread W) | 2026-12-16 | DONE |
+| 2 | F9-gap: HeatMint, XFG-in AmmSwap and limit cancel record the wallet-funded fee and its raise in the pending amount (`xfgSpentOnFees`); new `wallet_pending_balance_tests` (5 cases, 3 fail without the fix, HeatSell and LpRemove pinned unchanged) | Claude Sonnet 5.5 (Thread W) | 2026-12-16 | DONE |
 
 | Gate | Result |
 |------|--------|

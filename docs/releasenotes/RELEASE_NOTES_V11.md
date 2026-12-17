@@ -8,7 +8,7 @@
 | **Release Version** | v1.11.00 |
 | **Testnet Activation** | Block 30 (v12 at block 1000; CDs from block 1001). Testnet relaunched 2026-11-19: every node must wipe its testnet data |
 | **Previous** | v1.10.02 Wildfire (height 1,003,000) |
-| **Next** | v1.12.00 SILENTFIRE (height 2,666,666) — HEAT CDs + unified outputs |
+| **Next** | v1.12.00 SILENTFIRE (height 2,000,000) — HEAT CDs + unified outputs |
 
 HEAT flatcoin, the Hearth on-chain AMM, the Fuego Cost Index, treasury LP
 management, a fee-routing rework, and a security pass closing the
@@ -70,7 +70,7 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
 ## Certificates of Deposit (CD) — v12 activation
 
-- V12 activation (`CD_ACTIVATION_HEIGHT = 2,666,666`) introduces epoch-term-locked HEAT that earns protocol revenue yield.
+- V12 activation (`CD_ACTIVATION_HEIGHT = 2,000,000`) introduces epoch-term-locked HEAT that earns protocol revenue yield.
 - From v11, atomic swap fees split 80% to the CD Yield Pool, 20% to the Bonus Vault, and 0% to the Treasury. Blocks before v11 settled 69% CD, 11% Bonus Vault, and 20% Treasury, and reorg replay keeps that split. The treasury leg was retired because the Treasury LP Manager is now funded by the mint premium itself — the withheld premium XFG is the XFG leg and the HEAT it buys is the HEAT leg — rather than by a swap-fee cut.
 - The Bonus Vault pays tier-based loyalty bonuses of 2.5× for 72 epochs, 2× for 36 epochs, 1.5× for 18 epochs, and 1.25× for 6 epochs.
 - There are exactly two protocol earnings streams: the Hearth swap fee (1% taker, versioned 30/70 at v11 and 70/30 at v12) and the atomic swap fee (1% + 1% = 2%, split 80/20 at v11+).
@@ -187,4 +187,4 @@ CD creation fee in XFG to the AuntPoL XFG leg from v12), public audit API, R2-1 
 dynamic catalog, FCI oracle, MCP server, security audit remediation.
 
 *Previous: v1.10.02 Wildfire (height 1,003,000)*
-*Next: v1.12.00 SILENTFIRE (height 2,666,666) — HEAT CDs + unified outputs + hidden amounts*
+*Next: v1.12.00 SILENTFIRE (height 2,000,000) — HEAT CDs + unified outputs + hidden amounts*

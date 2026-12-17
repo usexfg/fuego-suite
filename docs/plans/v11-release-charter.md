@@ -11,7 +11,7 @@ Mainnet runs 1.10.11 at block version 10. At height **1,111,111** it switches to
    - Below the fork it judges every block exactly as 1.10.13 does.
    - From the fork it enforces the v11 rules in section 3.
 
-v12 (height 2,666,666) is out of scope here, except that nothing in 1.11.00 may make v12 harder to ship.
+v12 (height 2,000,000) is out of scope here, except that nothing in 1.11.00 may make v12 harder to ship.
 
 ## 2. Deadline (Owner)
 

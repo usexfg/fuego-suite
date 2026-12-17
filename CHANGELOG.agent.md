@@ -8538,3 +8538,30 @@ Not proven: a fire_wallet session against a live node (create, restore and `expo
 | Mutation check | DONE, 13 of 13 caught |
 | Guardian review | NOT DONE |
 | Signed | Claude Sonnet 5.5 (Thread T8), 2026-12-17 |
+
+### Guardian round on the 26-word seed (F1 to F6, 2026-12-17)
+
+**Agent**: Claude Sonnet 5.5 (Thread T8)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 10 | F1: version 3 WalletLegacy payload starts with a tombstone keys record (timestamp 0, spend and view secret zero, spend public zero, view public all `0xFF`); the loader requires an exact match before the real keys | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 11 | F2: `initializeWithSeed26(..., restoring)` records creation timestamp 0 in the view record and the address; new wallets record the current time | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 12 | F3: wipe checksum payload, index vectors, split words, phrase strings (fire_wallet, walletd) and the `plain` buffer of `WalletLegacySerializer::serialize`; walletd reads the phrase into a fixed 1024-byte buffer | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 13 | F4: `WalletLegacy` clears the seed slot in `shutdown`, `initAndGenerate`, `initWithKeys` | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 14 | F5: checksum checked before the version word | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 15 | F6: `new_wallet` no longer computes keys from uninitialised secrets on the 26-word path | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 16 | INFO: doc wording for `Crypto::rand`; removed the unused seed-slot attach in `checkWalletPassword`; `WalletGreen::seed26Phrase` wired to `walletd --show-seed26` (smaller correct option: the seed is shown once at creation and was otherwise unrecoverable, and the tests need the accessor) | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+
+Old-loader probe: a v3 file written by the new serializer, read by the loader built from 66a0afdd (`t8probe/oldreader`): "OLD LOADER REFUSED: The password is wrong", exit 2, no output file, input sha256 unchanged. Control: a v2 file from the same writer is accepted and rewritten by the same old loader.
+
+Mutation checks (round 2): tombstone not written (3 FAIL), tombstone not checked on load (1 FAIL), restore keeps current time (1 FAIL), version checked before checksum (1 FAIL), shutdown keeps the seed (1 FAIL). Two survive: `initAndGenerate` and `initWithKeys` without the reset. They are equivalent mutants today, because the object cannot be initialised again without a `shutdown`, which already clears the slot. Those two resets are defensive.
+
+Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to end against a synced node (only the container timestamps are tested).
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE, `SimpleWallet`, `PaymentGateService`, `seed26_tests` |
+| Tests pass | DONE, `seed26_tests` 20/20, `subaddress_wallet_tests` 13/13, `wallet_input_reservation_tests` 16/16, `wallet_operations_tests` 9/9, `walletd_subaddress_rpc_tests` 2/2 |
+| Mutation check | DONE, 5 of 7 caught, 2 equivalent |
+| Signed | Claude Sonnet 5.5 (Thread T8), 2026-12-17 |

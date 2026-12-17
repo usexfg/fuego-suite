@@ -145,6 +145,9 @@ public:
   virtual std::string createSubAddress(uint32_t major, uint32_t minor) override;
   virtual std::vector<SubAddressInfo> getSubAddresses() const override;
 
+  std::string initializeWithSeed26(const std::string& path, const std::string& password, const Seed26::SecretSeed& seed);
+  bool seed26Phrase(std::string& phrase) const;
+
 private:
 
 
@@ -167,9 +170,6 @@ private:
   virtual KeyPair getAddressSpendKey(size_t index) const override;
   virtual KeyPair getAddressSpendKey(const std::string &address) const override;
   virtual KeyPair getViewKey() const override;
-  std::string initializeWithSeed26(const std::string& path, const std::string& password, const Seed26::SecretSeed& seed);
-  bool seed26Phrase(std::string& phrase) const;
-
   virtual std::string createAddress() override;
   virtual std::string createAddress(const Crypto::SecretKey &spendSecretKey) override;
   virtual std::string createAddress(const Crypto::PublicKey &spendPublicKey) override;

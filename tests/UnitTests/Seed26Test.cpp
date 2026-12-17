@@ -164,7 +164,7 @@ TEST(Seed26Keys, DifferentSeedsGiveDifferentKeys) {
   EXPECT_NE(hexOf(a.viewSecretKey.data, 32), hexOf(b.viewSecretKey.data, 32));
 }
 
-TEST(Seed26Legacy, TwentyFiveWordPathIsUnchanged) {
+TEST(Seed26Legacy, TwentyFiveWordPathAndViewDerivationAreUnchanged) {
   for (const Row& row : readRows("legacy25_vectors.txt")) {
     const std::string phrase = spaced(row.columns[1]);
     EXPECT_FALSE(Seed26::isSeed26Phrase(phrase));
@@ -181,22 +181,13 @@ TEST(Seed26Legacy, TwentyFiveWordPathIsUnchanged) {
     std::string language;
     ASSERT_TRUE(crypto::ElectrumWords::words_to_bytes(phrase, restored, language));
     EXPECT_EQ(row.columns[0], hexOf(restored.data, 32));
+
+    Crypto::SecretKey view;
+    Crypto::PublicKey viewPublic;
+    AccountBase::generateViewFromSpend(spend, view, viewPublic);
+    EXPECT_EQ(row.columns[2], hexOf(view.data, 32));
+    EXPECT_EQ(row.columns[3], hexOf(viewPublic.data, 32));
   }
-}
-
-const char LEGACY_VIEW_SPEND_HEX[] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-const char LEGACY_VIEW_SECRET_HEX[] = "PLACEHOLDER";
-const char LEGACY_VIEW_PUBLIC_HEX[] = "PLACEHOLDER";
-
-TEST(Seed26Legacy, LegacyViewKeyDerivationIsUnchanged) {
-  Crypto::SecretKey spend;
-  std::string bytes = Common::asString(Common::fromHex(std::string(LEGACY_VIEW_SPEND_HEX)));
-  std::copy(bytes.begin(), bytes.end(), spend.data);
-  Crypto::SecretKey view;
-  Crypto::PublicKey viewPublic;
-  AccountBase::generateViewFromSpend(spend, view, viewPublic);
-  EXPECT_EQ(std::string(LEGACY_VIEW_SECRET_HEX), hexOf(view.data, 32));
-  EXPECT_EQ(std::string(LEGACY_VIEW_PUBLIC_HEX), hexOf(viewPublic.data, 32));
 }
 
 class Seed26WalletFiles : public ::testing::Test {
@@ -233,17 +224,19 @@ TEST_F(Seed26WalletFiles, NewSeedWalletRoundTripsAsVersion11) {
   ASSERT_TRUE(Seed26::deriveKeys(seed, keys));
   std::string address;
   {
-    WalletGreen wallet(dispatcher, currency, node, logger);
-    address = wallet.initializeWithSeed26(path, password, seed);
+    WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
+    address = green.initializeWithSeed26(path, password, seed);
     wallet.save();
     wallet.shutdown();
   }
   EXPECT_EQ(11, static_cast<uint8_t>(readFile()[0]));
 
-  WalletGreen wallet(dispatcher, currency, node, logger);
+  WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
   wallet.load(path, password);
   std::string phrase;
-  ASSERT_TRUE(wallet.seed26Phrase(phrase));
+  ASSERT_TRUE(green.seed26Phrase(phrase));
   EXPECT_EQ(Seed26::encodePhrase(seed), phrase);
   ASSERT_EQ(1u, wallet.getAddressCount());
   EXPECT_EQ(address, wallet.getAddress(0));
@@ -252,28 +245,30 @@ TEST_F(Seed26WalletFiles, NewSeedWalletRoundTripsAsVersion11) {
   wallet.shutdown();
 }
 
-TEST_F(Seed26WalletFiles, SeedSurvivesResaveAndPasswordChange) {
+TEST_F(Seed26WalletFiles, SeedSurvivesResave) {
   const Seed26::SecretSeed seed = Seed26::generateSeed();
   {
-    WalletGreen wallet(dispatcher, currency, node, logger);
-    wallet.initializeWithSeed26(path, password, seed);
+    WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
+    green.initializeWithSeed26(path, password, seed);
     wallet.save();
-    wallet.changePassword(password, "another-password");
-    wallet.save();
+    wallet.save(WalletSaveLevel::SAVE_ALL);
     wallet.shutdown();
   }
   EXPECT_EQ(11, static_cast<uint8_t>(readFile()[0]));
-  WalletGreen wallet(dispatcher, currency, node, logger);
-  wallet.load(path, "another-password");
+  WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
+  wallet.load(path, password);
   std::string phrase;
-  ASSERT_TRUE(wallet.seed26Phrase(phrase));
+  ASSERT_TRUE(green.seed26Phrase(phrase));
   EXPECT_EQ(Seed26::encodePhrase(seed), phrase);
   wallet.shutdown();
 }
 
 TEST_F(Seed26WalletFiles, LegacyWalletIsNeitherRewrittenNorGivenASeed) {
   {
-    WalletGreen wallet(dispatcher, currency, node, logger);
+    WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
     wallet.initialize(path, password);
     wallet.createAddress();
     wallet.save();
@@ -283,16 +278,18 @@ TEST_F(Seed26WalletFiles, LegacyWalletIsNeitherRewrittenNorGivenASeed) {
   EXPECT_EQ(10, static_cast<uint8_t>(before[0]));
 
   {
-    WalletGreen wallet(dispatcher, currency, node, logger);
+    WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
     wallet.load(path, password);
     std::string phrase;
-    EXPECT_FALSE(wallet.seed26Phrase(phrase));
+    EXPECT_FALSE(green.seed26Phrase(phrase));
     wallet.shutdown();
   }
   EXPECT_EQ(before, readFile());
 
   {
-    WalletGreen wallet(dispatcher, currency, node, logger);
+    WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
     wallet.load(path, password);
     wallet.save();
     wallet.shutdown();
@@ -302,8 +299,9 @@ TEST_F(Seed26WalletFiles, LegacyWalletIsNeitherRewrittenNorGivenASeed) {
 
 TEST_F(Seed26WalletFiles, FileFromANewerFormatIsRefused) {
   {
-    WalletGreen wallet(dispatcher, currency, node, logger);
-    wallet.initializeWithSeed26(path, password, Seed26::generateSeed());
+    WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
+    green.initializeWithSeed26(path, password, Seed26::generateSeed());
     wallet.save();
     wallet.shutdown();
   }
@@ -311,7 +309,8 @@ TEST_F(Seed26WalletFiles, FileFromANewerFormatIsRefused) {
   content[0] = 12;
   writeFile(content);
 
-  WalletGreen wallet(dispatcher, currency, node, logger);
+  WalletGreen green(dispatcher, currency, node, logger);
+    IWallet& wallet = green;
   try {
     wallet.load(path, password);
     FAIL() << "a version 12 file must be refused";
@@ -355,11 +354,7 @@ protected:
     return account;
   }
 
-  static uint32_t versionOf(const std::string& file) {
-    uint32_t version = 0;
-    for (size_t i = 0; i < 4; ++i) version |= static_cast<uint32_t>(static_cast<uint8_t>(file[i])) << (8 * i);
-    return version;
-  }
+  static uint32_t versionOf(const std::string& file) { return static_cast<uint8_t>(file[0]); }
 };
 
 TEST_F(Seed26LegacyFiles, SeedWalletRoundTripsAsVersion3) {

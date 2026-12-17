@@ -2546,7 +2546,7 @@ namespace CryptoNote
     m_synchronizer.initTransactionPool(uncommitedTransactionsSet);
   }
 
-  std::string WalletGreen::initializeWithSeed26(const std::string &path, const std::string &password, const Seed26::SecretSeed &seed)
+  std::string WalletGreen::initializeWithSeed26(const std::string &path, const std::string &password, const Seed26::SecretSeed &seed, bool restoring)
   {
     Seed26::DerivedKeys keys;
     if (!Seed26::deriveKeys(seed, keys))
@@ -2555,10 +2555,11 @@ namespace CryptoNote
       throw std::system_error(make_error_code(CryptoNote::error::KEY_GENERATION_ERROR));
     }
 
-    initWithKeys(path, password, keys.viewPublicKey, keys.viewSecretKey, WalletSerializerV2::SEED_WALLET_VERSION);
+    const uint64_t creationTimestamp = restoring ? 0 : static_cast<uint64_t>(time(nullptr));
+    initWithKeys(path, password, keys.viewPublicKey, keys.viewSecretKey, WalletSerializerV2::SEED_WALLET_VERSION, creationTimestamp);
     m_seedSlot.seed = seed;
     m_seedSlot.present = true;
-    return createAddress(keys.spendSecretKey);
+    return doCreateAddress(keys.spendPublicKey, keys.spendSecretKey, creationTimestamp);
   }
 
   void WalletGreen::dropSeedThatDoesNotMatchViewKey()
@@ -2587,7 +2588,7 @@ namespace CryptoNote
 
   void WalletGreen::initWithKeys(const std::string &path, const std::string &password,
                                  const Crypto::PublicKey &viewPublicKey, const Crypto::SecretKey &viewSecretKey,
-                                 uint8_t fileVersion)
+                                 uint8_t fileVersion, uint64_t creationTimestamp)
   {
 
     if (m_state != WalletState::NOT_INITIALIZED)
@@ -2606,7 +2607,6 @@ namespace CryptoNote
     Crypto::cn_context cnContext;
     Crypto::generate_chacha8_key(cnContext, password, m_key);
 
-    uint64_t creationTimestamp = time(nullptr);
     prefix->encryptedViewKeys = sealKeyPair(KeyPairRecord{viewPublicKey, viewSecretKey, creationTimestamp}, m_key, prefix->nextIv);
     advanceIv(prefix->nextIv);
 

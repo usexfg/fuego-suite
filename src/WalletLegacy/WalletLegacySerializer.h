@@ -90,6 +90,7 @@ private:
 
   bool carriesSeed() const { return seedSlot != nullptr && seedSlot->present; }
   void loadSeed(CryptoNote::ISerializer& serializer);
+  void loadTombstone(CryptoNote::ISerializer& serializer);
 };
 
 } //namespace CryptoNote

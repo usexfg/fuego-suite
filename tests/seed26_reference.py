@@ -129,6 +129,9 @@ def reject_vectors(words):
         indices = base + [version]
         indices.append(checksum_index(indices))
         rows.append(("UnknownVersionWord", phrase_from_indices(indices, words)))
+    both_wrong = base + [2]
+    both_wrong.append((checksum_index(both_wrong) + 1) % WORD_COUNT)
+    rows.append(("BadChecksum", phrase_from_indices(both_wrong, words)))
     oversized = [WORD_COUNT - 1] * ENTROPY_WORDS + [VERSION_V1]
     oversized.append(checksum_index(oversized))
     rows.append(("EntropyOutOfRange", phrase_from_indices(oversized, words)))

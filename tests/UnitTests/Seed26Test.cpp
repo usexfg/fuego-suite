@@ -21,9 +21,12 @@
 #include "Mnemonics/electrum-words.cpp"
 #include "NullNode.h"
 #include "System/Dispatcher.h"
+#include "Common/FileMappedVector.h"
 #include "Wallet/Seed26.h"
+#include "Wallet/WalletRecordCrypto.h"
 #include "Wallet/WalletErrors.h"
 #include "Wallet/WalletGreen.h"
+#include "WalletLegacy/WalletLegacy.h"
 #include "WalletLegacy/WalletLegacySerializer.h"
 #include "WalletLegacy/WalletUserTransactionsCache.h"
 
@@ -122,7 +125,7 @@ TEST(Seed26Format, RoundTripsRandomSeeds) {
 
 TEST(Seed26Format, RejectsMalformedPhrases) {
   const std::vector<Row> rows = readRows("seed26_rejects.txt");
-  ASSERT_GE(rows.size(), 10u);
+  ASSERT_GE(rows.size(), 11u);
   for (const Row& row : rows) {
     ASSERT_EQ(2u, row.columns.size());
     const Seed26::DecodeResult decoded = Seed26::decodePhrase(spaced(row.columns[1]));
@@ -319,6 +322,36 @@ TEST_F(Seed26WalletFiles, FileFromANewerFormatIsRefused) {
   }
 }
 
+TEST_F(Seed26WalletFiles, RestoredContainerStartsAtTimestampZeroAndNewOneDoesNot) {
+  const Seed26::SecretSeed seed = Seed26::generateSeed();
+  Crypto::cn_context context;
+  Crypto::chacha8_key key;
+  Crypto::generate_chacha8_key(context, password, key);
+
+  auto timestamps = [&](bool restoring) {
+    {
+      WalletGreen green(dispatcher, currency, node, logger);
+      IWallet& wallet = green;
+      green.initializeWithSeed26(path, password, seed, restoring);
+      wallet.save();
+      wallet.shutdown();
+    }
+    Common::FileMappedVector<EncryptedAddressRecord> records(path, Common::FileMappedVectorOpenMode::OPEN, sizeof(ContainerStoragePrefix));
+    const ContainerStoragePrefix* prefix = reinterpret_cast<const ContainerStoragePrefix*>(records.prefix());
+    const uint64_t viewStamp = openKeyPair(prefix->encryptedViewKeys, key, prefix->version).creationTimestamp;
+    const uint64_t addressStamp = openAddress(records[0], key).keys.creationTimestamp;
+    return std::make_pair(viewStamp, addressStamp);
+  };
+
+  const auto restored = timestamps(true);
+  EXPECT_EQ(0u, restored.first);
+  EXPECT_EQ(0u, restored.second);
+  std::remove(path.c_str());
+  const auto created = timestamps(false);
+  EXPECT_NE(0u, created.first);
+  EXPECT_NE(0u, created.second);
+}
+
 class Seed26LegacyFiles : public ::testing::Test {
 protected:
   std::string serialize(AccountBase& account, Seed26::SeedSlot* slot) {
@@ -374,6 +407,70 @@ TEST_F(Seed26LegacyFiles, SeedWalletRoundTripsAsVersion3) {
   EXPECT_EQ(hexOf(account.getAccountKeys().spendSecretKey.data, 32), hexOf(loaded.getAccountKeys().spendSecretKey.data, 32));
 }
 
+TEST_F(Seed26LegacyFiles, SeedFileOpensWithATombstoneKeysRecordThatAnOldLoaderRejects) {
+  const Seed26::SecretSeed seed = Seed26::generateSeed();
+  AccountBase account = seedAccount(seed);
+  Seed26::SeedSlot slot;
+  slot.present = true;
+  slot.seed = seed;
+  const std::string file = serialize(account, &slot);
+
+  const uint8_t* cursor = reinterpret_cast<const uint8_t*>(file.data());
+  ASSERT_EQ(3, cursor[0]);
+  Crypto::chacha8_iv iv;
+  std::memcpy(&iv, cursor + 1, sizeof(iv));
+  size_t offset = 1 + sizeof(iv);
+  size_t length = 0;
+  unsigned shift = 0;
+  while (true) {
+    const uint8_t byte = cursor[offset++];
+    length |= static_cast<size_t>(byte & 0x7F) << shift;
+    shift += 7;
+    if ((byte & 0x80) == 0) break;
+  }
+  ASSERT_EQ(file.size(), offset + length);
+
+  Crypto::cn_context context;
+  Crypto::chacha8_key key;
+  Crypto::generate_chacha8_key(context, "pw", key);
+  std::string plain(length, '\0');
+  Crypto::chacha8(cursor + offset, length, key, iv, &plain[0]);
+
+  const std::string zeros(32, '\0');
+  const std::string ones(32, '\xFF');
+  ASSERT_GT(plain.size(), 129u);
+  EXPECT_EQ('\0', plain[0]);
+  EXPECT_EQ(zeros, plain.substr(1, 32));
+  EXPECT_EQ(zeros, plain.substr(33, 32));
+  EXPECT_EQ(ones, plain.substr(65, 32));
+  EXPECT_EQ(zeros, plain.substr(97, 32));
+  EXPECT_NE(zeros, plain.substr(130, 32));
+}
+
+TEST_F(Seed26LegacyFiles, AFileWithoutTheTombstoneIsRefused) {
+  const Seed26::SecretSeed seed = Seed26::generateSeed();
+  AccountBase account = seedAccount(seed);
+  Seed26::SeedSlot slot;
+  slot.present = true;
+  slot.seed = seed;
+  std::string file = serialize(account, &slot);
+  Crypto::cn_context context;
+  Crypto::chacha8_key key;
+  Crypto::generate_chacha8_key(context, "pw", key);
+  Crypto::chacha8_iv iv;
+  std::memcpy(&iv, file.data() + 1, sizeof(iv));
+  const size_t dataOffset = 1 + sizeof(iv) + 2;
+  ASSERT_EQ(0x80, static_cast<uint8_t>(file[1 + sizeof(iv)]) & 0x80);
+  std::string plain(file.size() - dataOffset, '\0');
+  Crypto::chacha8(file.data() + dataOffset, plain.size(), key, iv, &plain[0]);
+  plain[65] = '\0';
+  Crypto::chacha8(plain.data(), plain.size(), key, iv, &file[dataOffset]);
+
+  AccountBase loaded;
+  Seed26::SeedSlot loadedSlot;
+  EXPECT_THROW(load(file, loaded, &loadedSlot), std::system_error);
+}
+
 TEST_F(Seed26LegacyFiles, LegacyAccountStaysVersion2AfterLoadAndSave) {
   AccountBase account;
   account.generate();
@@ -408,6 +505,34 @@ TEST_F(Seed26LegacyFiles, SeedThatDoesNotMatchTheWalletKeysIsDropped) {
   Seed26::SeedSlot loadedSlot;
   ASSERT_TRUE(load(file, loaded, &loadedSlot));
   EXPECT_FALSE(loadedSlot.present);
+}
+
+TEST(Seed26LegacyWalletObject, SeedIsClearedWhenTheWalletIsReused) {
+  Logging::ConsoleLogger logger(Logging::ERROR);
+  Currency currency(CurrencyBuilder(logger).currency());
+  NullNode node;
+  WalletLegacy wallet(currency, node, logger);
+  std::string phrase;
+
+  wallet.initWithSeed26(Seed26::generateSeed(), "pw", false);
+  EXPECT_TRUE(wallet.seed26Phrase(phrase));
+  wallet.shutdown();
+  EXPECT_FALSE(wallet.seed26Phrase(phrase));
+
+  wallet.initWithSeed26(Seed26::generateSeed(), "pw", false);
+  wallet.shutdown();
+  wallet.initAndGenerate("pw");
+  EXPECT_FALSE(wallet.seed26Phrase(phrase));
+  wallet.shutdown();
+
+  wallet.initWithSeed26(Seed26::generateSeed(), "pw", false);
+  wallet.shutdown();
+  AccountKeys keys;
+  AccountBase generated;
+  generated.generate();
+  wallet.initWithKeys(generated.getAccountKeys(), "pw");
+  EXPECT_FALSE(wallet.seed26Phrase(phrase));
+  wallet.shutdown();
 }
 
 }

@@ -234,6 +234,7 @@ void WalletLegacy::initAndGenerate(const std::string& password) {
     }
 
     m_account.generate();
+    m_seedSlot = Seed26::SeedSlot();
     m_password = password;
 
     initSync();
@@ -252,6 +253,7 @@ void WalletLegacy::initWithKeys(const AccountKeys& accountKeys, const std::strin
 
     m_account.setAccountKeys(accountKeys);
     m_account.set_createtime(ACCOUN_CREATE_TIME_ACCURACY);
+    m_seedSlot = Seed26::SeedSlot();
     m_password = password;
 
     initSync();
@@ -405,6 +407,7 @@ void WalletLegacy::shutdown() {
     std::unique_lock<std::mutex> lock(m_cacheMutex);
     m_isStopping = false;
     m_state = NOT_INITIALIZED;
+    m_seedSlot = Seed26::SeedSlot();
 
     const auto& accountAddress = m_account.getAccountKeys().address;
     auto subObject = m_transfersSync.getSubscription(accountAddress);
@@ -2064,7 +2067,6 @@ std::string WalletLegacy::getReserveProof(const uint64_t &reserve, const std::st
 bool WalletLegacy::checkWalletPassword(std::istream& source, const std::string& password) {
   std::unique_lock<std::mutex> lock(m_cacheMutex);
   WalletLegacySerializer serializer(m_account, m_transactionsCache, m_afkLockSecrets);
-    serializer.attachSeedSlot(&m_seedSlot);
   return serializer.deserialize(source, password);
 }
 

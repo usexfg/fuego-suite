@@ -71,6 +71,7 @@
 #include "SwapDaemon/AdaptorSwap.h"
 #include "Mnemonics/electrum-words.cpp"
 #include "Wallet/Seed26.h"
+#include <openssl/crypto.h>
 
 namespace CryptoNote {
   std::string remote_fee_address;
@@ -94,6 +95,7 @@ namespace po = boost::program_options;
 #undef ERROR
 
 const uint32_t MAX_ALIAS_SUBADDRESS_ATTEMPTS = 16;
+const size_t MNEMONIC_INPUT_CAPACITY = 1024;
 const command_line::arg_descriptor<std::string> arg_wallet_file = { "wallet-file", "Use wallet <arg>", "" };
 const command_line::arg_descriptor<std::string> arg_generate_new_wallet = { "generate-new-wallet", "Generate new wallet and save it to <arg>", "" };
 const command_line::arg_descriptor<bool> arg_seed26 = { "seed26", "Create the new wallet from a 26-word seed (use with --generate-new-wallet)", false };
@@ -105,6 +107,14 @@ const command_line::arg_descriptor<uint32_t> arg_log_level = { "set_log", "", IN
 const command_line::arg_descriptor<bool> arg_testnet = { "testnet", "Used to deploy test nets. The daemon must be launched with --testnet flag", false };
 const command_line::arg_descriptor< std::vector<std::string> > arg_command = { "command", "" };
 const command_line::arg_descriptor<uint16_t> arg_wallet_rpc_port = { "wallet-rpc-port", "Wallet RPC port for swapxfg (enables balance + swap signing in TUI)", 8070 };
+
+void wipeString(std::string& text) {
+  text.resize(text.capacity());
+  if (!text.empty()) {
+    OPENSSL_cleanse(&text[0], text.size());
+  }
+  text.clear();
+}
 
 bool parseUrlAddress(const std::string& url, std::string& address, uint16_t& port) {
   auto pos = url.find("://");
@@ -874,6 +884,7 @@ bool simple_wallet::init(const boost::program_options::variables_map& vm) {
       } while (private_view_key_string.empty());
     } else {
       std::string mnemonic_phrase;
+      mnemonic_phrase.reserve(MNEMONIC_INPUT_CAPACITY);
 
       do {
         std::cout << "Mnemonics Phrase (25 or 26 words): ";
@@ -890,6 +901,7 @@ bool simple_wallet::init(const boost::program_options::variables_map& vm) {
 
         AccountBase::generateViewFromSpend(private_spend_key, private_view_key, unused_dummy_variable);
       }
+      wipeString(mnemonic_phrase);
     }
 
     /* We already have our keys if we import via mnemonic seed */
@@ -1007,6 +1019,7 @@ bool simple_wallet::new_wallet(const std::string &wallet_file, const std::string
     if (dynamic_cast<WalletLegacy&>(*m_wallet).seed26Phrase(seed26Phrase)) {
       std::cout << "Seed (26 words): " << seed26Phrase << std::endl;
       std::cout << "GUI and mobile wallets cannot restore a 26-word seed yet. Restore it with fire_wallet or walletd." << std::endl;
+      wipeString(seed26Phrase);
     } else {
       std::cout << "Mnemonic Seed: " << generate_mnemonic(keys.spendSecretKey) << std::endl;
     }
@@ -1038,15 +1051,14 @@ bool simple_wallet::new_wallet(Crypto::SecretKey &secret_key, Crypto::SecretKey 
     m_initResultPromise.reset(new std::promise<std::error_code>());
     std::future<std::error_code> f_initError = m_initResultPromise->get_future();
 
-    AccountKeys wallet_keys;
-    wallet_keys.spendSecretKey = secret_key;
-    wallet_keys.viewSecretKey = view_key;
-    Crypto::secret_key_to_public_key(wallet_keys.spendSecretKey, wallet_keys.address.spendPublicKey);
-    Crypto::secret_key_to_public_key(wallet_keys.viewSecretKey, wallet_keys.address.viewPublicKey);
-
     if (seed26 != nullptr) {
       dynamic_cast<WalletLegacy&>(*m_wallet).initWithSeed26(*seed26, password, true);
     } else {
+      AccountKeys wallet_keys;
+      wallet_keys.spendSecretKey = secret_key;
+      wallet_keys.viewSecretKey = view_key;
+      Crypto::secret_key_to_public_key(wallet_keys.spendSecretKey, wallet_keys.address.spendPublicKey);
+      Crypto::secret_key_to_public_key(wallet_keys.viewSecretKey, wallet_keys.address.viewPublicKey);
       m_wallet->initWithKeys(wallet_keys, password);
     }
     auto initError = f_initError.get();
@@ -2981,6 +2993,7 @@ bool simple_wallet::export_keys(const std::vector<std::string>& args) {
   std::string seed26Phrase;
   if (dynamic_cast<WalletLegacy&>(*m_wallet).seed26Phrase(seed26Phrase)) {
     std::cout << "Seed (26 words): " << seed26Phrase << std::endl << std::endl;
+    wipeString(seed26Phrase);
     return true;
   }
 

@@ -145,7 +145,7 @@ public:
   virtual std::string createSubAddress(uint32_t major, uint32_t minor) override;
   virtual std::vector<SubAddressInfo> getSubAddresses() const override;
 
-  std::string initializeWithSeed26(const std::string& path, const std::string& password, const Seed26::SecretSeed& seed);
+  std::string initializeWithSeed26(const std::string& path, const std::string& password, const Seed26::SecretSeed& seed, bool restoring = false);
   bool seed26Phrase(std::string& phrase) const;
 
 private:
@@ -289,7 +289,8 @@ protected:
   void upgradeToAddressKindRecords(const std::string& path);
   void shutdownAndReload();
   void initWithKeys(const std::string& path, const std::string& password, const Crypto::PublicKey& viewPublicKey, const Crypto::SecretKey& viewSecretKey,
-                    uint8_t fileVersion = WalletSerializerV2::SERIALIZATION_VERSION);
+                    uint8_t fileVersion = WalletSerializerV2::SERIALIZATION_VERSION,
+                    uint64_t creationTimestamp = static_cast<uint64_t>(time(nullptr)));
   std::string doCreateAddress(const Crypto::PublicKey &spendPublicKey, const Crypto::SecretKey &spendSecretKey, uint64_t creationTimestamp);
   std::string doCreateAddress(const NewAddressData &addressData);
   std::vector<std::string> doCreateAddressList(const std::vector<NewAddressData> &addressDataList);

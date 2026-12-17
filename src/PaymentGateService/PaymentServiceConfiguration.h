@@ -52,6 +52,7 @@ struct Configuration {
   bool generateNewContainer;
   bool seed26 = false;
   bool restoreSeed26 = false;
+  bool showSeed26 = false;
   bool daemonize;
   bool registerService;
   bool unregisterService;

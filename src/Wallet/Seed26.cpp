@@ -4,10 +4,10 @@
 
 #include "Seed26.h"
 
+#include <cctype>
 #include <cstring>
 #include <stdexcept>
 #include <unordered_map>
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -34,6 +34,42 @@ const Language::Base& wordList() {
   return *Language::Singleton<Language::English>::instance();
 }
 
+void wipe(std::string& text) {
+  if (!text.empty()) {
+    OPENSSL_cleanse(&text[0], text.size());
+  }
+}
+
+void wipe(std::vector<uint8_t>& bytes) {
+  if (!bytes.empty()) {
+    OPENSSL_cleanse(bytes.data(), bytes.size());
+  }
+}
+
+void wipe(std::vector<uint16_t>& indices) {
+  if (!indices.empty()) {
+    OPENSSL_cleanse(indices.data(), indices.size() * sizeof(uint16_t));
+  }
+}
+
+void wipe(std::vector<std::string>& words) {
+  for (std::string& word : words) {
+    wipe(word);
+  }
+}
+
+template <typename T>
+class Wiped {
+public:
+  explicit Wiped(T& value) : m_value(value) {}
+  ~Wiped() { wipe(m_value); }
+  Wiped(const Wiped&) = delete;
+  Wiped& operator=(const Wiped&) = delete;
+
+private:
+  T& m_value;
+};
+
 std::vector<uint8_t> digest(const EVP_MD* algorithm, const char* tag, size_t tagSize, const uint8_t* payload,
                             size_t payloadSize) {
   std::vector<uint8_t> input(tagSize + payloadSize);
@@ -54,11 +90,13 @@ std::vector<uint8_t> digest(const EVP_MD* algorithm, const char* tag, size_t tag
 uint16_t checksumIndex(const std::vector<uint16_t>& indices) {
   std::vector<uint8_t> payload;
   payload.reserve(indices.size() * 2);
+  Wiped<std::vector<uint8_t>> wipePayload(payload);
   for (uint16_t index : indices) {
     payload.push_back(static_cast<uint8_t>(index >> 8));
     payload.push_back(static_cast<uint8_t>(index & 0xFF));
   }
-  const std::vector<uint8_t> hash = digest(EVP_sha256(), CHECKSUM_TAG, sizeof(CHECKSUM_TAG) - 1, payload.data(), payload.size());
+  std::vector<uint8_t> hash = digest(EVP_sha256(), CHECKSUM_TAG, sizeof(CHECKSUM_TAG) - 1, payload.data(), payload.size());
+  Wiped<std::vector<uint8_t>> wipeHash(hash);
   const uint32_t head = (static_cast<uint32_t>(hash[0]) << 24) | (static_cast<uint32_t>(hash[1]) << 16) |
                         (static_cast<uint32_t>(hash[2]) << 8) | static_cast<uint32_t>(hash[3]);
   return static_cast<uint16_t>(head % WORD_LIST_SIZE);
@@ -112,6 +150,7 @@ std::vector<uint16_t> entropyIndices(const SecretSeed& seed) {
   Limbs limbs;
   limbsFromBytes(seed, limbs);
   std::vector<uint16_t> indices(ENTROPY_WORDS);
+  indices.reserve(PHRASE_WORDS);
   for (size_t i = ENTROPY_WORDS; i-- > 0;) {
     indices[i] = static_cast<uint16_t>(divideInPlace(limbs, WORD_LIST_SIZE));
   }
@@ -139,11 +178,20 @@ bool scalarFromTag(const char* tag, size_t tagSize, const SecretSeed& seed, Cryp
 }
 
 std::vector<std::string> splitWords(const std::string& phrase) {
-  std::istringstream stream(phrase);
   std::vector<std::string> words;
-  std::string word;
-  while (stream >> word) {
-    words.push_back(word);
+  words.reserve(PHRASE_WORDS + 1);
+  size_t position = 0;
+  while (position < phrase.size()) {
+    if (std::isspace(static_cast<unsigned char>(phrase[position]))) {
+      ++position;
+      continue;
+    }
+    size_t end = position;
+    while (end < phrase.size() && !std::isspace(static_cast<unsigned char>(phrase[end]))) {
+      ++end;
+    }
+    words.push_back(phrase.substr(position, end - position));
+    position = end;
   }
   return words;
 }
@@ -181,10 +229,12 @@ SecretSeed generateSeed() {
 std::string encodePhrase(const SecretSeed& seed) {
   const std::vector<std::string>& words = wordList().get_word_list();
   std::vector<uint16_t> indices = entropyIndices(seed);
+  Wiped<std::vector<uint16_t>> wipeIndices(indices);
   indices.push_back(VERSION_V1);
   indices.push_back(checksumIndex(indices));
 
   std::string phrase;
+  phrase.reserve(PHRASE_WORDS * 12);
   for (size_t i = 0; i < indices.size(); ++i) {
     if (i != 0) {
       phrase += ' ';
@@ -196,7 +246,8 @@ std::string encodePhrase(const SecretSeed& seed) {
 
 DecodeResult decodePhrase(const std::string& phrase) {
   DecodeResult result;
-  const std::vector<std::string> words = splitWords(phrase);
+  std::vector<std::string> words = splitWords(phrase);
+  Wiped<std::vector<std::string>> wipeWords(words);
   if (words.size() != PHRASE_WORDS) {
     result.error = DecodeError::WrongWordCount;
     return result;
@@ -204,6 +255,8 @@ DecodeResult decodePhrase(const std::string& phrase) {
 
   const std::unordered_map<std::string, uint32_t>& map = wordList().get_word_map();
   std::vector<uint16_t> indices;
+  indices.reserve(PHRASE_WORDS);
+  Wiped<std::vector<uint16_t>> wipeIndices(indices);
   for (const std::string& word : words) {
     const auto found = map.find(word);
     if (found == map.end()) {
@@ -213,15 +266,15 @@ DecodeResult decodePhrase(const std::string& phrase) {
     indices.push_back(static_cast<uint16_t>(found->second));
   }
 
-  if (indices[ENTROPY_WORDS] != VERSION_V1) {
-    result.error = DecodeError::UnknownVersionWord;
-    return result;
-  }
-
   const uint16_t claimed = indices.back();
   indices.pop_back();
   if (checksumIndex(indices) != claimed) {
     result.error = DecodeError::BadChecksum;
+    return result;
+  }
+
+  if (indices[ENTROPY_WORDS] != VERSION_V1) {
+    result.error = DecodeError::UnknownVersionWord;
     return result;
   }
 
@@ -253,7 +306,9 @@ bool deriveKeys(const SecretSeed& seed, DerivedKeys& keys) {
 }
 
 bool isSeed26Phrase(const std::string& phrase) {
-  return splitWords(phrase).size() == PHRASE_WORDS;
+  std::vector<std::string> words = splitWords(phrase);
+  Wiped<std::vector<std::string>> wipeWords(words);
+  return words.size() == PHRASE_WORDS;
 }
 
 } // namespace Seed26

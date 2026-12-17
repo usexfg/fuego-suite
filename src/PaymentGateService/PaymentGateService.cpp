@@ -100,7 +100,8 @@ WalletConfiguration PaymentGateService::getWalletConfig() const {
     config.gateConfiguration.secretSpendKey,
     config.gateConfiguration.secretViewKey,
     config.gateConfiguration.seed26,
-    config.gateConfiguration.restoreSeed26
+    config.gateConfiguration.restoreSeed26,
+    config.gateConfiguration.showSeed26
   };
 }
 

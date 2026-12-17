@@ -208,6 +208,10 @@ public:
   // single-key subaddress payment is not recognisable by the tag alone.
   bool janusBaseRequiredAtHeight(uint32_t height) const;
   uint8_t blockMajorVersionAtHeight(uint32_t height) const;
+  uint32_t v10HeatwaveRefusalHeight() const { return m_v10HeatwaveRefusalHeight; }
+  bool heatwaveRefusalActive(uint32_t height, uint8_t blockMajorVersion) const {
+    return height >= m_v10HeatwaveRefusalHeight && blockMajorVersion < BLOCK_MAJOR_VERSION_11;
+  }
   unsigned int upgradeVotingThreshold() const { return m_upgradeVotingThreshold; }
   uint32_t upgradeVotingWindow() const { return m_upgradeVotingWindow; }
   uint32_t upgradeWindow() const { return m_upgradeWindow; }
@@ -452,6 +456,7 @@ private:
   uint32_t m_upgradeHeightV8;
   uint32_t m_upgradeHeightV9;
    uint32_t m_upgradeHeightV10; // upgradekit
+  uint32_t m_v10HeatwaveRefusalHeight;
     uint32_t m_upgradeHeightV11; // HearthAMM + HEAT
     uint32_t m_upgradeHeightV12; // HEAT CDs + unified outputs
 
@@ -586,6 +591,7 @@ public:
   CurrencyBuilder& upgradeHeightV7(uint64_t val) { m_currency.m_upgradeHeightV7 = static_cast<uint32_t>(val); return *this; }
   CurrencyBuilder& upgradeHeightV8(uint64_t val) { m_currency.m_upgradeHeightV8 = static_cast<uint32_t>(val); return *this; }
   CurrencyBuilder& upgradeHeightV9(uint64_t val) { m_currency.m_upgradeHeightV9 = static_cast<uint32_t>(val); return *this; }
+  CurrencyBuilder& v10HeatwaveRefusalHeight(uint64_t val) { m_currency.m_v10HeatwaveRefusalHeight = static_cast<uint32_t>(val); return *this; }
   CurrencyBuilder& upgradeHeightV10(uint64_t val) { m_currency.m_upgradeHeightV10 = static_cast<uint32_t>(val); return *this; }//upgradekit
     CurrencyBuilder& upgradeHeightV11(uint64_t val) { m_currency.m_upgradeHeightV11 = static_cast<uint32_t>(val); return *this; }//HearthAMM+HEAT
     CurrencyBuilder& upgradeHeightV12(uint64_t val) { m_currency.m_upgradeHeightV12 = static_cast<uint32_t>(val); return *this; }//CDs+unified outputs

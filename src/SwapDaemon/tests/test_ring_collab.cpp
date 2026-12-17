@@ -225,7 +225,22 @@ static bool test_collab_ring_with_decoys() {
 // ── Cooperative spend as the daemon runs it: each party rebuilds the tx
 // from its own persisted state, never from a shared prefix.
 
-static const uint64_t ESCROW_AMOUNT = 1000000000;
+static uint64_t escrowAmountPayingOneNote() {
+  const uint64_t note = 100000000;
+  for (uint64_t fee = SwapTxBuilder::MIN_FEE; fee < 1000 * SwapTxBuilder::MIN_FEE; fee += 1000) {
+    SwapTxBuilder::EscrowSpendOutputs plan;
+    if (SwapTxBuilder::planEscrowSpendOutputs(note + fee, SwapTxBuilder::MIN_FEE, plan) &&
+        plan.destinationAmounts.size() == 1 && plan.destinationAmounts[0] == note) {
+      return note + fee;
+    }
+  }
+  return 0;
+}
+
+static uint64_t escrowAmount() {
+  static const uint64_t amount = escrowAmountPayingOneNote();
+  return amount;
+}
 static const uint32_t ESCROW_GLOBAL_INDEX = 500;
 
 static void agreeOnRing(SwapParams& alice, SwapParams& bob) {
@@ -244,7 +259,7 @@ static void agreeOnRing(SwapParams& alice, SwapParams& bob) {
     }
   }
   for (SwapParams* party : {&alice, &bob}) {
-    party->xfgAmount = ESCROW_AMOUNT;
+    party->xfgAmount = escrowAmount();
     party->escrowOutputIndex = ESCROW_GLOBAL_INDEX;
     party->ringGlobalIndices = indices;
     party->ringPubKeys = keys;

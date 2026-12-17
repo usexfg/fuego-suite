@@ -24,6 +24,10 @@ Fuego exposes JSON-RPC and HTTP endpoints on the node and wallet processes. Port
 | `/amm_pool_info` | Pool reserves / spot (when enabled) |
 | `/get_network_summary` | Single-pull aggregate stats (HEAT metrics + AMM pool + price + AuntPoL) for dashboards, explorers and agent-facing apps |
 
+## Aggregate stats
+
+`/get_network_summary` (HTTP POST, empty JSON body) and the JSON-RPC method `get_network_summary` return one response that composes `/heat_metrics`, `/amm_pool_info`, `/get_treasury_info` and `/get_fuego_price`. The response holds `status`, `height`, the groups `heat`, `amm`, `treasury` and `price`, and a `note`. Each group equals the standalone endpoint's response. The call is read-only.
+
 ## Units
 
 `COIN = 10_000_000` atomic units per whole XFG/HEAT coin.

@@ -452,6 +452,7 @@ add_executable(test_swap_escrow_claim
     SwapDaemon/tests/test_swap_escrow_claim.cpp)
 target_link_libraries(test_swap_escrow_claim PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+add_test(NAME test_swap_escrow_claim COMMAND test_swap_escrow_claim)
 
 # SwapDaemon unit test: v11 XMR share-exchange primitives (C6)
 add_executable(test_xmr_share_reveal

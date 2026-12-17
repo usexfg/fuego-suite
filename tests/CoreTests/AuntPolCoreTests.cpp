@@ -4421,7 +4421,7 @@ void testV11FeeFloorPerOutput() {
 }
 
 // Plan 2026-12-08 Phase 0: the claim and refund the SwapDaemon builds for an
-// escrow of 1.2345678 XFG (no note sum) must settle at v11: every key output a
+// escrow that pays one note and a fee that is no note sum must settle at v11: every key output a
 // note, the fee at the per-output floor. The collaborative signing is not
 // driven here: the builder's transactions go through the settlement check and
 // the fee floor the block uses, unsigned in the claim's case.
@@ -4433,7 +4433,17 @@ void testSwapEscrowSpendsFollowV11Rules() {
 
   XfgSwap::SwapParams params;
   params.role = XfgSwap::SwapRole::BOB;
-  params.xfgAmount = 12345678;
+  params.xfgAmount = 0;
+  const uint64_t note = 100000000;
+  for (uint64_t extraFee = 0; params.xfgAmount == 0 && extraFee < 1000 * XfgSwap::SwapTxBuilder::MIN_FEE; extraFee += 1000) {
+    XfgSwap::SwapTxBuilder::EscrowSpendOutputs plan;
+    const uint64_t escrow = note + XfgSwap::SwapTxBuilder::MIN_FEE + extraFee;
+    if (XfgSwap::SwapTxBuilder::planEscrowSpendOutputs(escrow, XfgSwap::SwapTxBuilder::MIN_FEE, plan) &&
+        plan.destinationAmounts.size() == 1 && plan.destinationAmounts[0] == note) {
+      params.xfgAmount = escrow;
+    }
+  }
+  TEST(params.xfgAmount != 0);
   std::memset(params.escrowTxHash.data, 0x5C, sizeof(params.escrowTxHash.data));
   Crypto::generate_keys(params.ourSwapPubKey, params.ourSwapSecKey);
   Crypto::PublicKey claimDestination;
@@ -4468,7 +4478,7 @@ void testSwapEscrowSpendsFollowV11Rules() {
 
   // The shape the builders had before: one output of escrow - network fee.
   Transaction oldClaim = claim;
-  oldClaim.outputs.assign(1, keyOut(params.xfgAmount - XfgSwap::SwapTxBuilder::MIN_FEE));
+  oldClaim.outputs.assign(1, keyOut(params.xfgAmount - XfgSwap::SwapTxBuilder::MIN_FEE - 1));
   Blockchain::SettlementScratch scratch;
   AssetFlows flows;
   uint64_t settledFee = 0;
@@ -5193,9 +5203,40 @@ void testCoinbaseMintsOnlyKeyOutputsFromV11() {
       t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_11, keyedCommitmentOut(parameters::DEPOSIT_MIN_TERM)), 1));
   TEST(!VaultCoreTestAccess::prevalidateCoinbase(
       t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_11, keyedCommitmentOut(parameters::DEPOSIT_TERM_LP)), 1));
+  const std::vector<TransactionOutput> nonKeyOutputs = {
+      TransactionOutput{50 * parameters::COIN, MultisignatureOutput{}},
+      TransactionOutput{50 * parameters::COIN, TransactionOutputOrder{}},
+      TransactionOutput{50 * parameters::COIN, TransactionOutputUnified{}},
+      TransactionOutput{50 * parameters::COIN, TransactionOutputSwapEscrow{}},
+      keyedCommitmentOut(parameters::DIGM_TERM)};
+  for (const TransactionOutput& out : nonKeyOutputs) {
+    TEST(!VaultCoreTestAccess::prevalidateCoinbase(t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_11, out), 1));
+    TEST(!VaultCoreTestAccess::prevalidateCoinbase(t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_12, out), 1));
+  }
+  TEST(VaultCoreTestAccess::prevalidateCoinbase(
+      t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_12, keyOut(50 * parameters::COIN)), 1));
   // Pre-v11 replay keeps its original rule.
   TEST(VaultCoreTestAccess::prevalidateCoinbase(
       t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_10, keyedCommitmentOut(parameters::HEAT_TERM)), 1));
+}
+
+// From v11 every note a transaction creates has its own one-time key: two
+// outputs to one key share one key image, so only one of them could be spent.
+void testV11RefusesTwoOutputsToOneKey() {
+  TestChain t("one_key_outputs");
+  TEST(t.ok);
+  Transaction sameKey = settlementTx({}, {keyOut(3 * parameters::COIN), keyOut(3 * parameters::COIN)}, {});
+  boost::get<KeyOutput>(sameKey.outputs[1].target).key = boost::get<KeyOutput>(sameKey.outputs[0].target).key;
+  Transaction distinctKeys = sameKey;
+  Crypto::SecretKey unused;
+  Crypto::generate_keys(boost::get<KeyOutput>(distinctKeys.outputs[1].target).key, unused);
+  TEST(boost::get<KeyOutput>(sameKey.outputs[0].target).key == boost::get<KeyOutput>(sameKey.outputs[1].target).key);
+
+  const uint32_t height = VaultCoreTestAccess::m_currency_upgrade_height_v11(t.chain) + 2;
+  TEST(!VaultCoreTestAccess::txOutputsValid(t.chain, sameKey, height, BLOCK_MAJOR_VERSION_11));
+  TEST(!VaultCoreTestAccess::txOutputsValid(t.chain, sameKey, height, BLOCK_MAJOR_VERSION_12));
+  TEST(VaultCoreTestAccess::txOutputsValid(t.chain, distinctKeys, height, BLOCK_MAJOR_VERSION_11));
+  TEST(VaultCoreTestAccess::txOutputsValid(t.chain, sameKey, height, BLOCK_MAJOR_VERSION_10));
 }
 
 // From v11 a commitment a coinbase created is neither a valid ring member nor a
@@ -5862,6 +5903,17 @@ bool blockWithTransactionConnects(TestChain& t, const AccountPublicAddress& mine
   return solveBlock(t, block) && VaultCoreTestAccess::pushBlockWithTransactions(t.chain, block, {tx});
 }
 
+bool blockWithTransactionsConnect(TestChain& t, const AccountPublicAddress& miner, const std::vector<Transaction>& transactions) {
+  uint64_t fee = 0;
+  std::vector<Crypto::Hash> hashes;
+  for (const Transaction& tx : transactions) {
+    fee += feeOfAllAssets(tx);
+    hashes.push_back(getObjectHash(tx));
+  }
+  Block block = nextBlockTemplate(t, miner, true, fee, hashes);
+  return solveBlock(t, block) && VaultCoreTestAccess::pushBlockWithTransactions(t.chain, block, transactions);
+}
+
 struct V10MintChain {
   TestChain chain;
   AccountBase miner;
@@ -5887,7 +5939,13 @@ struct V10MintChain {
                             {keyedCommitmentOut(heat, parameters::HEAT_TERM), payToFreshKey(sources[index].amount / 4)}, extra);
   }
   uint64_t heatOf(size_t index) const { return sources[index].amount / 2; }
-  bool connects(const Transaction& tx) { return blockWithTransactionConnects(chain, miner.getAccountKeys().address, tx); }
+  Transaction firstTransactionFiller() const {
+    const MinedOutput& source = sources.back();
+    return spendMinedOutput(source, {payToFreshKey(source.amount / 2)}, {});
+  }
+  bool connects(const Transaction& tx) {
+    return blockWithTransactionsConnect(chain, miner.getAccountKeys().address, {firstTransactionFiller(), tx});
+  }
   void priceAt(uint64_t reserveXfg, uint64_t reserveHeat) {
     VaultCoreTestAccess::setAmmReserves(chain.chain, reserveXfg, reserveHeat);
   }
@@ -6128,6 +6186,7 @@ int main() {
   testV10MintAuthArithmetic();
   testV10SwapTagTransactionIsHeldToPlainBalance();
   testV11CoinbasePaysOnlyNotes();
+  testV11RefusesTwoOutputsToOneKey();
   testHeatDustSinksToAuntPolHearthFromV11();
   testV11NoteOutputsAreOnTheTable();
   testV11FeeFloorPerOutput();

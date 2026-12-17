@@ -32,13 +32,13 @@ static int g_pass = 0, g_fail = 0;
 
 // Keys, escrow aggregation, adaptor point, and nonce exchange — everything
 // up to (but not including) the musig2 session.
-static bool setupKeys(SwapParams& alice, SwapParams& bob) {
+static bool setupKeys(SwapParams& alice, SwapParams& bob, uint64_t xfgAmount = 100000000) {
   alice = SwapParams{};
   bob = SwapParams{};
   alice.role = SwapRole::ALICE;
   bob.role = SwapRole::BOB;
-  alice.xfgAmount = 100000000;
-  bob.xfgAmount = 100000000;
+  alice.xfgAmount = xfgAmount;
+  bob.xfgAmount = xfgAmount;
 
   adaptor_generate_keys(alice);
   adaptor_generate_keys(bob);
@@ -74,10 +74,24 @@ static void runSession(SwapParams& alice, SwapParams& bob, const Crypto::Hash& m
   bob.musig2.peerPartialSig = alice.musig2.ourPartialSig;
 }
 
+static uint64_t escrowAmountPayingOneNote() {
+  const uint64_t note = 100000000;
+  for (uint64_t fee = SwapTxBuilder::MIN_FEE; fee < 1000 * SwapTxBuilder::MIN_FEE; fee += 1000) {
+    SwapTxBuilder::EscrowSpendOutputs plan;
+    if (SwapTxBuilder::planEscrowSpendOutputs(note + fee, SwapTxBuilder::MIN_FEE, plan) &&
+        plan.destinationAmounts.size() == 1 && plan.destinationAmounts[0] == note) {
+      return note + fee;
+    }
+  }
+  return 0;
+}
+
 static bool test_claim_signature_verification() {
   std::cout << "[1] Deterministic claim tx + MuSig2 aggregate under check_signature\n";
   SwapParams alice, bob;
-  if (!setupKeys(alice, bob)) {
+  const uint64_t escrowAmount = escrowAmountPayingOneNote();
+  CHECK(escrowAmount != 0, "an escrow amount exists whose spend is a single note");
+  if (!setupKeys(alice, bob, escrowAmount)) {
     std::cerr << "  FAIL: setup\n";
     return false;
   }
@@ -94,9 +108,13 @@ static bool test_claim_signature_verification() {
   CHECK(SwapTxBuilder::buildDeterministicClaimTx(alice, destAlice, txA, prefixA) &&
         SwapTxBuilder::buildDeterministicClaimTx(bob, destBob, txB, prefixB),
         "deterministic claim tx builds");
-  CHECK(txA.outputs.size() == 1 && txA.outputs[0].amount == alice.xfgAmount - SwapTxBuilder::MIN_FEE &&
+  SwapTxBuilder::EscrowSpendOutputs plan;
+  CHECK(SwapTxBuilder::planEscrowSpendOutputs(alice.xfgAmount, SwapTxBuilder::MIN_FEE, plan), "claim plan exists");
+  CHECK(txA.outputs.size() == 1 && txA.outputs[0].amount == plan.destinationAmounts[0] &&
+        CryptoNote::isCanonicalNote(CryptoNote::AssetType::XFG, txA.outputs[0].amount) &&
+        alice.xfgAmount - txA.outputs[0].amount == plan.fee &&
         boost::get<CryptoNote::KeyOutput>(txA.outputs[0].target).key == destAlice,
-        "claim pays the escrow amount minus the network fee to the destination and nothing else");
+        "claim pays one note to the destination and the rest of the escrow is the network fee");
   CHECK(std::memcmp(&prefixA, &prefixB, sizeof(prefixA)) == 0, "identical claim prefixes");
   CHECK(CryptoNote::storeToBinary(static_cast<const CryptoNote::TransactionPrefix&>(txA)) ==
         CryptoNote::storeToBinary(static_cast<const CryptoNote::TransactionPrefix&>(txB)),
@@ -351,6 +369,30 @@ static bool test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspe
   return true;
 }
 
+static bool test_escrow_spend_of_several_notes_is_not_built() {
+  std::cout << "[10] A destination key carries one note: several notes are refused, never paid to one key\n";
+  SwapParams alice, bob;
+  CHECK(setupKeys(alice, bob), "setup");
+  std::memset(alice.escrowTxHash.data, 0xAB, sizeof(alice.escrowTxHash.data));
+  std::memset(bob.escrowTxHash.data, 0xCD, sizeof(bob.escrowTxHash.data));
+
+  SwapTxBuilder::EscrowSpendOutputs plan;
+  CHECK(SwapTxBuilder::planEscrowSpendOutputs(alice.xfgAmount, SwapTxBuilder::MIN_FEE, plan) &&
+        plan.destinationAmounts.size() > 1, "the default escrow splits into several notes");
+
+  CryptoNote::Transaction claim;
+  Crypto::Hash prefix;
+  CHECK(!SwapTxBuilder::buildDeterministicClaimTx(alice, alice.ourSwapPubKey, claim, prefix),
+        "the deterministic claim is not built");
+  CryptoNote::Transaction refund;
+  CHECK(!SwapTxBuilder::buildSignedDirectRefundTx(bob, refund), "the direct refund is not built");
+
+  CryptoNote::Transaction partial;
+  CHECK(!SwapTxBuilder::appendEscrowSpendOutputs(partial, plan, alice.ourSwapPubKey) && partial.outputs.empty(),
+        "no output is appended for a plan of several notes");
+  return true;
+}
+
 int main() {
   std::cout << "=== v11 swap escrow consensus primitives ===\n";
   test_claim_signature_verification();
@@ -362,6 +404,7 @@ int main() {
   test_amount_above_the_money_supply_is_not_planned();
   test_new_swaps_are_refused_from_two_pool_lifetimes_before_v11();
   test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow();
+  test_escrow_spend_of_several_notes_is_not_built();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
   return g_fail == 0 ? 0 : 1;
 }

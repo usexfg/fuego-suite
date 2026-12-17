@@ -353,7 +353,8 @@ bool RpcServer::processJsonRpcRequest(const HttpRequest& request, HttpResponse& 
         {"submitblock", {makeMemberMethod(&RpcServer::on_submitblock), false}},
         {"getlastblockheader", {makeMemberMethod(&RpcServer::on_get_last_block_header), false}},
         {"getblockheaderbyhash", {makeMemberMethod(&RpcServer::on_get_block_header_by_hash), false}},
-        {"getblockheaderbyheight", {makeMemberMethod(&RpcServer::on_get_block_header_by_height), false}}};
+        {"getblockheaderbyheight", {makeMemberMethod(&RpcServer::on_get_block_header_by_height), false}},
+        {"get_network_summary", {makeMemberMethod(&RpcServer::on_get_network_summary), true}}};
 
     auto it = jsonRpcHandlers.find(jsonRequest.getMethod());
     if (it == jsonRpcHandlers.end()) {
@@ -2264,7 +2265,14 @@ bool RpcServer::on_getblocktemplate(const COMMAND_RPC_GETBLOCKTEMPLATE::request&
     res.reserved_offset = 0;
   }
 
+  BinaryArray hashing_blob;
+  if (!get_block_hashing_blob(b, hashing_blob)) {
+    logger(ERROR) << "Failed to build block hashing blob";
+    throw JsonRpc::JsonRpcError{ CORE_RPC_ERROR_CODE_INTERNAL_ERROR, "Internal error: failed to build block hashing blob" };
+  }
+
   res.blocktemplate_blob = toHex(block_blob);
+  res.blockhashing_blob = toHex(hashing_blob);
   res.status = CORE_RPC_STATUS_OK;
 
   return true;
@@ -3191,19 +3199,19 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
   try {
     // Single pull: compose the standalone sub-handlers so the aggregate carries
     // exactly the same data, at the same fidelity, as the individual endpoints.
-    COMMAND_RPC_GET_HEAT_METRICS::response heat;
+    COMMAND_RPC_GET_HEAT_METRICS::response heat{};
     on_get_heat_metrics(COMMAND_RPC_GET_HEAT_METRICS::request(), heat);
     res.heat = heat;
 
-    COMMAND_RPC_AMM_POOL_INFO::response amm;
+    COMMAND_RPC_AMM_POOL_INFO::response amm{};
     on_amm_pool_info(COMMAND_RPC_AMM_POOL_INFO::request(), amm);
     res.amm = amm;
 
-    COMMAND_RPC_GET_AUNTPOL_INFO::response auntpol;
+    COMMAND_RPC_GET_AUNTPOL_INFO::response auntpol{};
     on_get_auntpol_info(COMMAND_RPC_GET_AUNTPOL_INFO::request(), auntpol);
     res.auntpol = auntpol;
 
-    COMMAND_RPC_GET_FUEGO_PRICE::response price;
+    COMMAND_RPC_GET_FUEGO_PRICE::response price{};
     on_get_fuego_price(COMMAND_RPC_GET_FUEGO_PRICE::request(), price);
     res.price = price;
 

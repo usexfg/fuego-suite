@@ -1987,6 +1987,7 @@ double Currency::getBurnPercentage() const {
     upgradeHeightV8(parameters::UPGRADE_HEIGHT_V8);
     upgradeHeightV9(parameters::UPGRADE_HEIGHT_V9);
     upgradeHeightV10(parameters::UPGRADE_HEIGHT_V10);
+    v10HeatwaveRefusalHeight(parameters::V10_HEATWAVE_REFUSAL_HEIGHT);
     upgradeHeightV11(parameters::UPGRADE_HEIGHT_V11);
     upgradeHeightV12(parameters::UPGRADE_HEIGHT_V12);
     bootstrapBlocks(BOOTSTRAP_BLOCKS);
@@ -2003,6 +2004,7 @@ double Currency::getBurnPercentage() const {
     upgradeHeightV8(parameters::TESTNET_UPGRADE_HEIGHT_V8);
     upgradeHeightV9(parameters::TESTNET_UPGRADE_HEIGHT_V9);
     upgradeHeightV10(parameters::TESTNET_UPGRADE_HEIGHT_V10);
+    v10HeatwaveRefusalHeight(parameters::TESTNET_V10_HEATWAVE_REFUSAL_HEIGHT);
     upgradeHeightV11(parameters::TESTNET_UPGRADE_HEIGHT_V11);
     upgradeHeightV12(parameters::TESTNET_UPGRADE_HEIGHT_V12);
     bootstrapBlocks(TESTNET_BOOTSTRAP_BLOCKS);

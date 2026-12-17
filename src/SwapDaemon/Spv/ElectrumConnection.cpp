@@ -27,6 +27,55 @@
 
 namespace XfgSwap {
 
+namespace {
+
+void setSocketNonBlocking(int fd, bool nonBlocking) {
+#ifdef _WIN32
+  u_long mode = nonBlocking ? 1 : 0;
+  ioctlsocket(static_cast<SOCKET>(fd), FIONBIO, &mode);
+#else
+  const int flags = fcntl(fd, F_GETFL, 0);
+  fcntl(fd, F_SETFL, nonBlocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK));
+#endif
+}
+
+bool connectIsInProgress() {
+#ifdef _WIN32
+  return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+  return errno == EINPROGRESS;
+#endif
+}
+
+int waitUntilWritable(int fd, int timeoutMs) {
+#ifdef _WIN32
+  WSAPOLLFD pfd {};
+  pfd.fd = static_cast<SOCKET>(fd);
+  pfd.events = POLLOUT;
+  return WSAPoll(&pfd, 1, timeoutMs);
+#else
+  struct pollfd pfd {};
+  pfd.fd = fd;
+  pfd.events = POLLOUT;
+  return poll(&pfd, 1, timeoutMs);
+#endif
+}
+
+void setSocketTimeouts(int fd, int seconds) {
+#ifdef _WIN32
+  const DWORD timeoutMs = static_cast<DWORD>(seconds) * 1000;
+  setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+  setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+#else
+  struct timeval tv {};
+  tv.tv_sec = seconds;
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
+}
+
+}  // namespace
+
 ElectrumConnection::ElectrumConnection() {}
 
 ElectrumConnection::~ElectrumConnection() {
@@ -206,10 +255,10 @@ bool ElectrumConnection::connect(const ElectrumEndpoint& endpoint) {
   int flags = fcntl(m_fd, F_GETFL, 0);
   fcntl(m_fd, F_SETFL, flags | O_NONBLOCK);
 
-  rc = ::connect(m_fd, res->ai_addr, res->ai_addrlen);
+  rc = ::connect(m_fd, res->ai_addr, static_cast<int>(res->ai_addrlen));
   freeaddrinfo(res);
 
-  if (rc < 0 && errno != EINPROGRESS) {
+  if (rc < 0 && !connectIsInProgress()) {
     ::close(m_fd);
     m_fd = -1;
     return false;
@@ -227,7 +276,7 @@ bool ElectrumConnection::connect(const ElectrumEndpoint& endpoint) {
     }
     int sockErr = 0;
     socklen_t errLen = sizeof(sockErr);
-    getsockopt(m_fd, SOL_SOCKET, SO_ERROR, &sockErr, &errLen);
+    getsockopt(m_fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&sockErr), &errLen);
     if (sockErr != 0) {
       ::close(m_fd);
       m_fd = -1;

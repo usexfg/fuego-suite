@@ -567,6 +567,7 @@ const uint32_t UPGRADE_HEIGHT_V8 = 800000; // Dragonborne (emission|deposits)
 const uint32_t UPGRADE_HEIGHT_V9 = 826420; //{Godflame}  (emission|UPX2|Fuego)
 const uint32_t UPGRADE_HEIGHT_V10 =
     1003000; //{Wildfire}  (@fire aliases|dynamaxin|dandelion+|SwapXFG)
+const uint32_t V10_HEATWAVE_REFUSAL_HEIGHT = 1036000;
 const uint32_t UPGRADE_HEIGHT_V11 =
     1111111; //{HEATWAVE}  HEAT + HEARTH exchange
 const uint32_t UPGRADE_HEIGHT_V12 =
@@ -584,6 +585,7 @@ const uint32_t TESTNET_UPGRADE_HEIGHT_V7 = 17;
 const uint32_t TESTNET_UPGRADE_HEIGHT_V8 = 18;
 const uint32_t TESTNET_UPGRADE_HEIGHT_V9 = 19;
 const uint32_t TESTNET_UPGRADE_HEIGHT_V10 = 25;
+const uint32_t TESTNET_V10_HEATWAVE_REFUSAL_HEIGHT = 28;
 const uint32_t TESTNET_UPGRADE_HEIGHT_V11 = 30;
 const uint32_t TESTNET_UPGRADE_HEIGHT_V12 = 1000;
 const uint64_t TESTNET_DIFFICULTY_TARGET = DIFFICULTY_TARGET_TESTNET;

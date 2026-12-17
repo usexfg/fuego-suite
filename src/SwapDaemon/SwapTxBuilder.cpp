@@ -82,16 +82,16 @@ bool SwapTxBuilder::planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t netwo
   return false;
 }
 
-void SwapTxBuilder::appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
+bool SwapTxBuilder::appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
                                              const Crypto::PublicKey& destinationKey) {
-  for (uint64_t amount : plan.destinationAmounts) {
-    CryptoNote::KeyOutput target;
-    target.key = destinationKey;
-    CryptoNote::TransactionOutput output;
-    output.amount = amount;
-    output.target = target;
-    tx.outputs.push_back(output);
-  }
+  if (plan.destinationAmounts.size() != 1) return false;
+  CryptoNote::KeyOutput target;
+  target.key = destinationKey;
+  CryptoNote::TransactionOutput output;
+  output.amount = plan.destinationAmounts.front();
+  output.target = target;
+  tx.outputs.push_back(output);
+  return true;
 }
 
 bool SwapTxBuilder::buildSignedDirectRefundTx(const SwapParams& params, CryptoNote::Transaction& tx) {
@@ -113,7 +113,7 @@ bool SwapTxBuilder::buildSignedDirectRefundTx(const SwapParams& params, CryptoNo
   in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 1);
   tx.inputs.push_back(in);
 
-  appendEscrowSpendOutputs(tx, outputs, params.ourSwapPubKey);
+  if (!appendEscrowSpendOutputs(tx, outputs, params.ourSwapPubKey)) return false;
 
   Crypto::Hash prefixHash;
   if (!CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) return false;
@@ -388,7 +388,7 @@ bool SwapTxBuilder::buildUnsignedEscrowSpend(
 
   EscrowSpendOutputs outputs;
   if (!planEscrowSpendOutputs(params.xfgAmount, fee, outputs)) return false;
-  appendEscrowSpendOutputs(tx, outputs, destinationKey);
+  if (!appendEscrowSpendOutputs(tx, outputs, destinationKey)) return false;
 
   // Empty signature slot (will be filled by ringRound2Finalize)
   tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
@@ -787,7 +787,7 @@ bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
 
   EscrowSpendOutputs outputs;
   if (!planEscrowSpendOutputs(params.xfgAmount, MIN_FEE, outputs)) return false;
-  appendEscrowSpendOutputs(tx, outputs, destinationKey);
+  if (!appendEscrowSpendOutputs(tx, outputs, destinationKey)) return false;
 
   if (!CryptoNote::getObjectHash(
           static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) {

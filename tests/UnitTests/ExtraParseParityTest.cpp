@@ -11,6 +11,7 @@
 
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
+#include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/SubaddressTx.h"
 #include "CryptoNoteCore/TransactionExtra.h"
@@ -204,7 +205,7 @@ public:
     case TX_EXTRA_REMINT_BURN: return randomBytes(8);
     case TX_EXTRA_HEAT_DUST: return randomBytes(8);
     case TX_EXTRA_CD_CREATION_FEE: return randomBytes(8);
-    case TX_EXTRA_TREASURY_FUND: return randomBytes(9);
+    case TX_EXTRA_AUNTPOL_FUND: return randomBytes(9);
     default: return randomBytes(m_rng() % 12);
     }
   }
@@ -380,6 +381,37 @@ TEST(ExtraParseParity, MergeMiningLookupMatchesReleaseForEveryLeadTag) {
     EXPECT_EQ(Release11013::getMergeMiningTagFromExtra(extra, release),
               CryptoNote::getMergeMiningTagFromExtra(extra, found)) << "lead " << lead;
   }
+}
+
+bool v10BlockWithParentExtraRoundTrips(const Bytes& parentExtra) {
+  CryptoNote::Block block{};
+  block.majorVersion = BLOCK_MAJOR_VERSION_10;
+  block.minorVersion = 0;
+  block.parentBlock.majorVersion = CryptoNote::BLOCK_MAJOR_VERSION_1;
+  block.parentBlock.transactionCount = 1;
+  block.parentBlock.baseTransaction.extra = parentExtra;
+  block.parentBlock.blockchainBranch.resize(3);
+  block.baseTransaction.version = 1;
+  CryptoNote::BinaryArray blob;
+  try {
+    if (!CryptoNote::toBinaryArray(block, blob)) return false;
+    CryptoNote::Block parsed{};
+    return CryptoNote::fromBinaryArray(parsed, blob);
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+TEST(ExtraParseParity, V10BlockWithHeatDustLeadingParentExtraIsRefusedAsRelease) {
+  const Bytes heatDustLead = mergeMiningParentExtraLeadBy(TX_EXTRA_HEAT_DUST);
+  Release11013::TransactionExtraMergeMiningTag release{};
+  ASSERT_FALSE(Release11013::getMergeMiningTagFromExtra(heatDustLead, release));
+
+  const uint8_t unknownToRelease = 0x11;
+  EXPECT_FALSE(v10BlockWithParentExtraRoundTrips(heatDustLead));
+  EXPECT_EQ(v10BlockWithParentExtraRoundTrips(mergeMiningParentExtraLeadBy(unknownToRelease)),
+            v10BlockWithParentExtraRoundTrips(heatDustLead));
+  EXPECT_TRUE(v10BlockWithParentExtraRoundTrips(mergeMiningParentExtraLeadBy(TX_EXTRA_HEAT_SEND_AUTH)));
 }
 
 CryptoNote::Transaction transactionWithExtra(const Bytes& extra) {

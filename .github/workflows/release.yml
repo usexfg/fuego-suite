@@ -97,6 +97,9 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DUSE_VENDORED_SECP256K1=OFF -G Ninja
           cmake --build build -j$(nproc)
 
+      - name: Hash vectors and Windows int128 parity (same flags as the shipped daemon)
+        run: ctest --test-dir build -R "hash_vectors|int128_differential" --output-on-failure --no-tests=error
+
       - name: Build Go
         run: |
           cd tui && go build -o ../fuego-tui && cd ..
@@ -588,6 +591,7 @@ jobs:
           cat xfg.rb
 
       - name: Push Homebrew formula to tap
+        continue-on-error: true
         run: |
           ver=${GITHUB_REF_NAME}
           git clone https://x-access-token:${GITHUB_TOKEN}@github.com/usexfg/homebrew-tap.git tap-repo

@@ -40,6 +40,7 @@
 #include "Transfers/TransfersContainer.h"
 #include "IWallet.h"
 #include "Blockchain.h"
+#include "HeatwaveRefusal.h"
 #include "TransactionExtra.h"
 #include "AliasOwnerRule.h"
 #include "SubaddressTx.h"
@@ -719,6 +720,11 @@ namespace CryptoNote
       if (!m_validator.outputsValidForBlock(txd.tx, height, bl.majorVersion))
       {
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer meets the output rules and will not be included in the block template";
+        continue;
+      }
+      if (m_currency.heatwaveRefusalActive(height, bl.majorVersion) && heatwaveTransactionRefusedBeforeV11(txd.tx))
+      {
+        logger(DEBUGGING) << "Transaction " << txd.id << " carries a Heatwave item refused below v11 and will not be included in the block template";
         continue;
       }
       if (!validateAliasOwners(txd.tx, bl.majorVersion, m_currency, nullptr))

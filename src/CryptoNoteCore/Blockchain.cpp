@@ -19,6 +19,7 @@
 
 #include "Blockchain.h"
 #include "DigmMintEngine.h"
+#include "HeatwaveRefusal.h"
 
 #include <algorithm>
 #include <cstring>
@@ -80,7 +81,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 29  // v29: the legacy spend cap keeps retired commitments and spends before the heatwave (a v28 cache counts retired burns as ring-spendable). v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 30  // v30: the epoch swap-fee counters (current_epoch_swap_fees, total_swap_fees_collected) were fed by an RPC no block carries, so a cache built with a nonzero value replays. v29: the legacy spend cap keeps retired commitments and spends before the heatwave (a v28 cache counts retired burns as ring-spendable). v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -2109,6 +2110,18 @@ difficulty_type CryptoNote::Blockchain::get_next_difficulty_for_alternative_chai
   return m_currency.nextDifficulty(static_cast<uint32_t>(m_blocks.size()), BlockMajorVersion, timestamps, cumulative_difficulties);
 }
 
+static bool keyOutputsAreDistinct(const CryptoNote::Transaction& tx) {
+  std::set<std::string> keys;
+  for (const CryptoNote::TransactionOutput& out : tx.outputs) {
+    const CryptoNote::KeyOutput* keyOutput = boost::get<CryptoNote::KeyOutput>(&out.target);
+    if (keyOutput != nullptr &&
+        !keys.insert(std::string(reinterpret_cast<const char*>(keyOutput->key.data), sizeof(keyOutput->key.data))).second) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool paysOnlyKeyOutputs(const CryptoNote::Transaction& tx) {
   return std::all_of(tx.outputs.begin(), tx.outputs.end(), [](const CryptoNote::TransactionOutput& out) {
     return out.target.type() == typeid(CryptoNote::KeyOutput);
@@ -2199,6 +2212,12 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
         return false;
       }
     }
+  }
+
+  if (m_currency.heatwaveRefusalActive(height, b.majorVersion) && !coinbaseIsPlainBeforeV11(b.baseTransaction)) {
+    logger(INFO, BRIGHT_RED) << "miner transaction in block " << get_block_hash(b)
+                             << " carries a Heatwave item refused below v11";
+    return false;
   }
 
   return true;
@@ -3779,6 +3798,10 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
   const uint8_t majorVersion = blockMajorVersion != 0
       ? blockMajorVersion
       : getBlockMajorVersionForHeight(height);
+  if (majorVersion >= BLOCK_MAJOR_VERSION_11 && !keyOutputsAreDistinct(tx)) {
+    logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " pays two outputs to one key";
+    return false;
+  }
   for (TransactionOutput out : tx.outputs) {
     if (out.target.type() == typeid(TransactionOutputCommitment)) {
       // v11+: commitment-output terms must be one of the recognized classes —
@@ -4273,6 +4296,11 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
 
     bool isTransactionValid = true;
 
+    const bool heatwaveRefusalActive = m_currency.heatwaveRefusalActive(block.height, block.bl.majorVersion);
+    if (heatwaveRefusalActive && heatwaveTransactionRefusedBeforeV11(transactions[i])) {
+      isTransactionValid = false;
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " carries a Heatwave item that is refused below v11";
+    }
     if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 &&
         (hasAuntPolFund || hasLimitDeposit || hasLimitWithdraw)) {
       isTransactionValid = false;
@@ -4286,13 +4314,12 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
                                  << " carries a HEAT/Hearth or 0x08 tag in a pre-v11 block past the cutoff";
     }
 
-    // v10 per-asset balance check — pre-v11 blocks only, kept bit-identical to
-    // how they were validated. v11+ uses the flows rule below. The coinbase is
-    // validated separately by prevalidate_miner_transaction; every transaction
-    // in this vector is a regular transaction, including the first one.
+    // v10 per-asset balance check — pre-v11 blocks only. v11+ uses the flows rule below.
+    // The coinbase is validated separately by prevalidate_miner_transaction. Before the
+    // refusal height the first regular transaction stays unchecked, as in 1.10.12.
     uint64_t txFee = fee;  // what this transaction adds to fee_summary
     if (isTransactionValid && block.bl.majorVersion >= BLOCK_MAJOR_VERSION_10 &&
-        block.bl.majorVersion < BLOCK_MAJOR_VERSION_11) {
+        block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 && (i > 0 || heatwaveRefusalActive)) {
       uint64_t xfgFee = fee;
       if (hasHeatMintAuth) {
         // Released 1.10.x nodes judge a v10 mint by this rule and no other:

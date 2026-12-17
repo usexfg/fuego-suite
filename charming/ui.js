@@ -44,10 +44,11 @@ function row(label, value, title) {
   </div>`;
 }
 
-function card(title, rows, note, extraClass) {
+function card(title, rows, note, extraClass, extra) {
   return `<section class="fuego-card${extraClass ? ` ${extraClass}` : ''}">
     <h2 class="fuego-card-title">${esc(title)}</h2>
     <div class="fuego-rows">${rows.filter(Boolean).join('')}</div>
+    ${extra || ''}
     ${note ? `<p class="fuego-note">${note}</p>` : ''}
   </section>`;
 }
@@ -56,13 +57,13 @@ const dash = '<span class="fuego-dim">n/a</span>';
 
 // HEAT glyph per usexfg.org (.heat-glyph): Greek Eta, Xi, Delta + T-bar
 // (U+0397 U+039E U+0394 U+0166), styled gold there (#C5A059, weight 500,
-// 1.05em, 0.04em tracking). Here the glyph span carries the gold-leaf
-// treatment (see styles.css .heat-glyph / .fuego-gold-*); it is the ONLY
-// text the gold leaf is applied to. Written with \u escapes so the exact
-// codepoints survive editors that normalize Greek homoglyphs.
+// 1.05em, 0.04em tracking). Here the glyph span carries a flat foil-gold
+// gradient (see styles.css .heat-glyph / .fuego-gold); it is the ONLY
+// gold text in the app. Written with \u escapes so the exact codepoints
+// survive editors that normalize Greek homoglyphs.
 const HEAT_GLYPH = '\u0397\u039e\u0394\u0166';
-const heatGlyph = (large = false) =>
-  `<span class="heat-glyph fuego-gold ${large ? 'fuego-gold-lg' : 'fuego-gold-sm'}" data-text="${HEAT_GLYPH}" aria-label="${HEAT_GLYPH}">${HEAT_GLYPH}</span>`;
+const heatGlyph = () =>
+  `<span class="heat-glyph fuego-gold" data-text="${HEAT_GLYPH}" aria-label="${HEAT_GLYPH}">${HEAT_GLYPH}</span>`;
 
 // Recent blocks: a compact explorer table, newest first. Hidden on nodes
 // that predate the recent_blocks group.
@@ -3029,6 +3030,131 @@ const logoImg = 'data:image/jpeg;base64,' +
   'Lu734evH6QygenLS6t/lM6vEnRHkQhCrRiJ5AJ3U7MV+EWca1iedXhWbQ+h0pT99MCFrdp7R32Xl4dfGDCkEcr0/u2ZrM0xz8IIED7tygCgX8hV8tMVssEwA' +
   'YKVgAlFwHaBAxooJxU9OvrLAljEP8190TZfuf//Z';
 
+// AuntPoL composition chart: one horizontal stacked bar in XFG equivalents
+// (HEAT legs converted at the Hearth spot by the caller), with a legend.
+function auntpolChart(segments) {
+  const segs = segments.filter((s) => s.value > 0 && Number.isFinite(s.value));
+  const total = segs.reduce((a, s) => a + s.value, 0);
+  if (!total) {
+    // Held legs are all zero at launch: still render the track + legend so
+    // the chart is present and fills in as soon as any leg is funded.
+    const colors0 = ['#e8c96a', '#b9913f', '#86c9a5'];
+    return `<div class="fuego-chart" role="img" aria-label="AuntPoL composition: all legs currently 0 XFG">
+      <svg class="fuego-chart-svg" viewBox="0 0 720 30" aria-hidden="true">
+        <rect x="4" y="3" width="712" height="24" rx="7" fill="rgba(212,175,95,0.12)"/>
+      </svg>
+      <div class="fuego-chart-legend">
+        ${segments.map((s, i) => `<span class="fuego-legend-item"><span class="fuego-swatch" style="background:${colors0[i % colors0.length]}"></span>${esc(s.label)} <strong>${num(s.value, 2)} XFG</strong></span>`).join('')}
+        <span class="fuego-legend-total">Total 0 XFG</span>
+      </div>
+    </div>`;
+  }
+  const colors = ['#e8c96a', '#b9913f', '#86c9a5'];
+  const W = 720;
+  const H = 30;
+  const barW = W - 8;
+  let x = 4;
+  const rects = segs.map((s, i) => {
+    const w = (s.value / total) * barW;
+    const r = `<rect x="${x.toFixed(1)}" y="3" width="${Math.max(w, 1).toFixed(1)}" height="24" fill="${colors[i % colors.length]}"/>`;
+    x += w;
+    return r;
+  }).join('');
+  return `<div class="fuego-chart" role="img" aria-label="AuntPoL composition: ${esc(segs.map((s) => `${s.label} ${num(s.value, 2)} XFG`).join(', '))}">
+    <svg class="fuego-chart-svg" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+      <clipPath id="auntpolBarClip"><rect x="4" y="3" width="${barW}" height="24" rx="7"/></clipPath>
+      <g clip-path="url(#auntpolBarClip)">${rects}<rect x="4" y="3" width="${barW}" height="12" fill="rgba(255,244,214,0.14)"/></g>
+    </svg>
+    <div class="fuego-chart-legend">
+      ${segs.map((s, i) => `<span class="fuego-legend-item"><span class="fuego-swatch" style="background:${colors[i % colors.length]}"></span>${esc(s.label)} <strong>${num(s.value, 2)} XFG</strong></span>`).join('')}
+      <span class="fuego-legend-total">Total ${num(total, 2)} XFG</span>
+    </div>
+  </div>`;
+}
+
+// Block activity chart (bottom of page): difficulty line (own scale),
+// transactions-per-block as half-transparent bars rising from the base of
+// the same plot, and block-time line (own scale) against the 480s target.
+// Built from the same recent_blocks array as the table; no extra calls.
+function blockActivityCard(blocks) {
+  const asc = [...blocks].slice(0, 100).reverse();
+  if (asc.length < 2) return '';
+  const W = 720;
+  const H = 280;
+  const pL = 10;
+  const pR = 10;
+  const pT = 22;
+  const pB = 26;
+  const pW = W - pL - pR;
+  const pH = H - pT - pB;
+  const n = asc.length;
+  const diffs = asc.map((b) => dec(b.difficulty));
+  const txs = asc.map((b) => dec(b.tx_count));
+  const tss = asc.map((b) => dec(b.timestamp));
+  const dMaxRaw = Math.max(...diffs);
+  let dMin = Math.min(...diffs);
+  let dMax = dMaxRaw;
+  if (dMax === dMin) dMax = dMin + 1;
+  const dPad = (dMax - dMin) * 0.08;
+  dMin -= dPad;
+  dMax += dPad;
+  const maxTx = Math.max(...txs, 1);
+  const dts = asc.map((b, i) => {
+    if (i === 0) return null;
+    const d = tss[i] - tss[i - 1];
+    return d > 0 ? d : null;
+  });
+  const validDts = dts.filter((v) => v !== null);
+  const TARGET = 480;
+  let tMin = validDts.length ? Math.min(TARGET, ...validDts) : TARGET - 60;
+  let tMax = validDts.length ? Math.max(TARGET, ...validDts) : TARGET + 60;
+  if (tMax === tMin) tMax += 1;
+  const tPad = (tMax - tMin) * 0.08;
+  tMin -= tPad;
+  tMax += tPad;
+  const x = (i) => pL + pW * (i / (n - 1));
+  const yD = (v) => pT + pH * (1 - (v - dMin) / (dMax - dMin));
+  const yT = (v) => pT + pH * (1 - (v - tMin) / (tMax - tMin));
+  const slot = pW / n;
+  const barW = Math.max(1, slot * 0.62);
+  const bars = txs.map((tx, i) => {
+    if (!tx) return '';
+    const h = Math.max(1, pH * (tx / maxTx));
+    const bx = pL + slot * i + (slot - barW) / 2;
+    return `<rect x="${bx.toFixed(1)}" y="${(pT + pH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="rgba(212,175,95,0.38)"/>`;
+  }).join('');
+  const diffLine = diffs.map((v, i) => `${x(i).toFixed(1)},${yD(v).toFixed(1)}`).join(' ');
+  const timePts = dts
+    .map((v, i) => (v === null ? null : `${x(i).toFixed(1)},${yT(v).toFixed(1)}`))
+    .filter(Boolean);
+  const yTarget = yT(TARGET);
+  const avgDt = validDts.length
+    ? validDts.reduce((a, v) => a + v, 0) / validDts.length
+    : null;
+  return `<section class="fuego-card fuego-card-wide">
+    <h2 class="fuego-card-title">BLOCK ACTIVITY</h2>
+    <div class="fuego-chart">
+      <svg class="fuego-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Difficulty and block time for the last ${n} blocks, with transactions per block as bars. Average block time ${avgDt !== null ? `${num(avgDt, 0)} seconds` : 'n/a'} against a 480 second target.">
+        ${bars}
+        <line x1="${pL}" x2="${W - pR}" y1="${yTarget.toFixed(1)}" y2="${yTarget.toFixed(1)}" stroke="rgba(244,239,228,0.45)" stroke-width="1" stroke-dasharray="5 5"/>
+        <polyline points="${diffLine}" fill="none" stroke="#f0d38a" stroke-width="2"/>
+        ${timePts.length > 1 ? `<polyline points="${timePts.join(' ')}" fill="none" stroke="#86c9a5" stroke-width="1.6"/>` : ''}
+        <text x="${pL}" y="14" fill="#b0a692" font-size="10">difficulty ${num(dMaxRaw, 0)}</text>
+        <text x="${W - pR}" y="${(yTarget - 4).toFixed(1)}" fill="#b0a692" font-size="10" text-anchor="end">480s target</text>
+        <text x="${pL}" y="${H - 6}" fill="#b0a692" font-size="10">#${num(asc[0].height, 0)}</text>
+        <text x="${W - pR}" y="${H - 6}" fill="#b0a692" font-size="10" text-anchor="end">#${num(asc[n - 1].height, 0)}</text>
+      </svg>
+      <div class="fuego-chart-legend">
+        <span class="fuego-legend-item"><span class="fuego-swatch" style="background:#f0d38a"></span>Difficulty</span>
+        <span class="fuego-legend-item"><span class="fuego-swatch" style="background:rgba(212,175,95,0.38)"></span>Txns per block</span>
+        <span class="fuego-legend-item"><span class="fuego-swatch" style="background:#86c9a5"></span>Block time</span>
+        <span class="fuego-legend-item"><span class="fuego-swatch fuego-swatch-dash"></span>480s target</span>
+      </div>
+    </div>
+    <p class="fuego-note">Last ${n} blocks, oldest to newest. Bars rise from the base of the same plot: transactions in each block. The sage line is seconds between blocks against the dashed 480s target${avgDt !== null ? ` (average ${num(avgDt, 0)}s)` : ''}.</p>
+  </section>`;
+}
+
 // Epoch progress: a bar, warn-toned near the boundary so the next
 // distribution is not a surprise.
 function progressBar(pct) {
@@ -3052,78 +3178,9 @@ function barRow(label, pct, text) {
 let lastHeight = null;
 let watching = false;
 
-// Gold-leaf bevel filter: included exactly once in the DOM (in frame()).
-// Builds a textured height map from the glyph alpha (feTurbulence crinkle
-// blended into a blurred alpha), computes Phong specular highlights from
-// a movable point light, composites them over the gradient fill, and adds
-// a contact drop shadow. The light position is driven by initGoldLeaf().
-const goldLeafSvg = `<svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none;">
-  <defs>
-    <filter id="gold-leaf-emboss" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.042" numOctaves="3" seed="11" result="foilCrinkle" />
-      <feGaussianBlur in="SourceAlpha" stdDeviation="1.9" result="glyphBevel" />
-      <feComposite in="glyphBevel" in2="foilCrinkle" operator="arithmetic" k1="0" k2="0.88" k3="0.12" k4="0" result="texturedHeightMap" />
-      <feSpecularLighting in="texturedHeightMap" surfaceScale="5.5" specularConstant="1.2" specularExponent="26" lighting-color="#fff5c8" result="specularRim">
-        <fePointLight id="gold-point-light" x="300" y="-60" z="75" />
-      </feSpecularLighting>
-      <feComposite in="specularRim" in2="SourceAlpha" operator="in" result="clippedSpecular" />
-      <feComposite in="SourceGraphic" in2="clippedSpecular" operator="arithmetic" k1="0" k2="1" k3="0.85" k4="0" result="gildedSurface" />
-      <feDropShadow dx="0" dy="2" stdDeviation="1.2" flood-color="#0d0600" flood-opacity="0.85" />
-    </filter>
-  </defs>
-</svg>`;
-
-// Interactive light tracking for the gold leaf: pointer position tilts the
-// SVG point light, scroll progress sweeps the ::after glint (--glint-pos).
-// Listeners are installed once on window and query the live DOM per event,
-// because frame() replaces the content on every refresh.
-let goldLeafInit = false;
-function initGoldLeaf() {
-  if (goldLeafInit) return;
-  goldLeafInit = true;
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  let lastX = null;
-  let lastY = null;
-  let queued = false;
-  const update = () => {
-    queued = false;
-    const els = document.querySelectorAll('.fuego-gold');
-    if (!els.length) return;
-    const light = document.getElementById('gold-point-light');
-    const vh = window.innerHeight || 800;
-    // Light reference is the large hero glyph when present (the display
-    // filter's light), falling back to the first glyph span.
-    const ref = document.querySelector('.fuego-gold-lg') || els[0];
-    const rr = ref.getBoundingClientRect();
-    if (light && lastX !== null) {
-      const lx = Math.max(-50, Math.min(rr.width + 50, lastX - rr.left));
-      const ly = Math.max(-60, Math.min(rr.height + 60, lastY - rr.top));
-      light.setAttribute('x', String(Math.round(lx)));
-      light.setAttribute('y', String(Math.round(ly)));
-    }
-    els.forEach((el) => {
-      const r = el.getBoundingClientRect();
-      const prog = Math.max(0, Math.min(1, (vh - r.top) / (vh + r.height || 1)));
-      el.style.setProperty('--glint-pos', `${(-20 + prog * 140).toFixed(1)}%`);
-    });
-  };
-  const schedule = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(update);
-  };
-  window.addEventListener('pointermove', (e) => {
-    lastX = e.clientX;
-    lastY = e.clientY;
-    schedule();
-  }, { passive: true });
-  window.addEventListener('scroll', schedule, { passive: true });
-  schedule();
-}
-
 function frame(inner, meta) {
   const root = document.getElementById('app');
-  root.innerHTML = `${goldLeafSvg}<main class="fuego">
+  root.innerHTML = `<main class="fuego">
     <header class="fuego-head">
       <div class="fuego-brand">
         <img class="fuego-logo" alt="Fuego emblem" src="${logoImg}">
@@ -3141,7 +3198,6 @@ function frame(inner, meta) {
       summary is re-pulled only when the height advances.
     </footer>
   </main>`;
-  initGoldLeaf();
 }
 
 function renderError(message) {
@@ -3209,22 +3265,20 @@ function renderSummary(summary) {
     return heatPerXfg ? 1 / heatPerXfg : null;
   })();
 
-  // PWR wealth reserve in ΗΞΔŦ nominal: the ΗΞΔŦ vault plus the XFG vault
-  // valued at the Hearth spot.
-  const pwrNominal = heatPerXfg
-    ? fmtHeat(pwr.vault_swf_heat) + fmtXfg(pwr.vault_swf_xfg) * heatPerXfg
+  // AuntPoL / PWR in XFG: the XFG legs native, the HEAT legs converted at
+  // the Hearth spot (needs xfgPerHeat). PWR total is both vaults combined.
+  const auntHearthHeat = fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve);
+  const auntXfgLeg = fmtXfg(auditTreasury.pending_xfg ?? treasury.treasury_balance);
+  const pwrXfg = xfgPerHeat
+    ? fmtXfg(pwr.vault_swf_xfg) + fmtHeat(pwr.vault_swf_heat) * xfgPerHeat
     : null;
-
-  // Value nominal: ΗΞΔŦ. An XFG amount is valued at the pool spot and shown
-  // with the underlying XFG in a dim reference so nothing is lost.
-  const heatCell = (xfgAtomic) => {
-    if (!heatPerXfg) return dash;
-    const heat = fmtXfg(xfgAtomic) * heatPerXfg;
-    const xfg = fmtXfg(xfgAtomic);
-    return xfg === 0
-      ? `${num(heat, 2)} ${heatGlyph()}`
-      : `${num(heat, 2)} ${heatGlyph()} <span class="fuego-ref">${num(xfg, 2)} XFG</span>`;
-  };
+  const auntChart = xfgPerHeat
+    ? auntpolChart([
+        { label: 'AuntPoL_Hearth', value: auntHearthHeat * xfgPerHeat },
+        { label: 'AuntPoL XFG', value: auntXfgLeg },
+        { label: 'PWR', value: pwrXfg },
+      ])
+    : '';
 
   // TVL: AMM reserves + locked CD HEAT, valued in XFG at the pool spot.
   // Older nodes do not carry the tvl group, so compute the same number from
@@ -3273,16 +3327,16 @@ function renderSummary(summary) {
   const hero = `<section class="fuego-hero">
     <div class="fuego-hero-label">Total value locked · ${heatGlyph()} nominal</div>
     ${heroNum !== null
-      ? `<div class="fuego-hero-value">${heroNum} ${heatGlyph(true)}</div>`
+      ? `<div class="fuego-hero-value">${heroNum} ${heatGlyph()}</div>`
       : `<div class="fuego-hero-value">${dash}</div>`}
     <div class="fuego-hero-sub">
       ${totalTvlUsd !== null ? `<span>≈ $${num(totalTvlUsd, 2)}${hearthstone > 0 ? ` at HEARTHSTONE $${fixed(hearthstone, 4)}` : ''}</span>` : ''}
       <span>Hearth ${num(reserveXfg, 2)} XFG / ${num(reserveHeat, 2)} ${heatGlyph()}</span>
       <span>CDs ${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} ${heatGlyph()}</span>
     </div>
-    <p class="fuego-caveat">*${heatGlyph()} is used here only as a purchasing-power unit of account:
+    <p class="fuego-note">*${HEAT_GLYPH} is used here only as a purchasing-power unit of account:
       TVL in USD ÷ HEARTHSTONE. It is a display reference and should not be conflated
-      with, nor read as indicative of, actual ${heatGlyph()} supply.*</p>
+      with, nor read as indicative of, actual ${HEAT_GLYPH} supply.*</p>
   </section>`;
 
   const inner = `<section class="fuego-grid">
@@ -3314,14 +3368,6 @@ function renderSummary(summary) {
       row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
     ], `XFG used to mint ${heatGlyph()}: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.`)}
 
-    ${card('CDs', [
-      row(`${heatGlyph()} in CDs`, `${num(fmtHeat(heat.heat_on_deposit), 2)} ${heatGlyph()}`),
-      row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
-      row('Legacy deposits (withdraw!)', legacyDeposits > 0
-        ? `<span class="fuego-warn">${num(legacyDeposits, 2)} XFG</span>`
-        : `${num(legacyDeposits, 2)} XFG`, 'Pre-HEAT deposits: withdraw them'),
-    ], `${heatGlyph()} locked in certificates of deposit. Legacy deposits predate the HEAT CD system and should be withdrawn.`)}
-
     ${card('HEARTH FLOOR', [
       row('XFG reserve', `${num(reserveXfg, 2)} XFG`),
       row(`${heatGlyph()} reserve`, `${num(reserveHeat, 2)} ${heatGlyph()}`),
@@ -3334,24 +3380,37 @@ function renderSummary(summary) {
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
     ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`, 'fuego-card-wide')}
 
+    ${card('AUNTPOL', [
+      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} ${heatGlyph()}`),
+      row('AuntPoL_Hearth', `${num(auntHearthHeat, 2)} ${heatGlyph()}`),
+      row('AuntPoL XFG', `${num(auntXfgLeg, 2)} XFG`),
+      row('Protocol Owned Wealth Reserve (PWR)', pwrXfg !== null ? `${num(pwrXfg, 2)} XFG` : dash),
+    ], 'Protocol-owned liquidity (AuntPoL) and the Protocol Owned Wealth Reserve (PWR). HEAT legs are shown in HEAT; XFG legs natively in XFG. PWR XFG is removed from circulation, not from supply; the Eternal Flame share is recycled as future block rewards. The bar breaks the held total down in XFG equivalents at the Hearth spot.', 'fuego-card-wide', auntChart)}
 
-    ${card('PROTOCOL HELD', [
-      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} ${heatGlyph()}`, 'Protocol-owned liquidity in the Hearth pool'),
-      row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} ${heatGlyph()}`, `Protocol-owned ${HEAT_GLYPH} position`),
-      row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
-      row('PWR wealth reserve', pwrNominal !== null ? `${num(pwrNominal, 2)} ${heatGlyph()}` : dash, `Private Wealth Reserve: ${num(fmtHeat(pwr.vault_swf_heat), 2)} ${HEAT_GLYPH} vault + ${num(fmtXfg(pwr.vault_swf_xfg), 2)} XFG vault, valued at the Hearth spot`),
-    ], 'Protocol-held liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR). PWR XFG is removed from circulation, not from supply; the Eternal Flame share is recycled as future block rewards.')}
-
-    ${card('ALIASES', [
-      row('Registered', num(aliases.total ?? aliasList.length, 0)),
-      ...(aliasList.length
-        ? aliasList.slice(0, 5).map((a) =>
-            row(show(a.alias, 'alias'), `<code>${esc(aliasAddress(a))}</code> · block ${num(a.registered_block, 0)}`)
-          )
-        : [row('No aliases', dash)]),
-    ])}
+    <section class="fuego-v12">
+      <div class="fuego-v12-banner">Coming in v12</div>
+      <div class="fuego-v12-grid">
+        ${card('CDs', [
+          row(`${heatGlyph()} in CDs`, `${num(fmtHeat(heat.heat_on_deposit), 2)} ${heatGlyph()}`),
+          row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
+          row('Legacy deposits (withdraw!)', legacyDeposits > 0
+            ? `<span class="fuego-warn">${num(legacyDeposits, 2)} XFG</span>`
+            : `${num(legacyDeposits, 2)} XFG`, 'Pre-HEAT deposits: withdraw them'),
+        ], `${heatGlyph()} locked in certificates of deposit. Legacy deposits predate the HEAT CD system and should be withdrawn.`)}
+        ${card('ALIASES', [
+          row('Registered', num(aliases.total ?? aliasList.length, 0)),
+          ...(aliasList.length
+            ? aliasList.slice(0, 5).map((a) =>
+                row(show(a.alias, 'alias'), `<code>${esc(aliasAddress(a))}</code> · block ${num(a.registered_block, 0)}`)
+              )
+            : [row('No aliases', dash)]),
+        ])}
+      </div>
+    </section>
 
     ${blocksCard(recentBlocks)}
+
+    ${blockActivityCard(recentBlocks)}
   </section>`;
 
   const updated = new Date().toLocaleTimeString();

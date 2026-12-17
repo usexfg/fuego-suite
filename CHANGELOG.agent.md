@@ -1,3 +1,32 @@
+## Charming app: liquid glass, AuntPoL window + charts, v12 pair, de-globbed HEAT glyph (revs 36-37)
+
+**Started**: 2026-12-17
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 37 published and rendered anonymously; rev 36 was the first publish of this batch)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner requests: remove the embossed treatment from the hero HEAT glyph (make it like the rest), caveat HEAT not gold and caveat regular like other notes, CDs beside Aliases under one "Coming in v12" banner, AuntPoL as a full-size window with AuntPoL XFG and PWR in XFG (`Protocol Owned Wealth Reserve (PWR)  0 XFG`), no tooltips in AuntPoL, a graph/chart in that window, a bottom running chart (difficulty line + half-transparent per-block txn bars from the plot base + block-time line vs 480s target), and apply the `liquid-glass-design` skill.
+
+The skill is SwiftUI/iOS-native; applied as its web equivalent: one translucent warm material token shared by all surfaces (`.glassEffect()` regular tier), backdrop blur + saturation against an ambient gold-glow backdrop, specular top edge highlight and gold rim, prominent tier on the hero. Morphing/union have no CSS equivalent and were not faked.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | De-glob the HEAT glyph everywhere: removed the SVG bevel filter, ::before extrusion, ::after glint and pointer-light tracking entirely. All glyphs (hero included) are the same flat foil gradient span; SVG filter count in DOM is now zero | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 2 | TVL caveat: plain (non-gold) glyph text, regular upright style via `.fuego-note` (italic `.fuego-caveat` rule deleted), matching other notes/tooltips | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 3 | Liquid Glass (web adaptation): ambient radial-glow backdrop on `#app`; hero/cards/table-wrap/pill/v12 panel use translucent tint + `backdrop-filter: blur() saturate()` + specular inset + gold edge tokens | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 4 | AuntPoL full-width window (renamed from PROTOCOL HELD): AuntPoL XFG native XFG, `Protocol Owned Wealth Reserve (PWR)` combined vaults in XFG at spot, all row tooltips removed, stacked composition bar chart in XFG equivalents with legend (empty track + zero legend rendered while legs are unfunded at launch) | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 5 | CDs beside Aliases in one panel with a single `Coming in v12` banner spanning both (side-by-side above 640px, stacked below) | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 6 | BLOCK ACTIVITY chart at the very bottom from the same recent_blocks pull: difficulty line (own scale), half-transparent txns-per-block bars rising from the plot base (one per block), sage block-time line against dashed 480s target, legend + average block time note | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 7 | Republish rev 37 and verify anonymously (probe + screenshots: top, AuntPoL, v12 pair, chart) | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | Muse Ember 1.1 Free 2026-12-17 |
+| Tests pass | anonymous rev 37 render: hero glyph filter `none`, `::before` content `none`, caveat `fontStyle normal` with no gold span, card backdrop `blur(14px) saturate(1.35)` / hero `blur(18px) saturate(1.5)`, PWR row reads `Protocol Owned Wealth Reserve (PWR) 0 XFG` with no title attr, 0 titled rows in AuntPoL, chart present with legend, BLOCK ACTIVITY has 100 bars + 2 polylines, v12 banner `COMING IN V12` over CDs+ALIASES, overflow 0, zero console errors | Muse Ember 1.1 Free 2026-12-17 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-17 |
+
+---
+
 ## Charming app: gold leaf corrected to the HEAT glyph only (revs 34-35)
 
 **Started**: 2026-12-16

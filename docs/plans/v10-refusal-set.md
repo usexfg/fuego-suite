@@ -100,8 +100,44 @@ An extra the parser rejects is never refused, because no 1.10.13 consumer acts o
 
 ## Carry-over for 1.11.00
 
-The 1.10.13 rules stop at block major version 11: `heatwaveRefusalActive` is false from v11. The first-transaction balance check and the plain-coinbase rule must also apply at v11 and later in 1.11.00; otherwise both return from block 1,111,112. Add this to `docs/V12_LAUNCH_TODO.md` on the master line (that file is not on the 1.10.x line).
+The 1.10.13 rules stop at block major version 11: `heatwaveRefusalActive` is false from v11. On the 1.11.00 line the first transaction of a block is settled like every other from v11, and a v11 or later coinbase may pay key outputs only (`paysOnlyKeyOutputs`), so neither rule lapses at block 1,111,111. The predicate there parses extras with the 1.10.13 tag table (`parseTransactionExtraAt` at v10) and is checked against the vendored 1.10.13 copy by `HeatwaveRefusalDifferentialTest`.
 
 ## Testnet
 
 The testnet will be reset for v11, so the testnet refusal height 28 and the v10 range 26 to 30 exist for the tests only.
+
+## Scanning a data directory with fuego-chainscan
+
+`fuego-chainscan` reports three findings for every block below v11 between `--from` and `--to`:
+
+| Finding | Meaning |
+|---------|---------|
+| `refused-before-v11` | A regular transaction `heatwaveTransactionRefusedBeforeV11` refuses. The detail names the reason: `input N`, `output N` or `extra` |
+| `coinbase-not-plain` | A coinbase `coinbaseIsPlainBeforeV11` rejects: a non-key output, or a refused input, output or extra |
+| `first-tx-unbalanced` | The first regular transaction of a block has inputs below outputs, by the amount functions `Blockchain::pushBlock` uses |
+
+Blocks of v11 and later are not judged; the Heatwave transactions they carry are valid there. The extra check parses with the tag table released in 1.10.13 (`parseTransactionExtraAt` at block version 10), so it answers what a 1.10.13 node would refuse, whatever the later parsers read.
+
+### Block source
+
+`--data-dir PATH` reads `blocks.dat` and `blockindexes.dat` directly (`testnet_` prefixed with `--testnet`). Both files are opened for reading only; a missing, short or truncated file stops the scan with exit 2 and nothing is created or repaired. This path does not touch the node's RPC, so it is not affected by the `/getblocks.bin` hang recorded in AGENTS.md, and the node can stay stopped. `--daemon-address HOST:PORT` still pages `/getblocks.bin`.
+
+The `/getblocks.bin` handler (`RpcServer::on_get_blocks`) was read and shows no unbounded loop; the hang could not be reproduced without a live node, so it is not fixed here.
+
+### Command for a mainnet data directory
+
+Stop the node first, so the files do not grow during the scan, then run:
+
+```
+fuego-chainscan --data-dir ~/.fuego
+```
+
+Replace `~/.fuego` with the directory that holds `blocks.dat`. Progress goes to stderr every batch; findings and the totals line go to stdout.
+
+Clean output is a totals line with no finding lines before it and no finding counts after the transaction count, and exit status 0:
+
+```
+blocks=<chain height> transactions=<count>
+```
+
+Any `height=... finding=refused-before-v11`, `coinbase-not-plain` or `first-tx-unbalanced` line, or a `<finding>=<count>` entry in the totals line, ends the run with exit status 1. Exit status 2 means the scan could not finish. The older findings (`0x06`, `0x09`, `commitment-output`, `rejected`) use the same output and exit codes; for this refusal only the three above matter.

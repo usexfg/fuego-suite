@@ -8731,3 +8731,23 @@ Owner decision: no consensus changes versus 1.10.11. 1.10.11 was built without `
 | Consensus diff | `git diff 1.10.11 HEAD -- src/CryptoNoteCore src/CryptoNoteConfig.h src/crypto`: 6 hunks, the cache version and five `addSwapFee` deletions; nothing in `CryptoNoteConfig.h` or `src/crypto`. `git diff b8e8400a HEAD` on the same paths is empty (rows 10-16 touch no consensus path) | Claude Sonnet 5.5 (subagent) 2026-12-10 |
 | All tasks done | Rows 1-8 and 10-16 DONE; row 9 TODO before tagging | Claude Sonnet 5.5 (subagent) 2026-12-15 |
 | OKOC gates | Applied; GATE-1: no push, tag or delete, the cache version bump and route removal were requested by the owner | Claude Sonnet 5.5 (subagent) 2026-12-10 |
+
+## fuego-chainscan Heatwave findings
+
+Started 2026-12-16. Branch `claude/chainscan-heatwave`. Scope: `src/CryptoNoteCore/HeatwaveRefusal.h`, `src/ChainScan/*`, `src/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/UnitTests/{ChainScanHeatwaveTest,HeatwaveRefusalDifferentialTest,LocalBlockSourceTest,ReleasedHeatwaveRefusal}.*`, `tests/UnitTests/fixtures/HeatwaveRefusal_1_10_13.h`, `docs/plans/v10-refusal-set.md`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Copy `HeatwaveRefusal.h` from the 1.10.13 hotfix (14973abf) byte for byte into `src/CryptoNoteCore`; it is not wired into master consensus. The master line has no claim-gate port that duplicates it, so nothing was replaced | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
+| 2 | `fuego-chainscan` reports `refused-before-v11` (with an `input N` / `output N` / `extra` reason), `coinbase-not-plain` and `first-tx-unbalanced` for blocks below v11, prints a per-finding count and exits 1 on any. The extra check parses with the frozen 1.10.13 table (`parseTransactionExtraAt` at v10) and keeps its own list of refused field types, because the current parser reads some tag payloads differently from 1.10.13 and the shared predicate would miss refusals there | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
+| 3 | `--data-dir`: `LocalBlockSource` reads `blocks.dat` and `blockindexes.dat` with read-only streams in the `Blockchain::BlockEntry` layout, refuses missing or short files without creating anything, and avoids `/getblocks.bin`. `SwappedVector::open` was not used because it opens the files read-write and recreates them when it cannot open them. The `/getblocks.bin` hang was not reproduced (no live node) and is not fixed | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
+| 4 | Tests (`chain_scan_findings_tests`, 32): `HeatwaveRefusalDifferentialTest` runs the vendored 1.10.13 file (`tests/UnitTests/fixtures`, one line changed to the frozen parser, compiled alone under distinct symbol names) against this tree's predicate and the scan over every extra field, input and output type, HEAT_TERM and other multisig terms, and 40,000 seeded random transactions; `ChainScanHeatwaveTest` covers each finding and the v11 exemption on hand-built blocks; `LocalBlockSourceTest` reads files written by the node's own `SwappedVector<Blockchain::BlockEntry>`, pages past one batch, and checks the files are unchanged and nothing is created | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
+| 5 | Mutation checks: each finding disabled, each reason (input, output, extra) dropped, current parser in place of the frozen one, one refused field type dropped, non-key coinbase output ignored, coinbase extra ignored, balance comparison shifted or disabled, balance applied to every or no transaction, v11 gate removed or shifted, local source start off by one, last-hash registration removed, size check removed, items file opened writable: each fails at least one test. Dropping the alias types survives because 1.10.13 never parses alias tags (documented in `docs/plans/v10-refusal-set.md`) | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
+| 6 | `docs/plans/v10-refusal-set.md` copied from the 1.10.13 hotfix with a usage section: the mainnet command and the output that means clean | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
+
+| Gate | Result |
+|------|--------|
+| Build compiles | `ninja -j2 chain_scan_findings_tests fuego-chainscan` in `build`: clean |
+| Tests pass | `chain_scan_findings_tests` 32/32; `fuego-chainscan --testnet --data-dir` on a stored 5-block chain: exit 1 with one `first-tx-unbalanced`, `--from 3`: exit 0, missing directory: exit 2 |
+| All tasks done | rows 1-6 |
+| Signed | Claude Sonnet 5.5 (Thread H), 2026-12-16 |

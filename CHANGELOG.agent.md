@@ -8502,3 +8502,39 @@ Not proven: a Release (NDEBUG) run of the whole suite; that no other test plants
 | Mutation check | DONE, M1 and M2 caught |
 | Guardian review | NOT DONE |
 | Signed | Claude Code (subagent), 2026-12-11 |
+
+## Opt-in 26-word wallet seed (v11, wallet only)
+
+**Agent**: Claude Sonnet 5.5 (Thread T8)
+**Start date**: 2026-12-17
+**Scope**: owner decision option A. New wallets only, created with `fire_wallet --generate-new-wallet <file> --seed26` or `walletd --generate-container --seed26`. 24 entropy words, one version word, one checksum word. Spend and view keys derive from the 256-bit seed under distinct SHA-512 domain tags. No consensus change; no file under `src/CryptoNoteCore` touched. Format: `docs/wallets/seed-26.md`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `Seed26` module: phrase encode and decode, checksum, version word, key derivation, CSPRNG generation, zeroized seed type | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 2 | Independent Python reference `tests/seed26_reference.py` and vectors (seed, words, spend and view keys, 10 reject cases, 4 legacy 25-word cases) | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 3 | WalletGreen file version 11 for seed wallets only; seed kept in the authenticated container; version 10 files never rewritten; version above 11 refused | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 4 | WalletLegacy file version 3 for seed wallets only; version 2 files never rewritten; version above 3 refused; seed that does not match the wallet keys dropped | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 5 | fire_wallet: `--seed26` create, menu option M restores 25 words (legacy path) or 26 words (new path), `export_keys` shows the 26-word phrase | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 6 | walletd: `--generate-container --seed26` and `--restore-seed26` (phrase on standard input) | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 7 | `generateViewFromSpend` call sites audited and guarded (see below) | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 8 | `seed26_tests` (16 tests) and mutation checks M1 to M13 | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+| 9 | `docs/wallets/seed-26.md` and the v11 release note (GUI and mobile cannot restore 26 words yet) | Claude Sonnet 5.5 (Thread T8) | 2026-12-17 | DONE |
+
+`AccountBase::generateViewFromSpend` call sites:
+- `SimpleWallet.cpp` mnemonic restore: reached only when the phrase is not 26 words. A 26-word phrase takes `restore_seed26_phrase` and `WalletLegacy::initWithSeed26`.
+- `SimpleWallet.cpp` `export_keys`: returns the 26-word phrase before the check when the wallet holds a seed, so a 25-word mnemonic is never derived for a seed wallet.
+- `WalletService.cpp` `generateNewWallet`: the legacy branch is an `else if` after the `seed26 || restoreSeed26` branch, so it never runs for a seed wallet.
+- `Account.cpp` `AccountBase::generate`: called by `WalletLegacy::initAndGenerate`. `--seed26` calls `initWithSeed26` instead.
+
+Mutation checks (each applied, `seed26_tests` rebuilt and run, then reverted): checksum check removed, version check removed, out-of-range check removed, word-count check loosened, unknown word accepted, view tag set to the spend tag, view key taken from `generateViewFromSpend`, legacy wallet created as v11, WalletGreen version bound removed, WalletLegacy always writing v3, WalletLegacy mismatched seed kept, WalletLegacy version bound removed, WalletGreen seed not persisted. All 13 FAIL at least one test.
+
+Not proven: a fire_wallet session against a live node (create, restore and `export_keys` were built but not driven; they need a daemon); an old binary opening a new file (the refusal is tested by a version-12 file, not by an old build); WalletLegacy builds from before this change do not check the file version, so they open a version 3 file as an ordinary wallet and rewrite it as version 2 without the seed.
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE, `ninja -j2` for `SimpleWallet`, `PaymentGateService`, `seed26_tests`, `subaddress_wallet_tests`, `wallet_input_reservation_tests`, `wallet_operations_tests`, `walletd_subaddress_rpc_tests` |
+| Tests pass | DONE, `seed26_tests` 16/16, `subaddress_wallet_tests` 13/13, `wallet_input_reservation_tests` 16/16, `wallet_operations_tests` 9/9, `walletd_subaddress_rpc_tests` 2/2 |
+| Mutation check | DONE, 13 of 13 caught |
+| Guardian review | NOT DONE |
+| Signed | Claude Sonnet 5.5 (Thread T8), 2026-12-17 |

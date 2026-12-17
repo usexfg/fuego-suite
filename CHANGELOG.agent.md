@@ -1,3 +1,26 @@
+## Charming app: display serif titles (Oblata Display stack), body font unchanged (revs 38-39)
+
+**Started**: 2026-12-17
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 39 published and rendered anonymously; rev 38 was an intermediate publish whose embedded font was CSP-blocked, superseded same-session)
+**Scope**: `charming/styles.css`
+
+Owner request: use Oblata Display for titles, keep the current font for body. Findings: Oblata Display (AstridsFont, SIL OFL 1.1, Didone-style serif, single 400 weight, 244 glyphs) is on CDNFonts/GitHub but NOT on Google Fonts. The rev 38 attempt embedded the 19KB woff as a base64 data URI; the live shell CSP blocked it (`font-src 'self' https://charm.ing https://fonts.gstatic.com` does not allow `data:`), so titles silently fell back.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove the blocked data-URI `@font-face` (CSP violation + console error + dead payload) | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 2 | Title stack `--fuego-display: "Oblata Display", "Cormorant Garamond", Georgia, "Times New Roman", serif` applied to h1, card titles, hero label and v12 banner at weight 500; local Oblata installs win, everyone else gets Cormorant Garamond (usexfg.org house display serif) via Google Fonts `@import`, whose file origin (fonts.gstatic.com) the CSP explicitly allows. Body/rows/notes keep `--fuego-font` (Geist stack) | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 3 | Republish rev 39 and verify anonymously: Cormorant 500 loaded, tiles render serif, body family unchanged, zero console errors | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app) | Muse Ember 1.1 Free 2026-12-17 |
+| Tests pass | anonymous rev 39 render: `fonts.check('500 12px "Cormorant Garamond"') == true`, screenshot shows serif h1/card/hero-label titles with sans body, body family still Geist stack, overflow 0, zero console errors (rev 38 CSP font error gone) | Muse Ember 1.1 Free 2026-12-17 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-17 |
+
+---
+
 ## Charming app: liquid glass, AuntPoL window + charts, v12 pair, de-globbed HEAT glyph (revs 36-37)
 
 **Started**: 2026-12-17

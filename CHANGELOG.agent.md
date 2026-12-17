@@ -1,3 +1,30 @@
+## Charming app: layout pass, split difficulty chart, Hearth spot gauge, caps + logo link (rev 40)
+
+**Started**: 2026-12-17
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 40 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner requests: XFG SUPPLY title restored; difficulty chart above the epoch window with the block-activity window kept near the bottom; bottom order v12 windows, then blocks, then AuntPoL; AuntPoL tooltips gone (bar kept) and category name back to Protocol Held; all category names centered and ~2px larger; a simple XFG-per-HEAT / HEAT-per-XFG chart for Hearth; FUEGO RESERVE always capitalised; logo links to usexfg.org.
+
+Layout now, top to bottom: hero, DIFFICULTY, EPOCH AUDIT, XFG SUPPLY, HEAT COLLATERAL, HEARTH FLOOR (+gauge), v12 pair (CDs + Aliases), RECENT BLOCKS, BLOCK ACTIVITY, PROTOCOL HELD.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Split charts: new full-width DIFFICULTY card (line + area fill, last 100 blocks) above EPOCH AUDIT; BLOCK ACTIVITY near the bottom keeps only txn bars + block-time line vs 480s target (difficulty line/legend removed from it) | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 2 | PROTOCOL HELD (full width) moved to the very bottom below RECENT BLOCKS and BLOCK ACTIVITY; verified zero `title` attributes anywhere in the card (tooltips removed in rev 36, re-verified); composition bar + legend kept | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 3 | Hearth spot gauge inside HEARTH FLOOR: current XFG-per-HEAT fill on a 0-16 scale with launch-8 center tick. The single pull carries no per-block price history, so no series is fabricated | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 4 | Card titles centered and bumped 12.5px to 14.5px (v12 banner 13px to 15px); SUPPLY renamed back to XFG SUPPLY | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+| 5 | H1 always `FUEGO RESERVE Network Stats`; logo wrapped in a link to https://usexfg.org (new tab, noopener) | Muse Ember 1.1 Free | 2026-12-17 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | Muse Ember 1.1 Free 2026-12-17 |
+| Tests pass | anonymous rev 40 render: grid order hero > DIFFICULTY > EPOCH > XFG SUPPLY > HEAT COLLATERAL > HEARTH FLOOR > CDs/Aliases > RECENT BLOCKS > BLOCK ACTIVITY > PROTOCOL HELD; card titles center/14.5px; h1 `FUEGO RESERVE Network Stats`; logo href usexfg.org target _blank; Protocol Held titled elements 0 with chart+legend present; gauge fill 50% with legend `1 ΗΞΔŦ = 8.0000 XFG`; activity 100 bars + 1 polyline; overflow 0, zero console errors | Muse Ember 1.1 Free 2026-12-17 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-17 |
+
+---
+
 ## Charming app: display serif titles (Oblata Display stack), body font unchanged (revs 38-39)
 
 **Started**: 2026-12-17

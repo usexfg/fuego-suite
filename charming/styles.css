@@ -87,6 +87,13 @@
   min-width: 0;
 }
 
+#app .fuego-logo-link {
+  display: inline-flex;
+  flex: none;
+  line-height: 0;
+  border-radius: 12px;
+}
+
 #app .fuego-logo {
   width: 52px;
   height: 52px;
@@ -380,9 +387,10 @@
 #app .fuego-card-title {
   margin: 0 0 12px;
   font-family: var(--fuego-display);
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 500;
   letter-spacing: 0.14em;
+  text-align: center;
   text-transform: uppercase;
   color: var(--fuego-accent);
 }
@@ -483,7 +491,7 @@
 #app .fuego-v12-banner {
   padding: 10px 18px;
   font-family: var(--fuego-display);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
   letter-spacing: 0.18em;
   text-align: center;
@@ -569,6 +577,33 @@
   height: 10px;
   flex: none;
   border-radius: 3px;
+}
+
+/* Hearth spot gauge: fill to current XFG-per-HEAT on a 0-16 scale, with
+   the launch ratio (8) as a permanent center tick. */
+#app .fuego-gauge {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(212, 175, 95, 0.12);
+  border: 1px solid var(--fuego-glass-edge);
+  overflow: hidden;
+}
+
+#app .fuego-gauge-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #b9913f, var(--fuego-accent-bright));
+}
+
+#app .fuego-gauge-launch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--fuego-text);
+  opacity: 0.85;
 }
 
 #app .fuego-swatch-dash {

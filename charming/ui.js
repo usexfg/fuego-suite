@@ -3072,10 +3072,72 @@ function auntpolChart(segments) {
   </div>`;
 }
 
-// Block activity chart (bottom of page): difficulty line (own scale),
-// transactions-per-block as half-transparent bars rising from the base of
-// the same plot, and block-time line (own scale) against the 480s target.
-// Built from the same recent_blocks array as the table; no extra calls.
+// Difficulty chart (above the epoch window): difficulty line with a soft
+// area fill under it, oldest to newest, from the same recent_blocks pull.
+function difficultyCard(blocks) {
+  const asc = [...blocks].slice(0, 100).reverse();
+  if (asc.length < 2) return '';
+  const W = 720;
+  const H = 210;
+  const pL = 10;
+  const pR = 10;
+  const pT = 22;
+  const pB = 26;
+  const pW = W - pL - pR;
+  const pH = H - pT - pB;
+  const n = asc.length;
+  const diffs = asc.map((b) => dec(b.difficulty));
+  let dMin = Math.min(...diffs);
+  let dMax = Math.max(...diffs);
+  if (dMax === dMin) dMax = dMin + 1;
+  const dPad = (dMax - dMin) * 0.08;
+  dMin -= dPad;
+  dMax += dPad;
+  const x = (i) => pL + pW * (i / (n - 1));
+  const y = (v) => pT + pH * (1 - (v - dMin) / (dMax - dMin));
+  const line = diffs.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const area = `${pL},${(pT + pH).toFixed(1)} ${line} ${(W - pR).toFixed(1)},${(pT + pH).toFixed(1)}`;
+  const last = diffs[n - 1];
+  return `<section class="fuego-card fuego-card-wide">
+    <h2 class="fuego-card-title">DIFFICULTY</h2>
+    <div class="fuego-chart">
+      <svg class="fuego-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Block difficulty for the last ${n} blocks. Latest ${num(last, 0)}, range ${num(Math.min(...diffs), 0)} to ${num(Math.max(...diffs), 0)}.">
+        <polygon points="${area}" fill="rgba(212,175,95,0.12)"/>
+        <polyline points="${line}" fill="none" stroke="#f0d38a" stroke-width="2"/>
+        <text x="${pL}" y="14" fill="#b0a692" font-size="10">difficulty ${num(Math.max(...diffs), 0)}</text>
+        <text x="${W - pR}" y="14" fill="#b0a692" font-size="10" text-anchor="end">latest ${num(last, 0)}</text>
+        <text x="${pL}" y="${H - 6}" fill="#b0a692" font-size="10">#${num(asc[0].height, 0)}</text>
+        <text x="${W - pR}" y="${H - 6}" fill="#b0a692" font-size="10" text-anchor="end">#${num(asc[n - 1].height, 0)}</text>
+      </svg>
+    </div>
+    <p class="fuego-note">Mining difficulty over the last ${n} blocks, oldest to newest. Latest ${num(last, 0)}.</p>
+  </section>`;
+}
+
+// Hearth spot gauge: the single pull carries no per-block price history,
+// so this plots the current spot against the fixed launch ratio on a
+// 0-16 XFG-per-HEAT scale (launch tick at 8) instead of inventing a series.
+function hearthGauge(xfgPerHeat) {
+  if (xfgPerHeat === null || xfgPerHeat === undefined || !(xfgPerHeat > 0)) return '';
+  const SCALE_MAX = 16;
+  const pct = Math.min(100, (xfgPerHeat / SCALE_MAX) * 100);
+  return `<div class="fuego-chart" role="img" aria-label="Hearth spot ${fixed(xfgPerHeat, 4)} XFG per HEAT against the launch ratio of 8 XFG per HEAT.">
+    <div class="fuego-gauge">
+      <div class="fuego-gauge-fill" style="width:${pct.toFixed(1)}%"></div>
+      <span class="fuego-gauge-launch" style="left:50%"></span>
+    </div>
+    <div class="fuego-chart-legend">
+      <span class="fuego-legend-item">1 ${heatGlyph()} = <strong>${fixed(xfgPerHeat, 4)} XFG</strong></span>
+      <span class="fuego-legend-item">launch <strong>8 XFG</strong></span>
+      <span class="fuego-legend-total">scale 0-16 XFG per ${HEAT_GLYPH}</span>
+    </div>
+  </div>`;
+}
+
+// Block activity chart (near the bottom): transactions-per-block as
+// half-transparent bars rising from the base of the plot, and block-time
+// line (own scale) against the 480s target. Difficulty has its own chart
+// above the epoch window. Same recent_blocks pull; no extra calls.
 function blockActivityCard(blocks) {
   const asc = [...blocks].slice(0, 100).reverse();
   if (asc.length < 2) return '';
@@ -3123,7 +3185,6 @@ function blockActivityCard(blocks) {
     const bx = pL + slot * i + (slot - barW) / 2;
     return `<rect x="${bx.toFixed(1)}" y="${(pT + pH - h).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="rgba(212,175,95,0.38)"/>`;
   }).join('');
-  const diffLine = diffs.map((v, i) => `${x(i).toFixed(1)},${yD(v).toFixed(1)}`).join(' ');
   const timePts = dts
     .map((v, i) => (v === null ? null : `${x(i).toFixed(1)},${yT(v).toFixed(1)}`))
     .filter(Boolean);
@@ -3134,18 +3195,15 @@ function blockActivityCard(blocks) {
   return `<section class="fuego-card fuego-card-wide">
     <h2 class="fuego-card-title">BLOCK ACTIVITY</h2>
     <div class="fuego-chart">
-      <svg class="fuego-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Difficulty and block time for the last ${n} blocks, with transactions per block as bars. Average block time ${avgDt !== null ? `${num(avgDt, 0)} seconds` : 'n/a'} against a 480 second target.">
+      <svg class="fuego-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Transactions per block and block time for the last ${n} blocks, shown as bars. Average block time ${avgDt !== null ? `${num(avgDt, 0)} seconds` : 'n/a'} against a 480 second target.">
         ${bars}
         <line x1="${pL}" x2="${W - pR}" y1="${yTarget.toFixed(1)}" y2="${yTarget.toFixed(1)}" stroke="rgba(244,239,228,0.45)" stroke-width="1" stroke-dasharray="5 5"/>
-        <polyline points="${diffLine}" fill="none" stroke="#f0d38a" stroke-width="2"/>
         ${timePts.length > 1 ? `<polyline points="${timePts.join(' ')}" fill="none" stroke="#86c9a5" stroke-width="1.6"/>` : ''}
-        <text x="${pL}" y="14" fill="#b0a692" font-size="10">difficulty ${num(dMaxRaw, 0)}</text>
         <text x="${W - pR}" y="${(yTarget - 4).toFixed(1)}" fill="#b0a692" font-size="10" text-anchor="end">480s target</text>
         <text x="${pL}" y="${H - 6}" fill="#b0a692" font-size="10">#${num(asc[0].height, 0)}</text>
         <text x="${W - pR}" y="${H - 6}" fill="#b0a692" font-size="10" text-anchor="end">#${num(asc[n - 1].height, 0)}</text>
       </svg>
       <div class="fuego-chart-legend">
-        <span class="fuego-legend-item"><span class="fuego-swatch" style="background:#f0d38a"></span>Difficulty</span>
         <span class="fuego-legend-item"><span class="fuego-swatch" style="background:rgba(212,175,95,0.38)"></span>Txns per block</span>
         <span class="fuego-legend-item"><span class="fuego-swatch" style="background:#86c9a5"></span>Block time</span>
         <span class="fuego-legend-item"><span class="fuego-swatch fuego-swatch-dash"></span>480s target</span>
@@ -3183,9 +3241,11 @@ function frame(inner, meta) {
   root.innerHTML = `<main class="fuego">
     <header class="fuego-head">
       <div class="fuego-brand">
-        <img class="fuego-logo" alt="Fuego emblem" src="${logoImg}">
+        <a class="fuego-logo-link" href="https://usexfg.org" target="_blank" rel="noopener noreferrer" aria-label="Fuego Reserve (usexfg.org)">
+          <img class="fuego-logo" alt="Fuego emblem" src="${logoImg}">
+        </a>
         <div>
-          <h1 class="fuego-title">Fuego Reserve Network Stats</h1>
+          <h1 class="fuego-title">FUEGO RESERVE Network Stats</h1>
           <p class="fuego-sub">${meta}</p>
         </div>
       </div>
@@ -3342,6 +3402,8 @@ function renderSummary(summary) {
   const inner = `<section class="fuego-grid">
     ${hero}
 
+    ${difficultyCard(recentBlocks)}
+
     ${card('EPOCH AUDIT', [
       row('Epoch', num(feePoolInfo.current_epoch_number, 0)),
       barRow('Progress', epochPct, epochPct !== null
@@ -3353,7 +3415,7 @@ function renderSummary(summary) {
       row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} ${heatGlyph()}`),
     ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault.', 'fuego-card-wide')}
 
-    ${card('SUPPLY', [
+    ${card('XFG SUPPLY', [
       row('Emitted', `${num(fmtXfg(xfgSupply.total_supply), 2)} XFG`),
       row('Max supply', `${num(fmtXfg(xfgSupply.max_supply), 2)} XFG`),
       row('Unminted', `${num(fmtXfg(xfgSupply.remaining_supply), 2)} XFG`),
@@ -3378,14 +3440,7 @@ function renderSummary(summary) {
       row('LP shares', num(amm.total_lp_shares, 0)),
       row('Epoch swap fees', `${num(fmtXfg(amm.epoch_swap_fees), 2)} XFG`),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-    ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`, 'fuego-card-wide')}
-
-    ${card('AUNTPOL', [
-      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} ${heatGlyph()}`),
-      row('AuntPoL_Hearth', `${num(auntHearthHeat, 2)} ${heatGlyph()}`),
-      row('AuntPoL XFG', `${num(auntXfgLeg, 2)} XFG`),
-      row('Protocol Owned Wealth Reserve (PWR)', pwrXfg !== null ? `${num(pwrXfg, 2)} XFG` : dash),
-    ], 'Protocol-owned liquidity (AuntPoL) and the Protocol Owned Wealth Reserve (PWR). HEAT legs are shown in HEAT; XFG legs natively in XFG. PWR XFG is removed from circulation, not from supply; the Eternal Flame share is recycled as future block rewards. The bar breaks the held total down in XFG equivalents at the Hearth spot.', 'fuego-card-wide', auntChart)}
+    ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`, 'fuego-card-wide', hearthGauge(xfgPerHeat))}
 
     <section class="fuego-v12">
       <div class="fuego-v12-banner">Coming in v12</div>
@@ -3411,6 +3466,13 @@ function renderSummary(summary) {
     ${blocksCard(recentBlocks)}
 
     ${blockActivityCard(recentBlocks)}
+
+    ${card('PROTOCOL HELD', [
+      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} ${heatGlyph()}`),
+      row('AuntPoL_Hearth', `${num(auntHearthHeat, 2)} ${heatGlyph()}`),
+      row('AuntPoL XFG', `${num(auntXfgLeg, 2)} XFG`),
+      row('Protocol Owned Wealth Reserve (PWR)', pwrXfg !== null ? `${num(pwrXfg, 2)} XFG` : dash),
+    ], 'Protocol-owned liquidity (AuntPoL) and the Protocol Owned Wealth Reserve (PWR). HEAT legs are shown in HEAT; XFG legs natively in XFG. PWR XFG is removed from circulation, not from supply; the Eternal Flame share is recycled as future block rewards. The bar breaks the held total down in XFG equivalents at the Hearth spot.', 'fuego-card-wide', auntChart)}
   </section>`;
 
   const updated = new Date().toLocaleTimeString();

@@ -35,8 +35,11 @@ const mintRateOf = (heat) => {
 /* ---------- tiny view helpers ---------- */
 
 function row(label, value, title) {
+  // Labels are author-controlled constants (some carry the styled HEAT
+  // glyph span), so they are inserted as HTML; values are pre-built HTML
+  // too. The title tooltip is plain text and stays escaped.
   return `<div class="fuego-row"${title ? ` title="${esc(title)}"` : ''}>
-    <span class="fuego-label">${esc(label)}</span>
+    <span class="fuego-label">${label}</span>
     <span class="fuego-value">${value}</span>
   </div>`;
 }
@@ -50,6 +53,16 @@ function card(title, rows, note, extraClass) {
 }
 
 const dash = '<span class="fuego-dim">n/a</span>';
+
+// HEAT glyph per usexfg.org (.heat-glyph): Greek Eta, Xi, Delta + T-bar
+// (U+0397 U+039E U+0394 U+0166), styled gold there (#C5A059, weight 500,
+// 1.05em, 0.04em tracking). Here the glyph span carries the gold-leaf
+// treatment (see styles.css .heat-glyph / .fuego-gold-*); it is the ONLY
+// text the gold leaf is applied to. Written with \u escapes so the exact
+// codepoints survive editors that normalize Greek homoglyphs.
+const HEAT_GLYPH = '\u0397\u039e\u0394\u0166';
+const heatGlyph = (large = false) =>
+  `<span class="heat-glyph fuego-gold ${large ? 'fuego-gold-lg' : 'fuego-gold-sm'}" data-text="${HEAT_GLYPH}" aria-label="${HEAT_GLYPH}">${HEAT_GLYPH}</span>`;
 
 // Recent blocks: a compact explorer table, newest first. Hidden on nodes
 // that predate the recent_blocks group.
@@ -3078,16 +3091,20 @@ function initGoldLeaf() {
     if (!els.length) return;
     const light = document.getElementById('gold-point-light');
     const vh = window.innerHeight || 800;
-    els.forEach((el, i) => {
+    // Light reference is the large hero glyph when present (the display
+    // filter's light), falling back to the first glyph span.
+    const ref = document.querySelector('.fuego-gold-lg') || els[0];
+    const rr = ref.getBoundingClientRect();
+    if (light && lastX !== null) {
+      const lx = Math.max(-50, Math.min(rr.width + 50, lastX - rr.left));
+      const ly = Math.max(-60, Math.min(rr.height + 60, lastY - rr.top));
+      light.setAttribute('x', String(Math.round(lx)));
+      light.setAttribute('y', String(Math.round(ly)));
+    }
+    els.forEach((el) => {
       const r = el.getBoundingClientRect();
       const prog = Math.max(0, Math.min(1, (vh - r.top) / (vh + r.height || 1)));
       el.style.setProperty('--glint-pos', `${(-20 + prog * 140).toFixed(1)}%`);
-      if (light && i === 0 && lastX !== null) {
-        const lx = Math.max(-50, Math.min(r.width + 50, lastX - r.left));
-        const ly = Math.max(-60, Math.min(r.height + 60, lastY - r.top));
-        light.setAttribute('x', String(Math.round(lx)));
-        light.setAttribute('y', String(Math.round(ly)));
-      }
     });
   };
   const schedule = () => {
@@ -3111,7 +3128,7 @@ function frame(inner, meta) {
       <div class="fuego-brand">
         <img class="fuego-logo" alt="Fuego emblem" src="${logoImg}">
         <div>
-          <h1 class="fuego-title fuego-gold" data-text="Fuego Reserve Network Stats">Fuego Reserve Network Stats</h1>
+          <h1 class="fuego-title">Fuego Reserve Network Stats</h1>
           <p class="fuego-sub">${meta}</p>
         </div>
       </div>
@@ -3119,7 +3136,7 @@ function frame(inner, meta) {
     ${inner}
     <footer class="fuego-foot">
       Data source: <code>fuegod</code> · <code>get_network_summary</code> single-pull aggregate
-      (HΞ∆Ŧ nominal values, TVL and epoch audit).<br>
+      (${heatGlyph()} nominal values, TVL and epoch audit).<br>
       Auto-refreshes when a new block arrives. The chain tip is checked once a minute and the full
       summary is re-pulled only when the height advances.
     </footer>
@@ -3176,7 +3193,7 @@ function renderSummary(summary) {
   const legacyDeposits = fmtXfg(info.full_deposit_amount);
 
   // HEAT/XFG both directions. The pool reserves are the source of truth and
-  // keep the launch 8,000 XFG / 1,000 HΞ∆Ŧ seed at exactly 8 XFG per HΞ∆Ŧ.
+  // keep the launch 8,000 XFG / 1,000 ΗΞΔŦ seed at exactly 8 XFG per ΗΞΔŦ.
   const reserveXfg = fmtXfg(amm.reserve_xfg);
   const reserveHeat = fmtHeat(amm.reserve_heat);
   const spotFromPool = reserveXfg > 0 ? reserveHeat / reserveXfg : null;
@@ -3192,21 +3209,21 @@ function renderSummary(summary) {
     return heatPerXfg ? 1 / heatPerXfg : null;
   })();
 
-  // PWR wealth reserve in HΞ∆Ŧ nominal: the HΞ∆Ŧ vault plus the XFG vault
+  // PWR wealth reserve in ΗΞΔŦ nominal: the ΗΞΔŦ vault plus the XFG vault
   // valued at the Hearth spot.
   const pwrNominal = heatPerXfg
     ? fmtHeat(pwr.vault_swf_heat) + fmtXfg(pwr.vault_swf_xfg) * heatPerXfg
     : null;
 
-  // Value nominal: HΞ∆Ŧ. An XFG amount is valued at the pool spot and shown
+  // Value nominal: ΗΞΔŦ. An XFG amount is valued at the pool spot and shown
   // with the underlying XFG in a dim reference so nothing is lost.
   const heatCell = (xfgAtomic) => {
     if (!heatPerXfg) return dash;
     const heat = fmtXfg(xfgAtomic) * heatPerXfg;
     const xfg = fmtXfg(xfgAtomic);
     return xfg === 0
-      ? `${num(heat, 2)} HΞ∆Ŧ`
-      : `${num(heat, 2)} HΞ∆Ŧ <span class="fuego-ref">${num(xfg, 2)} XFG</span>`;
+      ? `${num(heat, 2)} ${heatGlyph()}`
+      : `${num(heat, 2)} ${heatGlyph()} <span class="fuego-ref">${num(xfg, 2)} XFG</span>`;
   };
 
   // TVL: AMM reserves + locked CD HEAT, valued in XFG at the pool spot.
@@ -3233,7 +3250,7 @@ function renderSummary(summary) {
       ? totalTvlXfg * xfgSpotUsd
       : null;
 
-  // The hero reads in HΞ∆Ŧ nominal: TVL in USD divided by the HEARTHSTONE
+  // The hero reads in ΗΞΔŦ nominal: TVL in USD divided by the HEARTHSTONE
   // reference. This is a purchasing-power unit of account, not HEAT supply.
   const tvlHeat =
     totalTvlUsd !== null && hearthstone > 0
@@ -3252,20 +3269,20 @@ function renderSummary(summary) {
     : `${num(fmtXfg(ethereal.ethereal_xfg), 7)} XFG`;
   const aliasAddress = (a) => (a.address ? shortHash(a.address) : 'address pending sync');
 
-  const heroText = tvlHeat !== null ? `${num(tvlHeat, 2)} HΞ∆Ŧ` : null;
+  const heroNum = tvlHeat !== null ? num(tvlHeat, 2) : null;
   const hero = `<section class="fuego-hero">
-    <div class="fuego-hero-label">Total value locked · HΞ∆Ŧ nominal</div>
-    ${heroText !== null
-      ? `<div class="fuego-hero-value fuego-gold" data-text="${esc(heroText)}">${esc(heroText)}</div>`
+    <div class="fuego-hero-label">Total value locked · ${heatGlyph()} nominal</div>
+    ${heroNum !== null
+      ? `<div class="fuego-hero-value">${heroNum} ${heatGlyph(true)}</div>`
       : `<div class="fuego-hero-value">${dash}</div>`}
     <div class="fuego-hero-sub">
       ${totalTvlUsd !== null ? `<span>≈ $${num(totalTvlUsd, 2)}${hearthstone > 0 ? ` at HEARTHSTONE $${fixed(hearthstone, 4)}` : ''}</span>` : ''}
-      <span>Hearth ${num(reserveXfg, 2)} XFG / ${num(reserveHeat, 2)} HΞ∆Ŧ</span>
-      <span>CDs ${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ</span>
+      <span>Hearth ${num(reserveXfg, 2)} XFG / ${num(reserveHeat, 2)} ${heatGlyph()}</span>
+      <span>CDs ${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} ${heatGlyph()}</span>
     </div>
-    <p class="fuego-caveat">*HΞ∆Ŧ is used here only as a purchasing-power unit of account:
+    <p class="fuego-caveat">*${heatGlyph()} is used here only as a purchasing-power unit of account:
       TVL in USD ÷ HEARTHSTONE. It is a display reference and should not be conflated
-      with, nor read as indicative of, actual HΞ∆Ŧ supply.*</p>
+      with, nor read as indicative of, actual ${heatGlyph()} supply.*</p>
   </section>`;
 
   const inner = `<section class="fuego-grid">
@@ -3279,7 +3296,7 @@ function renderSummary(summary) {
       row('Swap fees this epoch', `${num(fmtXfg(feePoolInfo.current_epoch_swap_fees), 2)} XFG`),
       row('CD yield pool', `${num(fmtXfg(feePoolInfo.fee_pool_balance), 2)} XFG`),
       row('Bonus vault', `${num(fmtXfg(feePoolInfo.bonus_vault_balance), 2)} XFG`),
-      row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} HΞ∆Ŧ`),
+      row('CD locked', `${num(fmtHeat(feePoolInfo.total_cd_locked), 2)} ${heatGlyph()}`),
     ], 'Per-epoch accounting: swap fees collected this epoch feed the CD yield pool and bonus vault.', 'fuego-card-wide')}
 
     ${card('SUPPLY', [
@@ -3290,39 +3307,39 @@ function renderSummary(summary) {
     ], 'Emitted is the chain\'s already-generated total; max supply is the consensus cap.')}
 
     ${card('HEAT COLLATERAL', [
-      row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / HΞ∆Ŧ` : dash),
-      row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} HΞ∆Ŧ`),
-      row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, 'Total XFG used to mint HΞ∆Ŧ'),
+      row('Mint Rate', mintRate !== null ? `${num(mintRate, 4)} XFG / ${heatGlyph()}` : dash),
+      row('Supply', `${num(fmtHeat(heat.heat_supply), 2)} ${heatGlyph()}`),
+      row('Total XFG', `${num(totalBurnedXfg, 2)} XFG`, `Total XFG used to mint ${HEAT_GLYPH}`),
       row('PWR', `${num(pwrLegXfg, 2)} XFG${pwrLegShare !== null ? ` · ${num(pwrLegShare, 1)}%` : ''}`),
       row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
-    ], 'XFG used to mint HΞ∆Ŧ: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.')}
+    ], `XFG used to mint ${heatGlyph()}: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.`)}
 
     ${card('CDs', [
-      row('HΞ∆Ŧ in CDs', `${num(fmtHeat(heat.heat_on_deposit), 2)} HΞ∆Ŧ`),
+      row(`${heatGlyph()} in CDs`, `${num(fmtHeat(heat.heat_on_deposit), 2)} ${heatGlyph()}`),
       row('Est APY', has(feePoolInfo.est_apy) ? `${show(feePoolInfo.est_apy)}%` : dash, 'Annualized from the last settled per-epoch CD rate; realized fee yield, not a promise'),
       row('Legacy deposits (withdraw!)', legacyDeposits > 0
         ? `<span class="fuego-warn">${num(legacyDeposits, 2)} XFG</span>`
         : `${num(legacyDeposits, 2)} XFG`, 'Pre-HEAT deposits: withdraw them'),
-    ], 'HΞ∆Ŧ locked in certificates of deposit. Legacy deposits predate the HEAT CD system and should be withdrawn.')}
+    ], `${heatGlyph()} locked in certificates of deposit. Legacy deposits predate the HEAT CD system and should be withdrawn.`)}
 
     ${card('HEARTH FLOOR', [
       row('XFG reserve', `${num(reserveXfg, 2)} XFG`),
-      row('HΞ∆Ŧ reserve', `${num(reserveHeat, 2)} HΞ∆Ŧ`),
+      row(`${heatGlyph()} reserve`, `${num(reserveHeat, 2)} ${heatGlyph()}`),
       row('HEARTHSTONE', hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash),
       row('XFG spot', xfgSpotUsd > 0 ? `$${fixed(xfgSpotUsd, 4)}` : dash),
-      row('1 HΞ∆Ŧ', xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : dash),
-      row('1 XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} HΞ∆Ŧ` : dash),
+      row(`1 ${heatGlyph()}`, xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : dash),
+      row('1 XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} ${heatGlyph()}` : dash),
       row('LP shares', num(amm.total_lp_shares, 0)),
       row('Epoch swap fees', `${num(fmtXfg(amm.epoch_swap_fees), 2)} XFG`),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-    ], 'Launch ratio 1 HΞ∆Ŧ = 8 XFG (8:1); the inverse is 0.125 HΞ∆Ŧ per XFG (1:8). The pool reserves set the spot.', 'fuego-card-wide')}
+    ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`, 'fuego-card-wide')}
 
 
     ${card('PROTOCOL HELD', [
-      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} HΞ∆Ŧ`, 'Protocol-owned liquidity in the Hearth pool'),
-      row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} HΞ∆Ŧ`, 'Protocol-owned HΞ∆Ŧ position'),
+      row('AuntPoL', `${num(fmtHeat(auditHearth.protocol_lp_value_heat), 2)} ${heatGlyph()}`, 'Protocol-owned liquidity in the Hearth pool'),
+      row('AuntPoL_Hearth', `${num(fmtHeat(auditTreasury.heat_reserve ?? treasury.treasury_heat_reserve), 2)} ${heatGlyph()}`, `Protocol-owned ${HEAT_GLYPH} position`),
       row('AuntPoL XFG', heatCell(auditTreasury.pending_xfg ?? treasury.treasury_balance)),
-      row('PWR wealth reserve', pwrNominal !== null ? `${num(pwrNominal, 2)} HΞ∆Ŧ` : dash, `Private Wealth Reserve: ${num(fmtHeat(pwr.vault_swf_heat), 2)} HΞ∆Ŧ vault + ${num(fmtXfg(pwr.vault_swf_xfg), 2)} XFG vault, valued at the Hearth spot`),
+      row('PWR wealth reserve', pwrNominal !== null ? `${num(pwrNominal, 2)} ${heatGlyph()}` : dash, `Private Wealth Reserve: ${num(fmtHeat(pwr.vault_swf_heat), 2)} ${HEAT_GLYPH} vault + ${num(fmtXfg(pwr.vault_swf_xfg), 2)} XFG vault, valued at the Hearth spot`),
     ], 'Protocol-held liquidity: the protocol-owned positions (AuntPoL) and the Private Wealth Reserve (PWR). PWR XFG is removed from circulation, not from supply; the Eternal Flame share is recycled as future block rewards.')}
 
     ${card('ALIASES', [

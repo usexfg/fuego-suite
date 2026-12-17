@@ -84,12 +84,27 @@
   text-wrap: balance;
 }
 
-/* Gold-leaf typography (title + hero value only; data text stays flat).
-   Layer order: metallic gradient fill on the element, Z-extrusion on
-   ::before (data-text, behind), specular glint sweep on ::after.
-   The bevel is computed by the single hidden SVG filter #gold-leaf-emboss
-   in the DOM (see ui.js frame()). No text-shadow on the gradient element
-   itself: it would render over the transparent fill and muddy the gold. */
+/* Gold-leaf typography: applied ONLY to the HEAT glyph token
+   (.heat-glyph spans, per usexfg.org), never to titles, numbers or data
+   text. Layer order: metallic gradient fill on the element, Z-extrusion
+   on ::before (data-text, behind), specular glint sweep on ::after.
+   The bevel is computed by the single hidden SVG filter
+   #gold-leaf-emboss in the DOM (see ui.js frame()), large glyph only.
+   No text-shadow on
+   the gradient element itself: it would render over the transparent
+   fill and muddy the gold. */
+#app .heat-glyph {
+  /* usexfg.org .heat-glyph spec: weight 500, 1.05em, 0.04em tracking.
+     Site color is flat var(--gold) #C5A059; here the glyph carries the
+     foil gradient instead. Body font is inherited (site uses Golos Text,
+     which this self-contained app does not fetch). */
+  font-weight: 500;
+  font-size: 1.05em;
+  font-style: normal;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
 #app .fuego-gold {
   position: relative;
   isolation: isolate;
@@ -122,7 +137,39 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+#app .fuego-gold-lg {
   filter: url(#gold-leaf-emboss);
+}
+
+/* Inline glyphs at body size: foil gradient only (brighter stop range so
+   thin strokes survive at 11-14px). The SVG bevel, extrusion and glint
+   pseudos verified as melting small glyphs, so they are reserved for the
+   large hero glyph. Base color matches the site token (#C5A059 there,
+   --fuego-accent here) in case background-clip is unsupported. */
+#app .fuego-gold-sm {
+  background-image: linear-gradient(
+    135deg,
+    #a97c2f 0%,
+    #e8c96a 30%,
+    #fff3b8 50%,
+    #e5be5c 72%,
+    #a97c2f 100%
+  );
+  background-image: linear-gradient(
+    in oklch 135deg,
+    oklch(52% 0.11 78) 0%,
+    oklch(80% 0.14 88) 30%,
+    color(display-p3 1 0.95 0.72) 50%,
+    oklch(76% 0.13 86) 72%,
+    oklch(52% 0.11 78) 100%
+  );
+}
+
+#app .fuego-gold-sm::before,
+#app .fuego-gold-sm::after {
+  display: none;
 }
 
 /* Extrusion: same glyphs via data-text, pushed behind the foil layer.
@@ -142,7 +189,8 @@
   pointer-events: none;
 }
 
-/* Glint: diagonal specular sweep, driven by --glint-pos (scroll/pointer). */
+/* Glint: diagonal specular sweep, driven by --glint-pos (scroll/pointer).
+   Large glyph only; inline glyphs hide ::after above. */
 #app .fuego-gold::after {
   content: attr(data-text);
   position: absolute;
@@ -161,7 +209,7 @@
 }
 
 @media (max-width: 480px) {
-  #app .fuego-gold {
+  #app .fuego-gold-lg {
     -webkit-text-stroke: 0.35px rgba(212, 166, 76, 0.35);
   }
 }

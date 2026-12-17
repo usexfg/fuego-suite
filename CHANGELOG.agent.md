@@ -1,3 +1,28 @@
+## Charming app: gold leaf corrected to the HEAT glyph only (revs 34-35)
+
+**Started**: 2026-12-16
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 35 published and rendered anonymously; rev 34 was an intermediate publish superseded same-session)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner correction: the gold-leaf treatment from rev 33 was scoped wrong. It belongs on the HEAT glyph only, per usexfg.org details. Checked the live site: `.heat-glyph` is `ΗΞΔŦ` (U+0397 U+039E U+0394 U+0166), weight 500, 1.05em, 0.04em tracking, gold `#C5A059`. The app's previous `HΞ∆Ŧ` used Latin H + U+2206 increment and did not match.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove gold leaf from the title and hero value (flat warm off-white restored); hero number renders plain, only its HEAT glyph is styled | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 2 | Single glyph source: `HEAT_GLYPH = '\u0397\u039e\u0394\u0166'` (escape-safe) + `heatGlyph()` helper; every rendered HEAT token (24 instances: hero, labels, rows, notes, footer) is now a `.heat-glyph` span with `data-text`/`aria-label`, per site spec. Tooltips keep the plain glyph as attribute text | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 3 | Large hero glyph keeps the full gold-leaf stack (oklch/display-p3 gradient, SVG bevel filter, ::before extrusion, ::after glint, pointer-tracked light via `.fuego-gold-lg` reference) | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 4 | Inline glyphs: A/B zoom screenshots showed the small-size SVG filter + extrusion pseudos melting 11-14px glyphs (striped/squished) while the gradient alone stays crisp. Inline `.fuego-gold-sm` is therefore foil-gradient-only with a brighter stop range, no filter/extrusion/glint; the extra small filter was removed (one filter in DOM) | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+| 5 | `row()` labels are now inserted as HTML (author constants; some carry the glyph span); title tooltips remain escaped plain text. Republish rev 35 and verify anonymously | Muse Ember 1.1 Free | 2026-12-16 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | Muse Ember 1.1 Free 2026-12-16 |
+| Tests pass | anonymous rev 35 render: title/hero-value have no `.fuego-gold`, 24 glyph spans all at site codepoints, large glyph filter `url(#gold-leaf-emboss)`, small glyphs filter `none` + `::before display:none`, exactly one SVG filter, overflow 0, zero console errors; zoom screenshots confirm clean inline glyphs | Muse Ember 1.1 Free 2026-12-16 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-16 |
+
+---
+
 ## Charming app: gold-leaf typography on title and TVL hero (rev 33)
 
 **Started**: 2026-12-16

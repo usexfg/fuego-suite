@@ -68,9 +68,10 @@
 #define TX_EXTRA_ALIAS                      0xEA
 #define TX_EXTRA_ALIAS_RELEASE              0xEC
 #define TX_EXTRA_ALIAS_TRANSFER             0xED
-// #define TX_EXTRA_COLD_MIGRATION             0xCE  // REMOVED: COLD migration
-// #define TX_EXTRA_LEGACY_BOND               0xCB  // REMOVED: no bond claims exist
-// #define TX_EXTRA_LEGACY_BOND_CLAIM         0xCC  // REMOVED: no bond claims exist
+// Parsed only in blocks below v11, which keep the 1.10.13 tag table.
+#define TX_EXTRA_COLD_MIGRATION             0xCE
+#define TX_EXTRA_LEGACY_BOND                0xCB
+#define TX_EXTRA_LEGACY_BOND_CLAIM          0xCC
 #define TX_EXTRA_DEPOSIT_SECRET             0xD5
 #define TX_EXTRA_CD_BONUS_CLAIM             0xD6  // v11+: per-input BV-backed bonus claim
 // 0xF_ tags: Hearth AMM (v11+)
@@ -235,28 +236,23 @@ struct TransactionExtraAliasTransfer {
   bool isValid() const;
 };
 
-// REMOVED: COLD migration struct
-// struct TransactionExtraColdMigration {
-//   Crypto::Hash originalTxHash;
-//   Crypto::Hash commitment;
-//   uint64_t amount;
-//   uint32_t term;
-//   uint8_t targetChainId;
-//   bool serialize(ISerializer& serializer);
-// };
+struct TransactionExtraColdMigration {
+  Crypto::Hash originalTxHash;
+  Crypto::Hash commitment;
+  uint64_t amount;
+  uint32_t term;
+  uint8_t targetChainId;
+};
 
-// REMOVED: legacy bonds (0xCB/0xCC) — no bond claims exist
-// struct TransactionExtraLegacyBond {
-//   Crypto::Hash originalTxHash;
-//   uint64_t amount;
-//   uint32_t originalCreationHeight;
-//   bool serialize(ISerializer& serializer);
-// };
-// 
-// struct TransactionExtraLegacyBondClaim {
-//   uint64_t claimedInterest;
-//   bool serialize(ISerializer& serializer);
-// };
+struct TransactionExtraLegacyBond {
+  Crypto::Hash originalTxHash;
+  uint64_t amount;
+  uint32_t originalCreationHeight;
+};
+
+struct TransactionExtraLegacyBondClaim {
+  uint64_t claimedInterest;
+};
 
 // v11+: per-input BV-backed CD bonus claim. The input at `inputIndex` must be a
 // TransactionInputCommitmentSpend; `claimedBonus` is drawn from the BONUS_VAULT
@@ -583,7 +579,7 @@ bool addDepositSecretToExtra(std::vector<uint8_t>& tx_extra,
 bool getDepositSecretFromExtra(const std::vector<uint8_t>& tx_extra,
                                 TransactionExtraDepositSecret& out);
 
-typedef boost::variant<CryptoNote::TransactionExtraPadding, CryptoNote::TransactionExtraPublicKey, CryptoNote::TransactionExtraAdditionalPubKeys, CryptoNote::TransactionExtraJanusBase, CryptoNote::TransactionExtraNonce, CryptoNote::TransactionExtraMergeMiningTag, CryptoNote::tx_extra_message, CryptoNote::TransactionExtraTTL, CryptoNote::TransactionExtraMinerBasketVote, CryptoNote::TransactionExtraMinerParadioVote, CryptoNote::TransactionExtraAliasRegistration, CryptoNote::TransactionExtraAliasRelease, CryptoNote::TransactionExtraAliasTransfer, CryptoNote::TransactionExtraHeatCommitment, /* TransactionExtraSimpleCD REMOVED */ /* TransactionExtraColdCommitment REMOVED */ /* TransactionExtraColdMigration REMOVED */ /* TransactionExtraDepositReceipt REMOVED */ CryptoNote::TransactionExtraBurnReceipt, /* TransactionExtraLegacyBond REMOVED */ /* TransactionExtraLegacyBondClaim REMOVED */ CryptoNote::TransactionExtraCdBonusClaim, CryptoNote::TransactionExtraAmmSwap, CryptoNote::TransactionExtraAmmAddLiquidity, CryptoNote::TransactionExtraAmmRemoveLiquidity, CryptoNote::TransactionExtraAmmCompound, CryptoNote::TransactionExtraAmmClaim, CryptoNote::TransactionExtraHeatMintAuth, CryptoNote::TransactionExtraHeatSendAuth, CryptoNote::TransactionExtraAmmSwapAuth, CryptoNote::TransactionExtraLpAddAuth, CryptoNote::TransactionExtraLpRemoveAuth, CryptoNote::TransactionExtraOrderPlace, CryptoNote::TransactionExtraOrderCancel, CryptoNote::TransactionExtraMarketBuyAuth, CryptoNote::TransactionExtraMarketSellAuth, CryptoNote::TransactionExtraLimitDeposit, CryptoNote::TransactionExtraLimitWithdraw, CryptoNote::TransactionExtraAuntPolFund, CryptoNote::TransactionExtraCdCreationFee, CryptoNote::TransactionExtraRemintBurn, CryptoNote::TransactionExtraAuntPolFee, CryptoNote::TransactionExtraHeatDust> TransactionExtraField;
+typedef boost::variant<CryptoNote::TransactionExtraPadding, CryptoNote::TransactionExtraPublicKey, CryptoNote::TransactionExtraAdditionalPubKeys, CryptoNote::TransactionExtraJanusBase, CryptoNote::TransactionExtraNonce, CryptoNote::TransactionExtraMergeMiningTag, CryptoNote::tx_extra_message, CryptoNote::TransactionExtraTTL, CryptoNote::TransactionExtraMinerBasketVote, CryptoNote::TransactionExtraMinerParadioVote, CryptoNote::TransactionExtraAliasRegistration, CryptoNote::TransactionExtraAliasRelease, CryptoNote::TransactionExtraAliasTransfer, CryptoNote::TransactionExtraHeatCommitment, /* TransactionExtraSimpleCD REMOVED */ /* TransactionExtraColdCommitment REMOVED */ /* TransactionExtraColdMigration REMOVED */ /* TransactionExtraDepositReceipt REMOVED */ CryptoNote::TransactionExtraBurnReceipt, /* TransactionExtraLegacyBond REMOVED */ /* TransactionExtraLegacyBondClaim REMOVED */ CryptoNote::TransactionExtraCdBonusClaim, CryptoNote::TransactionExtraAmmSwap, CryptoNote::TransactionExtraAmmAddLiquidity, CryptoNote::TransactionExtraAmmRemoveLiquidity, CryptoNote::TransactionExtraAmmCompound, CryptoNote::TransactionExtraAmmClaim, CryptoNote::TransactionExtraHeatMintAuth, CryptoNote::TransactionExtraHeatSendAuth, CryptoNote::TransactionExtraAmmSwapAuth, CryptoNote::TransactionExtraLpAddAuth, CryptoNote::TransactionExtraLpRemoveAuth, CryptoNote::TransactionExtraOrderPlace, CryptoNote::TransactionExtraOrderCancel, CryptoNote::TransactionExtraMarketBuyAuth, CryptoNote::TransactionExtraMarketSellAuth, CryptoNote::TransactionExtraLimitDeposit, CryptoNote::TransactionExtraLimitWithdraw, CryptoNote::TransactionExtraAuntPolFund, CryptoNote::TransactionExtraCdCreationFee, CryptoNote::TransactionExtraRemintBurn, CryptoNote::TransactionExtraAuntPolFee, CryptoNote::TransactionExtraHeatDust, CryptoNote::TransactionExtraColdMigration, CryptoNote::TransactionExtraLegacyBond, CryptoNote::TransactionExtraLegacyBondClaim> TransactionExtraField;
 
 template<typename T>
 bool findTransactionExtraFieldByType(const std::vector<TransactionExtraField>& tx_extra_fields, T& field) {
@@ -598,8 +594,7 @@ bool findTransactionExtraFieldByType(const std::vector<TransactionExtraField>& t
 }
 
 bool parseTransactionExtra(const std::vector<uint8_t>& tx_extra, std::vector<TransactionExtraField>& tx_extra_fields);
-// Parses as blocks of `blockMajorVersion` do: before v11 tag 0x1D is an unknown
-// tag, so parsing stops there and fails, as it did before the tag existed.
+// Blocks below v11 parse with the tag table released in 1.10.13.
 bool parseTransactionExtraAt(const std::vector<uint8_t>& tx_extra, std::vector<TransactionExtraField>& tx_extra_fields,
                              uint8_t blockMajorVersion);
 bool writeTransactionExtra(std::vector<uint8_t>& tx_extra, const std::vector<TransactionExtraField>& tx_extra_fields);

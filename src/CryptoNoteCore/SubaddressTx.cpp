@@ -299,7 +299,7 @@ bool validateSubaddressTxExtra(
 
   const bool mustCarryJanusBase = janusBaseRequired && hasKeyInput(tx);
   std::vector<TransactionExtraField> fields;
-  if (!parseTransactionExtra(tx.extra, fields)) {
+  if (!parseTransactionExtraAt(tx.extra, fields, blockMajorVersion)) {
     return mustCarryJanusBase ? fail("a key-input transaction extra must parse once the janus base is required") : true;
   }
 

@@ -257,6 +257,49 @@ TEST_F(WalletOutputsTest, ASplitIntoTooManyNotesIsRefusedNotAllocated) {
                std::invalid_argument);
 }
 
+TEST_F(WalletOutputsTest, TheRemainderOutputsCountTowardTheSplitBound) {
+  const uint64_t topHeatNote = noteDenominations(AssetType::HEAT).front();
+  const uint64_t topXfgNote = noteDenominations(AssetType::XFG).front();
+  const uint64_t topHeatBill = parameters::HEAT_BILL_DENOMINATIONS.front();
+  const uint64_t smallestHeatNote = smallestNote(AssetType::HEAT);
+  const uint64_t smallestXfgNote = smallestNote(AssetType::XFG);
+  const uint64_t smallestHeatBill = parameters::HEAT_BILL_DENOMINATIONS.back();
+  uint64_t unpaid = 0;
+
+  EXPECT_EQ(kMaxNotesPerSplit, heatOutputAmounts(kMaxNotesPerSplit * topHeatNote, BLOCK_MAJOR_VERSION_11, unpaid).size());
+  EXPECT_EQ(kMaxNotesPerSplit, xfgPayoutAmounts(kMaxNotesPerSplit * topXfgNote, BLOCK_MAJOR_VERSION_11, unpaid).size());
+  EXPECT_EQ(kMaxNotesPerSplit, heatOutputAmounts(kMaxNotesPerSplit * topHeatBill, BLOCK_MAJOR_VERSION_10, unpaid).size());
+
+  EXPECT_THROW(heatOutputAmounts(kMaxNotesPerSplit * topHeatNote + smallestHeatNote, BLOCK_MAJOR_VERSION_11, unpaid),
+               std::invalid_argument);
+  EXPECT_THROW(xfgPayoutAmounts(kMaxNotesPerSplit * topXfgNote + smallestXfgNote, BLOCK_MAJOR_VERSION_11, unpaid),
+               std::invalid_argument);
+  EXPECT_THROW(heatOutputAmounts(kMaxNotesPerSplit * topHeatBill + smallestHeatBill, BLOCK_MAJOR_VERSION_10, unpaid),
+               std::invalid_argument);
+
+  const uint64_t severalSmallerHeatNotes = topHeatNote - smallestHeatNote;
+  EXPECT_THROW(heatOutputAmounts(kMaxNotesPerSplit * topHeatNote + severalSmallerHeatNotes, BLOCK_MAJOR_VERSION_11, unpaid),
+               std::invalid_argument);
+  const uint64_t severalSmallerXfgNotes = topXfgNote - smallestXfgNote;
+  EXPECT_THROW(xfgPayoutAmounts(kMaxNotesPerSplit * topXfgNote + severalSmallerXfgNotes, BLOCK_MAJOR_VERSION_11, unpaid),
+               std::invalid_argument);
+  const uint64_t severalSmallerBills = topHeatBill - smallestHeatBill;
+  EXPECT_THROW(heatOutputAmounts(kMaxNotesPerSplit * topHeatBill + severalSmallerBills, BLOCK_MAJOR_VERSION_10, unpaid),
+               std::invalid_argument);
+
+  const uint64_t belowSmallestBill = smallestHeatBill - 1;
+  EXPECT_EQ(kMaxNotesPerSplit,
+            heatOutputAmounts(kMaxNotesPerSplit * topHeatBill + belowSmallestBill, BLOCK_MAJOR_VERSION_10, unpaid).size());
+}
+
+TEST_F(WalletOutputsTest, ChangeWhoseRemainderOutputsExceedTheBoundIsNotSettled) {
+  const uint64_t topXfgNote = noteDenominations(AssetType::XFG).front();
+  const uint64_t fee = mainnet.minimumFee(BLOCK_MAJOR_VERSION_11, 0);
+  XfgChange change;
+  const uint64_t tooManyNotes = kMaxNotesPerSplit * topXfgNote + smallestNote(AssetType::XFG);
+  EXPECT_FALSE(settleXfgChange(mainnet, tooManyNotes + fee, 0, fee, BLOCK_MAJOR_VERSION_11, change));
+}
+
 TEST_F(WalletOutputsTest, ChangeThatWrappedBelowZeroIsNotSettled) {
   XfgChange change;
   const uint64_t wrapped = 5 - 7ull;

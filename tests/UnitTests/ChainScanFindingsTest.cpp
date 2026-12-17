@@ -61,11 +61,10 @@ TEST(ChainScanFindings, OrdinaryTransactionHasNoFindings) {
   EXPECT_TRUE(kindsOf(keyInputTransaction(2), BLOCK_MAJOR_VERSION_10, false, false).empty());
 }
 
-TEST(ChainScanFindings, JanusBaseBeforeV11IsReportedAndRejected) {
+TEST(ChainScanFindings, JanusBaseBeforeV11IsReportedNotRejected) {
   Transaction tx = keyInputTransaction(2);
   addJanusBasesToExtra(tx.extra, {randomPoint()});
-  EXPECT_EQ(kindsOf(tx, BLOCK_MAJOR_VERSION_10, false, false),
-            (Kinds{ChainScanFindingKind::JanusBase, ChainScanFindingKind::RejectedByRules}));
+  EXPECT_EQ(kindsOf(tx, BLOCK_MAJOR_VERSION_10, false, false), (Kinds{ChainScanFindingKind::JanusBase}));
 }
 
 TEST(ChainScanFindings, WellFormedPerOutputKeysAtV11AreReportedNotRejected) {
@@ -186,7 +185,7 @@ TEST_F(ChainScannerLoop, PagesThroughTheWholeChainOnce) {
   const ScanTotals totals = scanChain(chain, currency, ScanRange{}, recorder.findings(), recorder.messages());
   EXPECT_EQ(totals.blocks, 11u);
   EXPECT_EQ(recorder.janusHeights, (std::vector<uint32_t>{4, 9}));
-  EXPECT_EQ(totals.findings.at(ChainScanFindingKind::RejectedByRules), 2u);
+  EXPECT_EQ(totals.findings.count(ChainScanFindingKind::RejectedByRules), 0u);
 }
 
 TEST_F(ChainScannerLoop, HonoursTheRange) {

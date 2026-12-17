@@ -9,6 +9,7 @@
 
 #include "LegacySpendCap.h"
 
+#include <algorithm>
 #include <limits>
 #include <tuple>
 
@@ -56,6 +57,8 @@ bool SpendIndex::operator==(const SpendIndex& other) const {
 void LegacySpendCap::clear() {
   m_spent.clear();
   m_eligibleCommitments.clear();
+  m_retiredCommitments.clear();
+  m_commitmentSpendsBeforeRetirement.clear();
 }
 
 uint64_t LegacySpendCap::spentCount(const SpendIndex& index) const {
@@ -63,15 +66,30 @@ uint64_t LegacySpendCap::spentCount(const SpendIndex& index) const {
 }
 
 uint64_t LegacySpendCap::eligibleCommitments(AssetType asset, uint64_t amount) const {
-  return countOf(m_eligibleCommitments, commitmentIndex(asset, amount));
+  const SpendIndex index = commitmentIndex(asset, amount);
+  const uint64_t stillSpendable = std::min(countOf(m_retiredCommitments, index),
+                                           countOf(m_commitmentSpendsBeforeRetirement, index));
+  const uint64_t live = countOf(m_eligibleCommitments, index);
+  return live > std::numeric_limits<uint64_t>::max() - stillSpendable ? std::numeric_limits<uint64_t>::max()
+                                                                      : live + stillSpendable;
 }
 
-void LegacySpendCap::addSpends(const SpendTally& spends) {
-  for (const auto& spend : spends) increase(m_spent, spend.first, spend.second);
+void LegacySpendCap::addSpends(const SpendTally& spends, bool beforeRetirement) {
+  for (const auto& spend : spends) {
+    increase(m_spent, spend.first, spend.second);
+    if (beforeRetirement && spend.first.kind == SpendIndexKind::Commitment) {
+      increase(m_commitmentSpendsBeforeRetirement, spend.first, spend.second);
+    }
+  }
 }
 
-void LegacySpendCap::removeSpends(const SpendTally& spends) {
-  for (const auto& spend : spends) decrease(m_spent, spend.first, spend.second);
+void LegacySpendCap::removeSpends(const SpendTally& spends, bool beforeRetirement) {
+  for (const auto& spend : spends) {
+    decrease(m_spent, spend.first, spend.second);
+    if (beforeRetirement && spend.first.kind == SpendIndexKind::Commitment) {
+      decrease(m_commitmentSpendsBeforeRetirement, spend.first, spend.second);
+    }
+  }
 }
 
 void LegacySpendCap::addEligibleCommitment(AssetType asset, uint64_t amount) {
@@ -82,13 +100,23 @@ void LegacySpendCap::removeEligibleCommitment(AssetType asset, uint64_t amount) 
   decrease(m_eligibleCommitments, commitmentIndex(asset, amount), 1);
 }
 
+void LegacySpendCap::addRetiredCommitment(AssetType asset, uint64_t amount) {
+  increase(m_retiredCommitments, commitmentIndex(asset, amount), 1);
+}
+
+void LegacySpendCap::removeRetiredCommitment(AssetType asset, uint64_t amount) {
+  decrease(m_retiredCommitments, commitmentIndex(asset, amount), 1);
+}
+
 bool LegacySpendCap::admits(const SpendIndex& index, uint64_t newSpends, uint64_t eligible) const {
   const uint64_t spent = spentCount(index);
   return spent <= eligible && newSpends <= eligible - spent;
 }
 
 bool LegacySpendCap::operator==(const LegacySpendCap& other) const {
-  return m_spent == other.m_spent && m_eligibleCommitments == other.m_eligibleCommitments;
+  return m_spent == other.m_spent && m_eligibleCommitments == other.m_eligibleCommitments &&
+         m_retiredCommitments == other.m_retiredCommitments &&
+         m_commitmentSpendsBeforeRetirement == other.m_commitmentSpendsBeforeRetirement;
 }
 
 void LegacySpendCap::Entry::serialize(ISerializer& s) {
@@ -122,9 +150,15 @@ void LegacySpendCap::serialize(ISerializer& s) {
   std::vector<Entry> eligible = entriesOf(m_eligibleCommitments);
   s(spent, "legacy_spent");
   s(eligible, "legacy_eligible_commitments");
+  std::vector<Entry> retired = entriesOf(m_retiredCommitments);
+  std::vector<Entry> spentBeforeRetirement = entriesOf(m_commitmentSpendsBeforeRetirement);
+  s(retired, "legacy_retired_commitments");
+  s(spentBeforeRetirement, "legacy_commitment_spends_before_retirement");
   if (s.type() == ISerializer::INPUT) {
     m_spent = countsOf(spent);
     m_eligibleCommitments = countsOf(eligible);
+    m_retiredCommitments = countsOf(retired);
+    m_commitmentSpendsBeforeRetirement = countsOf(spentBeforeRetirement);
   }
 }
 

@@ -56,6 +56,25 @@ target_link_libraries(note_denomination_tests PRIVATE
 )
 add_test(NAME note_denomination_tests COMMAND note_denomination_tests)
 
+# Blocks below v11 parse tx extra exactly as the 1.10.13 release does.
+add_executable(extra_parse_parity_tests
+    UnitTests/ExtraParseParityTest.cpp
+    UnitTests/Release11013TransactionExtra.cpp
+)
+target_include_directories(extra_parse_parity_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(extra_parse_parity_tests PRIVATE
+    CryptoNoteCore
+    Serialization
+    Common
+    Crypto
+    gtest
+    gtest_main
+)
+add_test(NAME extra_parse_parity_tests COMMAND extra_parse_parity_tests)
+
 # Wallet output and fee shaping around v11: notes, unpaid remainders, change
 # and fee settled together. See src/CryptoNoteCore/WalletOutputs.h.
 add_executable(wallet_outputs_tests
@@ -212,6 +231,29 @@ target_link_libraries(wallet_input_reservation_tests PRIVATE
     gtest_main
 )
 add_test(NAME wallet_input_reservation_tests COMMAND wallet_input_reservation_tests)
+
+add_executable(wallet_pending_balance_tests
+    UnitTests/WalletPendingBalanceTest.cpp
+)
+target_include_directories(wallet_pending_balance_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(wallet_pending_balance_tests PRIVATE
+    Wallet
+    Transfers
+    CryptoNoteCore
+    Serialization
+    Logging
+    Common
+    Crypto
+    System
+    ${Boost_LIBRARIES}
+    gtest
+    gtest_main
+)
+add_test(NAME wallet_pending_balance_tests COMMAND wallet_pending_balance_tests)
 
 # What the console wallet's alias and dev-donation commands send, on the mainnet
 # schedule (testnet aliases pay no fee, so the e2e scenarios cannot cover it).

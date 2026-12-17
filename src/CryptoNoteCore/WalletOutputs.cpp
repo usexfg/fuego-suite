@@ -36,19 +36,29 @@ std::vector<uint64_t> digitSplit(uint64_t amount, uint64_t dustThreshold) {
   return amounts;
 }
 
-bool splitIsBounded(uint64_t amount, uint64_t largestUnit) {
-  return amount / largestUnit <= kMaxNotesPerSplit;
+uint64_t greedyNoteCount(uint64_t amount, const std::vector<uint64_t>& denominations) {
+  uint64_t count = 0;
+  for (uint64_t note : denominations) {
+    count += amount / note;
+    amount %= note;
+  }
+  return count;
 }
 
-void requireBoundedSplit(uint64_t amount, uint64_t largestUnit) {
-  if (!splitIsBounded(amount, largestUnit)) {
+bool splitIsBounded(uint64_t amount, const std::vector<uint64_t>& denominations) {
+  if (amount / denominations.front() > kMaxNotesPerSplit) return false;
+  return greedyNoteCount(amount, denominations) <= kMaxNotesPerSplit;
+}
+
+void requireBoundedSplit(uint64_t amount, const std::vector<uint64_t>& denominations) {
+  if (!splitIsBounded(amount, denominations)) {
     throw std::invalid_argument("amount " + std::to_string(amount) + " would split into more than " +
                                 std::to_string(kMaxNotesPerSplit) + " outputs");
   }
 }
 
 std::vector<uint64_t> heatBillSplit(uint64_t amount) {
-  requireBoundedSplit(amount, parameters::HEAT_BILL_DENOMINATIONS.front());
+  requireBoundedSplit(amount, parameters::HEAT_BILL_DENOMINATIONS);
   std::vector<uint64_t> bills;
   uint64_t rest = amount;
   for (uint64_t bill : parameters::HEAT_BILL_DENOMINATIONS) {
@@ -66,7 +76,7 @@ std::vector<uint64_t> heatBillSplit(uint64_t amount) {
 }
 
 std::vector<uint64_t> noteSplit(AssetType asset, uint64_t amount, uint64_t& unpaid) {
-  requireBoundedSplit(amount, noteDenominations(asset).front());
+  requireBoundedSplit(amount, noteDenominations(asset));
   std::vector<uint64_t> notes;
   unpaid = splitIntoNotes(asset, amount, notes);
   return notes;
@@ -180,9 +190,9 @@ bool settleXfgChange(const Currency& currency, uint64_t available, size_t otherO
     change.amounts = digitSplit(available - requestedFee, currency.defaultDustThreshold());
     return true;
   }
-  if (!splitIsBounded(available, noteDenominations(AssetType::XFG).front())) return false;
   uint64_t fee = std::max(requestedFee, currency.minimumFee(version, otherOutputs));
   while (available >= fee) {
+    if (!splitIsBounded(available - fee, noteDenominations(AssetType::XFG))) return false;
     uint64_t unpaid = 0;
     std::vector<uint64_t> notes = noteSplit(AssetType::XFG, available - fee, unpaid);
     const uint64_t floor = currency.minimumFee(version, otherOutputs + notes.size());

@@ -4905,14 +4905,14 @@ void testLegacySpendCapCountsOnlyRingSpendableCommitments() {
   TEST(VaultCoreTestAccess::pushTx(t.chain, v12Digm));
   TEST(eligible(AssetType::HEAT) == 2);
 
-  // A block before v11 could be spent from by a ring, so these count.
+  // A coinbase before v11 mints outputs that no ring can spend from v11: they are retired, not eligible.
   Transaction oldCoinbaseMint = settlementTx({}, {commitmentOut(parameters::HEAT_TERM), commitmentOut(parameters::DIGM_TERM)}, {});
   oldCoinbaseMint.outputs[0].amount = amount;
   oldCoinbaseMint.inputs.clear();
   oldCoinbaseMint.extra = {0x01};
   auto v10Coinbase = VaultCoreTestAccess::coinbaseBlockWith(oldCoinbaseMint, 2003, BLOCK_MAJOR_VERSION_10);
   TEST(VaultCoreTestAccess::pushCoinbaseTx(t.chain, v10Coinbase));
-  TEST(eligible(AssetType::HEAT) == 4);
+  TEST(eligible(AssetType::HEAT) == 2);
 
   // The index a ring would use holds only a pool marker: nothing there can be spent.
   const uint64_t markerAmount = 13 * parameters::COIN;
@@ -4931,7 +4931,7 @@ void testLegacySpendCapCountsOnlyRingSpendableCommitments() {
   TEST(!VaultCoreTestAccess::legacyCapAdmits(t.chain, spendsMarker, BLOCK_MAJOR_VERSION_11));
   TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, spendsMarker, BLOCK_MAJOR_VERSION_10));
 
-  // Spends fill the HEAT index of `amount` (4 spendable outputs) and no more.
+  // Spends fill the HEAT index of `amount` (2 spendable outputs) and no more.
   auto heatSpend = [&](uint8_t tag) {
     TransactionInputCommitmentSpend in{};
     in.amount = amount;
@@ -4946,14 +4946,14 @@ void testLegacySpendCapCountsOnlyRingSpendableCommitments() {
   };
   const SpendIndex heatIndex{SpendIndexKind::Commitment, AssetType::HEAT, amount};
   std::vector<decltype(VaultCoreTestAccess::blockWith(Transaction{}, 0, 0))> spendBlocks;
-  for (uint8_t tag = 1; tag <= 4; ++tag) {
+  for (uint8_t tag = 1; tag <= 2; ++tag) {
     TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(tag), BLOCK_MAJOR_VERSION_11));
     spendBlocks.push_back(VaultCoreTestAccess::blockWith(heatSpend(tag), 2010 + tag, BLOCK_MAJOR_VERSION_11));
     TEST(VaultCoreTestAccess::pushTx(t.chain, spendBlocks.back()));
   }
-  TEST(VaultCoreTestAccess::legacyCap(t.chain).spentCount(heatIndex) == 4);
-  TEST(!VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(5), BLOCK_MAJOR_VERSION_11));
-  TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(5), BLOCK_MAJOR_VERSION_10));
+  TEST(VaultCoreTestAccess::legacyCap(t.chain).spentCount(heatIndex) == 2);
+  TEST(!VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(3), BLOCK_MAJOR_VERSION_11));
+  TEST(VaultCoreTestAccess::legacyCapAdmits(t.chain, heatSpend(3), BLOCK_MAJOR_VERSION_10));
 
   // Popping everything restores the empty state.
   for (size_t i = spendBlocks.size(); i-- > 0;) VaultCoreTestAccess::popTx(t.chain, spendBlocks[i]);
@@ -4962,6 +4962,53 @@ void testLegacySpendCapCountsOnlyRingSpendableCommitments() {
   VaultCoreTestAccess::popTx(t.chain, v12Digm);
   VaultCoreTestAccess::popCoinbaseTx(t.chain, v12Coinbase);
   VaultCoreTestAccess::popTx(t.chain, userBlock);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == empty);
+}
+
+// Burns made before v11 are refused by every ring from v11 on, so they leave
+// the spend cap's denominator, except as many as key images spent before v11
+// may already have consumed. Popping every block restores the counters exactly.
+void testLegacySpendCapRetiresPreHeatwaveBurns() {
+  TestChain t("legacy_cap_retired_burns", true);
+  TEST(t.ok);
+  const uint64_t amount = 11 * parameters::COIN;
+  const LegacySpendCap empty = VaultCoreTestAccess::legacyCap(t.chain);
+  auto eligible = [&] {
+    return VaultCoreTestAccess::legacyCap(t.chain).eligibleCommitments(AssetType::HEAT, amount);
+  };
+
+  Transaction oldBurns = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM),
+                                            commitmentOut(amount, parameters::HEAT_TERM)}, {});
+  oldBurns.inputs.clear();
+  auto oldBurnBlock = VaultCoreTestAccess::blockWith(oldBurns, 3100, BLOCK_MAJOR_VERSION_10);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, oldBurnBlock));
+  TEST(eligible() == 0);
+
+  Transaction newBurn = settlementTx({}, {commitmentOut(amount, parameters::HEAT_TERM)}, {});
+  newBurn.inputs.clear();
+  auto newBurnBlock = VaultCoreTestAccess::blockWith(newBurn, 3101, BLOCK_MAJOR_VERSION_11);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, newBurnBlock));
+  TEST(eligible() == 1);
+  const LegacySpendCap beforeAnySpend = VaultCoreTestAccess::legacyCap(t.chain);
+
+  Transaction oldSpend = settlementTx({}, {}, {});
+  oldSpend.inputs.clear();
+  TransactionInputCommitmentSpend in{};
+  in.amount = amount;
+  in.outputIndexes = {0};
+  in.keyImage.data[0] = 0x31;
+  oldSpend.inputs.push_back(in);
+  oldSpend.version = TRANSACTION_VERSION_2;
+  oldSpend.signatures.assign(1, std::vector<Crypto::Signature>(1));
+  auto oldSpendBlock = VaultCoreTestAccess::blockWith(oldSpend, 3102, BLOCK_MAJOR_VERSION_10);
+  TEST(VaultCoreTestAccess::pushTx(t.chain, oldSpendBlock));
+  TEST(eligible() == 2);
+
+  VaultCoreTestAccess::popTx(t.chain, oldSpendBlock);
+  TEST(VaultCoreTestAccess::legacyCap(t.chain) == beforeAnySpend);
+  TEST(eligible() == 1);
+  VaultCoreTestAccess::popTx(t.chain, newBurnBlock);
+  VaultCoreTestAccess::popTx(t.chain, oldBurnBlock);
   TEST(VaultCoreTestAccess::legacyCap(t.chain) == empty);
 }
 
@@ -6034,6 +6081,7 @@ int main() {
   testBlockTemplateKeepsLegacySpendCap();
   testLegacySpendCapOffBeforeV11();
   testLegacySpendCapCountsOnlyRingSpendableCommitments();
+  testLegacySpendCapRetiresPreHeatwaveBurns();
   testLegacySpendCapCountsCommitmentTransfers();
   testFailedPushLeavesLegacySpendCapUnchanged();
   testLegacySpendCapSurvivesBlockCacheRoundTrip();

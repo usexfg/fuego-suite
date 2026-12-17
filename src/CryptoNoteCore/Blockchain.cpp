@@ -80,7 +80,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 28  // v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 29  // v29: the legacy spend cap keeps retired commitments and spends before the heatwave (a v28 cache counts retired burns as ring-spendable). v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -3098,12 +3098,34 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const Transaction& tx, const
   return checkLegacySpendCap(tx, SpendTally(), blockMajorVersion);
 }
 
-bool CryptoNote::Blockchain::outputsCountAsRingSpendable(uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase) {
+CryptoNote::Blockchain::RingSpendability CryptoNote::Blockchain::ringSpendabilityOf(
+    uint32_t term, uint8_t creatingBlockVersion, bool minedByCoinbase) {
   if (term == parameters::DEPOSIT_TERM_POOL_XFG || term == parameters::DEPOSIT_TERM_POOL_HEAT) {
-    return false;
+    return RingSpendability::Never;
   }
-  const bool refusedFromV11 = term == parameters::DIGM_TERM || minedByCoinbase;
-  return !(creatingBlockVersion >= BLOCK_MAJOR_VERSION_11 && refusedFromV11);
+  const bool createdBeforeHeatwave = creatingBlockVersion < BLOCK_MAJOR_VERSION_11;
+  const bool refusedFromHeatwave =
+      term == parameters::DIGM_TERM || minedByCoinbase || (term == parameters::HEAT_TERM && createdBeforeHeatwave);
+  if (!refusedFromHeatwave) {
+    return RingSpendability::Live;
+  }
+  return createdBeforeHeatwave ? RingSpendability::RetiredAtHeatwave : RingSpendability::Never;
+}
+
+void CryptoNote::Blockchain::addCreatedCommitment(RingSpendability spendability, AssetType asset, uint64_t amount) {
+  if (spendability == RingSpendability::Live) {
+    m_legacySpendCap.addEligibleCommitment(asset, amount);
+  } else if (spendability == RingSpendability::RetiredAtHeatwave) {
+    m_legacySpendCap.addRetiredCommitment(asset, amount);
+  }
+}
+
+void CryptoNote::Blockchain::removeCreatedCommitment(RingSpendability spendability, AssetType asset, uint64_t amount) {
+  if (spendability == RingSpendability::Live) {
+    m_legacySpendCap.removeEligibleCommitment(asset, amount);
+  } else if (spendability == RingSpendability::RetiredAtHeatwave) {
+    m_legacySpendCap.removeRetiredCommitment(asset, amount);
+  }
 }
 
 bool CryptoNote::Blockchain::commitmentSpendIndex(uint64_t amount, const std::vector<uint32_t>& outputIndexes, SpendIndex& index) const {
@@ -3156,7 +3178,7 @@ bool CryptoNote::Blockchain::legacySpendFitsBesides(const Transaction& tx, const
 
 bool CryptoNote::Blockchain::checkLegacySpendCap(const Transaction& tx, const SpendTally& pending, uint8_t blockMajorVersion) {
   const uint8_t version = blockMajorVersion != 0 ? blockMajorVersion : nextBlockMajorVersion();
-  if (version < BLOCK_MAJOR_VERSION_11) {
+  if (version < LEGACY_SPEND_CAP_MAJOR_VERSION) {
     return true;
   }
   SpendTally spends;
@@ -4052,7 +4074,7 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const Crypto::Has
   }
 
   if (!pushBlock(blockData, transactions, id, bvc, height)) {
-    saveTransactions(transactions, height);
+    saveTransactions(transactions, height, blockData.majorVersion);
     return false;
   }
 
@@ -6550,7 +6572,7 @@ void CryptoNote::Blockchain::popBlock(const Crypto::Hash& blockHash) {
   }
 
   uint32_t height = m_blocks.size(); //height of popped block should be same as number of blocks
-  saveTransactions(transactions, height);
+  saveTransactions(transactions, height, m_blocks.back().bl.majorVersion);
 
   uint32_t poppedHeight = m_blocks.back().height;
   rollbackFciBlock(poppedHeight);
@@ -7082,7 +7104,8 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
     m_auntPolHearthHeatReserve = m_auntPolHearthHeatReserve > UINT64_MAX - heatDust ? UINT64_MAX : m_auntPolHearthHeatReserve + heatDust;
   }
 
-  std::vector<std::pair<AssetType, uint64_t>> eligibleCommitmentsCreated;
+  struct CreatedCommitment { RingSpendability spendability; AssetType asset; uint64_t amount; };
+  std::vector<CreatedCommitment> commitmentsCreated;
   transaction.m_global_output_indexes.resize(transaction.tx.outputs.size());
   for (uint16_t output = 0; output < transaction.tx.outputs.size(); ++output) {
     if (transaction.tx.outputs[output].target.type() == typeid(KeyOutput)) {
@@ -7109,10 +7132,8 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
       ref.commitKey           = commitOut.commitKey;
       ref.term                = commitOut.term;
       amountOutputs.push_back(ref);
-      if (outputsCountAsRingSpendable(commitOut.term, block.bl.majorVersion, transactionIndex.transaction == 0)) {
-        eligibleCommitmentsCreated.emplace_back(classifyCommitmentTermAsset(commitOut.term),
-                                                transaction.tx.outputs[output].amount);
-      }
+      commitmentsCreated.push_back({ringSpendabilityOf(commitOut.term, block.bl.majorVersion, transactionIndex.transaction == 0),
+                                    classifyCommitmentTermAsset(commitOut.term), transaction.tx.outputs[output].amount});
       // Track total XFG locked in CDs
       m_totalCdLocked += transaction.tx.outputs[output].amount;
       // Track DIGM supply for DIGM colored coin outputs
@@ -7398,9 +7419,9 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
 
   SpendTally spends;
   tallyLegacySpends(transaction.tx, spends);
-  m_legacySpendCap.addSpends(spends);
-  for (const auto& created : eligibleCommitmentsCreated) {
-    m_legacySpendCap.addEligibleCommitment(created.first, created.second);
+  m_legacySpendCap.addSpends(spends, block.bl.majorVersion < BLOCK_MAJOR_VERSION_11);
+  for (const auto& created : commitmentsCreated) {
+    addCreatedCommitment(created.spendability, created.asset, created.amount);
   }
 
   guard.commit();
@@ -7539,9 +7560,8 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       }
 
       const uint32_t poppedTerm = ::boost::get<TransactionOutputCommitment>(output.target).term;
-      if (outputsCountAsRingSpendable(poppedTerm, majorVersion, transactionIndex.transaction == 0)) {
-        m_legacySpendCap.removeEligibleCommitment(classifyCommitmentTermAsset(poppedTerm), output.amount);
-      }
+      removeCreatedCommitment(ringSpendabilityOf(poppedTerm, majorVersion, transactionIndex.transaction == 0),
+                              classifyCommitmentTermAsset(poppedTerm), output.amount);
       amountOutputs->second.pop_back();
       if (amountOutputs->second.empty()) {
         m_indexManager.commitmentOutputs().erase(amountOutputs);
@@ -7594,7 +7614,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
 
   SpendTally spends;
   tallyLegacySpends(transaction, spends);
-  m_legacySpendCap.removeSpends(spends);
+  m_legacySpendCap.removeSpends(spends, majorVersion < BLOCK_MAJOR_VERSION_11);
 
   for (size_t inputIndex = 0; inputIndex < transaction.inputs.size(); ++inputIndex) {
     const auto& input = transaction.inputs[inputIndex];
@@ -8266,7 +8286,7 @@ bool CryptoNote::Blockchain::loadTransactions(const Block& block, std::vector<Tr
     if (!m_tx_pool.take_tx(block.transactionHashes[i], transactions[i], transactionSize, fee)) {
       tx_verification_context context;
       for (size_t j = 0; j < i; ++j) {
-        if (!m_tx_pool.add_tx(transactions[i - 1 - j], context, true, height)) {
+        if (!m_tx_pool.add_tx(transactions[i - 1 - j], context, true, height, block.majorVersion)) {
           throw std::runtime_error("CryptoNote::Blockchain::loadTransactions, failed to add transaction to pool");
         }
       }
@@ -8278,10 +8298,10 @@ bool CryptoNote::Blockchain::loadTransactions(const Block& block, std::vector<Tr
   return true;
 }
 
-void CryptoNote::Blockchain::saveTransactions(const std::vector<Transaction>& transactions, uint32_t height) {
+void CryptoNote::Blockchain::saveTransactions(const std::vector<Transaction>& transactions, uint32_t height, uint8_t blockMajorVersion) {
   tx_verification_context context;
   for (size_t i = 0; i < transactions.size(); ++i) {
-    if (!m_tx_pool.add_tx(transactions[transactions.size() - 1 - i], context, true, height)) {
+    if (!m_tx_pool.add_tx(transactions[transactions.size() - 1 - i], context, true, height, blockMajorVersion)) {
       logger(WARNING, BRIGHT_MAGENTA) << "CryptoNote::Blockchain::saveTransactions, failed to add transaction to pool";
     }
   }

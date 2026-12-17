@@ -232,7 +232,7 @@ size_t core::addChain(const std::vector<const IBlock*>& chain) {
       getObjectHash(tx, txHash, blobSize);
       tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
 
-      if (!handleIncomingTransaction(tx, txHash, blobSize, tvc, true, get_block_height(block->getBlock()))) {
+      if (!handleIncomingTransaction(tx, txHash, blobSize, tvc, true, get_block_height(block->getBlock()), block->getBlock().majorVersion)) {
         logger(ERROR, BRIGHT_RED) << "core::addChain() failed to handle transaction " << txHash << " from block " << blocksCounter << "/" << chain.size();
         allTransactionsAdded = false;
         break;
@@ -259,7 +259,7 @@ size_t core::addChain(const std::vector<const IBlock*>& chain) {
   return blocksCounter;
 }
 
-bool core::handle_incoming_tx(const BinaryArray& tx_blob, tx_verification_context& tvc, bool keeped_by_block) { //Deprecated. Should be removed with CryptoNoteProtocolHandler.
+bool core::handle_incoming_tx(const BinaryArray& tx_blob, tx_verification_context& tvc, bool keeped_by_block, uint8_t containingBlockMajorVersion) { //Deprecated. Should be removed with CryptoNoteProtocolHandler.
   tvc = boost::value_initialized<tx_verification_context>();
   //want to process all transactions sequentially
 
@@ -284,7 +284,7 @@ bool core::handle_incoming_tx(const BinaryArray& tx_blob, tx_verification_contex
   uint32_t blockHeight;
   bool ok = getBlockContainingTx(tx_hash, blockId, blockHeight);
   if (!ok) blockHeight = this->get_current_blockchain_height(); //this assumption fails for withdrawals
-  return handleIncomingTransaction(tx, tx_hash, tx_blob.size(), tvc, keeped_by_block, blockHeight);
+  return handleIncomingTransaction(tx, tx_hash, tx_blob.size(), tvc, keeped_by_block, blockHeight, containingBlockMajorVersion);
 }
 
 bool core::get_stat_info(core_stat_info& st_inf) {
@@ -387,7 +387,7 @@ bool core::check_tx_fee(const Transaction& tx, size_t blobSize, uint8_t blockMaj
 	return true;
 }
 
-bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32_t &height) {
+bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32_t &height, uint8_t containingBlockMajorVersion) {
   if (!tx.inputs.size()) {
     logger(ERROR) << "tx with empty inputs, rejected for tx id= " << getObjectHash(tx);
     return false;
@@ -421,7 +421,8 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
   uint8_t ammSwapDirection = 0;
   bool hasHeatMintAuth = false;
   std::string subaddrErr;
-  const uint8_t extraMajorVersion = m_currency.blockMajorVersionAtHeight(height);
+  const uint8_t extraMajorVersion =
+      containingBlockMajorVersion != 0 ? containingBlockMajorVersion : m_currency.blockMajorVersionAtHeight(height);
   if (!validateSubaddressTxExtra(tx, extraMajorVersion, m_currency.janusBaseRequiredAtHeight(height), &subaddrErr)) {
     logger(ERROR) << "tx subaddress extra rejected for tx id= " << getObjectHash(tx) << ": " << subaddrErr;
     return false;
@@ -433,7 +434,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
   }
 
   std::vector<TransactionExtraField> tx_extra_fields;
-  if (parseTransactionExtra(tx.extra, tx_extra_fields)) {
+  if (parseTransactionExtraAt(tx.extra, tx_extra_fields, extraMajorVersion)) {
     for (const auto& field : tx_extra_fields) {
       if (field.type() == typeid(TransactionExtraAmmSwapAuth)) {
         hasAmmSwapAuth = true;
@@ -624,7 +625,7 @@ size_t core::get_blockchain_total_transactions() {
 //  return m_blockchain.get_outs(amount, pkeys);
 //}
 
-bool core::add_new_tx(const Transaction& tx, const Crypto::Hash& tx_hash, size_t blob_size, tx_verification_context& tvc, bool keeped_by_block, uint32_t height) {
+bool core::add_new_tx(const Transaction& tx, const Crypto::Hash& tx_hash, size_t blob_size, tx_verification_context& tvc, bool keeped_by_block, uint32_t height, uint8_t containingBlockMajorVersion) {
   //Locking on m_mempool and m_blockchain closes possibility to add tx to memory pool which is already in blockchain
   std::lock_guard<decltype(m_mempool)> lk(m_mempool);
   LockedBlockchainStorage lbs(m_blockchain);
@@ -638,7 +639,7 @@ bool core::add_new_tx(const Transaction& tx, const Crypto::Hash& tx_hash, size_t
     logger(TRACE) << "tx " << tx_hash << " is already in transaction pool";
     return true;
   }
-  return m_mempool.add_tx(tx, tx_hash, blob_size, tvc, keeped_by_block, height);
+  return m_mempool.add_tx(tx, tx_hash, blob_size, tvc, keeped_by_block, height, containingBlockMajorVersion);
 }
 
 bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficulty_type& diffic, uint32_t& height, const BinaryArray& ex_nonce) {
@@ -1452,20 +1453,20 @@ uint64_t core::depositAmountAtHeight(size_t height) const {
   return m_blockchain.depositAmountAtHeight(height);
 }
 
-bool core::handleIncomingTransaction(const Transaction& tx, const Crypto::Hash& txHash, size_t blobSize, tx_verification_context& tvc, bool keptByBlock, uint32_t height) {
+bool core::handleIncomingTransaction(const Transaction& tx, const Crypto::Hash& txHash, size_t blobSize, tx_verification_context& tvc, bool keptByBlock, uint32_t height, uint8_t containingBlockMajorVersion) {
   if (!check_tx_syntax(tx)) {
     logger(ERROR) << "WRONG TRANSACTION BLOB, Failed to check tx " << txHash << " syntax, rejected";
     tvc.m_verification_failed = true;
     return false;
   }
 
-  if (!check_tx_semantic(tx, keptByBlock, height)) {
+  if (!check_tx_semantic(tx, keptByBlock, height, containingBlockMajorVersion)) {
     logger(ERROR) << "WRONG TRANSACTION BLOB, Failed to check tx " << txHash << " semantic, rejected";
     tvc.m_verification_failed = true;
     return false;
   }
 
-  bool r = add_new_tx(tx, txHash, blobSize, tvc, keptByBlock, height);
+  bool r = add_new_tx(tx, txHash, blobSize, tvc, keptByBlock, height, containingBlockMajorVersion);
   if (tvc.m_verification_failed) {
     if (!tvc.m_tx_fee_too_small) {
       logger(ERROR) << "Transaction verification failed: " << txHash;

@@ -570,7 +570,7 @@ const uint32_t UPGRADE_HEIGHT_V10 =
 const uint32_t UPGRADE_HEIGHT_V11 =
     1111111; //{HEATWAVE}  HEAT + HEARTH exchange
 const uint32_t UPGRADE_HEIGHT_V12 =
-    2666666; //{SILENTFIRE}  HEAT CDs + unified outputs + hidden amounts + MLSAG
+    2000000; //{SILENTFIRE}  HEAT CDs + unified outputs + hidden amounts + MLSAG
              //+ BP+
 const uint32_t CD_ACTIVATION_HEIGHT = UPGRADE_HEIGHT_V12;
 // Testnet schedule. v12 starts after 1000 so v11 rules (Hearth auction after the
@@ -674,6 +674,7 @@ const uint8_t BLOCK_MAJOR_VERSION_10 = 10;
 const uint8_t BLOCK_MAJOR_VERSION_11 = 11;
 const uint8_t BLOCK_MAJOR_VERSION_12 =
     12; // HEAT CDs + unified output/input types + hidden amounts + MLSAG
+const uint8_t LEGACY_SPEND_CAP_MAJOR_VERSION = BLOCK_MAJOR_VERSION_11;
 const uint8_t BLOCK_MAJOR_VERSION_13 = 13; // Deprecated: orderbook moved to v11
 
 inline bool funsaSubaddressActivated(uint8_t blockMajorVersion) {

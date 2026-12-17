@@ -131,6 +131,8 @@ void Configuration::initOptions(boost::program_options::options_description& des
       ("container-password,p", po::value<std::string>(), "container password")
       ("container-password-file", po::value<std::string>(), "read container password from an owner-only file")
       ("generate-container,g", "generate new container file with one wallet and exit")
+      ("seed26", "with --generate-container: create the wallet from a new 26-word seed")
+      ("restore-seed26", "with --generate-container: restore the wallet from a 26-word seed read from standard input")
       ("view-key", po::value<std::string>(),"Generate a wallet container with this secret view <key>")
       ("spend-key", po::value<std::string>(),"Generate a wallet container with this secret spend <key>")
       ("daemon,d", "run as daemon in Unix or as service in Windows")
@@ -219,6 +221,18 @@ void Configuration::init(const boost::program_options::variables_map& options) {
 
   if (options.count("generate-container") != 0) {
     generateNewContainer = true;
+  }
+
+  seed26 = options.count("seed26") != 0;
+  restoreSeed26 = options.count("restore-seed26") != 0;
+  if ((seed26 || restoreSeed26) && !generateNewContainer) {
+    throw ConfigurationError("seed26 and restore-seed26 need generate-container");
+  }
+  if (seed26 && restoreSeed26) {
+    throw ConfigurationError("Use either seed26 or restore-seed26, not both");
+  }
+  if ((seed26 || restoreSeed26) && (!secretSpendKey.empty() || !secretViewKey.empty())) {
+    throw ConfigurationError("seed26 and restore-seed26 cannot be combined with spend-key or view-key");
   }
 
   if (options.count("address") != 0) {

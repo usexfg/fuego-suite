@@ -50,6 +50,8 @@ struct WalletConfiguration
   std::string walletPassword;
   std::string secretSpendKey;
   std::string secretViewKey;
+  bool seed26 = false;
+  bool restoreSeed26 = false;
 };
 
 void generateNewWallet(const CryptoNote::Currency &currency, const WalletConfiguration &conf, Logging::ILogger &logger, System::Dispatcher &dispatcher);

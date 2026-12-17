@@ -40,6 +40,7 @@
 #include "WalletLegacy/WalletHelper.h"
 #include "Transfers/IBlockchainSynchronizer.h"
 
+#include "Wallet/Seed26.h"
 #include <Logging/LoggerRef.h>
 #include <Logging/LoggerManager.h>
 
@@ -106,7 +107,7 @@ namespace CryptoNote
     bool run_console_handler();
 
     bool new_wallet(const std::string &wallet_file, const std::string& password);
-    bool new_wallet(Crypto::SecretKey &secret_key, Crypto::SecretKey &view_key, const std::string &wallet_file, const std::string& password);
+    bool new_wallet(Crypto::SecretKey &secret_key, Crypto::SecretKey &view_key, const std::string &wallet_file, const std::string& password, const Seed26::SecretSeed* seed26 = nullptr);
     bool open_wallet(const std::string &wallet_file, const std::string& password);
     bool close_wallet();
 
@@ -207,6 +208,7 @@ namespace CryptoNote
  std::string generate_mnemonic(Crypto::SecretKey &);
     void log_incorrect_words(std::vector<std::string>);
     bool is_valid_mnemonic(std::string &, Crypto::SecretKey &);
+    bool restore_seed26_phrase(const std::string &, Seed26::SecretSeed &);
 
 
     //---------------- IWalletLegacyObserver -------------------------
@@ -266,6 +268,7 @@ namespace CryptoNote
   private:
     std::string m_wallet_file_arg;
     std::string m_generate_new;
+    bool m_seed26 = false;
     std::string m_import_new;
     std::string m_import_path;
 

@@ -10,6 +10,7 @@ namespace cn = CryptoNote;
 namespace {
   const command_line::arg_descriptor<std::string> arg_wallet_file = { "wallet-file", "Use wallet <arg>", "" };
   const command_line::arg_descriptor<std::string> arg_generate_new_wallet = { "generate-new-wallet", "Generate new wallet and save it to <arg>", "" };
+  const command_line::arg_descriptor<bool>        arg_seed26 = { "seed26", "Create the new wallet from a 26-word seed (use with --generate-new-wallet)", false };
   const command_line::arg_descriptor<std::string> arg_daemon_address = { "daemon-address", "Use daemon instance at <host>:<port>", "" };
   const command_line::arg_descriptor<std::string> arg_daemon_host = { "daemon-host", "Use daemon instance at host <arg> instead of localhost", "" };
   const command_line::arg_descriptor<std::string> arg_password = { "password", "Wallet password", "", true };

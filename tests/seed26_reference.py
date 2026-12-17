@@ -6,6 +6,8 @@ import sys
 
 ENGLISH_HEADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "Mnemonics", "english.h")
 VECTOR_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "seed26_vectors.txt")
+LEGACY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "legacy25_vectors.txt")
+REJECT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "seed26_rejects.txt")
 
 WORD_COUNT = 1626
 ENTROPY_WORDS = 24
@@ -114,13 +116,66 @@ def fixed_seeds():
     return seeds
 
 
+def phrase_from_indices(indices, words):
+    return "-".join(words[i] for i in indices)
+
+
+def reject_vectors(words):
+    base = entropy_indices(hashlib.sha256(b"fuego-seed26-test-vector-1").digest())
+    valid = base + [VERSION_V1]
+    valid.append(checksum_index(valid))
+    rows = []
+    for version in (0, 2, WORD_COUNT - 1):
+        indices = base + [version]
+        indices.append(checksum_index(indices))
+        rows.append(("UnknownVersionWord", phrase_from_indices(indices, words)))
+    oversized = [WORD_COUNT - 1] * ENTROPY_WORDS + [VERSION_V1]
+    oversized.append(checksum_index(oversized))
+    rows.append(("EntropyOutOfRange", phrase_from_indices(oversized, words)))
+    shifted_checksum = valid[:-1] + [(valid[-1] + 1) % WORD_COUNT]
+    rows.append(("BadChecksum", phrase_from_indices(shifted_checksum, words)))
+    changed_entropy = list(valid)
+    changed_entropy[3] = (changed_entropy[3] + 1) % WORD_COUNT
+    rows.append(("BadChecksum", phrase_from_indices(changed_entropy, words)))
+    swapped = list(valid)
+    swapped[0], swapped[1] = swapped[1], swapped[0]
+    rows.append(("BadChecksum", phrase_from_indices(swapped, words)))
+    rows.append(("WrongWordCount", phrase_from_indices(valid[:-1], words)))
+    rows.append(("WrongWordCount", phrase_from_indices(valid + [0], words)))
+    unknown = phrase_from_indices(valid, words).split("-")
+    unknown[5] = "notaseedword"
+    rows.append(("UnknownWord", "-".join(unknown)))
+    return rows
+
+
+def legacy25_words(spend, words):
+    out = []
+    for offset in range(0, 32, 4):
+        w = int.from_bytes(spend[offset:offset + 4], "little")
+        w1 = w % WORD_COUNT
+        w2 = ((w // WORD_COUNT) + w1) % WORD_COUNT
+        w3 = (((w // WORD_COUNT) // WORD_COUNT) + w2) % WORD_COUNT
+        out.extend([words[w1], words[w2], words[w3]])
+    prefixes = "".join(word[:4] for word in out).encode("utf-8")
+    import zlib
+    out.append(out[zlib.crc32(prefixes) % len(out)])
+    return " ".join(out)
+
+
 def main():
     words = load_words()
+    legacy = ["%s\t%s" % (seed.hex(), legacy25_words(seed, words).replace(" ", "-")) for seed in fixed_seeds()[:4]]
+    with open(LEGACY_FILE, "w", encoding="utf-8") as out:
+        out.write("\n".join(legacy) + "\n")
     lines = ["\t".join(vector(seed, words)) for seed in fixed_seeds()]
     os.makedirs(os.path.dirname(VECTOR_FILE), exist_ok=True)
     with open(VECTOR_FILE, "w", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")
     sys.stdout.write("wrote %d vectors to %s\n" % (len(lines), VECTOR_FILE))
+    rejects = ["\t".join(row) for row in reject_vectors(words)]
+    with open(REJECT_FILE, "w", encoding="utf-8") as out:
+        out.write("\n".join(rejects) + "\n")
+    sys.stdout.write("wrote %d reject vectors to %s\n" % (len(rejects), REJECT_FILE))
 
 
 if __name__ == "__main__":

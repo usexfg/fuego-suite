@@ -158,6 +158,12 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
 ---
 
+## Wallets: opt-in 26-word seed
+
+New wallets can be created from a 26-word seed (24 entropy words, a version word and a checksum word) with `fire_wallet --generate-new-wallet <file> --seed26` or `walletd --generate-container --seed26`. The spend and view keys derive independently from one 256-bit seed. This is wallet-only and changes no consensus rule. Existing wallets, wallet files and 25-word seeds are unchanged, and a legacy wallet file is never rewritten into the new format.
+
+GUI and mobile wallets cannot restore 26 words yet, so this seed type is a CLI and walletd feature for now. Format and key derivation: `docs/wallets/seed-26.md`.
+
 ## Infrastructure & tooling
 
 - `IndexManager` delegates blockchain indices; async `rebuildCache`.

@@ -43,6 +43,9 @@
 #include "CryptoNoteCore/Currency.h"
 #include "Wallet/WalletErrors.h"
 #include "Wallet/WalletGreen.h"
+#include "Wallet/Seed26.h"
+#include <openssl/crypto.h>
+#include <iostream>
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteBasic.h"
 #include "CryptoNoteConfig.h"
@@ -578,6 +581,25 @@ namespace PaymentService
     replaceWalletFiles(path, tempFilePath);
   }
 
+  bool readSeed26FromStandardInput(Logging::LoggerRef &log, Seed26::SecretSeed &seed)
+  {
+    std::string phrase;
+    if (!std::getline(std::cin, phrase))
+    {
+      log(Logging::ERROR, Logging::BRIGHT_RED) << "No 26-word seed on standard input";
+      return false;
+    }
+    const Seed26::DecodeResult decoded = Seed26::decodePhrase(phrase);
+    OPENSSL_cleanse(&phrase[0], phrase.size());
+    if (decoded.error != Seed26::DecodeError::None)
+    {
+      log(Logging::ERROR, Logging::BRIGHT_RED) << "Invalid 26-word seed: " << Seed26::describe(decoded.error);
+      return false;
+    }
+    seed = decoded.seed;
+    return true;
+  }
+
   /* Generate a new wallet (-g) or import a new wallet if the secret keys have been specified */
   void generateNewWallet(
       const CryptoNote::Currency &currency,
@@ -595,9 +617,31 @@ namespace PaymentService
 
     std::string address;
 
+    if (conf.seed26 || conf.restoreSeed26)
+    {
+      Seed26::SecretSeed seed;
+      if (conf.restoreSeed26 && !readSeed26FromStandardInput(log, seed))
+      {
+        return;
+      }
+      if (conf.seed26)
+      {
+        seed = Seed26::generateSeed();
+      }
+
+      CryptoNote::WalletGreen *seedWallet = static_cast<CryptoNote::WalletGreen *>(wallet);
+      address = seedWallet->initializeWithSeed26(conf.walletFile, conf.walletPassword, seed);
+
+      log(Logging::INFO, Logging::BRIGHT_WHITE) << "New 26-word seed wallet created. Address: " << address;
+      if (conf.seed26)
+      {
+        std::cout << "Seed (26 words): " << Seed26::encodePhrase(seed) << std::endl;
+        std::cout << "Write this seed down now. It is not shown again. GUI and mobile wallets cannot restore a 26-word seed yet." << std::endl;
+      }
+    }
     /* Create a new address and container since both view key and spend key
      have not been specified */
-    if (conf.secretSpendKey.empty() && conf.secretViewKey.empty())
+    else if (conf.secretSpendKey.empty() && conf.secretViewKey.empty())
     {
       log(Logging::INFO, Logging::BRIGHT_WHITE) << "Generating new deterministic wallet";
 

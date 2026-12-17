@@ -244,8 +244,7 @@ namespace CryptoNote
 
   bool tx_memory_pool::add_tx(const Transaction &tx, /*const Crypto::Hash& tx_prefix_hash,*/ const Crypto::Hash &id, size_t blobSize, tx_verification_context &tvc, bool keptByBlock, uint32_t height, uint8_t containingBlockMajorVersion)
   {
-    const uint8_t newestKnownMajorVersion = std::max(containingBlockMajorVersion, m_validator.nextBlockMajorVersion());
-    const bool judgedByItsBlock = keptByBlock && newestKnownMajorVersion >= BLOCK_MAJOR_VERSION_11;
+    const bool judgedByItsBlock = keptByBlock;
 
     if (!check_inputs_types_supported(tx))
     {
@@ -299,10 +298,10 @@ namespace CryptoNote
     // against the tip and takes the XFG surplus; before v11 it is inputs minus
     // outputs. Admitting outputs above inputs for mint and swap tags let the
     // fee underflow into the block template's coinbase.
-    // From v11 a transaction of a received block is judged by pushBlock under
-    // that block's own version; the next block's rules here could refuse a valid
-    // block from a branch that forks below an upgrade height. Before v11 the
-    // pool refuses it as it always did.
+    // A transaction of a received block is judged by pushBlock under that
+    // block's own version; the next block's rules here could refuse a valid
+    // block, and below v11 the relay-only refusal of Heatwave tags would split
+    // from 1.10.13, which parses those extras as unknown and accepts them.
     uint64_t fee = 0;
     const bool settlesInNextBlock = m_validator.checkTransactionSettlement(tx, fee);
     if (!settlesInNextBlock)

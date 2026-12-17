@@ -790,6 +790,56 @@ void testMainnetActivationHeight() {
   TEST(!mainnet.heatwaveRefusalActive(mainnet.upgradeHeight(BLOCK_MAJOR_VERSION_11), BLOCK_MAJOR_VERSION_11));
 }
 
+
+std::vector<uint8_t> extraWithPublicKeyThen(uint8_t tag) {
+  Crypto::PublicKey publicKey;
+  Crypto::SecretKey secretKey;
+  Crypto::generate_keys(publicKey, secretKey);
+  std::vector<uint8_t> extra{TX_EXTRA_TAG_PUBKEY};
+  extra.insert(extra.end(), publicKey.data, publicKey.data + sizeof(publicKey.data));
+  extra.push_back(tag);
+  for (uint8_t byte = 1; byte <= 8; ++byte) extra.push_back(byte);
+  return extra;
+}
+
+bool keptByBlockThenBlockConnects(uint32_t height, uint8_t tag) {
+  TestNode node;
+  if (!node.ok || !node.mineUpTo(height)) return false;
+  if (node.nextTemplate().majorVersion != BLOCK_MAJOR_VERSION_10) return false;
+  const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
+  const uint64_t minimumFee = node.currency.minimumFee(BLOCK_MAJOR_VERSION_10);
+  const Transaction tx = node.signedSpend(source, source.amount - minimumFee, extraWithPublicKeyThen(tag));
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  const bool relayed = node.daemonCore->handle_incoming_tx(toBinaryArray(tx), tvc, true, BLOCK_MAJOR_VERSION_10) &&
+                       !tvc.m_verification_failed;
+  return relayed && node.blockWithTransactionsConnects({tx}) && node.height() == height + 1;
+}
+
+void testReceivedV10BlockWithTagsOnlyTheHeatwaveParserReadsStillConnects() {
+  for (uint32_t height : {TESTNET_REFUSAL_HEIGHT - 2, TESTNET_REFUSAL_HEIGHT}) {
+    TEST_NAMED("0x10 heat dust", keptByBlockThenBlockConnects(height, TX_EXTRA_HEAT_DUST));
+    TEST_NAMED("0x0D remint burn", keptByBlockThenBlockConnects(height, TX_EXTRA_REMINT_BURN));
+  }
+}
+
+void testTemplateSkipsKeptTransactionTheRefusalRuleRefuses() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(TESTNET_REFUSAL_HEIGHT));
+  const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
+  const uint64_t minimumFee = node.currency.minimumFee(BLOCK_MAJOR_VERSION_10);
+  Transaction refused = node.signedSpend(source, source.amount - minimumFee, {});
+  refused.outputs[0].target = boost::value_initialized<TransactionOutputCommitment>();
+  node.signAgain(refused, source);
+  TEST(heatwaveTransactionRefusedBeforeV11(refused));
+
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  TEST(node.daemonCore->m_mempool.add_tx(refused, tvc, true, node.height(), BLOCK_MAJOR_VERSION_10));
+  TEST(node.daemonCore->m_mempool.get_transactions_count() == 1);
+  const Block templated = node.nextTemplate();
+  TEST(templated.transactionHashes.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -811,6 +861,8 @@ int main() {
   testFirstTransactionOfBlockMustBalance();
   testFirstTransactionOfBlockMustBalanceAtV11();
   testFirstTransactionStaysUncheckedBelowTheRefusalHeight();
+  testReceivedV10BlockWithTagsOnlyTheHeatwaveParserReadsStillConnects();
+  testTemplateSkipsKeptTransactionTheRefusalRuleRefuses();
   fprintf(stderr, "=== Heatwave refusal tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

@@ -535,7 +535,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
       break;
     }
   }
-  if (m_currency.heatwaveRefusalActive(height, m_blockchain.getBlockMajorVersionForHeight(height)) && heatwaveTransactionRefusedBeforeV11(tx)) {
+  if (m_currency.heatwaveRefusalActive(height, extraMajorVersion) && heatwaveTransactionRefusedBeforeV11(tx)) {
     logger(ERROR) << "tx carries a Heatwave item refused below v11, rejected for tx id= " << getObjectHash(tx);
     return false;
   }

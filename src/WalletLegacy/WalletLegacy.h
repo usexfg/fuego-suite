@@ -61,6 +61,8 @@ public:
   virtual void initAndGenerate(const std::string& password) override;
   virtual void initAndLoad(std::istream& source, const std::string& password) override;
   virtual void initWithKeys(const AccountKeys& accountKeys, const std::string& password) override;
+  void initWithSeed26(const Seed26::SecretSeed& seed, const std::string& password, bool restoring);
+  bool seed26Phrase(std::string& phrase);
   virtual void shutdown() override;
   virtual void reset() override;
   virtual bool checkWalletPassword(std::istream& source, const std::string& password) override;
@@ -242,6 +244,7 @@ public:
 
   std::map<std::string, BurnDepositSecret> m_burnDepositSecrets;
   std::map<std::string, AfkLockSecret> m_afkLockSecrets;
+  Seed26::SeedSlot m_seedSlot;
 
   // Pending burn deposit secrets (before transaction hash is known)
   Crypto::SecretKey m_pendingBurnSecret;

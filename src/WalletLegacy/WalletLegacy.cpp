@@ -260,6 +260,46 @@ void WalletLegacy::initWithKeys(const AccountKeys& accountKeys, const std::strin
   m_observerManager.notify(&IWalletLegacyObserver::initCompleted, std::error_code());
 }
 
+void WalletLegacy::initWithSeed26(const Seed26::SecretSeed& seed, const std::string& password, bool restoring) {
+  {
+    std::unique_lock<std::mutex> stateLock(m_cacheMutex);
+
+    if (m_state != NOT_INITIALIZED) {
+      throw std::system_error(make_error_code(error::ALREADY_INITIALIZED));
+    }
+
+    Seed26::DerivedKeys derived;
+    if (!Seed26::deriveKeys(seed, derived)) {
+      throw std::system_error(make_error_code(error::KEY_GENERATION_ERROR));
+    }
+
+    AccountKeys keys;
+    keys.address.spendPublicKey = derived.spendPublicKey;
+    keys.address.viewPublicKey = derived.viewPublicKey;
+    keys.spendSecretKey = derived.spendSecretKey;
+    keys.viewSecretKey = derived.viewSecretKey;
+
+    m_account.setAccountKeys(keys);
+    m_account.set_createtime(restoring ? ACCOUN_CREATE_TIME_ACCURACY : time(nullptr));
+    m_seedSlot.seed = seed;
+    m_seedSlot.present = true;
+    m_password = password;
+
+    initSync();
+  }
+
+  m_observerManager.notify(&IWalletLegacyObserver::initCompleted, std::error_code());
+}
+
+bool WalletLegacy::seed26Phrase(std::string& phrase) {
+  std::unique_lock<std::mutex> lock(m_cacheMutex);
+  if (!m_seedSlot.present) {
+    return false;
+  }
+  phrase = Seed26::encodePhrase(m_seedSlot.seed);
+  return true;
+}
+
 void WalletLegacy::initAndLoad(std::istream& source, const std::string& password) {
   std::unique_lock<std::mutex> stateLock(m_cacheMutex);
 
@@ -299,6 +339,7 @@ void WalletLegacy::doLoad(std::istream& source) {
 
     std::string cache;
     WalletLegacySerializer serializer(m_account, m_transactionsCache, m_afkLockSecrets);
+    serializer.attachSeedSlot(&m_seedSlot);
     serializer.deserialize(source, m_password, cache);
 
     initSync();
@@ -442,6 +483,7 @@ void WalletLegacy::doSave(std::ostream& destination, bool saveDetailed, bool sav
     std::unique_lock<std::mutex> lock(m_cacheMutex);
 
     WalletLegacySerializer serializer(m_account, m_transactionsCache, m_afkLockSecrets);
+    serializer.attachSeedSlot(&m_seedSlot);
     std::string cache;
 
     if (saveCache) {
@@ -2022,6 +2064,7 @@ std::string WalletLegacy::getReserveProof(const uint64_t &reserve, const std::st
 bool WalletLegacy::checkWalletPassword(std::istream& source, const std::string& password) {
   std::unique_lock<std::mutex> lock(m_cacheMutex);
   WalletLegacySerializer serializer(m_account, m_transactionsCache, m_afkLockSecrets);
+    serializer.attachSeedSlot(&m_seedSlot);
   return serializer.deserialize(source, password);
 }
 

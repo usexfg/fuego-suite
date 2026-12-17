@@ -36,6 +36,13 @@ using namespace Common;
 namespace {
 
 const uint32_t WALLET_SERIALIZATION_VERSION = 2;
+const uint32_t SEED_WALLET_SERIALIZATION_VERSION = 3;
+
+void throwIfVersionUnsupported(uint32_t version) {
+  if (version > SEED_WALLET_SERIALIZATION_VERSION) {
+    throw std::system_error(make_error_code(CryptoNote::error::WRONG_VERSION));
+  }
+}
 
 bool verifyKeys(const Crypto::SecretKey& sec, const Crypto::PublicKey& expected_pub) {
   Crypto::PublicKey pub;
@@ -86,8 +93,12 @@ void WalletLegacySerializer::serialize(std::ostream& stream, const std::string& 
   // Optional trailing AFK-lock section (inside the encrypted payload).
   std::string afkBlob;
   saveAfkLocks(afkBlob);
-  if (!afkBlob.empty()) {
+  if (!afkBlob.empty() || carriesSeed()) {
     serializer.binary(afkBlob, "afk");
+  }
+
+  if (carriesSeed()) {
+    serializer.binary(seedSlot->seed.data(), Seed26::SEED_BYTES, "seed26");
   }
 
   std::string plain = plainArchive.str();
@@ -95,7 +106,7 @@ void WalletLegacySerializer::serialize(std::ostream& stream, const std::string& 
 
   Crypto::chacha8_iv iv = encrypt(plain, password, cipher);
 
-  uint32_t version = walletSerializationVersion;
+  uint32_t version = carriesSeed() ? SEED_WALLET_SERIALIZATION_VERSION : walletSerializationVersion;
   StdOutputStream output(stream);
   CryptoNote::BinaryOutputStreamSerializer s(output);
   s.beginObject("wallet");
@@ -142,6 +153,7 @@ void WalletLegacySerializer::deserialize(std::istream& stream, const std::string
 
   uint32_t version;
   serializerEncrypted(version, "version");
+  throwIfVersionUnsupported(version);
 
   Crypto::chacha8_iv iv;
   serializerEncrypted(iv, "iv");
@@ -185,12 +197,36 @@ void WalletLegacySerializer::deserialize(std::istream& stream, const std::string
   // Optional trailing AFK-lock section: absent in wallets saved by older
   // binaries (read throws at end-of-stream → caught → empty blob).
   std::string afkBlob;
-  try {
+  if (version >= SEED_WALLET_SERIALIZATION_VERSION) {
     serializer.binary(afkBlob, "afk");
-  } catch (const std::exception&) {
-    afkBlob.clear();
+  } else {
+    try {
+      serializer.binary(afkBlob, "afk");
+    } catch (const std::exception&) {
+      afkBlob.clear();
+    }
   }
   loadAfkLocks(afkBlob);
+
+  if (seedSlot != nullptr) {
+    *seedSlot = Seed26::SeedSlot();
+  }
+  if (version >= SEED_WALLET_SERIALIZATION_VERSION) {
+    loadSeed(serializer);
+  }
+}
+
+void WalletLegacySerializer::loadSeed(CryptoNote::ISerializer& serializer) {
+  Seed26::SecretSeed seed;
+  serializer.binary(seed.data(), Seed26::SEED_BYTES, "seed26");
+
+  Seed26::DerivedKeys derived;
+  const bool matchesWallet = Seed26::deriveKeys(seed, derived) &&
+                             derived.viewPublicKey == account.getAccountKeys().address.viewPublicKey;
+  if (matchesWallet && seedSlot != nullptr) {
+    seedSlot->seed = seed;
+    seedSlot->present = true;
+  }
 }
 
 void WalletLegacySerializer::saveAfkLocks(std::string& blob) {

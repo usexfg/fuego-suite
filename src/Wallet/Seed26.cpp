@@ -16,7 +16,9 @@
 
 #include "Mnemonics/english.h"
 #include "Mnemonics/singleton.h"
+extern "C" {
 #include "crypto/crypto-ops.h"
+}
 
 namespace CryptoNote {
 namespace Seed26 {

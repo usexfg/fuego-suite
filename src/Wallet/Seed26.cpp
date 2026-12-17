@@ -1,0 +1,257 @@
+// Copyright (c) 2017-2026 Fuego Developers
+//
+// This file is part of Fuego.
+
+#include "Seed26.h"
+
+#include <cstring>
+#include <stdexcept>
+#include <unordered_map>
+#include <sstream>
+#include <stdexcept>
+#include <vector>
+
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+
+#include "Mnemonics/english.h"
+#include "Mnemonics/singleton.h"
+#include "crypto/crypto-ops.h"
+#include "crypto/random.h"
+
+namespace CryptoNote {
+namespace Seed26 {
+
+namespace {
+
+const char CHECKSUM_TAG[] = "fuego-seed26-checksum";
+const char SPEND_TAG[] = "fuego-seed26-spend-v1";
+const char VIEW_TAG[] = "fuego-seed26-view-v1";
+const size_t LIMB_COUNT = SEED_BYTES / sizeof(uint32_t);
+
+const Language::Base& wordList() {
+  return *Language::Singleton<Language::English>::instance();
+}
+
+std::vector<uint8_t> digest(const EVP_MD* algorithm, const char* tag, size_t tagSize, const uint8_t* payload,
+                            size_t payloadSize) {
+  std::vector<uint8_t> input(tagSize + payloadSize);
+  std::memcpy(input.data(), tag, tagSize);
+  if (payloadSize != 0) {
+    std::memcpy(input.data() + tagSize, payload, payloadSize);
+  }
+  std::vector<uint8_t> output(EVP_MD_size(algorithm));
+  unsigned int length = 0;
+  const int ok = EVP_Digest(input.data(), input.size(), output.data(), &length, algorithm, nullptr);
+  OPENSSL_cleanse(input.data(), input.size());
+  if (ok != 1 || length != output.size()) {
+    throw std::runtime_error("Seed digest failed");
+  }
+  return output;
+}
+
+uint16_t checksumIndex(const std::vector<uint16_t>& indices) {
+  std::vector<uint8_t> payload;
+  payload.reserve(indices.size() * 2);
+  for (uint16_t index : indices) {
+    payload.push_back(static_cast<uint8_t>(index >> 8));
+    payload.push_back(static_cast<uint8_t>(index & 0xFF));
+  }
+  const std::vector<uint8_t> hash = digest(EVP_sha256(), CHECKSUM_TAG, sizeof(CHECKSUM_TAG) - 1, payload.data(), payload.size());
+  const uint32_t head = (static_cast<uint32_t>(hash[0]) << 24) | (static_cast<uint32_t>(hash[1]) << 16) |
+                        (static_cast<uint32_t>(hash[2]) << 8) | static_cast<uint32_t>(hash[3]);
+  return static_cast<uint16_t>(head % WORD_LIST_SIZE);
+}
+
+struct Limbs {
+  std::array<uint32_t, LIMB_COUNT> value;
+  Limbs() { value.fill(0); }
+  ~Limbs() { OPENSSL_cleanse(value.data(), sizeof(value)); }
+};
+
+void limbsFromBytes(const SecretSeed& seed, Limbs& limbs) {
+  for (size_t i = 0; i < LIMB_COUNT; ++i) {
+    const uint8_t* chunk = seed.data() + SEED_BYTES - sizeof(uint32_t) * (i + 1);
+    limbs.value[i] = (static_cast<uint32_t>(chunk[0]) << 24) | (static_cast<uint32_t>(chunk[1]) << 16) |
+                     (static_cast<uint32_t>(chunk[2]) << 8) | static_cast<uint32_t>(chunk[3]);
+  }
+}
+
+void bytesFromLimbs(const Limbs& limbs, SecretSeed& seed) {
+  for (size_t i = 0; i < LIMB_COUNT; ++i) {
+    uint8_t* chunk = seed.data() + SEED_BYTES - sizeof(uint32_t) * (i + 1);
+    chunk[0] = static_cast<uint8_t>(limbs.value[i] >> 24);
+    chunk[1] = static_cast<uint8_t>(limbs.value[i] >> 16);
+    chunk[2] = static_cast<uint8_t>(limbs.value[i] >> 8);
+    chunk[3] = static_cast<uint8_t>(limbs.value[i]);
+  }
+}
+
+uint32_t divideInPlace(Limbs& limbs, uint32_t divisor) {
+  uint64_t remainder = 0;
+  for (size_t i = LIMB_COUNT; i-- > 0;) {
+    const uint64_t current = (remainder << 32) | limbs.value[i];
+    limbs.value[i] = static_cast<uint32_t>(current / divisor);
+    remainder = current % divisor;
+  }
+  return static_cast<uint32_t>(remainder);
+}
+
+bool multiplyAddInPlace(Limbs& limbs, uint32_t multiplier, uint32_t addend) {
+  uint64_t carry = addend;
+  for (size_t i = 0; i < LIMB_COUNT; ++i) {
+    const uint64_t current = static_cast<uint64_t>(limbs.value[i]) * multiplier + carry;
+    limbs.value[i] = static_cast<uint32_t>(current);
+    carry = current >> 32;
+  }
+  return carry == 0;
+}
+
+std::vector<uint16_t> entropyIndices(const SecretSeed& seed) {
+  Limbs limbs;
+  limbsFromBytes(seed, limbs);
+  std::vector<uint16_t> indices(ENTROPY_WORDS);
+  for (size_t i = ENTROPY_WORDS; i-- > 0;) {
+    indices[i] = static_cast<uint16_t>(divideInPlace(limbs, WORD_LIST_SIZE));
+  }
+  return indices;
+}
+
+bool entropyFromIndices(const std::vector<uint16_t>& indices, SecretSeed& seed) {
+  Limbs limbs;
+  for (size_t i = 0; i < ENTROPY_WORDS; ++i) {
+    if (!multiplyAddInPlace(limbs, WORD_LIST_SIZE, indices[i])) {
+      return false;
+    }
+  }
+  bytesFromLimbs(limbs, seed);
+  return true;
+}
+
+bool scalarFromTag(const char* tag, size_t tagSize, const SecretSeed& seed, Crypto::SecretKey& scalar) {
+  std::vector<uint8_t> hash = digest(EVP_sha512(), tag, tagSize, seed.data(), SEED_BYTES);
+  sc_reduce(hash.data());
+  std::memcpy(scalar.data, hash.data(), sizeof(scalar.data));
+  OPENSSL_cleanse(hash.data(), hash.size());
+  static const uint8_t zero[sizeof(scalar.data)] = {};
+  return CRYPTO_memcmp(scalar.data, zero, sizeof(zero)) != 0;
+}
+
+std::vector<std::string> splitWords(const std::string& phrase) {
+  std::istringstream stream(phrase);
+  std::vector<std::string> words;
+  std::string word;
+  while (stream >> word) {
+    words.push_back(word);
+  }
+  return words;
+}
+
+} // namespace
+
+SecretSeed::SecretSeed() { m_bytes.fill(0); }
+
+SecretSeed::SecretSeed(const SecretSeed& other) : m_bytes(other.m_bytes) {}
+
+SecretSeed& SecretSeed::operator=(const SecretSeed& other) {
+  m_bytes = other.m_bytes;
+  return *this;
+}
+
+SecretSeed::~SecretSeed() { OPENSSL_cleanse(m_bytes.data(), m_bytes.size()); }
+
+bool SecretSeed::operator==(const SecretSeed& other) const {
+  return CRYPTO_memcmp(m_bytes.data(), other.m_bytes.data(), SEED_BYTES) == 0;
+}
+
+DerivedKeys::~DerivedKeys() {
+  OPENSSL_cleanse(spendSecretKey.data, sizeof(spendSecretKey.data));
+  OPENSSL_cleanse(viewSecretKey.data, sizeof(viewSecretKey.data));
+}
+
+SecretSeed generateSeed() {
+  SecretSeed seed;
+  Crypto::generate_random_bytes(SEED_BYTES, seed.data());
+  return seed;
+}
+
+std::string encodePhrase(const SecretSeed& seed) {
+  const std::vector<std::string>& words = wordList().get_word_list();
+  std::vector<uint16_t> indices = entropyIndices(seed);
+  indices.push_back(VERSION_V1);
+  indices.push_back(checksumIndex(indices));
+
+  std::string phrase;
+  for (size_t i = 0; i < indices.size(); ++i) {
+    if (i != 0) {
+      phrase += ' ';
+    }
+    phrase += words[indices[i]];
+  }
+  return phrase;
+}
+
+DecodeResult decodePhrase(const std::string& phrase) {
+  DecodeResult result;
+  const std::vector<std::string> words = splitWords(phrase);
+  if (words.size() != PHRASE_WORDS) {
+    result.error = DecodeError::WrongWordCount;
+    return result;
+  }
+
+  const std::unordered_map<std::string, uint32_t>& map = wordList().get_word_map();
+  std::vector<uint16_t> indices;
+  for (const std::string& word : words) {
+    const auto found = map.find(word);
+    if (found == map.end()) {
+      result.error = DecodeError::UnknownWord;
+      return result;
+    }
+    indices.push_back(static_cast<uint16_t>(found->second));
+  }
+
+  if (indices[ENTROPY_WORDS] != VERSION_V1) {
+    result.error = DecodeError::UnknownVersionWord;
+    return result;
+  }
+
+  const uint16_t claimed = indices.back();
+  indices.pop_back();
+  if (checksumIndex(indices) != claimed) {
+    result.error = DecodeError::BadChecksum;
+    return result;
+  }
+
+  if (!entropyFromIndices(indices, result.seed)) {
+    result.error = DecodeError::EntropyOutOfRange;
+  }
+  return result;
+}
+
+const char* describe(DecodeError error) {
+  switch (error) {
+    case DecodeError::None: return "ok";
+    case DecodeError::WrongWordCount: return "A 26-word seed needs exactly 26 words";
+    case DecodeError::UnknownWord: return "The phrase contains a word that is not in the seed word list";
+    case DecodeError::UnknownVersionWord: return "Unknown seed version word: this phrase was made by a newer or different seed format";
+    case DecodeError::BadChecksum: return "Seed checksum mismatch: a word is wrong, missing or out of order";
+    case DecodeError::EntropyOutOfRange: return "The 24 entropy words encode a value above 2^256 and are not a valid seed";
+  }
+  return "unknown seed error";
+}
+
+bool deriveKeys(const SecretSeed& seed, DerivedKeys& keys) {
+  if (!scalarFromTag(SPEND_TAG, sizeof(SPEND_TAG) - 1, seed, keys.spendSecretKey) ||
+      !scalarFromTag(VIEW_TAG, sizeof(VIEW_TAG) - 1, seed, keys.viewSecretKey)) {
+    return false;
+  }
+  return Crypto::secret_key_to_public_key(keys.spendSecretKey, keys.spendPublicKey) &&
+         Crypto::secret_key_to_public_key(keys.viewSecretKey, keys.viewPublicKey);
+}
+
+bool isSeed26Phrase(const std::string& phrase) {
+  return splitWords(phrase).size() == PHRASE_WORDS;
+}
+
+} // namespace Seed26
+} // namespace CryptoNote

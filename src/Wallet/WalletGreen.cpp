@@ -2496,8 +2496,13 @@ namespace CryptoNote
         m_uncommitedTransactions,
         const_cast<std::string &>(extra),
         m_transactionSoftLockTime);
+    if (m_seedFormat)
+    {
+      s.attachSeedSlot(&m_seedSlot);
+    }
     s.save(containerStream, saveLevel);
     encryptAndSaveContainerData(storage, key, containerData.data(), containerData.size());
+    OPENSSL_cleanse(&containerData[0], containerData.size());
     storage.flush();
 
     m_extra = extra;
@@ -2523,6 +2528,8 @@ namespace CryptoNote
     std::swap(m_events, noEvents);
 
     memset(m_viewSecretKey.data, 0, sizeof(m_viewSecretKey.data));
+    m_seedSlot = Seed26::SeedSlot();
+    m_seedFormat = false;
     m_password.assign(m_password.capacity(), '\0');
     m_password.clear();
 
@@ -2539,8 +2546,48 @@ namespace CryptoNote
     m_synchronizer.initTransactionPool(uncommitedTransactionsSet);
   }
 
+  std::string WalletGreen::initializeWithSeed26(const std::string &path, const std::string &password, const Seed26::SecretSeed &seed)
+  {
+    Seed26::DerivedKeys keys;
+    if (!Seed26::deriveKeys(seed, keys))
+    {
+      m_logger(ERROR, BRIGHT_RED) << "initializeWithSeed26 failed to derive keys";
+      throw std::system_error(make_error_code(CryptoNote::error::KEY_GENERATION_ERROR));
+    }
+
+    initWithKeys(path, password, keys.viewPublicKey, keys.viewSecretKey, WalletSerializerV2::SEED_WALLET_VERSION);
+    m_seedSlot.seed = seed;
+    m_seedSlot.present = true;
+    return createAddress(keys.spendSecretKey);
+  }
+
+  void WalletGreen::dropSeedThatDoesNotMatchViewKey()
+  {
+    if (!m_seedSlot.present)
+    {
+      return;
+    }
+    Seed26::DerivedKeys keys;
+    if (!Seed26::deriveKeys(m_seedSlot.seed, keys) || keys.viewPublicKey != m_viewPublicKey)
+    {
+      m_logger(ERROR, BRIGHT_RED) << "Stored seed does not match the wallet view key and was discarded";
+      m_seedSlot = Seed26::SeedSlot();
+    }
+  }
+
+  bool WalletGreen::seed26Phrase(std::string &phrase) const
+  {
+    if (!m_seedSlot.present)
+    {
+      return false;
+    }
+    phrase = Seed26::encodePhrase(m_seedSlot.seed);
+    return true;
+  }
+
   void WalletGreen::initWithKeys(const std::string &path, const std::string &password,
-                                 const Crypto::PublicKey &viewPublicKey, const Crypto::SecretKey &viewSecretKey)
+                                 const Crypto::PublicKey &viewPublicKey, const Crypto::SecretKey &viewSecretKey,
+                                 uint8_t fileVersion)
   {
 
     if (m_state != WalletState::NOT_INITIALIZED)
@@ -2553,7 +2600,7 @@ namespace CryptoNote
 
     ContainerStorage newStorage(path, Common::FileMappedVectorOpenMode::CREATE, sizeof(ContainerStoragePrefix));
     ContainerStoragePrefix *prefix = reinterpret_cast<ContainerStoragePrefix *>(newStorage.prefix());
-    prefix->version = static_cast<uint8_t>(WalletSerializerV2::SERIALIZATION_VERSION);
+    prefix->version = fileVersion;
     prefix->nextIv = Crypto::rand<Crypto::chacha8_iv>();
 
     Crypto::cn_context cnContext;
@@ -2571,6 +2618,8 @@ namespace CryptoNote
     }
 #endif
 
+    m_seedFormat = fileVersion >= WalletSerializerV2::SEED_WALLET_VERSION;
+    m_seedSlot = Seed26::SeedSlot();
     m_viewPublicKey = viewPublicKey;
     m_viewSecretKey = viewSecretKey;
     m_password = password;
@@ -2908,6 +2957,10 @@ namespace CryptoNote
         m_uncommitedTransactions,
         extra,
         m_transactionSoftLockTime);
+    if (m_seedFormat)
+    {
+      s.attachSeedSlot(&m_seedSlot);
+    }
 
     Common::MemoryInputStream containerStream(contanerData.data(), contanerData.size());
     s.load(containerStream, reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix())->version);
@@ -3072,6 +3125,8 @@ namespace CryptoNote
 
       ContainerStoragePrefix *prefix = reinterpret_cast<ContainerStoragePrefix *>(m_containerStorage.prefix());
       assert(prefix->version >= WalletSerializerV2::MIN_VERSION);
+      m_seedFormat = prefix->version >= WalletSerializerV2::SEED_WALLET_VERSION;
+      m_seedSlot = Seed26::SeedSlot();
 
       const KeyPairRecord viewKeys = openViewKeys();
       m_viewPublicKey = viewKeys.publicKey;
@@ -3173,7 +3228,7 @@ namespace CryptoNote
     {
       walletFileStream.close();
 
-      if (version > WalletSerializerV2::SERIALIZATION_VERSION)
+      if (version > WalletSerializerV2::SEED_WALLET_VERSION)
       {
         m_logger(ERROR, BRIGHT_RED) << "Unsupported wallet version: " << version;
         throw std::system_error(make_error_code(error::WRONG_VERSION), "Unsupported wallet version");
@@ -3194,6 +3249,7 @@ namespace CryptoNote
           std::unordered_set<Crypto::PublicKey> deletedSpendKeys;
           bool transfersNeedRescan = false;
           loadWalletCache(addedSpendKeys, deletedSpendKeys, extra, transfersNeedRescan);
+          dropSeedThatDoesNotMatchViewKey();
           recordAddressKindsFromCache();
           applySubaddressJanusPolicy();
 

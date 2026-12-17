@@ -21,6 +21,7 @@
 #include "Common/IOutputStream.h"
 #include "Serialization/ISerializer.h"
 #include "Transfers/TransfersSynchronizer.h"
+#include "Wallet/Seed26.h"
 #include "Wallet/WalletIndices.h"
 #include "IWallet.h"
 
@@ -48,6 +49,7 @@ public:
   );
 
   bool transfersNeedRescan() const { return m_transfersNeedRescan; }
+  void attachSeedSlot(Seed26::SeedSlot* slot) { m_seedSlot = slot; }
   void load(Common::IInputStream& source, uint8_t version);
   void save(Common::IOutputStream& destination, WalletSaveLevel saveLevel);
 
@@ -56,6 +58,7 @@ public:
 
   static const uint8_t MIN_VERSION = 6;
   static const uint8_t SERIALIZATION_VERSION = 10;
+  static const uint8_t SEED_WALLET_VERSION = 11;
 
 private:
   void loadKeyListAndBanalces(CryptoNote::ISerializer& serializer, bool saveCache, uint8_t version);
@@ -94,6 +97,10 @@ private:
   std::unordered_set<Crypto::PublicKey> m_addedKeys;
   std::unordered_set<Crypto::PublicKey> m_deletedKeys;
   bool m_transfersNeedRescan = false;
+  Seed26::SeedSlot* m_seedSlot = nullptr;
+
+  void loadSeedSlot(CryptoNote::ISerializer& serializer);
+  void saveSeedSlot(CryptoNote::ISerializer& serializer);
 };
 
 } //namespace CryptoNote

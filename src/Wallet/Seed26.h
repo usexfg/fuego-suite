@@ -35,6 +35,11 @@ private:
   std::array<uint8_t, SEED_BYTES> m_bytes;
 };
 
+struct SeedSlot {
+  bool present = false;
+  SecretSeed seed;
+};
+
 struct DerivedKeys {
   Crypto::SecretKey spendSecretKey;
   Crypto::PublicKey spendPublicKey;

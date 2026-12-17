@@ -17,7 +17,6 @@
 #include "Mnemonics/english.h"
 #include "Mnemonics/singleton.h"
 #include "crypto/crypto-ops.h"
-#include "crypto/random.h"
 
 namespace CryptoNote {
 namespace Seed26 {
@@ -171,7 +170,9 @@ DerivedKeys::~DerivedKeys() {
 
 SecretSeed generateSeed() {
   SecretSeed seed;
-  Crypto::generate_random_bytes(SEED_BYTES, seed.data());
+  std::array<uint8_t, SEED_BYTES> random = Crypto::rand<std::array<uint8_t, SEED_BYTES>>();
+  std::memcpy(seed.data(), random.data(), SEED_BYTES);
+  OPENSSL_cleanse(random.data(), random.size());
   return seed;
 }
 

@@ -223,6 +223,10 @@ void WalletSerializerV2::load(Common::IInputStream& source, uint8_t version) {
   }
 
   s(m_extra, "extra");
+
+  if (version >= SEED_WALLET_VERSION) {
+    loadSeedSlot(s);
+  }
 }
 
 void WalletSerializerV2::save(Common::IOutputStream& destination, WalletSaveLevel saveLevel) {
@@ -246,6 +250,33 @@ void WalletSerializerV2::save(Common::IOutputStream& destination, WalletSaveLeve
   }
 
   s(m_extra, "extra");
+
+  if (m_seedSlot != nullptr) {
+    saveSeedSlot(s);
+  }
+}
+
+void WalletSerializerV2::loadSeedSlot(CryptoNote::ISerializer& serializer) {
+  if (m_seedSlot == nullptr) {
+    throw std::runtime_error("Wallet file carries a seed section but no seed slot is attached");
+  }
+  uint8_t present = 0;
+  serializer(present, "seedPresent");
+  if (present > 1) {
+    throw std::runtime_error("Wallet file has a corrupt seed section");
+  }
+  if (present == 1) {
+    serializer.binary(m_seedSlot->seed.data(), Seed26::SEED_BYTES, "seed");
+  }
+  m_seedSlot->present = present == 1;
+}
+
+void WalletSerializerV2::saveSeedSlot(CryptoNote::ISerializer& serializer) {
+  uint8_t present = m_seedSlot->present ? 1 : 0;
+  serializer(present, "seedPresent");
+  if (m_seedSlot->present) {
+    serializer.binary(m_seedSlot->seed.data(), Seed26::SEED_BYTES, "seed");
+  }
 }
 
 std::unordered_set<Crypto::PublicKey>& WalletSerializerV2::addedKeys() {

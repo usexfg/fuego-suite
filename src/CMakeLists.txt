@@ -238,6 +238,10 @@ add_library(NodeRpcProxy STATIC ${NodeRpcProxy})
 
 # Swap core library: shared by libRpc and the xfg-swapd binary
 # Active sources: adaptor-signature atomic swaps (v1)
+add_library(SwapNoteEscrowLib STATIC SwapDaemon/SwapNoteEscrow.cpp)
+target_include_directories(SwapNoteEscrowLib PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(SwapNoteEscrowLib PUBLIC Crypto CryptoNoteCore Common Serialization OpenSSL::Crypto)
+
 add_library(SwapDaemonLib STATIC
     SwapDaemon/SwapTypes.cpp
     SwapDaemon/SwapStateMachine.cpp
@@ -350,7 +354,7 @@ target_include_directories(SwapDaemonLib PUBLIC
     ${CMAKE_SOURCE_DIR}/src/SwapDaemon
     ${CMAKE_SOURCE_DIR}/src/Storage
 )
-target_link_libraries(SwapDaemonLib PUBLIC Common Crypto Serialization CryptoNoteCore OpenSSL::SSL OpenSSL::Crypto secp256k1)
+target_link_libraries(SwapDaemonLib PUBLIC SwapNoteEscrowLib Common Crypto Serialization CryptoNoteCore OpenSSL::SSL OpenSSL::Crypto secp256k1)
 
 # CROSS_CURVE_PLAN X1: sigma_fun's secp256k1/ed25519 discrete-log equality
 # proof, a Rust static library built by cargo from its committed Cargo.lock.

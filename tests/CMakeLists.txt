@@ -666,6 +666,12 @@ target_include_directories(swap_note_ring_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(swap_note_ring_tests PRIVATE Crypto Common ${Boost_LIBRARIES})
 add_test(NAME swap_note_ring_tests COMMAND swap_note_ring_tests)
 
+# Note planning, fee quote, Alice's term checks and the nonce state machine of the swap escrow.
+add_executable(swap_note_escrow_tests UnitTests/SwapNoteEscrowTest.cpp)
+target_include_directories(swap_note_escrow_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(swap_note_escrow_tests PRIVATE SwapNoteEscrowLib CryptoNoteCore Serialization Logging Crypto Common ${Boost_LIBRARIES})
+add_test(NAME swap_note_escrow_tests COMMAND swap_note_escrow_tests)
+
 add_executable(seed26_tests
     UnitTests/Seed26Test.cpp
 )

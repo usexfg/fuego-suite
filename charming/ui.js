@@ -3114,68 +3114,27 @@ function difficultyCard(blocks) {
   </section>`;
 }
 
-// Hearth spot lines: HEAT-per-XFG and XFG-per-HEAT as two live line
-// charts. The single-pull summary has no historical spot series (price is
-// current-only, recent_blocks carries no price), so points accumulate in
-// session state: one per new block while the page stays open. A single
-// point renders as a dot until the second block arrives.
-const spotHistory = [];
-function recordSpot(height, heatPerXfg, xfgPerHeat) {
-  if (!heatPerXfg || !xfgPerHeat) return;
-  const last = spotHistory[spotHistory.length - 1];
-  if (last && height && last.height === height) {
-    last.heatPerXfg = heatPerXfg;
-    last.xfgPerHeat = xfgPerHeat;
-    return;
-  }
-  spotHistory.push({ height: height || null, heatPerXfg, xfgPerHeat });
-  if (spotHistory.length > 100) spotHistory.shift();
-}
-
-function spotLineSvg(values, stroke, label) {
-  const W = 340;
-  const H = 110;
-  const pL = 6;
-  const pR = 6;
-  const pT = 8;
-  const pB = 8;
-  const pW = W - pL - pR;
-  const pH = H - pT - pB;
-  let lo = Math.min(...values);
-  let hi = Math.max(...values);
-  if (hi === lo) {
-    const pad = Math.abs(hi) * 0.05 || 0.01;
-    lo -= pad;
-    hi += pad;
-  } else {
-    const pad = (hi - lo) * 0.15;
-    lo -= pad;
-    hi += pad;
-  }
-  const y = (v) => pT + pH * (1 - (v - lo) / (hi - lo));
-  const body = values.length === 1
-    ? `<circle cx="${(W / 2).toFixed(1)}" cy="${y(values[0]).toFixed(1)}" r="3.5" fill="${stroke}"/>`
-    : `<polyline points="${values.map((v, i) => `${(pL + pW * (i / (values.length - 1))).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}" fill="none" stroke="${stroke}" stroke-width="2"/>`;
-  return `<svg class="fuego-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${body}</svg>`;
-}
-
-function hearthSpotCharts(heatPerXfg, xfgPerHeat) {
-  if (!heatPerXfg || !xfgPerHeat) return '';
-  const heatPer = spotHistory.map((p) => p.heatPerXfg);
-  const xfgPer = spotHistory.map((p) => p.xfgPerHeat);
-  return `<div class="fuego-spot-charts">
-    <div class="fuego-spot-panel">
-      <div class="fuego-spot-head">1 XFG = <strong>${fixed(heatPerXfg, 8)} ${heatGlyph()}</strong></div>
-      ${spotLineSvg(heatPer, '#e8c96a', `HEAT per XFG spot history, live session. Current ${fixed(heatPerXfg, 8)}.`)}
-      <div class="fuego-spot-sub">HEAT per XFG</div>
+// Hearth spot meters: vertical 0-8 bars, one flanking each side of the
+// Hearth window. Left: HEAT per XFG (launch equivalent 0.125, tick low on
+// the track). Right: XFG per HEAT (launch equivalent 8, tick at the top).
+// Current equivalents are labeled under each meter; fills clamp at 8.
+function hearthMeter(kind, value, launch, color) {
+  if (value === null || value === undefined || !(value > 0)) return '';
+  const pct = Math.min(100, (value / 8) * 100);
+  const tickPct = Math.min(100, (launch / 8) * 100);
+  const short = kind === 'heat-per-xfg' ? fixed(value, 4) : fixed(value, 2);
+  const lab = kind === 'heat-per-xfg' ? `${heatGlyph()} per XFG` : `XFG per ${heatGlyph()}`;
+  return `<div class="fuego-vmeter" role="img" aria-label="${kind === 'heat-per-xfg' ? 'HEAT per XFG' : 'XFG per HEAT'} spot ${fixed(value, 8)} on a 0 to 8 scale; launch equivalent ${launch}">
+    <span class="fuego-vmeter-bound">8</span>
+    <div class="fuego-vmeter-track">
+      <div class="fuego-vmeter-fill" style="height:${pct.toFixed(1)}%;background:${color}"></div>
+      <span class="fuego-vmeter-tick" style="bottom:${tickPct.toFixed(1)}%"></span>
     </div>
-    <div class="fuego-spot-panel">
-      <div class="fuego-spot-head">1 ${heatGlyph()} = <strong>${fixed(xfgPerHeat, 8)} XFG</strong></div>
-      ${spotLineSvg(xfgPer, '#86c9a5', `XFG per HEAT spot history, live session. Current ${fixed(xfgPerHeat, 8)}.`)}
-      <div class="fuego-spot-sub">XFG per HEAT</div>
-    </div>
-  </div>
-  <p class="fuego-note">Live session history: one point per new block while this page stays open (${spotHistory.length} so far). The single-pull summary carries no historical spot series.</p>`;
+    <span class="fuego-vmeter-bound">0</span>
+    <span class="fuego-vmeter-val">${short}</span>
+    <span class="fuego-vmeter-lab">${lab}</span>
+    <span class="fuego-vmeter-launch">launch ${launch}</span>
+  </div>`;
 }
 
 // Block activity chart (near the bottom): transactions-per-block as
@@ -3368,7 +3327,6 @@ function renderSummary(summary) {
     if (has(price.xfg_per_heat) && dec(price.xfg_per_heat) > 0) return dec(price.xfg_per_heat);
     return heatPerXfg ? 1 / heatPerXfg : null;
   })();
-  recordSpot(height, heatPerXfg, xfgPerHeat);
 
   // AuntPoL / PWR in XFG: the XFG legs native, the HEAT legs converted at
   // the Hearth spot (needs xfgPerHeat). PWR total is both vaults combined.
@@ -3475,7 +3433,9 @@ function renderSummary(summary) {
       row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
     ], `XFG used to mint ${heatGlyph()}: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.`)}
 
-    ${card('HEARTH FLOOR', [
+    <div class="fuego-hearth-wrap">
+      ${hearthMeter('heat-per-xfg', heatPerXfg, 0.125, '#e8c96a')}
+      ${card('HEARTH FLOOR', [
       row('XFG reserve', `${num(reserveXfg, 2)} XFG`),
       row(`${heatGlyph()} reserve`, `${num(reserveHeat, 2)} ${heatGlyph()}`),
       row('HEARTHSTONE', hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash),
@@ -3485,7 +3445,9 @@ function renderSummary(summary) {
       row('LP shares', num(amm.total_lp_shares, 0)),
       row('Epoch swap fees', `${num(fmtXfg(amm.epoch_swap_fees), 2)} XFG`),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-    ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`, 'fuego-card-wide', hearthSpotCharts(heatPerXfg, xfgPerHeat))}
+    ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`)}
+      ${hearthMeter('xfg-per-heat', xfgPerHeat, 8, '#86c9a5')}
+    </div>
 
     <section class="fuego-v12">
       <div class="fuego-v12-banner">Coming in v12</div>

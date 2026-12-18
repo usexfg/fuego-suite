@@ -1,3 +1,27 @@
+## Charming app: vertical 0-8 spot meters flanking Hearth (rev 42)
+
+**Started**: 2026-12-18
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 42 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner revision: scrap the session line charts; make both ratios like the bar meter but vertical, one on each side of the Hearth window, 0 to 8 scale, with the equivalent labeled.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove session spot history and line panels (`spotHistory`, `recordSpot`, `spotLineSvg`, `hearthSpotCharts` and their CSS) | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 2 | `hearthMeter(kind, value, launch, color)`: vertical 0-8 track with bottom-up fill clamped at 8, launch tick (0.125 low on the left HEAT-per-XFG meter, 8 at the top of the right XFG-per-HEAT meter), bound labels 8/0, current equivalent and launch equivalent labeled under each meter | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 3 | Wrap HEARTH FLOOR in `.fuego-hearth-wrap` (flex: left meter, card, right meter; card flexes, meters 58px / 44px mobile), meters stretch to card height | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 4 | Republish rev 42 and verify anonymously | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | Muse Ember 1.1 Free 2026-12-18 |
+| Tests pass | anonymous rev 42 render: 2 meters flanking the card (left 14px, card 66px, right 396px at phone width), fills 1.6% (0.125/8) and 100% (8/8), ticks 1.6% and 100%, meter texts `0.1250 ΗΞΔŦ per XFG launch 0.125` and `8.00 XFG per ΗΞΔŦ launch 8`, spot line panels gone, overflow 0, zero console errors; screenshot confirms both tracks flanking HEARTH FLOOR | Muse Ember 1.1 Free 2026-12-18 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-18 |
+
+---
+
 ## Charming app: two live Hearth spot line charts (rev 41)
 
 **Started**: 2026-12-18

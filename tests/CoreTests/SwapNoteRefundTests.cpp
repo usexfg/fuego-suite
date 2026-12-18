@@ -136,7 +136,7 @@ std::vector<SpendableOutput> matureCoinbaseSources(TestNode& node, uint64_t need
 }
 
 Transaction fundingTransaction(TestNode& node, std::vector<EscrowNote>& notes, uint8_t blockMajorVersion,
-                               uint64_t unlockTime) {
+                               uint64_t unlockTime, const TransactionOutputTarget* targetOverride = nullptr) {
   uint64_t escrowTotal = 0;
   for (const EscrowNote& note : notes) escrowTotal += note.terms.amount;
 
@@ -175,12 +175,13 @@ Transaction fundingTransaction(TestNode& node, std::vector<EscrowNote>& notes, u
         taken[index] = true;
         KeyOutput keyOutput;
         keyOutput.key = note.key;
-        tx.outputs[index].target = keyOutput;
+        tx.outputs[index].target = targetOverride ? *targetOverride : TransactionOutputTarget(keyOutput);
         note.outputIndex = static_cast<uint32_t>(index);
         break;
       }
     }
   }
+  if (targetOverride) tx.version = TRANSACTION_VERSION_2;
   node.signAgain(tx, sources);
   const Crypto::Hash fundingId = getObjectHash(tx);
   for (EscrowNote& note : notes) note.fundingTxId = fundingId;
@@ -618,6 +619,73 @@ void testTorsionShiftedKeyImageWithGroundProofIsRefused() {
   TEST(!keyImageSpent(scenario.node, input.keyImage));
 }
 
+Transaction escrowClaim(const EscrowNote& funded, const Crypto::KeyImage& image, const Crypto::SecretKey& claimSecret,
+                        const Crypto::PublicKey& claimPublic, TestNode& node, uint8_t major, uint8_t extraTag) {
+  Transaction tx;
+  tx.version = TRANSACTION_VERSION_2;
+  tx.unlockTime = 0;
+  TransactionInputSwapEscrow input;
+  input.amount = funded.terms.amount;
+  input.escrowTxId = funded.fundingTxId;
+  input.escrowOutputIndex = static_cast<uint16_t>(funded.outputIndex);
+  input.mode = 0;
+  input.keyImage = image;
+  tx.inputs.push_back(input);
+  addPayoutOutputs(node, tx, payoutAfterFee(node, major, funded.terms.amount));
+  tx.extra.push_back(extraTag);
+  Crypto::Hash prefixHash;
+  getObjectHash(*static_cast<TransactionPrefix*>(&tx), prefixHash);
+  tx.signatures.emplace_back(1);
+  Crypto::generate_signature(prefixHash, claimPublic, claimSecret, tx.signatures.back()[0]);
+  return tx;
+}
+
+void testTwoClaimsOfOneSwapEscrowNeverShareATemplate() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+
+  Crypto::PublicKey claimPublic;
+  Crypto::SecretKey claimSecret;
+  Crypto::generate_keys(claimPublic, claimSecret);
+  TransactionOutputSwapEscrow escrow;
+  escrow.claimKey = claimPublic;
+  escrow.refundKey = scenario.secrets.refundPublic;
+  escrow.adaptorPoint = scenario.secrets.partyAPublic;
+  escrow.refundTimeout = scenario.node.height() + 500;
+  const TransactionOutputTarget target = escrow;
+
+  std::vector<EscrowNote> notes = {makeNote(scenario.secrets, 0, 3000000, escrow.refundTimeout)};
+  const Transaction funding = fundingTransaction(scenario.node, notes, scenario.node.nextTemplate().majorVersion, 0, &target);
+  TEST(scenario.node.poolAccepts(funding));
+  TEST(scenario.node.mineNext());
+  TEST(scenario.node.chain().haveTransaction(notes[0].fundingTxId));
+
+  Crypto::PublicKey imagePublic;
+  Crypto::SecretKey imageSecret;
+  Crypto::generate_keys(imagePublic, imageSecret);
+  Crypto::KeyImage image;
+  Crypto::generate_key_image(imagePublic, imageSecret, image);
+
+  const Transaction first = escrowClaim(notes[0], image, claimSecret, claimPublic, scenario.node, BLOCK_MAJOR_VERSION_11, 0x00);
+  const Transaction second = escrowClaim(notes[0], image, claimSecret, claimPublic, scenario.node, BLOCK_MAJOR_VERSION_11, 0x01);
+  TEST(getObjectHash(first) != getObjectHash(second));
+  TEST(scenario.node.poolAccepts(first));
+  TEST(!scenario.node.poolAccepts(second));
+  TEST(keptByBlockAccepts(scenario.node, second, BLOCK_MAJOR_VERSION_11));
+
+  const Block templateBlock = scenario.node.nextTemplate();
+  size_t claimsInTemplate = 0;
+  for (const Crypto::Hash& hash : templateBlock.transactionHashes) {
+    if (hash == getObjectHash(first) || hash == getObjectHash(second)) ++claimsInTemplate;
+  }
+  TEST(claimsInTemplate == 1);
+  TEST(scenario.node.mineNext());
+  TEST(scenario.node.chain().haveTransaction(getObjectHash(first)));
+  TEST(!scenario.node.chain().haveTransaction(getObjectHash(second)));
+}
+
 void testClaimAndRefundOfOneNoteExcludeEachOther() {
   for (bool claimFirst : {true, false}) {
     EscrowScenario scenario;
@@ -935,6 +1003,7 @@ int main() {
   testSelfConsistentInputFromForeignSecretsIsRefused();
   testRefundOfAnOutputWorthLessThanItsKeyTermsIsRefused();
   testTorsionShiftedKeyImageWithGroundProofIsRefused();
+  testTwoClaimsOfOneSwapEscrowNeverShareATemplate();
   testClaimAndRefundOfOneNoteExcludeEachOther();
   testDoubleRefundIsRefused();
   testRefundWaitsForTheFundingTransactionToUnlock();

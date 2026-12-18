@@ -171,6 +171,12 @@ namespace CryptoNote
           (void)r;
           assert(r.second);
         }
+        else if (in.type() == typeid(TransactionInputSwapEscrow))
+        {
+          auto r = m_keyImages.insert(boost::get<TransactionInputSwapEscrow>(in).keyImage);
+          (void)r;
+          assert(r.second);
+        }
         else if (in.type() == typeid(MultisignatureInput))
         {
           const auto &msig = boost::get<MultisignatureInput>(in);
@@ -218,6 +224,13 @@ namespace CryptoNote
         else if (in.type() == typeid(TransactionInputSwapNoteRefund))
         {
           if (m_keyImages.count(boost::get<TransactionInputSwapNoteRefund>(in).keyImage))
+          {
+            return false;
+          }
+        }
+        else if (in.type() == typeid(TransactionInputSwapEscrow))
+        {
+          if (m_keyImages.count(boost::get<TransactionInputSwapEscrow>(in).keyImage))
           {
             return false;
           }
@@ -1145,6 +1158,21 @@ namespace CryptoNote
           m_spent_key_images.erase(it);
         }
       }
+      else if (in.type() == typeid(TransactionInputSwapEscrow))
+      {
+        const auto &escrowSpend = boost::get<TransactionInputSwapEscrow>(in);
+        auto it = m_spent_key_images.find(escrowSpend.keyImage);
+        if (it == m_spent_key_images.end() || it->second.erase(tx_id) != 1)
+        {
+          logger(ERROR, BRIGHT_RED) << "failed to find swap escrow input in key images. img=" << escrowSpend.keyImage << std::endl
+                                    << "transaction id = " << tx_id;
+          return false;
+        }
+        if (it->second.empty())
+        {
+          m_spent_key_images.erase(it);
+        }
+      }
     }
 
     return true;
@@ -1242,6 +1270,25 @@ namespace CryptoNote
           return false;
         }
       }
+      else if (in.type() == typeid(TransactionInputSwapEscrow))
+      {
+        const auto &escrowSpend = boost::get<TransactionInputSwapEscrow>(in);
+        std::unordered_set<Crypto::Hash> &kei_image_set = m_spent_key_images[escrowSpend.keyImage];
+        if (!(keptByBlock || kei_image_set.size() == 0))
+        {
+          logger(ERROR, BRIGHT_RED)
+              << "internal error: keptByBlock=" << keptByBlock
+              << ",  kei_image_set.size()=" << kei_image_set.size() << ENDL
+              << "escrowSpend.keyImage=" << escrowSpend.keyImage << ENDL << "tx_id=" << id;
+          return false;
+        }
+        auto ins_res = kei_image_set.insert(id);
+        if (!(ins_res.second))
+        {
+          logger(ERROR, BRIGHT_RED) << "internal error: try to insert duplicate iterator in key_image set";
+          return false;
+        }
+      }
     }
 
     return true;
@@ -1287,6 +1334,13 @@ namespace CryptoNote
       else if (in.type() == typeid(TransactionInputSwapNoteRefund))
       {
         if (m_spent_key_images.count(boost::get<TransactionInputSwapNoteRefund>(in).keyImage))
+        {
+          return true;
+        }
+      }
+      else if (in.type() == typeid(TransactionInputSwapEscrow))
+      {
+        if (m_spent_key_images.count(boost::get<TransactionInputSwapEscrow>(in).keyImage))
         {
           return true;
         }

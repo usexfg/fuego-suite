@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "Wallet/Seed26.h"
 #include <vector>
 #include <map>
 #include <string>
@@ -65,7 +66,8 @@ public:
 
   void serialize(std::ostream& stream, const std::string& password, bool saveDetailed, const std::string& cache);
   void deserialize(std::istream& stream, const std::string& password, std::string& cache);
-  bool deserialize(std::istream& stream, const std::string& password);  
+  bool deserialize(std::istream& stream, const std::string& password);
+  void attachSeedSlot(Seed26::SeedSlot* slot) { seedSlot = slot; }
 
 private:
   void saveKeys(CryptoNote::ISerializer& serializer);
@@ -84,6 +86,11 @@ private:
   WalletUserTransactionsCache& transactionsCache;
   std::map<std::string, AfkLockSecret>* afkLocks;  // may be null (legacy ctor)
   const uint32_t walletSerializationVersion;
+  Seed26::SeedSlot* seedSlot = nullptr;
+
+  bool carriesSeed() const { return seedSlot != nullptr && seedSlot->present; }
+  void loadSeed(CryptoNote::ISerializer& serializer);
+  void loadTombstone(CryptoNote::ISerializer& serializer);
 };
 
 } //namespace CryptoNote

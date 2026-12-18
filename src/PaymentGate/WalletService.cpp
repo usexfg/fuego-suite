@@ -43,6 +43,10 @@
 #include "CryptoNoteCore/Currency.h"
 #include "Wallet/WalletErrors.h"
 #include "Wallet/WalletGreen.h"
+#include "Wallet/Seed26.h"
+#include <openssl/crypto.h>
+#include <array>
+#include <iostream>
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteBasic.h"
 #include "CryptoNoteConfig.h"
@@ -578,6 +582,37 @@ namespace PaymentService
     replaceWalletFiles(path, tempFilePath);
   }
 
+  const size_t SEED26_INPUT_CAPACITY = 1024;
+
+  void printSeed26(const Seed26::SecretSeed &seed)
+  {
+    std::string phrase = Seed26::encodePhrase(seed);
+    std::cout << "Seed (26 words): " << phrase << std::endl;
+    OPENSSL_cleanse(&phrase[0], phrase.size());
+  }
+
+  bool readSeed26FromStandardInput(Logging::LoggerRef &log, Seed26::SecretSeed &seed)
+  {
+    std::array<char, SEED26_INPUT_CAPACITY> line;
+    if (!std::cin.getline(line.data(), line.size()))
+    {
+      OPENSSL_cleanse(line.data(), line.size());
+      log(Logging::ERROR, Logging::BRIGHT_RED) << "No 26-word seed on standard input, or the line is longer than " << line.size() - 1 << " characters";
+      return false;
+    }
+    std::string phrase(line.data());
+    OPENSSL_cleanse(line.data(), line.size());
+    const Seed26::DecodeResult decoded = Seed26::decodePhrase(phrase);
+    OPENSSL_cleanse(&phrase[0], phrase.size());
+    if (decoded.error != Seed26::DecodeError::None)
+    {
+      log(Logging::ERROR, Logging::BRIGHT_RED) << "Invalid 26-word seed: " << Seed26::describe(decoded.error);
+      return false;
+    }
+    seed = decoded.seed;
+    return true;
+  }
+
   /* Generate a new wallet (-g) or import a new wallet if the secret keys have been specified */
   void generateNewWallet(
       const CryptoNote::Currency &currency,
@@ -595,9 +630,31 @@ namespace PaymentService
 
     std::string address;
 
+    if (conf.seed26 || conf.restoreSeed26)
+    {
+      Seed26::SecretSeed seed;
+      if (conf.restoreSeed26 && !readSeed26FromStandardInput(log, seed))
+      {
+        return;
+      }
+      if (conf.seed26)
+      {
+        seed = Seed26::generateSeed();
+      }
+
+      CryptoNote::WalletGreen *seedWallet = static_cast<CryptoNote::WalletGreen *>(wallet);
+      address = seedWallet->initializeWithSeed26(conf.walletFile, conf.walletPassword, seed, conf.restoreSeed26);
+
+      log(Logging::INFO, Logging::BRIGHT_WHITE) << "New 26-word seed wallet created. Address: " << address;
+      if (conf.seed26)
+      {
+        printSeed26(seed);
+        std::cout << "Write this seed down now. It is not shown again. GUI and mobile wallets cannot restore a 26-word seed yet." << std::endl;
+      }
+    }
     /* Create a new address and container since both view key and spend key
      have not been specified */
-    if (conf.secretSpendKey.empty() && conf.secretViewKey.empty())
+    else if (conf.secretSpendKey.empty() && conf.secretViewKey.empty())
     {
       log(Logging::INFO, Logging::BRIGHT_WHITE) << "Generating new deterministic wallet";
 
@@ -661,6 +718,34 @@ namespace PaymentService
     wallet->save(CryptoNote::WalletSaveLevel::SAVE_KEYS_ONLY);
     log(Logging::INFO) << "Wallet is saved";
   } // namespace PaymentService
+
+  bool showSeed26(
+      const CryptoNote::Currency &currency,
+      const WalletConfiguration &conf,
+      Logging::ILogger &logger,
+      System::Dispatcher &dispatcher)
+  {
+    Logging::LoggerRef log(logger, "showSeed26");
+
+    std::unique_ptr<CryptoNote::INode> nodeGuard(NodeFactory::createNodeStub());
+    CryptoNote::WalletGreen green(dispatcher, currency, *nodeGuard, logger);
+    CryptoNote::IWallet &wallet = green;
+    wallet.load(conf.walletFile, conf.walletPassword);
+
+    std::string phrase;
+    const bool found = green.seed26Phrase(phrase);
+    if (found)
+    {
+      std::cout << "Seed (26 words): " << phrase << std::endl;
+      OPENSSL_cleanse(&phrase[0], phrase.size());
+    }
+    else
+    {
+      log(Logging::ERROR, Logging::BRIGHT_RED) << "This wallet does not hold a 26-word seed";
+    }
+    wallet.shutdown();
+    return found;
+  }
 
   void importLegacyKeys(const std::string &legacyKeysFile, const WalletConfiguration &conf)
   {

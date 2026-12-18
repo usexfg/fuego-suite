@@ -17,11 +17,15 @@
 
 #include "WalletLegacySerializer.h"
 
+#include <cstring>
 #include <stdexcept>
+
+#include <openssl/crypto.h>
 
 #include "Common/MemoryInputStream.h"
 #include "Common/StdInputStream.h"
 #include "Common/StdOutputStream.h"
+#include "Common/StringOutputStream.h"
 #include "Serialization/BinaryOutputStreamSerializer.h"
 #include "Serialization/BinaryInputStreamSerializer.h"
 #include "CryptoNoteCore/Account.h"
@@ -36,6 +40,32 @@ using namespace Common;
 namespace {
 
 const uint32_t WALLET_SERIALIZATION_VERSION = 2;
+const uint32_t SEED_WALLET_SERIALIZATION_VERSION = 3;
+
+void throwIfVersionUnsupported(uint32_t version) {
+  if (version > SEED_WALLET_SERIALIZATION_VERSION) {
+    throw std::system_error(make_error_code(CryptoNote::error::WRONG_VERSION));
+  }
+}
+
+CryptoNote::KeysStorage seedWalletTombstone() {
+  CryptoNote::KeysStorage tombstone;
+  tombstone.creationTimestamp = 0;
+  std::memset(&tombstone.spendPublicKey, 0, sizeof(tombstone.spendPublicKey));
+  std::memset(&tombstone.spendSecretKey, 0, sizeof(tombstone.spendSecretKey));
+  std::memset(&tombstone.viewSecretKey, 0, sizeof(tombstone.viewSecretKey));
+  std::memset(&tombstone.viewPublicKey, 0xFF, sizeof(tombstone.viewPublicKey));
+  return tombstone;
+}
+
+bool tombstoneMatches(const CryptoNote::KeysStorage& read) {
+  const CryptoNote::KeysStorage expected = seedWalletTombstone();
+  return read.creationTimestamp == expected.creationTimestamp &&
+         std::memcmp(&read.spendPublicKey, &expected.spendPublicKey, sizeof(read.spendPublicKey)) == 0 &&
+         std::memcmp(&read.spendSecretKey, &expected.spendSecretKey, sizeof(read.spendSecretKey)) == 0 &&
+         std::memcmp(&read.viewSecretKey, &expected.viewSecretKey, sizeof(read.viewSecretKey)) == 0 &&
+         std::memcmp(&read.viewPublicKey, &expected.viewPublicKey, sizeof(read.viewPublicKey)) == 0;
+}
 
 bool verifyKeys(const Crypto::SecretKey& sec, const Crypto::PublicKey& expected_pub) {
   Crypto::PublicKey pub;
@@ -70,9 +100,13 @@ WalletLegacySerializer::WalletLegacySerializer(CryptoNote::AccountBase& account,
 }
 
 void WalletLegacySerializer::serialize(std::ostream& stream, const std::string& password, bool saveDetailed, const std::string& cache) {
-  std::stringstream plainArchive;
-  StdOutputStream plainStream(plainArchive);
+  std::string plain;
+  Common::StringOutputStream plainStream(plain);
   CryptoNote::BinaryOutputStreamSerializer serializer(plainStream);
+  if (carriesSeed()) {
+    CryptoNote::KeysStorage tombstone = seedWalletTombstone();
+    tombstone.serialize(serializer, "keys");
+  }
   saveKeys(serializer);
 
   serializer(saveDetailed, "has_details");
@@ -86,16 +120,20 @@ void WalletLegacySerializer::serialize(std::ostream& stream, const std::string& 
   // Optional trailing AFK-lock section (inside the encrypted payload).
   std::string afkBlob;
   saveAfkLocks(afkBlob);
-  if (!afkBlob.empty()) {
+  if (!afkBlob.empty() || carriesSeed()) {
     serializer.binary(afkBlob, "afk");
   }
 
-  std::string plain = plainArchive.str();
+  if (carriesSeed()) {
+    serializer.binary(seedSlot->seed.data(), Seed26::SEED_BYTES, "seed26");
+  }
+
   std::string cipher;
 
   Crypto::chacha8_iv iv = encrypt(plain, password, cipher);
+  OPENSSL_cleanse(&plain[0], plain.size());
 
-  uint32_t version = walletSerializationVersion;
+  uint32_t version = carriesSeed() ? SEED_WALLET_SERIALIZATION_VERSION : walletSerializationVersion;
   StdOutputStream output(stream);
   CryptoNote::BinaryOutputStreamSerializer s(output);
   s.beginObject("wallet");
@@ -142,6 +180,7 @@ void WalletLegacySerializer::deserialize(std::istream& stream, const std::string
 
   uint32_t version;
   serializerEncrypted(version, "version");
+  throwIfVersionUnsupported(version);
 
   Crypto::chacha8_iv iv;
   serializerEncrypted(iv, "iv");
@@ -157,6 +196,9 @@ void WalletLegacySerializer::deserialize(std::istream& stream, const std::string
   MemoryInputStream decryptedStream(plain.data(), plain.size()); 
   CryptoNote::BinaryInputStreamSerializer serializer(decryptedStream);
 
+  if (version >= SEED_WALLET_SERIALIZATION_VERSION) {
+    loadTombstone(serializer);
+  }
   loadKeys(serializer);
   throwIfKeysMissmatch(account.getAccountKeys().viewSecretKey, account.getAccountKeys().address.viewPublicKey);
 
@@ -185,12 +227,48 @@ void WalletLegacySerializer::deserialize(std::istream& stream, const std::string
   // Optional trailing AFK-lock section: absent in wallets saved by older
   // binaries (read throws at end-of-stream → caught → empty blob).
   std::string afkBlob;
-  try {
+  if (version >= SEED_WALLET_SERIALIZATION_VERSION) {
     serializer.binary(afkBlob, "afk");
-  } catch (const std::exception&) {
-    afkBlob.clear();
+  } else {
+    try {
+      serializer.binary(afkBlob, "afk");
+    } catch (const std::exception&) {
+      afkBlob.clear();
+    }
   }
   loadAfkLocks(afkBlob);
+
+  if (seedSlot != nullptr) {
+    *seedSlot = Seed26::SeedSlot();
+  }
+  if (version >= SEED_WALLET_SERIALIZATION_VERSION) {
+    loadSeed(serializer);
+  }
+}
+
+void WalletLegacySerializer::loadTombstone(CryptoNote::ISerializer& serializer) {
+  CryptoNote::KeysStorage tombstone;
+  try {
+    tombstone.serialize(serializer, "keys");
+  } catch (const std::runtime_error&) {
+    throw std::system_error(make_error_code(CryptoNote::error::WRONG_PASSWORD));
+  }
+  if (!tombstoneMatches(tombstone)) {
+    throw std::system_error(make_error_code(CryptoNote::error::WRONG_PASSWORD));
+  }
+}
+
+void WalletLegacySerializer::loadSeed(CryptoNote::ISerializer& serializer) {
+  Seed26::SecretSeed seed;
+  serializer.binary(seed.data(), Seed26::SEED_BYTES, "seed26");
+
+  Seed26::DerivedKeys derived;
+  const bool matchesWallet = Seed26::deriveKeys(seed, derived) &&
+                             derived.viewPublicKey == account.getAccountKeys().address.viewPublicKey;
+  if (matchesWallet && seedSlot != nullptr) {
+    seedSlot->seed = seed;
+    seedSlot->present = true;
+  }
 }
 
 void WalletLegacySerializer::saveAfkLocks(std::string& blob) {
@@ -303,6 +381,9 @@ bool WalletLegacySerializer::deserialize(std::istream& stream, const std::string
 
     CryptoNote::KeysStorage keys;
     try {
+      if (version >= SEED_WALLET_SERIALIZATION_VERSION) {
+        loadTombstone(serializer);
+      }
       keys.serialize(serializer, "keys");
     }
     catch (const std::runtime_error&) {

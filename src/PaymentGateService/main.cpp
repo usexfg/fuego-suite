@@ -311,6 +311,11 @@ int main(int argc, char** argv) {
       return 0;
     }
 
+    if (config.gateConfiguration.showSeed26) {
+      System::Dispatcher d;
+      return showSeed26(pg.getCurrency(), pg.getWalletConfig(), pg.getLogger(), d) ? 0 : 1;
+    }
+
     if (config.gateConfiguration.registerService) {
       return registerService();
     }

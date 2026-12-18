@@ -649,3 +649,27 @@ target_link_libraries(heatwave_refusal_tests PRIVATE
     upnpc-static ${Boost_LIBRARIES})
 add_test(NAME heatwave_refusal_tests COMMAND heatwave_refusal_tests)
 set_tests_properties(heatwave_refusal_tests PROPERTIES TIMEOUT 600)
+
+add_executable(seed26_tests
+    UnitTests/Seed26Test.cpp
+)
+target_include_directories(seed26_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/include
+)
+target_compile_definitions(seed26_tests PRIVATE SEED26_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(seed26_tests PRIVATE
+    Wallet
+    Transfers
+    CryptoNoteCore
+    Serialization
+    Logging
+    Common
+    Crypto
+    System
+    ${Boost_LIBRARIES}
+    gtest
+    gtest_main
+)
+add_test(NAME seed26_tests COMMAND seed26_tests)

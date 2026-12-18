@@ -98,7 +98,10 @@ WalletConfiguration PaymentGateService::getWalletConfig() const {
     config.gateConfiguration.containerFile,
     config.gateConfiguration.containerPassword,
     config.gateConfiguration.secretSpendKey,
-    config.gateConfiguration.secretViewKey
+    config.gateConfiguration.secretViewKey,
+    config.gateConfiguration.seed26,
+    config.gateConfiguration.restoreSeed26,
+    config.gateConfiguration.showSeed26
   };
 }
 

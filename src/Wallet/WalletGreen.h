@@ -31,6 +31,8 @@
 #include <System/Event.h>
 #include "Transfers/TransfersSynchronizer.h"
 #include "Transfers/BlockchainSynchronizer.h"
+#include "Wallet/Seed26.h"
+#include "Wallet/WalletSerializationV2.h"
 #include "crypto/subaddress.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 
@@ -143,6 +145,9 @@ public:
   // Do not use index (0,0) — that is the primary address.
   virtual std::string createSubAddress(uint32_t major, uint32_t minor) override;
   virtual std::vector<SubAddressInfo> getSubAddresses() const override;
+
+  std::string initializeWithSeed26(const std::string& path, const std::string& password, const Seed26::SecretSeed& seed, bool restoring = false);
+  bool seed26Phrase(std::string& phrase) const;
 
 private:
 
@@ -281,9 +286,12 @@ protected:
   static WalletRecord walletRecordOf(const StoredAddress& address);
   bool subaddressDerivationMatches(const WalletRecord& wallet, const Crypto::PublicKey& primarySpendPublicKey) const;
   void recordAddressKindsFromCache();
+  void dropSeedThatDoesNotMatchViewKey();
   void upgradeToAddressKindRecords(const std::string& path);
   void shutdownAndReload();
-  void initWithKeys(const std::string& path, const std::string& password, const Crypto::PublicKey& viewPublicKey, const Crypto::SecretKey& viewSecretKey);
+  void initWithKeys(const std::string& path, const std::string& password, const Crypto::PublicKey& viewPublicKey, const Crypto::SecretKey& viewSecretKey,
+                    uint8_t fileVersion = WalletSerializerV2::SERIALIZATION_VERSION,
+                    uint64_t creationTimestamp = static_cast<uint64_t>(time(nullptr)));
   std::string doCreateAddress(const Crypto::PublicKey &spendPublicKey, const Crypto::SecretKey &spendSecretKey, uint64_t creationTimestamp);
   std::string doCreateAddress(const NewAddressData &addressData);
   std::vector<std::string> doCreateAddressList(const std::vector<NewAddressData> &addressDataList);
@@ -608,6 +616,8 @@ protected:
   Crypto::chacha8_key m_key;
   std::string m_path;
   std::string m_extra; // workaround for wallet reset
+  bool m_seedFormat = false;
+  Seed26::SeedSlot m_seedSlot;
 
   Crypto::PublicKey m_viewPublicKey;
   Crypto::SecretKey m_viewSecretKey;

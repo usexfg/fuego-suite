@@ -8840,3 +8840,22 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Tests pass | DONE, `seed26_tests` 20/20, `subaddress_wallet_tests` 13/13, `wallet_input_reservation_tests` 16/16, `wallet_operations_tests` 9/9, `walletd_subaddress_rpc_tests` 2/2 |
 | Mutation check | DONE, 5 of 7 caught, 2 equivalent |
 | Signed | Claude Sonnet 5.5 (Thread T8), 2026-12-17 |
+
+### T8M: merge into the PQ package branch and guardian leftovers
+
+**Start date**: 2026-12-18
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 17 | Merge `origin/claude/v11-t8-seed` (2bd41b19) into `claude/v11-pq-package`; conflicts in `CHANGELOG.agent.md` and `tests/CMakeLists.txt` resolved as a union; WalletGreen container version 11 and WalletLegacy file version 3 collide with nothing on HEAD (container 10, legacy 2) | Claude Sonnet 5.5 (Thread T8M) | 2026-12-18 | DONE |
+| 18 | Wipe the decrypted `plain` buffer in both `WalletLegacySerializer::deserialize` overloads on every exit path (`Tools::ScopeExit` plus `OPENSSL_cleanse`) | Claude Sonnet 5.5 (Thread T8M) | 2026-12-18 | DONE |
+| 19 | Wipe `contanerData` in `WalletGreen::loadWalletCache` on every path | Claude Sonnet 5.5 (Thread T8M) | 2026-12-18 | DONE |
+| 20 | `Seed26` splits a phrase into index spans and copies each word through one pre-reserved, wiped `WordBuffer`; no `substr` temporaries | Claude Sonnet 5.5 (Thread T8M) | 2026-12-18 | DONE |
+| 21 | Mutation check of `RestoredContainerStartsAtTimestampZeroAndNewOneDoesNot`: restore stamped with the current time fails the test; new wallet stamped 0 fails the test; both restored, test passes | Claude Sonnet 5.5 (Thread T8M) | 2026-12-18 | DONE |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE, `ninja -j2` in `build`, no errors |
+| Tests pass | DONE, `seed26_tests` 20/20, `subaddress_wallet_tests` 13/13, `wallet_input_reservation_tests` 16/16, `wallet_operations_tests` 9/9, `walletd_subaddress_rpc_tests` 2/2, `core_tests` 2391/2391, `heatwave_refusal_tests` 295/295; `ctest -j2` 97 of 100, failures `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (network only) |
+| Not proven | The wipes of `plain` and `contanerData` have no test that reads freed memory; verified by build and unchanged behaviour only |
+| Signed | Claude Sonnet 5.5 (Thread T8M), 2026-12-18 |

@@ -32,7 +32,6 @@
 #include <sys/stat.h>
 #include <System/EventLock.h>
 #include <System/RemoteContext.h>
-#include <openssl/crypto.h>
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 #include <openssl/crypto.h>

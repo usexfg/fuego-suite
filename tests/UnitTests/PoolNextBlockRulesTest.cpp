@@ -167,19 +167,19 @@ TEST_F(PoolNextBlockRules, TransactionsOfAReceivedBlockSkipTheNextBlockRules) {
   EXPECT_EQ(0u, templateCount(BLOCK_MAJOR_VERSION_11)) << "the template re-checks settlement";
 }
 
-// Before v11 a received block's transaction is judged by its block, as 1.10.13 judges it, not by the
-// next block's relay rules: its fee and the relay-only Heatwave refusal must not drop the peer.
-TEST_F(PoolNextBlockRules, TransactionsOfAReceivedBlockSkipTheNextBlockRulesBeforeV11) {
+// Before v11 a received block's transaction gets the 1.10.13 verdict: the flat fee floor and outputs
+// within inputs still apply; only the relay-only Heatwave refusal is skipped.
+TEST_F(PoolNextBlockRules, TransactionsOfAReceivedBlockKeepTheReleaseRulesBeforeV11) {
   validator.version = BLOCK_MAJOR_VERSION_10;
   const tx_verification_context freeOfFee = add(spend({3 * C}, {3 * C}), true, BLOCK_MAJOR_VERSION_10);
-  EXPECT_TRUE(freeOfFee.m_added_to_pool);
-  EXPECT_FALSE(freeOfFee.m_tx_fee_too_small);
+  EXPECT_FALSE(freeOfFee.m_added_to_pool);
+  EXPECT_TRUE(freeOfFee.m_tx_fee_too_small);
 
   validator.settles = false;
   const tx_verification_context unsettled = add(spend({3 * C}, {C}), true, BLOCK_MAJOR_VERSION_10);
   EXPECT_TRUE(unsettled.m_added_to_pool);
   EXPECT_FALSE(unsettled.m_verification_failed);
-  EXPECT_TRUE(unsettled.m_verification_impossible);
+  EXPECT_FALSE(unsettled.m_verification_impossible);
 }
 
 // A v11 block is valid while the local next block is still v10 (the block sits

@@ -822,6 +822,34 @@ void testReceivedV10BlockWithTagsOnlyTheHeatwaveParserReadsStillConnects() {
   }
 }
 
+bool keptSpendIsRefusedByRelease11013Rules(uint32_t height, bool outputsAboveInputs) {
+  TestNode node;
+  if (!node.ok || !node.mineUpTo(height)) return false;
+  const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
+  Transaction tx = node.signedSpend(source, outputsAboveInputs ? source.amount + 1 : source.amount, {});
+  if (outputsAboveInputs) {
+    tx.outputs[0].amount = source.amount + 1;
+    node.signAgain(tx, source);
+  }
+  tx_verification_context poolOnly = boost::value_initialized<tx_verification_context>();
+  if (node.daemonCore->m_mempool.add_tx(tx, poolOnly, true, node.height(), BLOCK_MAJOR_VERSION_10) ||
+      !poolOnly.m_verification_failed) {
+    return false;
+  }
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  const bool admitted = node.daemonCore->handle_incoming_tx(toBinaryArray(tx), tvc, true, BLOCK_MAJOR_VERSION_10);
+  return !admitted && tvc.m_verification_failed && !tvc.m_added_to_pool &&
+         node.daemonCore->m_mempool.get_transactions_count() == 0 &&
+         (outputsAboveInputs || tvc.m_tx_fee_too_small);
+}
+
+void testKeptTransactionBelowV11KeepsTheReleaseFeeAndBalanceRules() {
+  for (uint32_t height : {TESTNET_REFUSAL_HEIGHT - 2, TESTNET_REFUSAL_HEIGHT}) {
+    TEST_NAMED("zero fee", keptSpendIsRefusedByRelease11013Rules(height, false));
+    TEST_NAMED("outputs above inputs", keptSpendIsRefusedByRelease11013Rules(height, true));
+  }
+}
+
 void testTemplateSkipsKeptTransactionTheRefusalRuleRefuses() {
   TestNode node;
   TEST(node.ok);
@@ -862,6 +890,7 @@ int main() {
   testFirstTransactionOfBlockMustBalanceAtV11();
   testFirstTransactionStaysUncheckedBelowTheRefusalHeight();
   testReceivedV10BlockWithTagsOnlyTheHeatwaveParserReadsStillConnects();
+  testKeptTransactionBelowV11KeepsTheReleaseFeeAndBalanceRules();
   testTemplateSkipsKeptTransactionTheRefusalRuleRefuses();
   fprintf(stderr, "=== Heatwave refusal tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

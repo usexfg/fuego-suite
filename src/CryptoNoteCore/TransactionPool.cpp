@@ -244,7 +244,9 @@ namespace CryptoNote
 
   bool tx_memory_pool::add_tx(const Transaction &tx, /*const Crypto::Hash& tx_prefix_hash,*/ const Crypto::Hash &id, size_t blobSize, tx_verification_context &tvc, bool keptByBlock, uint32_t height, uint8_t containingBlockMajorVersion)
   {
-    const bool judgedByItsBlock = keptByBlock;
+    const uint8_t newestKnownMajorVersion = std::max(containingBlockMajorVersion, m_validator.nextBlockMajorVersion());
+    const bool judgedByItsBlock = keptByBlock && newestKnownMajorVersion >= BLOCK_MAJOR_VERSION_11;
+    const bool judgedAsRelease11013 = keptByBlock && !judgedByItsBlock;
 
     if (!check_inputs_types_supported(tx))
     {
@@ -298,27 +300,45 @@ namespace CryptoNote
     // against the tip and takes the XFG surplus; before v11 it is inputs minus
     // outputs. Admitting outputs above inputs for mint and swap tags let the
     // fee underflow into the block template's coinbase.
-    // A transaction of a received block is judged by pushBlock under that
-    // block's own version; the next block's rules here could refuse a valid
-    // block, and below v11 the relay-only refusal of Heatwave tags would split
-    // from 1.10.13, which parses those extras as unknown and accepts them.
+    // From v11 a transaction of a received block is judged by pushBlock under
+    // that block's own version. Below v11 it gets the verdict 1.10.13 gives it:
+    // outputs may not exceed inputs and the flat fee floor holds. Only the
+    // relay-only Heatwave tag refusal is skipped, because 1.10.13 reads those
+    // extras as unknown and accepts the block.
     uint64_t fee = 0;
-    const bool settlesInNextBlock = m_validator.checkTransactionSettlement(tx, fee);
-    if (!settlesInNextBlock)
+    bool settlesInNextBlock = true;
+    if (judgedAsRelease11013)
     {
-      if (!judgedByItsBlock)
+      const uint64_t inputsAmount = m_currency.getTransactionAllInputsAmount(tx, height);
+      const uint64_t outputsAmount = get_outs_money_amount(tx);
+      if (outputsAmount > inputsAmount)
       {
-        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
-                                       << " rejected: outputs exceed inputs or its settlement is invalid";
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction, with id " << id << " uses more money then it has: uses "
+                                       << m_currency.formatAmount(outputsAmount) << ", has " << m_currency.formatAmount(inputsAmount);
         tvc.m_verification_failed = true;
         return false;
       }
-      fee = 0;
-      tvc.m_verification_impossible = true;
+      fee = inputsAmount - outputsAmount;
+    }
+    else
+    {
+      settlesInNextBlock = m_validator.checkTransactionSettlement(tx, fee);
+      if (!settlesInNextBlock)
+      {
+        if (!judgedByItsBlock)
+        {
+          logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
+                                         << " rejected: outputs exceed inputs or its settlement is invalid";
+          tvc.m_verification_failed = true;
+          return false;
+        }
+        fee = 0;
+        tvc.m_verification_impossible = true;
+      }
     }
 
     std::vector<TransactionExtraField> txExtraFields;
-    parseTransactionExtraAt(tx.extra, txExtraFields, m_validator.nextBlockMajorVersion());
+    parseTransactionExtraAt(tx.extra, txExtraFields, judgedAsRelease11013 ? BLOCK_MAJOR_VERSION_10 : m_validator.nextBlockMajorVersion());
     TransactionExtraTTL ttl;
     if (!findTransactionExtraFieldByType(txExtraFields, ttl))
     {
@@ -326,7 +346,7 @@ namespace CryptoNote
     }
 
     bool isFusionTransaction = settlesInNextBlock && fee == 0 &&
-                               m_currency.isFusionTransaction(tx, blobSize, m_validator.nextBlockMajorVersion());
+                               m_currency.isFusionTransaction(tx, blobSize, judgedAsRelease11013 ? BLOCK_MAJOR_VERSION_10 : m_validator.nextBlockMajorVersion());
 
     if (ttl.ttl != 0 && !keptByBlock)
     {
@@ -354,7 +374,9 @@ namespace CryptoNote
 
     // Check minimum fee based on current block version
     // For mempool transactions, use the latest version rules
-    const uint64_t minimumFee = std::max(m_currency.minimumFee(), m_validator.nextBlockMinimumFee(tx.outputs.size()));
+    const uint64_t minimumFee = judgedAsRelease11013
+        ? m_currency.minimumFee()
+        : std::max(m_currency.minimumFee(), m_validator.nextBlockMinimumFee(tx.outputs.size()));
     if (!judgedByItsBlock && !isFusionTransaction && fee < minimumFee) {
       logger(DEBUGGING) << "transaction fee is not enough: " << m_currency.formatAmount(fee) <<
         ", minimum fee: " << m_currency.formatAmount(minimumFee);

@@ -579,31 +579,39 @@
   border-radius: 3px;
 }
 
-/* Hearth spot gauge: fill to current XFG-per-HEAT on a 0-16 scale, with
-   the launch ratio (8) as a permanent center tick. */
-#app .fuego-gauge {
-  position: relative;
-  height: 10px;
-  border-radius: 999px;
-  background: rgba(212, 175, 95, 0.12);
-  border: 1px solid var(--fuego-glass-edge);
-  overflow: hidden;
+/* Hearth spot lines: two live session line charts side by side. */
+#app .fuego-spot-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 14px;
 }
 
-#app .fuego-gauge-fill {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #b9913f, var(--fuego-accent-bright));
+#app .fuego-spot-panel {
+  min-width: 0;
 }
 
-#app .fuego-gauge-launch {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--fuego-text);
-  opacity: 0.85;
+#app .fuego-spot-head {
+  font-size: 12.5px;
+  color: var(--fuego-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#app .fuego-spot-head strong {
+  color: var(--fuego-text);
+  font-weight: 600;
+}
+
+#app .fuego-spot-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--fuego-dim);
+}
+
+@media (max-width: 640px) {
+  #app .fuego-spot-charts {
+    grid-template-columns: 1fr;
+  }
 }
 
 #app .fuego-swatch-dash {

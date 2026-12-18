@@ -3114,24 +3114,68 @@ function difficultyCard(blocks) {
   </section>`;
 }
 
-// Hearth spot gauge: the single pull carries no per-block price history,
-// so this plots the current spot against the fixed launch ratio on a
-// 0-16 XFG-per-HEAT scale (launch tick at 8) instead of inventing a series.
-function hearthGauge(xfgPerHeat) {
-  if (xfgPerHeat === null || xfgPerHeat === undefined || !(xfgPerHeat > 0)) return '';
-  const SCALE_MAX = 16;
-  const pct = Math.min(100, (xfgPerHeat / SCALE_MAX) * 100);
-  return `<div class="fuego-chart" role="img" aria-label="Hearth spot ${fixed(xfgPerHeat, 4)} XFG per HEAT against the launch ratio of 8 XFG per HEAT.">
-    <div class="fuego-gauge">
-      <div class="fuego-gauge-fill" style="width:${pct.toFixed(1)}%"></div>
-      <span class="fuego-gauge-launch" style="left:50%"></span>
+// Hearth spot lines: HEAT-per-XFG and XFG-per-HEAT as two live line
+// charts. The single-pull summary has no historical spot series (price is
+// current-only, recent_blocks carries no price), so points accumulate in
+// session state: one per new block while the page stays open. A single
+// point renders as a dot until the second block arrives.
+const spotHistory = [];
+function recordSpot(height, heatPerXfg, xfgPerHeat) {
+  if (!heatPerXfg || !xfgPerHeat) return;
+  const last = spotHistory[spotHistory.length - 1];
+  if (last && height && last.height === height) {
+    last.heatPerXfg = heatPerXfg;
+    last.xfgPerHeat = xfgPerHeat;
+    return;
+  }
+  spotHistory.push({ height: height || null, heatPerXfg, xfgPerHeat });
+  if (spotHistory.length > 100) spotHistory.shift();
+}
+
+function spotLineSvg(values, stroke, label) {
+  const W = 340;
+  const H = 110;
+  const pL = 6;
+  const pR = 6;
+  const pT = 8;
+  const pB = 8;
+  const pW = W - pL - pR;
+  const pH = H - pT - pB;
+  let lo = Math.min(...values);
+  let hi = Math.max(...values);
+  if (hi === lo) {
+    const pad = Math.abs(hi) * 0.05 || 0.01;
+    lo -= pad;
+    hi += pad;
+  } else {
+    const pad = (hi - lo) * 0.15;
+    lo -= pad;
+    hi += pad;
+  }
+  const y = (v) => pT + pH * (1 - (v - lo) / (hi - lo));
+  const body = values.length === 1
+    ? `<circle cx="${(W / 2).toFixed(1)}" cy="${y(values[0]).toFixed(1)}" r="3.5" fill="${stroke}"/>`
+    : `<polyline points="${values.map((v, i) => `${(pL + pW * (i / (values.length - 1))).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}" fill="none" stroke="${stroke}" stroke-width="2"/>`;
+  return `<svg class="fuego-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${body}</svg>`;
+}
+
+function hearthSpotCharts(heatPerXfg, xfgPerHeat) {
+  if (!heatPerXfg || !xfgPerHeat) return '';
+  const heatPer = spotHistory.map((p) => p.heatPerXfg);
+  const xfgPer = spotHistory.map((p) => p.xfgPerHeat);
+  return `<div class="fuego-spot-charts">
+    <div class="fuego-spot-panel">
+      <div class="fuego-spot-head">1 XFG = <strong>${fixed(heatPerXfg, 8)} ${heatGlyph()}</strong></div>
+      ${spotLineSvg(heatPer, '#e8c96a', `HEAT per XFG spot history, live session. Current ${fixed(heatPerXfg, 8)}.`)}
+      <div class="fuego-spot-sub">HEAT per XFG</div>
     </div>
-    <div class="fuego-chart-legend">
-      <span class="fuego-legend-item">1 ${heatGlyph()} = <strong>${fixed(xfgPerHeat, 4)} XFG</strong></span>
-      <span class="fuego-legend-item">launch <strong>8 XFG</strong></span>
-      <span class="fuego-legend-total">scale 0-16 XFG per ${HEAT_GLYPH}</span>
+    <div class="fuego-spot-panel">
+      <div class="fuego-spot-head">1 ${heatGlyph()} = <strong>${fixed(xfgPerHeat, 8)} XFG</strong></div>
+      ${spotLineSvg(xfgPer, '#86c9a5', `XFG per HEAT spot history, live session. Current ${fixed(xfgPerHeat, 8)}.`)}
+      <div class="fuego-spot-sub">XFG per HEAT</div>
     </div>
-  </div>`;
+  </div>
+  <p class="fuego-note">Live session history: one point per new block while this page stays open (${spotHistory.length} so far). The single-pull summary carries no historical spot series.</p>`;
 }
 
 // Block activity chart (near the bottom): transactions-per-block as
@@ -3324,6 +3368,7 @@ function renderSummary(summary) {
     if (has(price.xfg_per_heat) && dec(price.xfg_per_heat) > 0) return dec(price.xfg_per_heat);
     return heatPerXfg ? 1 / heatPerXfg : null;
   })();
+  recordSpot(height, heatPerXfg, xfgPerHeat);
 
   // AuntPoL / PWR in XFG: the XFG legs native, the HEAT legs converted at
   // the Hearth spot (needs xfgPerHeat). PWR total is both vaults combined.
@@ -3440,7 +3485,7 @@ function renderSummary(summary) {
       row('LP shares', num(amm.total_lp_shares, 0)),
       row('Epoch swap fees', `${num(fmtXfg(amm.epoch_swap_fees), 2)} XFG`),
       row('CD share', `${show(amm.hearth_cd_share_pct)}%`),
-    ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`, 'fuego-card-wide', hearthGauge(xfgPerHeat))}
+    ], `Launch ratio 1 ${heatGlyph()} = 8 XFG (8:1); the inverse is 0.125 ${heatGlyph()} per XFG (1:8). The pool reserves set the spot.`, 'fuego-card-wide', hearthSpotCharts(heatPerXfg, xfgPerHeat))}
 
     <section class="fuego-v12">
       <div class="fuego-v12-banner">Coming in v12</div>

@@ -1,3 +1,28 @@
+## Charming app: two live Hearth spot line charts (rev 41)
+
+**Started**: 2026-12-18
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 41 published and rendered anonymously)
+**Scope**: `charming/{ui.js,styles.css}`
+
+Owner request: Hearth spot as two line charts (HEAT-per-XFG and XFG-per-HEAT), or if that will not work, a 0-8 bar. Checked the live pull first: `price` is current-spot only and `recent_blocks` has no price field, so a historical series cannot be backfilled from the single pull. The version that works: session-accumulated lines, one point per new block while the page stays open (dot until the second point), replacing the rev 40 gauge.
+
+Also answered the readout question from daemon source: `AuntPoL` = `public_audit.hearth_pool.protocol_lp_value_heat` (HEAT atomics, displayed HEAT; sibling `_xfg` exists and is 0); `AuntPoL_Hearth` = `public_audit.treasury_accounts.heat_reserve` (HEAT atomics, displayed HEAT); `AuntPoL XFG` = `pending_xfg` (native XFG); PWR row = XFG vault plus HEAT vault converted at spot, displayed XFG.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `spotHistory` session state (deduped by height, capped 100) recorded in `renderSummary` from the computed spot pair | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 2 | Two side-by-side line panels in HEARTH FLOOR (HEAT-per-XFG gold, XFG-per-HEAT sage), each headed by its current reciprocal value, own auto scale, single-point dot state, session-history note; gauge markup/CSS removed | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 3 | Republish rev 41 and verify anonymously | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | Muse Ember 1.1 Free 2026-12-18 |
+| Tests pass | anonymous rev 41 render: 2 spot panels headed `1 XFG = 0.12500000 ΗΞΔŦ` and `1 ΗΞΔŦ = 8.00000000 XFG`, single-point circles present, gauge gone, Protocol Held rows read `AuntPoL 0 ΗΞΔŦ`, `AuntPoL_Hearth 0 ΗΞΔŦ`, `AuntPoL XFG 0 XFG`, `Protocol Owned Wealth Reserve (PWR) 0 XFG`, overflow 0, zero console errors; screenshot shows Hearth Floor with first panel dot | Muse Ember 1.1 Free 2026-12-18 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-18 |
+
+---
+
 ## Charming app: layout pass, split difficulty chart, Hearth spot gauge, caps + logo link (rev 40)
 
 **Started**: 2026-12-17

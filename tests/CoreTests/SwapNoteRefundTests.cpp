@@ -527,6 +527,97 @@ void testForgedRefundInputsAreRefused() {
   TEST(keyImageSpent(scenario.node, scenario.notes[0].keyImage));
 }
 
+void testSelfConsistentInputFromForeignSecretsIsRefused() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+  TEST(fundEscrow(scenario, {3000000}, refundHeight));
+  TEST(scenario.node.mineUpTo(refundHeight));
+
+  const SwapSecrets thief = makeSwapSecrets();
+  EscrowNote forgedNote = makeNote(thief, 0, scenario.notes[0].terms.amount, refundHeight);
+  forgedNote.fundingTxId = scenario.notes[0].fundingTxId;
+  forgedNote.outputIndex = scenario.notes[0].outputIndex;
+  Transaction theft = refundTransaction(scenario, {refundInputFor(forgedNote)}, BLOCK_MAJOR_VERSION_11);
+  signRefundInputs(theft, thief.refundPublic, thief.refund);
+  TEST(!scenario.node.poolAccepts(theft));
+  TEST(!connects(scenario.node, {theft}));
+  TEST(!keyImageSpent(scenario.node, forgedNote.keyImage));
+}
+
+void testRefundOfAnOutputWorthLessThanItsKeyTermsIsRefused() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+
+  EscrowNote claimedNote = makeNote(scenario.secrets, 0, 3000000, refundHeight);
+  EscrowNote fundedNote = claimedNote;
+  fundedNote.terms.amount = 1000000;
+  std::vector<EscrowNote> funded = {fundedNote};
+  const Transaction funding =
+      fundingTransaction(scenario.node, funded, scenario.node.nextTemplate().majorVersion, 0);
+  TEST(scenario.node.poolAccepts(funding));
+  TEST(scenario.node.mineNext());
+  claimedNote.fundingTxId = funded[0].fundingTxId;
+  claimedNote.outputIndex = funded[0].outputIndex;
+  TEST(scenario.node.chain().haveTransaction(claimedNote.fundingTxId));
+  TEST(scenario.node.mineUpTo(refundHeight));
+
+  const Transaction inflating = refundTransaction(scenario, {refundInputFor(claimedNote)}, BLOCK_MAJOR_VERSION_11);
+  TEST(!scenario.node.poolAccepts(inflating));
+  TEST(!connects(scenario.node, {inflating}));
+  TEST(!keyImageSpent(scenario.node, claimedNote.keyImage));
+}
+
+bool grindTorsionProof(const EscrowNote& note, const SwapSecrets& secrets, const Crypto::KeyImage& shiftedImage,
+                       Crypto::DLEQProof& proof) {
+  Crypto::EllipticCurveScalar tweak;
+  Crypto::swapNoteTweak(note.terms, tweak);
+  const Crypto::SecretKey partyASecret = addScalars(secrets.partyA, tweak);
+  Crypto::PublicKey partyAPublic;
+  Crypto::swapNotePartyAPublic(note.terms, partyAPublic);
+  Crypto::PublicKey base;
+  Crypto::hashToPoint(note.key, base);
+  Crypto::PublicKey shiftedPoint;
+  std::memcpy(&shiftedPoint, &shiftedImage, sizeof(shiftedPoint));
+  const Crypto::Hash context =
+      Crypto::swapNoteKeyImageContext(secrets.binding, note.terms.noteIndex, Crypto::SwapNoteRole::PartyA);
+  for (size_t attempt = 0; attempt < 64; ++attempt) {
+    if (Crypto::generate_dleq_proof(base, partyAPublic, shiftedPoint, partyASecret, context, proof) &&
+        Crypto::check_dleq_proof(base, partyAPublic, shiftedPoint, context, proof)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void testTorsionShiftedKeyImageWithGroundProofIsRefused() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+  TEST(fundEscrow(scenario, {3000000}, refundHeight));
+  TEST(scenario.node.mineUpTo(refundHeight));
+
+  const EscrowNote& note = scenario.notes[0];
+  TransactionInputSwapNoteRefund input = refundInputFor(note);
+  input.keyImage = addTorsion(note.keyImage);
+  input.partyAKeyImage = addTorsion(note.partyAImage);
+  Crypto::DLEQProof ground;
+  TEST(grindTorsionProof(note, scenario.secrets, input.partyAKeyImage, ground));
+  input.partyAProof = toWireProof(ground);
+
+  const Transaction doubleSpend = refundTransaction(scenario, {input}, BLOCK_MAJOR_VERSION_11);
+  TEST(!scenario.node.poolAccepts(doubleSpend));
+  TEST(!connects(scenario.node, {doubleSpend}));
+  TEST(!keyImageSpent(scenario.node, input.keyImage));
+}
+
 void testClaimAndRefundOfOneNoteExcludeEachOther() {
   for (bool claimFirst : {true, false}) {
     EscrowScenario scenario;
@@ -841,6 +932,9 @@ int main() {
   testInputTagsAgreeWithRelease11013();
   testRefundAtTheTimelockBoundary();
   testForgedRefundInputsAreRefused();
+  testSelfConsistentInputFromForeignSecretsIsRefused();
+  testRefundOfAnOutputWorthLessThanItsKeyTermsIsRefused();
+  testTorsionShiftedKeyImageWithGroundProofIsRefused();
   testClaimAndRefundOfOneNoteExcludeEachOther();
   testDoubleRefundIsRefused();
   testRefundWaitsForTheFundingTransactionToUnlock();

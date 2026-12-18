@@ -660,6 +660,12 @@ target_link_libraries(swap_note_refund_tests PRIVATE
 add_test(NAME swap_note_refund_tests COMMAND swap_note_refund_tests)
 set_tests_properties(swap_note_refund_tests PROPERTIES TIMEOUT 600)
 
+# Per-note adaptor ring presignatures of the note-split swap escrow (spec 2.3).
+add_executable(swap_note_ring_tests UnitTests/SwapNoteRingTest.cpp)
+target_include_directories(swap_note_ring_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(swap_note_ring_tests PRIVATE Crypto Common ${Boost_LIBRARIES})
+add_test(NAME swap_note_ring_tests COMMAND swap_note_ring_tests)
+
 add_executable(seed26_tests
     UnitTests/Seed26Test.cpp
 )

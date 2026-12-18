@@ -307,6 +307,24 @@ bool BlockchainExplorerDataBuilder::fillTransactionDetails(const Transaction& tr
       csDetails.keyImage = csIn.keyImage;
       csDetails.ringSize = csIn.outputIndexes.size();
       txInDetails.input = csDetails;
+    } else if (txIn.type() == typeid(TransactionInputSwapNoteRefund)) {
+      const auto& refund = boost::get<TransactionInputSwapNoteRefund>(txIn);
+      TransactionInputToKeyDetails refundDetails;
+      txInDetails.amount = refund.amount;
+      refundDetails.keyImage = refund.keyImage;
+      refundDetails.mixin = 0;
+      refundDetails.output.number = refund.outputIndex;
+      refundDetails.output.transactionHash = refund.fundingTxId;
+      txInDetails.input = refundDetails;
+    } else if (txIn.type() == typeid(TransactionInputSwapEscrow)) {
+      const auto& escrowSpend = boost::get<TransactionInputSwapEscrow>(txIn);
+      TransactionInputToKeyDetails escrowDetails;
+      txInDetails.amount = escrowSpend.amount;
+      escrowDetails.keyImage = escrowSpend.keyImage;
+      escrowDetails.mixin = 0;
+      escrowDetails.output.number = escrowSpend.escrowOutputIndex;
+      escrowDetails.output.transactionHash = escrowSpend.escrowTxId;
+      txInDetails.input = escrowDetails;
     } else {
       return false;
     }

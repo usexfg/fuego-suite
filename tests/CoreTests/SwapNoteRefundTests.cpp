@@ -4,6 +4,8 @@
 #include "CryptoNoteCore/TransactionUtils.h"
 #include "../UnitTests/fixtures/Release11013InputTags.h"
 #include "crypto/SwapNote.h"
+#include "BlockchainExplorer/BlockchainExplorerDataBuilder.h"
+#include "CryptoNoteProtocol/ICryptoNoteProtocolQuery.h"
 extern "C" {
 #include "crypto/crypto-ops.h"
 }
@@ -686,6 +688,44 @@ void testTwoClaimsOfOneSwapEscrowNeverShareATemplate() {
   TEST(!scenario.node.chain().haveTransaction(getObjectHash(second)));
 }
 
+struct SilentProtocolQuery : ICryptoNoteProtocolQuery {
+  bool addObserver(ICryptoNoteProtocolObserver*) override { return true; }
+  bool removeObserver(ICryptoNoteProtocolObserver*) override { return true; }
+  uint32_t getObservedHeight() const override { return 0; }
+  size_t getPeerCount() const override { return 0; }
+  bool isSynchronized() const override { return true; }
+};
+
+void testExplorerDescribesABlockWithARefund() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+  TEST(fundEscrow(scenario, {3000000}, refundHeight));
+  TEST(scenario.node.mineUpTo(refundHeight));
+
+  const Transaction refund = refundTransactionOfNotes(scenario, {0}, BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.poolAccepts(refund));
+  TEST(scenario.node.mineNext());
+
+  Block tip;
+  TEST(scenario.node.chain().getBlockByHash(scenario.node.chain().getTailId(), tip));
+  SilentProtocolQuery protocol;
+  BlockchainExplorerDataBuilder builder(*scenario.node.daemonCore, protocol);
+  BlockDetails details;
+  TEST(builder.fillBlockDetails(tip, details));
+  bool described = false;
+  for (const TransactionDetails& transaction : details.transactions) {
+    if (transaction.hash != getObjectHash(refund)) continue;
+    described = transaction.inputs.size() == 1 &&
+                transaction.inputs[0].input.type() == typeid(TransactionInputToKeyDetails) &&
+                boost::get<TransactionInputToKeyDetails>(transaction.inputs[0].input).keyImage ==
+                    scenario.notes[0].keyImage;
+  }
+  TEST(described);
+}
+
 void testClaimAndRefundOfOneNoteExcludeEachOther() {
   for (bool claimFirst : {true, false}) {
     EscrowScenario scenario;
@@ -1004,6 +1044,7 @@ int main() {
   testRefundOfAnOutputWorthLessThanItsKeyTermsIsRefused();
   testTorsionShiftedKeyImageWithGroundProofIsRefused();
   testTwoClaimsOfOneSwapEscrowNeverShareATemplate();
+  testExplorerDescribesABlockWithARefund();
   testClaimAndRefundOfOneNoteExcludeEachOther();
   testDoubleRefundIsRefused();
   testRefundWaitsForTheFundingTransactionToUnlock();

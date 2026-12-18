@@ -225,6 +225,16 @@ void testForgedPartialResponseIsRejected() {
   otherChallenge.data[1] ^= 1;
   CHECK(!checkSwapNotePartialResponse(p.partyBPublic, s.bobImage, s.noteKey, signedNote.bobNonce, otherChallenge,
                                       signedNote.bobResponse));
+  SwapNoteNonce splitNonce = signedNote.bobNonce;
+  SwapNoteNonce unrelated;
+  CHECK(generateSwapNoteNonce(s.noteKey, unrelated));
+  splitNonce.point = unrelated.point;
+  CHECK(!checkSwapNotePartialResponse(p.partyBPublic, s.bobImage, s.noteKey, splitNonce,
+                                      signedNote.challenge.realChallenge, signedNote.bobResponse));
+  SwapNoteNonce splitHashed = signedNote.bobNonce;
+  splitHashed.hashedPoint = unrelated.hashedPoint;
+  CHECK(!checkSwapNotePartialResponse(p.partyBPublic, s.bobImage, s.noteKey, splitHashed,
+                                      signedNote.challenge.realChallenge, signedNote.bobResponse));
   const NoteSession other = makeSession(p, 1, 3000000);
   CHECK(!checkSwapNotePartialResponse(p.partyBPublic, other.bobImage, other.noteKey, signedNote.bobNonce,
                                       signedNote.challenge.realChallenge, signedNote.bobResponse));

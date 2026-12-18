@@ -8859,3 +8859,27 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Tests pass | DONE, `seed26_tests` 20/20, `subaddress_wallet_tests` 13/13, `wallet_input_reservation_tests` 16/16, `wallet_operations_tests` 9/9, `walletd_subaddress_rpc_tests` 2/2, `core_tests` 2391/2391, `heatwave_refusal_tests` 295/295; `ctest -j2` 97 of 100, failures `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (network only) |
 | Not proven | The wipes of `plain` and `contanerData` have no test that reads freed memory; verified by build and unchanged behaviour only |
 | Signed | Claude Sonnet 5.5 (Thread T8M), 2026-12-18 |
+
+### SE1: note-split swap escrow, option A, phase 1 (consensus: `TransactionInputSwapNoteRefund`, tag 0x9)
+
+**Start date**: 2026-12-18
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `crypto/SwapNote`: note key `Q_i = J + tau_i*G`, tweak bound to refund key, refund height, binding, note index and amount; partial key images with DLEQ proofs over `Hp(Q)`; prime-order checks | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 2 | `TransactionInputSwapNoteRefund` (tag 0x9): type, serialization, one signature slot, amount accounting, key image uniqueness, `InputType::SwapNoteRefund` | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 3 | `Blockchain::validateSwapNoteRefundInput`: version, height, subgroup, spent, funding output, unlock, derived key, image sum, both DLEQs, signature; shared `spentKeys` with claims; push and pop symmetry | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 4 | v11 gate on the pool path (`check_tx_semantic`, keptByBlock included) and the block path (`pushBlock`); not part of the heatwave refusal predicate | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 5 | Pool tracks 0x9 key images at five sites | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 6 | `CoreTestNode.h` harness extracted from `HeatwaveRefusalTests.cpp`; `swap_note_refund_tests` target; 1.10.13 input-tag fixture | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 7 | Tests: boundary, 23 forgeries, foreign secrets, amount below key terms, torsion image with ground proof, claim vs refund, double refund, reorg by pop and push, unlock, N=7, below v11 on pool, keptByBlock and block paths | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 8 | Mutation proofs of the validator, push, pop, pool, serialization and gates | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 9 | Phase 2: swapd, wallet RPC, peer protocol v3, builders, recovery, migration, fee prepay, D1, D2 | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | TODO |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | DONE, `ninja -j2` in `build`, no errors |
+| Tests pass | DONE, `swap_note_refund_tests` 682/682, `heatwave_refusal_tests` 295/295, `ctest -j2` 98 of 101; failures `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (network and manual arguments only) |
+| Mutation check | DONE, results in the Phase 1 report; layers that are redundant by design survive singly (validator version gate, validator key-image subgroup check, core subgroup check, pool spent-input check) and are caught when removed together |
+| Not proven | Reorg through a real alternative-chain switch (alt blocks need PoW); multi-node propagation; the pre-existing SwapEscrow input is still not tracked in pool key images |
+| Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-18 (Phase 1 only) |

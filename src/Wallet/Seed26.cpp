@@ -29,6 +29,7 @@ const char CHECKSUM_TAG[] = "fuego-seed26-checksum";
 const char SPEND_TAG[] = "fuego-seed26-spend-v1";
 const char VIEW_TAG[] = "fuego-seed26-view-v1";
 const size_t LIMB_COUNT = SEED_BYTES / sizeof(uint32_t);
+const size_t MAX_WORD_BYTES = 32;
 
 const Language::Base& wordList() {
   return *Language::Singleton<Language::English>::instance();
@@ -177,9 +178,14 @@ bool scalarFromTag(const char* tag, size_t tagSize, const SecretSeed& seed, Cryp
   return CRYPTO_memcmp(scalar.data, zero, sizeof(zero)) != 0;
 }
 
-std::vector<std::string> splitWords(const std::string& phrase) {
-  std::vector<std::string> words;
-  words.reserve(PHRASE_WORDS + 1);
+struct WordSpan {
+  size_t begin;
+  size_t length;
+};
+
+std::vector<WordSpan> splitWords(const std::string& phrase) {
+  std::vector<WordSpan> spans;
+  spans.reserve(PHRASE_WORDS + 1);
   size_t position = 0;
   while (position < phrase.size()) {
     if (std::isspace(static_cast<unsigned char>(phrase[position]))) {
@@ -190,11 +196,34 @@ std::vector<std::string> splitWords(const std::string& phrase) {
     while (end < phrase.size() && !std::isspace(static_cast<unsigned char>(phrase[end]))) {
       ++end;
     }
-    words.push_back(phrase.substr(position, end - position));
+    spans.push_back({position, end - position});
     position = end;
   }
-  return words;
+  return spans;
 }
+
+class WordBuffer {
+public:
+  WordBuffer() { m_text.reserve(MAX_WORD_BYTES); }
+  ~WordBuffer() { wipe(); }
+  WordBuffer(const WordBuffer&) = delete;
+  WordBuffer& operator=(const WordBuffer&) = delete;
+
+  const std::string& load(const std::string& phrase, const WordSpan& span) {
+    wipe();
+    m_text.assign(phrase, span.begin, span.length);
+    return m_text;
+  }
+
+private:
+  void wipe() {
+    m_text.resize(m_text.capacity());
+    OPENSSL_cleanse(&m_text[0], m_text.size());
+    m_text.clear();
+  }
+
+  std::string m_text;
+};
 
 } // namespace
 
@@ -246,9 +275,8 @@ std::string encodePhrase(const SecretSeed& seed) {
 
 DecodeResult decodePhrase(const std::string& phrase) {
   DecodeResult result;
-  std::vector<std::string> words = splitWords(phrase);
-  Wiped<std::vector<std::string>> wipeWords(words);
-  if (words.size() != PHRASE_WORDS) {
+  const std::vector<WordSpan> spans = splitWords(phrase);
+  if (spans.size() != PHRASE_WORDS) {
     result.error = DecodeError::WrongWordCount;
     return result;
   }
@@ -257,8 +285,10 @@ DecodeResult decodePhrase(const std::string& phrase) {
   std::vector<uint16_t> indices;
   indices.reserve(PHRASE_WORDS);
   Wiped<std::vector<uint16_t>> wipeIndices(indices);
-  for (const std::string& word : words) {
-    const auto found = map.find(word);
+  WordBuffer buffer;
+  for (const WordSpan& span : spans) {
+    const bool fitsBuffer = span.length <= MAX_WORD_BYTES;
+    const auto found = fitsBuffer ? map.find(buffer.load(phrase, span)) : map.end();
     if (found == map.end()) {
       result.error = DecodeError::UnknownWord;
       return result;
@@ -306,9 +336,7 @@ bool deriveKeys(const SecretSeed& seed, DerivedKeys& keys) {
 }
 
 bool isSeed26Phrase(const std::string& phrase) {
-  std::vector<std::string> words = splitWords(phrase);
-  Wiped<std::vector<std::string>> wipeWords(words);
-  return words.size() == PHRASE_WORDS;
+  return splitWords(phrase).size() == PHRASE_WORDS;
 }
 
 } // namespace Seed26

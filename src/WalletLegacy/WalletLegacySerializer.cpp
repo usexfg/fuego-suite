@@ -23,6 +23,7 @@
 #include <openssl/crypto.h>
 
 #include "Common/MemoryInputStream.h"
+#include "Common/ScopeExit.h"
 #include "Common/StdInputStream.h"
 #include "Common/StdOutputStream.h"
 #include "Common/StringOutputStream.h"
@@ -56,6 +57,12 @@ CryptoNote::KeysStorage seedWalletTombstone() {
   std::memset(&tombstone.viewSecretKey, 0, sizeof(tombstone.viewSecretKey));
   std::memset(&tombstone.viewPublicKey, 0xFF, sizeof(tombstone.viewPublicKey));
   return tombstone;
+}
+
+void wipeBytes(std::string& bytes) {
+  if (!bytes.empty()) {
+    OPENSSL_cleanse(&bytes[0], bytes.size());
+  }
 }
 
 bool tombstoneMatches(const CryptoNote::KeysStorage& read) {
@@ -191,6 +198,7 @@ void WalletLegacySerializer::deserialize(std::istream& stream, const std::string
   serializerEncrypted.endObject();
 
   std::string plain;
+  Tools::ScopeExit wipePlain([&plain] { wipeBytes(plain); });
   decrypt(cipher, plain, iv, password);
 
   MemoryInputStream decryptedStream(plain.data(), plain.size()); 
@@ -374,6 +382,7 @@ bool WalletLegacySerializer::deserialize(std::istream& stream, const std::string
     serializerEncrypted.endObject();
 
     std::string plain;
+    Tools::ScopeExit wipePlain([&plain] { wipeBytes(plain); });
     decrypt(cipher, plain, iv, password);
 
     MemoryInputStream decryptedStream(plain.data(), plain.size());

@@ -32,6 +32,7 @@
 #include <sys/stat.h>
 #include <System/EventLock.h>
 #include <System/RemoteContext.h>
+#include <openssl/crypto.h>
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 #include <openssl/crypto.h>
@@ -2980,6 +2981,12 @@ namespace CryptoNote
     assert(m_containerStorage.isOpened());
 
     BinaryArray contanerData;
+    Tools::ScopeExit wipeContainerData([&contanerData] {
+      if (!contanerData.empty())
+      {
+        OPENSSL_cleanse(contanerData.data(), contanerData.size());
+      }
+    });
     loadAndDecryptContainerData(m_containerStorage, m_key, contanerData);
 
     WalletSerializerV2 s(

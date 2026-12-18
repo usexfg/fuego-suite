@@ -135,7 +135,8 @@ std::vector<SpendableOutput> matureCoinbaseSources(TestNode& node, uint64_t need
   return sources;
 }
 
-Transaction fundingTransaction(TestNode& node, std::vector<EscrowNote>& notes, uint8_t blockMajorVersion) {
+Transaction fundingTransaction(TestNode& node, std::vector<EscrowNote>& notes, uint8_t blockMajorVersion,
+                               uint64_t unlockTime) {
   uint64_t escrowTotal = 0;
   for (const EscrowNote& note : notes) escrowTotal += note.terms.amount;
 
@@ -164,7 +165,8 @@ Transaction fundingTransaction(TestNode& node, std::vector<EscrowNote>& notes, u
   for (const SpendableOutput& source : sources) sourceEntries.push_back(source.source);
   Transaction tx;
   Crypto::SecretKey txSecret;
-  constructTransaction(node.minerAccount.getAccountKeys(), sourceEntries, destinations, {}, tx, 0, node.log, txSecret);
+  constructTransaction(node.minerAccount.getAccountKeys(), sourceEntries, destinations, {}, tx, unlockTime, node.log,
+                       txSecret);
 
   std::vector<bool> taken(tx.outputs.size(), false);
   for (EscrowNote& note : notes) {
@@ -185,13 +187,14 @@ Transaction fundingTransaction(TestNode& node, std::vector<EscrowNote>& notes, u
   return tx;
 }
 
-bool fundEscrow(EscrowScenario& scenario, const std::vector<uint64_t>& amounts, uint32_t refundHeight) {
+bool fundEscrow(EscrowScenario& scenario, const std::vector<uint64_t>& amounts, uint32_t refundHeight,
+                uint64_t unlockTime = 0) {
   const uint8_t major = scenario.node.nextTemplate().majorVersion;
   scenario.notes.clear();
   for (size_t i = 0; i < amounts.size(); ++i) {
     scenario.notes.push_back(makeNote(scenario.secrets, static_cast<uint32_t>(i), amounts[i], refundHeight));
   }
-  const Transaction funding = fundingTransaction(scenario.node, scenario.notes, major);
+  const Transaction funding = fundingTransaction(scenario.node, scenario.notes, major, unlockTime);
   scenario.fundingTxId = getObjectHash(funding);
   return scenario.node.poolAccepts(funding) && scenario.node.mineNext() &&
          scenario.node.chain().haveTransaction(scenario.fundingTxId);
@@ -325,8 +328,6 @@ bool keptByBlockAccepts(TestNode& node, const Transaction& tx, uint8_t containin
 }
 
 uint32_t scenarioRefundHeight(TestNode& node, uint32_t blocksAhead) { return node.height() + blocksAhead; }
-
-bool mineToHeight(TestNode& node, uint32_t target) { return node.mineUpTo(target); }
 
 template <typename Mutate>
 Transaction mutatedRefund(EscrowScenario& scenario, size_t noteIndex, uint8_t major, Mutate mutate) {
@@ -593,6 +594,25 @@ void testDoubleRefundIsRefused() {
   TEST(keyImageSpent(scenario.node, scenario.notes[1].keyImage));
 }
 
+void testRefundWaitsForTheFundingTransactionToUnlock() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+  const uint32_t unlockHeight = refundHeight + 5;
+  TEST(fundEscrow(scenario, {3000000}, refundHeight, unlockHeight));
+  const Transaction refund = refundTransactionOfNotes(scenario, {0}, BLOCK_MAJOR_VERSION_11);
+
+  TEST(scenario.node.mineUpTo(refundHeight + 1));
+  TEST(!scenario.node.poolAccepts(refund));
+  TEST(!connects(scenario.node, {refund}));
+  TEST(scenario.node.mineUpTo(unlockHeight + 1));
+  TEST(scenario.node.poolAccepts(refund));
+  TEST(scenario.node.mineNext());
+  TEST(keyImageSpent(scenario.node, scenario.notes[0].keyImage));
+}
+
 void testSevenNoteRoundTrip() {
   for (bool refund : {true, false}) {
     EscrowScenario scenario;
@@ -635,6 +655,75 @@ void testSevenNoteRoundTrip() {
     const Transaction& lastNoteAgain = refund ? claimTransactionOfNotes(scenario, {6}, BLOCK_MAJOR_VERSION_11)
                                               : refundTransactionOfNotes(scenario, {6}, BLOCK_MAJOR_VERSION_11);
     TEST_NAMED(label, !connects(scenario.node, {lastNoteAgain}));
+  }
+}
+
+bool mineBlockWith(TestNode& node, const std::vector<Transaction>& transactions, Block& mined) {
+  mined = blockOf(node, transactions);
+  block_verification_context bvc = boost::value_initialized<block_verification_context>();
+  const uint32_t blockHeight = node.height();
+  std::lock_guard<decltype(node.chain().m_blockchain_lock)> lock(node.chain().m_blockchain_lock);
+  return node.chain().pushBlock(mined, transactions, get_block_hash(mined), bvc, blockHeight) &&
+         bvc.m_added_to_main_chain;
+}
+
+bool pushKnownBlock(TestNode& node, const Block& block, const std::vector<Transaction>& transactions) {
+  block_verification_context bvc = boost::value_initialized<block_verification_context>();
+  std::lock_guard<decltype(node.chain().m_blockchain_lock)> lock(node.chain().m_blockchain_lock);
+  return node.chain().pushBlock(block, transactions, get_block_hash(block), bvc, node.height()) &&
+         bvc.m_added_to_main_chain;
+}
+
+void popTip(TestNode& node) {
+  const Crypto::Hash tip = node.chain().getTailId();
+  std::lock_guard<decltype(node.chain().m_blockchain_lock)> lock(node.chain().m_blockchain_lock);
+  node.chain().popBlock(tip);
+}
+
+void testReorgAcrossARefundAndAClaim() {
+  for (bool refundFirst : {true, false}) {
+    EscrowScenario scenario;
+    TEST(scenario.node.ok);
+    const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+    TEST(scenario.node.mineUpTo(v11Height + 3));
+    const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+    TEST(fundEscrow(scenario, {3000000, 1000000}, refundHeight));
+    TEST(scenario.node.mineUpTo(refundHeight + 1));
+
+    const char* label = refundFirst ? "refund replaced by claim" : "claim replaced by refund";
+    const Transaction refund = refundTransactionOfNotes(scenario, {0}, BLOCK_MAJOR_VERSION_11);
+    const Transaction claim = claimTransactionOfNotes(scenario, {0}, BLOCK_MAJOR_VERSION_11);
+    const Transaction& firstSpend = refundFirst ? refund : claim;
+    const Transaction& rivalSpend = refundFirst ? claim : refund;
+    const Crypto::KeyImage image = scenario.notes[0].keyImage;
+    const Crypto::KeyImage untouchedImage = scenario.notes[1].keyImage;
+    const uint32_t forkHeight = scenario.node.height();
+
+    Block firstBlock;
+    TEST_NAMED(label, mineBlockWith(scenario.node, {firstSpend}, firstBlock));
+    TEST_NAMED(label, keyImageSpent(scenario.node, image));
+    popTip(scenario.node);
+    TEST_NAMED(label, scenario.node.height() == forkHeight);
+    TEST_NAMED(label, !keyImageSpent(scenario.node, image));
+    TEST_NAMED(label, !scenario.node.chain().haveTransaction(getObjectHash(firstSpend)));
+
+    Block rivalOne;
+    TEST_NAMED(label, mineBlockWith(scenario.node, {rivalSpend}, rivalOne));
+    TEST_NAMED(label, keyImageSpent(scenario.node, image));
+    TEST_NAMED(label, !connects(scenario.node, {firstSpend}));
+    TEST_NAMED(label, scenario.node.mineNext());
+    TEST_NAMED(label, scenario.node.height() == forkHeight + 2);
+    TEST_NAMED(label, keyImageSpent(scenario.node, image));
+    TEST_NAMED(label, !keyImageSpent(scenario.node, untouchedImage));
+    TEST_NAMED(label, !scenario.node.poolAccepts(firstSpend));
+
+    popTip(scenario.node);
+    popTip(scenario.node);
+    TEST_NAMED(label, scenario.node.height() == forkHeight);
+    TEST_NAMED(label, !keyImageSpent(scenario.node, image));
+    TEST_NAMED(label, pushKnownBlock(scenario.node, firstBlock, {firstSpend}));
+    TEST_NAMED(label, keyImageSpent(scenario.node, image));
+    TEST_NAMED(label, !connects(scenario.node, {rivalSpend}));
   }
 }
 
@@ -754,7 +843,9 @@ int main() {
   testForgedRefundInputsAreRefused();
   testClaimAndRefundOfOneNoteExcludeEachOther();
   testDoubleRefundIsRefused();
+  testRefundWaitsForTheFundingTransactionToUnlock();
   testSevenNoteRoundTrip();
+  testReorgAcrossARefundAndAClaim();
   testRefundIsRefusedBelowV11();
   testRefundIsRefusedInTheLastBlockBeforeV11();
   fprintf(stderr, "=== Swap note refund tests ===\nPassed: %d / %d\n", tests_passed, tests_run);

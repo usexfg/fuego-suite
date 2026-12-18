@@ -165,6 +165,12 @@ namespace CryptoNote
           (void)r;
           assert(r.second);
         }
+        else if (in.type() == typeid(TransactionInputSwapNoteRefund))
+        {
+          auto r = m_keyImages.insert(boost::get<TransactionInputSwapNoteRefund>(in).keyImage);
+          (void)r;
+          assert(r.second);
+        }
         else if (in.type() == typeid(MultisignatureInput))
         {
           const auto &msig = boost::get<MultisignatureInput>(in);
@@ -205,6 +211,13 @@ namespace CryptoNote
         else if (in.type() == typeid(TransactionInputCommitmentTransfer))
         {
           if (m_keyImages.count(boost::get<TransactionInputCommitmentTransfer>(in).keyImage))
+          {
+            return false;
+          }
+        }
+        else if (in.type() == typeid(TransactionInputSwapNoteRefund))
+        {
+          if (m_keyImages.count(boost::get<TransactionInputSwapNoteRefund>(in).keyImage))
           {
             return false;
           }
@@ -1117,6 +1130,21 @@ namespace CryptoNote
           m_spent_key_images.erase(it);
         }
       }
+      else if (in.type() == typeid(TransactionInputSwapNoteRefund))
+      {
+        const auto &refund = boost::get<TransactionInputSwapNoteRefund>(in);
+        auto it = m_spent_key_images.find(refund.keyImage);
+        if (it == m_spent_key_images.end() || it->second.erase(tx_id) != 1)
+        {
+          logger(ERROR, BRIGHT_RED) << "failed to find swap note refund input in key images. img=" << refund.keyImage << std::endl
+                                    << "transaction id = " << tx_id;
+          return false;
+        }
+        if (it->second.empty())
+        {
+          m_spent_key_images.erase(it);
+        }
+      }
     }
 
     return true;
@@ -1195,6 +1223,25 @@ namespace CryptoNote
           return false;
         }
       }
+      else if (in.type() == typeid(TransactionInputSwapNoteRefund))
+      {
+        const auto &refund = boost::get<TransactionInputSwapNoteRefund>(in);
+        std::unordered_set<Crypto::Hash> &kei_image_set = m_spent_key_images[refund.keyImage];
+        if (!(keptByBlock || kei_image_set.size() == 0))
+        {
+          logger(ERROR, BRIGHT_RED)
+              << "internal error: keptByBlock=" << keptByBlock
+              << ",  kei_image_set.size()=" << kei_image_set.size() << ENDL
+              << "refund.keyImage=" << refund.keyImage << ENDL << "tx_id=" << id;
+          return false;
+        }
+        auto ins_res = kei_image_set.insert(id);
+        if (!(ins_res.second))
+        {
+          logger(ERROR, BRIGHT_RED) << "internal error: try to insert duplicate iterator in key_image set";
+          return false;
+        }
+      }
     }
 
     return true;
@@ -1233,6 +1280,13 @@ namespace CryptoNote
       {
         const auto &xfer = boost::get<TransactionInputCommitmentTransfer>(in);
         if (m_spent_key_images.count(xfer.keyImage))
+        {
+          return true;
+        }
+      }
+      else if (in.type() == typeid(TransactionInputSwapNoteRefund))
+      {
+        if (m_spent_key_images.count(boost::get<TransactionInputSwapNoteRefund>(in).keyImage))
         {
           return true;
         }

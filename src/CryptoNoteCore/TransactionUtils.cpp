@@ -43,6 +43,9 @@ bool checkInputsKeyimagesDiff(const CryptoNote::TransactionPrefix& tx) {
     } else if (in.type() == typeid(TransactionInputSwapEscrow)) {
       if (!ki.insert(boost::get<TransactionInputSwapEscrow>(in).keyImage).second)
         return false;
+    } else if (in.type() == typeid(TransactionInputSwapNoteRefund)) {
+      if (!ki.insert(boost::get<TransactionInputSwapNoteRefund>(in).keyImage).second)
+        return false;
     }
   }
   return true;
@@ -63,7 +66,7 @@ size_t getRequiredSignaturesCount(const TransactionInput& in) {
   if (in.type() == typeid(TransactionInputCommitmentTransfer)) {
     return boost::get<TransactionInputCommitmentTransfer>(in).outputIndexes.size();
   }
-  if (in.type() == typeid(TransactionInputSwapEscrow)) {
+  if (in.type() == typeid(TransactionInputSwapEscrow) || in.type() == typeid(TransactionInputSwapNoteRefund)) {
     return 1;
   }
   return 0;
@@ -86,6 +89,9 @@ uint64_t getTransactionInputAmount(const TransactionInput& in) {
   if (in.type() == typeid(TransactionInputSwapEscrow)) {
     return boost::get<TransactionInputSwapEscrow>(in).amount;
   }
+  if (in.type() == typeid(TransactionInputSwapNoteRefund)) {
+    return boost::get<TransactionInputSwapNoteRefund>(in).amount;
+  }
   return 0;
 }
 
@@ -107,6 +113,9 @@ TransactionTypes::InputType getTransactionInputType(const TransactionInput& in) 
   }
   if (in.type() == typeid(TransactionInputSwapEscrow)) {
     return TransactionTypes::InputType::SwapEscrow;
+  }
+  if (in.type() == typeid(TransactionInputSwapNoteRefund)) {
+    return TransactionTypes::InputType::SwapNoteRefund;
   }
   return TransactionTypes::InputType::Invalid;
 }

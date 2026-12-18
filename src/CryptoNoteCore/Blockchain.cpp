@@ -42,6 +42,7 @@
 #include "AliasOwnerRule.h"
 #include "SubaddressTx.h"
 #include "../crypto/crypto.h"
+#include "../crypto/SwapNote.h"
 #include "../Common/StringTools.h"
 #include "CommitmentIndex.h"
 #include "NoteDenominations.h"
@@ -2976,6 +2977,10 @@ bool CryptoNote::Blockchain::haveTransactionKeyImagesAsSpent(const Transaction &
       if (have_tx_keyimg_as_spent(boost::get<TransactionInputCommitmentTransfer>(in).keyImage)) {
         return true;
       }
+    } else if (in.type() == typeid(TransactionInputSwapNoteRefund)) {
+      if (have_tx_keyimg_as_spent(boost::get<TransactionInputSwapNoteRefund>(in).keyImage)) {
+        return true;
+      }
     }
   }
 
@@ -3054,6 +3059,16 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const Transaction& tx, const
         if (!validateSwapEscrowInput(::boost::get<TransactionInputSwapEscrow>(txin), transactionHash, tx_prefix_hash, tx.signatures[inputIndex]))
         {
           logger(DEBUGGING, BRIGHT_WHITE) << "Failed to check swap escrow input for tx " << transactionHash;
+          return false;
+        }
+
+        ++inputIndex;
+      }
+      else if (txin.type() == typeid(TransactionInputSwapNoteRefund))
+      {
+        if (!validateSwapNoteRefundInput(::boost::get<TransactionInputSwapNoteRefund>(txin), tx_prefix_hash, tx.signatures[inputIndex], pmax_used_block_height, blockMajorVersion))
+        {
+          logger(DEBUGGING, BRIGHT_WHITE) << "Failed to check swap note refund input for tx " << transactionHash;
           return false;
         }
 
@@ -4300,6 +4315,10 @@ bool CryptoNote::Blockchain::pushBlock(const Block &blockData, const std::vector
     if (heatwaveRefusalActive && heatwaveTransactionRefusedBeforeV11(transactions[i])) {
       isTransactionValid = false;
       logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " carries a Heatwave item that is refused below v11";
+    }
+    if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 && transactionSpendsSwapNoteRefund(transactions[i])) {
+      isTransactionValid = false;
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " carries a swap note refund input before v11";
     }
     if (block.bl.majorVersion < BLOCK_MAJOR_VERSION_11 &&
         (hasAuntPolFund || hasLimitDeposit || hasLimitWithdraw)) {
@@ -6857,6 +6876,10 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
     {
       keyImage = &::boost::get<TransactionInputSwapEscrow>(transaction.tx.inputs[i]).keyImage;
     }
+    else if (transaction.tx.inputs[i].type() == typeid(TransactionInputSwapNoteRefund))
+    {
+      keyImage = &::boost::get<TransactionInputSwapNoteRefund>(transaction.tx.inputs[i]).keyImage;
+    }
     else if (transaction.tx.inputs[i].type() == typeid(TransactionInputCommitmentSpend))
     {
       keyImage = &::boost::get<TransactionInputCommitmentSpend>(transaction.tx.inputs[i]).keyImage;
@@ -7660,6 +7683,12 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       }
 
       amountOutputs[in.outputIndex].isUsed = false;
+    } else if (input.type() == typeid(TransactionInputSwapNoteRefund)) {
+      size_t count = m_indexManager.spentKeys().erase(::boost::get<TransactionInputSwapNoteRefund>(input).keyImage);
+      if (count != 1) {
+        logger(ERROR, BRIGHT_RED) <<
+          "Blockchain consistency broken - cannot find spent swap note refund key.";
+      }
     } else if (input.type() == typeid(TransactionInputSwapEscrow)) {
       const TransactionInputSwapEscrow& in = ::boost::get<TransactionInputSwapEscrow>(input);
       size_t count = m_indexManager.spentKeys().erase(in.keyImage);
@@ -8010,6 +8039,113 @@ void CryptoNote::Blockchain::popTransactions(const BlockEntry& block, const Cryp
       }
     }
 
+    return true;
+  }
+
+  bool CryptoNote::Blockchain::validateSwapNoteRefundInput(const TransactionInputSwapNoteRefund &input, const Crypto::Hash &transactionPrefixHash, const std::vector<Crypto::Signature> &transactionSignatures, uint32_t *pmaxRelatedBlockHeight, uint8_t blockMajorVersion) {
+    std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+
+    const uint8_t version = blockMajorVersion != 0 ? blockMajorVersion : nextBlockMajorVersion();
+    if (version < BLOCK_MAJOR_VERSION_11) {
+      logger(DEBUGGING) << "Swap note refund input before v11";
+      return false;
+    }
+    if (transactionSignatures.size() != 1) {
+      logger(DEBUGGING) << "Swap note refund input must carry exactly one signature";
+      return false;
+    }
+    if (getCurrentBlockchainHeight() < input.refundHeight) {
+      logger(DEBUGGING) << "Swap note refund before refund height";
+      return false;
+    }
+
+    auto asPoint = [](const Crypto::KeyImage& image) {
+      Crypto::EllipticCurvePoint point;
+      std::memcpy(&point, &image, sizeof(point));
+      return point;
+    };
+    if (!Crypto::isPrimeOrderPoint(input.partyAKey) || !Crypto::isPrimeOrderPoint(input.partyBKey) ||
+        !Crypto::isPrimeOrderPoint(input.refundKey) || !Crypto::isPrimeOrderPoint(asPoint(input.keyImage)) ||
+        !Crypto::isPrimeOrderPoint(asPoint(input.partyAKeyImage)) ||
+        !Crypto::isPrimeOrderPoint(asPoint(input.partyBKeyImage))) {
+      logger(DEBUGGING) << "Swap note refund carries a key outside the prime-order subgroup";
+      return false;
+    }
+
+    if (have_tx_keyimg_as_spent(input.keyImage)) {
+      logger(DEBUGGING) << "Swap note refund key image already spent: " << Common::podToHex(input.keyImage);
+      return false;
+    }
+
+    auto txIt = m_indexManager.transactionMap().find(input.fundingTxId);
+    if (txIt == m_indexManager.transactionMap().end()) {
+      logger(DEBUGGING) << "Swap note refund references unknown funding tx";
+      return false;
+    }
+    const TransactionEntry& entry = transactionByIndex(txIt->second);
+    if (input.outputIndex >= entry.tx.outputs.size()) {
+      logger(DEBUGGING) << "Swap note refund output index out of range";
+      return false;
+    }
+    const TransactionOutput& out = entry.tx.outputs[input.outputIndex];
+    if (out.target.type() != typeid(KeyOutput) || out.amount != input.amount) {
+      logger(DEBUGGING) << "Swap note refund references a different output";
+      return false;
+    }
+    if (!is_tx_spendtime_unlocked(entry.tx.unlockTime)) {
+      logger(DEBUGGING) << "Swap note refund funding tx is still locked";
+      return false;
+    }
+
+    Crypto::SwapNoteTerms terms;
+    terms.partyAKey = input.partyAKey;
+    terms.partyBKey = input.partyBKey;
+    terms.refundKey = input.refundKey;
+    terms.refundHeight = input.refundHeight;
+    terms.binding = input.binding;
+    terms.noteIndex = input.noteIndex;
+    terms.amount = input.amount;
+    Crypto::PublicKey noteKey;
+    Crypto::PublicKey partyAPublic;
+    if (!Crypto::swapNoteKey(terms, noteKey) || !Crypto::swapNotePartyAPublic(terms, partyAPublic)) {
+      return false;
+    }
+    if (noteKey != ::boost::get<KeyOutput>(out.target).key) {
+      logger(DEBUGGING) << "Swap note refund terms do not derive the funded key";
+      return false;
+    }
+
+    Crypto::EllipticCurvePoint imageSum;
+    if (!Crypto::addPoints(asPoint(input.partyAKeyImage), asPoint(input.partyBKeyImage), imageSum) ||
+        std::memcmp(&imageSum, &input.keyImage, sizeof(imageSum)) != 0) {
+      logger(DEBUGGING) << "Swap note refund key image is not the sum of the party key images";
+      return false;
+    }
+
+    auto toProof = [](const SwapNoteKeyImageProof& proof) {
+      Crypto::DLEQProof converted;
+      converted.challenge = proof.challenge;
+      converted.response = proof.response;
+      return converted;
+    };
+    if (!Crypto::checkSwapNotePartialKeyImage(partyAPublic, noteKey, input.partyAKeyImage,
+            Crypto::swapNoteKeyImageContext(input.binding, input.noteIndex, Crypto::SwapNoteRole::PartyA),
+            toProof(input.partyAProof)) ||
+        !Crypto::checkSwapNotePartialKeyImage(input.partyBKey, noteKey, input.partyBKeyImage,
+            Crypto::swapNoteKeyImageContext(input.binding, input.noteIndex, Crypto::SwapNoteRole::PartyB),
+            toProof(input.partyBProof))) {
+      logger(DEBUGGING) << "Swap note refund key image proof invalid";
+      return false;
+    }
+
+    if (!Crypto::check_signature(transactionPrefixHash, input.refundKey, transactionSignatures[0])) {
+      logger(DEBUGGING) << "Swap note refund signature invalid";
+      return false;
+    }
+
+    if (pmaxRelatedBlockHeight && txIt->second.block > *pmaxRelatedBlockHeight) {
+      *pmaxRelatedBlockHeight = txIt->second.block;
+    }
     return true;
   }
 

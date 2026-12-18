@@ -109,6 +109,7 @@ bool check_outs_valid(const TransactionPrefix& tx, std::string* error = 0,
                       uint32_t depositMaxTerm = parameters::DEPOSIT_MAX_TERM);
 bool checkMultisignatureInputsDiff(const TransactionPrefix& tx);
 bool checkSwapEscrowInputsDiff(const TransactionPrefix& tx);
+bool transactionSpendsSwapNoteRefund(const TransactionPrefix& tx);
 // H-1: rejects a transaction spending one key image in more than one input, across
 // all key-image-carrying input types. Must run before the connect path, which
 // cannot safely unwind a duplicate insert.

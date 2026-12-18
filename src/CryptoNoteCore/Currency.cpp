@@ -541,6 +541,10 @@ double Currency::getBurnPercentage() const {
       // conservation checks built on it) treat the escrow as 0.
       return boost::get<TransactionInputSwapEscrow>(in).amount;
     }
+    else if (in.type() == typeid(TransactionInputSwapNoteRefund))
+    {
+      return boost::get<TransactionInputSwapNoteRefund>(in).amount;
+    }
     else if (in.type() == typeid(BaseInput))
     {
       return 0;

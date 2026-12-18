@@ -459,7 +459,8 @@ bool TransfersContainer::addTransactionInputs(const TransactionBlockInfo& block,
       const TransactionInputCommitmentTransfer transfer = boost::get<TransactionInputCommitmentTransfer>(tx.getInputs()[i]);
       inputsAdded = spendCommitmentOutput(block, tx, i, transfer.keyImage, transfer.amount) || inputsAdded;
     } else {
-      assert(inputType == TransactionTypes::InputType::Generating || inputType == TransactionTypes::InputType::SwapEscrow);
+      assert(inputType == TransactionTypes::InputType::Generating || inputType == TransactionTypes::InputType::SwapEscrow ||
+           inputType == TransactionTypes::InputType::SwapNoteRefund);
     }
   }
 

@@ -993,6 +993,7 @@ namespace CryptoNote {
     void popTransactions(const BlockEntry &block, const Crypto::Hash &minerTransactionHash);
     bool validateInput(const MultisignatureInput &input, const Crypto::Hash &transactionHash, const Crypto::Hash &transactionPrefixHash, const std::vector<Crypto::Signature> &transactionSignatures);
     bool validateSwapEscrowInput(const TransactionInputSwapEscrow &input, const Crypto::Hash &transactionHash, const Crypto::Hash &transactionPrefixHash, const std::vector<Crypto::Signature> &transactionSignatures);
+    bool validateSwapNoteRefundInput(const TransactionInputSwapNoteRefund &input, const Crypto::Hash &transactionPrefixHash, const std::vector<Crypto::Signature> &transactionSignatures, uint32_t *pmaxRelatedBlockHeight, uint8_t blockMajorVersion);
     // `blockMajorVersion` selects the rule set. Pass the version of the block being
     // validated; pass 0 (the default) only from paths with no block in hand -- the
     // mempool and the block template -- where the version is derived from the

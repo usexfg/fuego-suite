@@ -52,6 +52,8 @@ uint64_t getInputAmount(const Transaction& transaction) {
       amount += boost::get<MultisignatureInput>(input).amount;
     } else if (input.type() == typeid(TransactionInputSwapEscrow)) {
       amount += boost::get<TransactionInputSwapEscrow>(input).amount;
+    } else if (input.type() == typeid(TransactionInputSwapNoteRefund)) {
+      amount += boost::get<TransactionInputSwapNoteRefund>(input).amount;
     }
   }
 
@@ -69,6 +71,8 @@ std::vector<uint64_t> getInputsAmounts(const Transaction& transaction) {
       inputsAmounts.push_back(boost::get<MultisignatureInput>(input).amount);
     } else if (input.type() == typeid(TransactionInputSwapEscrow)) {
       inputsAmounts.push_back(boost::get<TransactionInputSwapEscrow>(input).amount);
+    } else if (input.type() == typeid(TransactionInputSwapNoteRefund)) {
+      inputsAmounts.push_back(boost::get<TransactionInputSwapNoteRefund>(input).amount);
     }
   }
 

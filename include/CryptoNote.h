@@ -155,7 +155,34 @@ struct TransactionInputSwapEscrow {
                                // pool-level double-spend marker
 };
 
-typedef boost::variant<BaseInput, KeyInput, MultisignatureInput, TransactionInputCommitmentSpend, TransactionInputCommitmentTransfer, TransactionInputUnified, TransactionInputSwapEscrow> TransactionInput;
+struct SwapNoteKeyImageProof {
+  Crypto::EllipticCurveScalar challenge;
+  Crypto::EllipticCurveScalar response;
+};
+
+// v11+ unilateral refund of one escrow note. The note is a plain KeyOutput whose key
+// is J + tau*G, J = partyAKey + partyBKey, tau committing to (refundKey, refundHeight,
+// binding, noteIndex, amount). Once refundHeight is reached the refund key alone signs;
+// keyImage = partyAKeyImage + partyBKeyImage is the note's ordinary key image, shared
+// with every ring spend of the same note.
+struct TransactionInputSwapNoteRefund {
+  uint64_t amount;
+  Crypto::Hash fundingTxId;
+  uint32_t outputIndex;
+  Crypto::PublicKey partyAKey;
+  Crypto::PublicKey partyBKey;
+  Crypto::PublicKey refundKey;
+  uint32_t refundHeight;
+  uint32_t noteIndex;
+  Crypto::Hash binding;
+  Crypto::KeyImage keyImage;
+  Crypto::KeyImage partyAKeyImage;
+  Crypto::KeyImage partyBKeyImage;
+  SwapNoteKeyImageProof partyAProof;
+  SwapNoteKeyImageProof partyBProof;
+};
+
+typedef boost::variant<BaseInput, KeyInput, MultisignatureInput, TransactionInputCommitmentSpend, TransactionInputCommitmentTransfer, TransactionInputUnified, TransactionInputSwapEscrow, TransactionInputSwapNoteRefund> TransactionInput;
 
 typedef boost::variant<KeyOutput, MultisignatureOutput, TransactionOutputCommitment, TransactionOutputUnified, TransactionOutputOrder, TransactionOutputSwapEscrow> TransactionOutputTarget;
 

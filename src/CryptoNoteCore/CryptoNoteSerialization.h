@@ -52,6 +52,8 @@ void serialize(MultisignatureInput& multisignature, ISerializer& serializer);
 void serialize(TransactionInputCommitmentSpend& in, ISerializer& serializer);
 void serialize(TransactionInputUnified& in, ISerializer& serializer);
 void serialize(TransactionInputSwapEscrow& in, ISerializer& serializer);
+void serialize(SwapNoteKeyImageProof& proof, ISerializer& serializer);
+void serialize(TransactionInputSwapNoteRefund& in, ISerializer& serializer);
 void serialize(TransactionOutput& output, ISerializer& serializer);
 void serialize(TransactionOutputTarget& output, ISerializer& serializer);
 void serialize(KeyOutput& key, ISerializer& serializer);

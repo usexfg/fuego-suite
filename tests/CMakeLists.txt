@@ -650,6 +650,16 @@ target_link_libraries(heatwave_refusal_tests PRIVATE
 add_test(NAME heatwave_refusal_tests COMMAND heatwave_refusal_tests)
 set_tests_properties(heatwave_refusal_tests PROPERTIES TIMEOUT 600)
 
+# The v11 unilateral refund input of a swap escrow note (tag 0x9): consensus rules, the
+# 1.10.13 tag differential, pool and block gates below v11, and an N=7 round trip.
+add_executable(swap_note_refund_tests CoreTests/SwapNoteRefundTests.cpp)
+target_include_directories(swap_note_refund_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(swap_note_refund_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME swap_note_refund_tests COMMAND swap_note_refund_tests)
+set_tests_properties(swap_note_refund_tests PROPERTIES TIMEOUT 600)
+
 add_executable(seed26_tests
     UnitTests/Seed26Test.cpp
 )

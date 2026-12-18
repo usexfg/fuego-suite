@@ -540,6 +540,11 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     return false;
   }
 
+  if (extraMajorVersion < BLOCK_MAJOR_VERSION_11 && transactionSpendsSwapNoteRefund(tx)) {
+    logger(ERROR) << "Swap note refund input before v11 rejected for tx id= " << getObjectHash(tx);
+    return false;
+  }
+
   if (!check_tx_mixin(tx, blockMajorVersion, keeped_by_block)) {
     logger(ERROR) << "tx with invalid mixin, rejected for tx id= " << getObjectHash(tx);
     return false;
@@ -619,6 +624,16 @@ bool core::check_tx_inputs_keyimages_diff(const Transaction& tx) {
       }
       if (xfer.outputIndexes.empty()) {
         logger(ERROR) << "Transaction's commitment transfer input uses empty output";
+        return false;
+      }
+    } else if (input.type() == typeid(TransactionInputSwapNoteRefund)) {
+      const auto& refund = boost::get<TransactionInputSwapNoteRefund>(input);
+      if (!ki.insert(refund.keyImage).second) {
+        logger(ERROR) << "Transaction has identical swap note refund key images";
+        return false;
+      }
+      if (!(scalarmultKey(refund.keyImage, L) == I)) {
+        logger(ERROR) << "Transaction uses swap note refund key image not in the valid domain";
         return false;
       }
     } else if (input.type() == typeid(TransactionInputSwapEscrow)) {

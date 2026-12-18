@@ -299,6 +299,8 @@ bool get_inputs_money_amount(const Transaction& tx, uint64_t& money) {
       amount = boost::get<TransactionInputCommitmentTransfer>(in).amount;
     } else if (in.type() == typeid(TransactionInputSwapEscrow)) {
       amount = boost::get<TransactionInputSwapEscrow>(in).amount;
+    } else if (in.type() == typeid(TransactionInputSwapNoteRefund)) {
+      amount = boost::get<TransactionInputSwapNoteRefund>(in).amount;
     }
 
     if (amount > UINT64_MAX - money)
@@ -335,7 +337,7 @@ bool check_inputs_types_supported(const TransactionPrefix& tx) {
       if (tx.version < TRANSACTION_VERSION_2) {
         return false;
       }
-    } else if (inputType == typeid(TransactionInputSwapEscrow)) {
+    } else if (inputType == typeid(TransactionInputSwapEscrow) || inputType == typeid(TransactionInputSwapNoteRefund)) {
       if (tx.version < TRANSACTION_VERSION_2) {
         return false;
       }
@@ -485,6 +487,12 @@ bool checkSwapEscrowInputsDiff(const TransactionPrefix& tx) {
   return true;
 }
 
+bool transactionSpendsSwapNoteRefund(const TransactionPrefix& tx) {
+  return std::any_of(tx.inputs.begin(), tx.inputs.end(), [](const TransactionInput& input) {
+    return input.type() == typeid(TransactionInputSwapNoteRefund);
+  });
+}
+
 // H-1: a transaction must not spend the same key image twice. Key-image uniqueness
 // was only ever checked against *chain* state, so an intra-transaction duplicate
 // passed validation and then failed the connect-path rollback, which erased earlier
@@ -503,6 +511,8 @@ bool checkKeyImagesUnique(const TransactionPrefix& tx) {
     } else if (const auto* in = ::boost::get<TransactionInputCommitmentTransfer>(&inv)) {
       keyImage = &in->keyImage;
     } else if (const auto* in = ::boost::get<TransactionInputSwapEscrow>(&inv)) {
+      keyImage = &in->keyImage;
+    } else if (const auto* in = ::boost::get<TransactionInputSwapNoteRefund>(&inv)) {
       keyImage = &in->keyImage;
     } else if (const auto* in = ::boost::get<TransactionInputUnified>(&inv)) {
       keyImage = &in->keyImage;
@@ -534,6 +544,8 @@ bool check_inputs_overflow(const TransactionPrefix &tx) {
       amount = boost::get<TransactionInputCommitmentTransfer>(in).amount;
     } else if (in.type() == typeid(TransactionInputSwapEscrow)) {
       amount = boost::get<TransactionInputSwapEscrow>(in).amount;
+    } else if (in.type() == typeid(TransactionInputSwapNoteRefund)) {
+      amount = boost::get<TransactionInputSwapNoteRefund>(in).amount;
     }
 
     if (money > amount + money)

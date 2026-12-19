@@ -163,7 +163,7 @@ static void testTamperingBreaksTheSignature() {
   changed.noteKeyImages.adaptorProofs[1].challenge.data[0] ^= 1;
   check(!verifyPeerMessage(changed, pub), "changed adaptor proof breaks the signature");
   changed = rings;
-  changed.noteRings.payoutAddress += "x";
+  changed.noteRings.payoutAddress[0] ^= 1;
   check(!verifyPeerMessage(changed, pub), "changed payout address breaks the signature");
 
   PeerMessage commits = noteMessage(PeerMessageType::NOTE_NONCE_COMMIT, 2);

@@ -115,16 +115,17 @@
 }
 
 /* Instance badge: tells the canonical Charming explorer apart from its
-   mirrors at a glance. This Cloudflare copy overrides content/tint. */
+   mirrors at a glance. Brand color per instance: Cloudflare orange on
+   white text here; canonical Charming keeps gold. */
 #app .fuego-title::after {
   content: "MIRROR · CLOUDFLARE";
   display: inline-block;
   margin-left: 12px;
   padding: 3px 9px;
   border-radius: 999px;
-  border: 1px solid rgba(134, 201, 165, 0.45);
-  background: rgba(134, 201, 165, 0.14);
-  color: #86c9a5;
+  border: 1px solid #f6821f;
+  background: #f6821f;
+  color: #ffffff;
   font-family: var(--fuego-font);
   font-size: 10px;
   font-weight: 700;
@@ -703,4 +704,14 @@
   font-size: 12px;
   line-height: 1.7;
   color: var(--fuego-dim);
+}
+
+/* Cloudflare instance identity (this copy only): host-brand orange accent
+   tokens, so card titles/labels read orange here vs gold on the canonical
+   Charming instance. The Fuego logo and HEAT glyph keep their gold. */
+#app {
+  --fuego-accent: #f6821f;
+  --fuego-accent-bright: #ffa94d;
+  --fuego-glass-edge: rgba(246, 130, 31, 0.28);
+  --fuego-glass-edge-strong: rgba(246, 130, 31, 0.42);
 }

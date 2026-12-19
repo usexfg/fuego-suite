@@ -20,6 +20,29 @@ Owner request: try centering `div.fuego-hero-value` (the TVL number). One-line c
 
 ---
 
+## Cloudflare mirror: brand-color-per-instance identity (orange/white)
+
+**Started**: 2026-12-19
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (redeployed to the same temporary Cloudflare mirror and verified; no Charming publish — canonical styles unchanged)
+**Scope**: `charming/cloudflare/public/styles.css`
+
+Owner request: use brand color per instance — orange/white for Cloudflare, orange-red or gold if canonical for Charming, host brand colors (e.g. Vercel black/white) for future instances. The Cloudflare copy now overrides its accent tokens to Cloudflare orange (`#F6821F`, bright `#FFA94D`, orange glass edges) and its title badge is solid orange with white text; the Fuego logo and HEAT glyph keep gold. Charming canonical keeps gold unchanged. The per-host brand table was also added to the `free-service-explorer` skill guidance.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Cloudflare copy: badge to solid `#F6821F` orange with white text; append accent-token override block (`--fuego-accent`, `--fuego-accent-bright`, glass edges) at the end of `charming/cloudflare/public/styles.css` | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 2 | Redeploy mirror (`wrangler deploy --temporary`, reused temporary account) and verify badge/token colors, hero alignment, overflow, console | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 3 | Add brand-color-per-instance guidance (canonical gold, Cloudflare orange/white, Vercel black/white, Netlify teal, GitHub slate/white, Streamlit red) to the skill | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Wrangler compiled/uploaded the updated styles asset (1 file changed) | Muse Ember 1.1 Free 2026-12-19 |
+| Tests pass | anonymous mirror render: badge `rgb(246,130,31)` bg with white text, `--fuego-accent #f6821f`, card titles orange, hero still start-aligned, overflow 0, zero console errors | Muse Ember 1.1 Free 2026-12-19 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-19 |
+
+---
+
 ## Charming app: revert hero centering; instance badges to tell explorers apart (rev 46)
 
 **Started**: 2026-12-19

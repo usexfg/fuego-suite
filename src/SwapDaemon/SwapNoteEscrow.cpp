@@ -14,6 +14,7 @@
 #include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteCore/SubaddressTx.h"
 #include "CryptoNoteCore/TransactionExtra.h"
+#include "crypto/crypto-ops.h"
 #include "crypto/hash.h"
 
 namespace XfgSwap {
@@ -138,6 +139,20 @@ std::string swapNoteOfferRefusal(const SwapNoteOffer& offer, const SwapNoteAgree
 bool partialPublicOfNote(const SwapNote& note, Crypto::SwapNoteRole role, Crypto::PublicKey& partialPublic) {
   if (role == Crypto::SwapNoteRole::PartyA) return Crypto::swapNotePartyAPublic(note.terms, partialPublic);
   partialPublic = note.terms.partyBKey;
+  return true;
+}
+
+bool ourPartialSecretOfNote(Crypto::SwapNoteRole role, const Crypto::SecretKey& swapSecret, const SwapNote& note,
+                            Crypto::SecretKey& partialSecret) {
+  if (role == Crypto::SwapNoteRole::PartyB) {
+    partialSecret = swapSecret;
+    return true;
+  }
+  Crypto::EllipticCurveScalar tweak;
+  if (!Crypto::swapNoteTweak(note.terms, tweak)) return false;
+  sc_add(reinterpret_cast<unsigned char*>(&partialSecret), reinterpret_cast<const unsigned char*>(&swapSecret),
+         reinterpret_cast<const unsigned char*>(&tweak));
+  OPENSSL_cleanse(&tweak, sizeof(tweak));
   return true;
 }
 

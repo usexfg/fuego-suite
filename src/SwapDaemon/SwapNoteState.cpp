@@ -155,6 +155,7 @@ Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& enc
   out.insert("adaptorHashed", hexOf(entry.adaptorHashed));
   out.insert("adaptorProof", hexOf(entry.adaptorProof));
   out.insert("adaptorKnown", flagOf(entry.adaptorKnown));
+  out.insert("peerImagesAccepted", flagOf(entry.peerImagesAccepted));
   out.insert("ring", ringToJson(entry.ring));
   out.insert("ringAgreed", flagOf(entry.ringAgreed));
   out.insert("signer", signerToJson(entry.signer, encryptedNonceHex));
@@ -180,7 +181,7 @@ bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
       !readPod(in, "keyImage", note.keyImage) || !readPod(in, "partyAProof", note.partyAProof) ||
       !readPod(in, "partyBProof", note.partyBProof) || !readFlag(in, "imagesKnown", note.imagesKnown) ||
       !readPod(in, "adaptorHashed", entry.adaptorHashed) || !readPod(in, "adaptorProof", entry.adaptorProof) ||
-      !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "ringAgreed", entry.ringAgreed) ||
+      !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "peerImagesAccepted", entry.peerImagesAccepted) || !readFlag(in, "ringAgreed", entry.ringAgreed) ||
       !readPod(in, "ourResponse", entry.ourResponse) || !readFlag(in, "ourResponseSent", entry.ourResponseSent) ||
       !readPod(in, "peerResponse", entry.peerResponse) ||
       !readFlag(in, "peerResponseReceived", entry.peerResponseReceived) || !readFlag(in, "claimed", entry.claimed) ||
@@ -228,6 +229,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("fundingTxHash", hexOf(record.fundingTxHash));
   out.insert("refundHeight", static_cast<int64_t>(record.refundHeight));
   out.insert("refundKey", hexOf(record.refundKey));
+  out.insert("payoutAddress", record.payoutAddress);
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
     std::string encryptedHex;
@@ -250,6 +252,8 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
   if (!readPod(in, "fundingTxHash", record.fundingTxHash) || !readUint32(in, "refundHeight", record.refundHeight) ||
       !readPod(in, "refundKey", record.refundKey))
     return false;
+  if (!in.contains("payoutAddress") || !in("payoutAddress").isString()) return false;
+  record.payoutAddress = in("payoutAddress").getString();
   if (in("notes").size() > MAX_SWAP_NOTES) return false;
   record.notes.clear();
   for (size_t i = 0; i < in("notes").size(); ++i) {

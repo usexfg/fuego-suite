@@ -361,6 +361,10 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       for (const auto& image : msg.noteKeyImages.images) appendPod(buf, image);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteKeyImages.proofs.size()));
       for (const auto& proof : msg.noteKeyImages.proofs) appendPod(buf, proof);
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteKeyImages.adaptorHashed.size()));
+      for (const auto& point : msg.noteKeyImages.adaptorHashed) appendPod(buf, point);
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteKeyImages.adaptorProofs.size()));
+      for (const auto& proof : msg.noteKeyImages.adaptorProofs) appendPod(buf, proof);
       break;
     case PeerMessageType::NOTE_RINGS:
       appendU32LE(buf, static_cast<uint32_t>(msg.noteRings.globalIndices.size()));
@@ -372,6 +376,8 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
         if (i < msg.noteRings.ringKeys.size())
           for (const auto& key : msg.noteRings.ringKeys[i]) appendPod(buf, key);
       }
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteRings.payoutAddress.size()));
+      buf.insert(buf.end(), msg.noteRings.payoutAddress.begin(), msg.noteRings.payoutAddress.end());
       break;
     case PeerMessageType::NOTE_NONCE_COMMIT:
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceCommit.commitments.size()));
@@ -511,10 +517,13 @@ std::string serializePeerMessage(const PeerMessage& msg) {
     case PeerMessageType::NOTE_KEY_IMAGES:
       payload.insert("images", encodePods(msg.noteKeyImages.images));
       payload.insert("proofs", encodePods(msg.noteKeyImages.proofs));
+      payload.insert("adaptorHashed", encodePods(msg.noteKeyImages.adaptorHashed));
+      payload.insert("adaptorProofs", encodePods(msg.noteKeyImages.adaptorProofs));
       break;
 
     case PeerMessageType::NOTE_RINGS:
       payload.insert("rings", encodeRingTable(msg.noteRings.globalIndices, msg.noteRings.ringKeys, msg.noteRings.realIndices));
+      payload.insert("payoutAddress", msg.noteRings.payoutAddress);
       break;
 
     case PeerMessageType::NOTE_NONCE_COMMIT:
@@ -736,6 +745,17 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
             !decodePods(p("proofs").getString(), msg.noteKeyImages.proofs) ||
             msg.noteKeyImages.images.size() != msg.noteKeyImages.proofs.size() || msg.noteKeyImages.images.empty())
           return false;
+        if (p.contains("adaptorHashed") || p.contains("adaptorProofs")) {
+          if (!p.contains("adaptorHashed") || !p("adaptorHashed").isString() || !p.contains("adaptorProofs") ||
+              !p("adaptorProofs").isString() ||
+              !decodePods(p("adaptorHashed").getString(), msg.noteKeyImages.adaptorHashed) ||
+              !decodePods(p("adaptorProofs").getString(), msg.noteKeyImages.adaptorProofs))
+            return false;
+        }
+        if ((!msg.noteKeyImages.adaptorHashed.empty() || !msg.noteKeyImages.adaptorProofs.empty()) &&
+            (msg.noteKeyImages.adaptorHashed.size() != msg.noteKeyImages.images.size() ||
+             msg.noteKeyImages.adaptorProofs.size() != msg.noteKeyImages.images.size()))
+          return false;
         break;
 
       case PeerMessageType::NOTE_RINGS:
@@ -744,6 +764,10 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
                              msg.noteRings.realIndices) ||
             msg.noteRings.globalIndices.empty())
           return false;
+        if (p.contains("payoutAddress") && p("payoutAddress").isString()) {
+          msg.noteRings.payoutAddress = p("payoutAddress").getString();
+          if (msg.noteRings.payoutAddress.size() > MAX_NOTE_PAYOUT_ADDRESS) return false;
+        }
         break;
 
       case PeerMessageType::NOTE_NONCE_COMMIT:

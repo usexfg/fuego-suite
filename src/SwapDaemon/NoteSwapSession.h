@@ -1,0 +1,98 @@
+// Copyright (c) 2017-2026 Fuego Developers
+//
+// This file is part of Fuego.
+//
+// Fuego is free software distributed in the hope that it
+// will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+// PURPOSE. You can redistribute it and/or modify it under the terms
+// of the GNU General Public License v3 or later versions as published
+// by the Free Software Foundation. Fuego includes elements written
+// by third parties. See file labeled LICENSE for more details.
+// You should have received a copy of the GNU General Public License
+// along with Fuego. If not, see <https://www.gnu.org/licenses/>.
+
+#pragma once
+
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "SwapDaemon/SwapPeerProtocol.h"
+#include "SwapDaemon/SwapTypes.h"
+
+namespace XfgSwap {
+
+using AddressParser = std::function<bool(const std::string& text, CryptoNote::AccountPublicAddress& address)>;
+
+struct NoteFundingOutput {
+  Crypto::PublicKey key;
+  uint32_t outputIndex = 0;
+  uint32_t globalIndex = 0;
+};
+
+// One party's side of a note-split escrow, driven by peer messages. Every
+// method that changes the record returns without sending anything: the caller
+// persists the swap first and sends the returned message afterwards, so a crash
+// can lose a message but never repeat a signature.
+class NoteSwapSession {
+public:
+  NoteSwapSession(SwapParams& params, AddressParser parseAddress);
+
+  // Funder (Bob): fixes the notes and the refund height.
+  bool planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms);
+  std::vector<std::pair<std::string, uint64_t>> fundingDestinations() const;
+
+  // Claimer (Alice): returns "" when the terms are acceptable, else the reason.
+  std::string acceptTerms(const MsgNoteTerms& terms, uint64_t earliestRefundHeight, uint32_t currentHeight);
+
+  // Both: matches the mined funding transaction's outputs to the notes.
+  bool recordFunding(const Crypto::Hash& fundingTxHash, const std::vector<NoteFundingOutput>& outputs);
+
+  bool makeKeyImages(MsgNoteKeyImages& message);
+  std::string acceptKeyImages(const MsgNoteKeyImages& message);
+
+  bool proposeRings(const std::vector<SwapNoteRingMembers>& rings, const std::string& payoutAddress,
+                    size_t minimumRingSize, MsgNoteRings& message);
+  std::string acceptRings(const MsgNoteRings& message, size_t minimumRingSize);
+
+  bool makeNonceCommit(MsgNoteNonceCommit& message);
+  // A commitment that differs from the one already held means the peer lost its
+  // session and started over; unless a full presignature is already held, our session
+  // restarts too, with fresh nonces, and `restarted` is set so the caller commits again.
+  std::string acceptNonceCommit(const MsgNoteNonceCommit& message, bool& restarted);
+  bool makeNonceReveal(MsgNoteNonceReveal& message);
+  std::string acceptNonceReveal(const MsgNoteNonceReveal& message);
+
+  bool makePresig(const MinimumFee& minimumFee, MsgNotePresig& message);
+  std::string acceptPresig(const MsgNotePresig& message, const MinimumFee& minimumFee);
+
+  // The claim with adaptor-incomplete signatures, or complete ones once `adaptorSecret` is known.
+  bool claimTransaction(const MinimumFee& minimumFee, const Crypto::SecretKey* adaptorSecret,
+                        CryptoNote::Transaction& tx);
+
+  // Funder only: one transaction refunding every unspent note to `payoutAddress`.
+  bool refundTransaction(const CryptoNote::AccountPublicAddress& payoutAddress, const MinimumFee& minimumFee,
+                         CryptoNote::Transaction& tx);
+
+  bool allImagesKnown() const;
+  bool ringsAgreed() const;
+  bool allNoncesAccepted() const;
+  bool allPeerPresigsAccepted() const;
+  bool signedOurPresig() const;
+
+private:
+  struct ClaimContext;
+
+  Crypto::SwapNoteRole ourRole() const;
+  Crypto::Hash binding() const;
+  bool buildClaimContext(const MinimumFee& minimumFee, ClaimContext& context) const;
+  bool noteChallenge(const ClaimContext& context, size_t index, Crypto::SwapNoteRingChallenge& challenge) const;
+  void adoptNotes(const std::vector<SwapNote>& notes, const SwapNoteKeys& keys);
+
+  SwapParams& m_params;
+  AddressParser m_parseAddress;
+};
+
+}  // namespace XfgSwap

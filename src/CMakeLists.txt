@@ -252,6 +252,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/SwapDaemon.cpp
     SwapDaemon/SwapTimelock.cpp
     SwapDaemon/SwapTxBuilder.cpp
+    SwapDaemon/NoteSwapSession.cpp
     SwapDaemon/SwapPeerProtocol.cpp
     SwapDaemon/SwapP2P.cpp
     SwapDaemon/FuegoRpcClient.cpp
@@ -418,6 +419,12 @@ target_link_libraries(test_note_peer_messages PRIVATE
 add_executable(test_swap_note_state
     SwapDaemon/tests/test_swap_note_state.cpp)
 target_link_libraries(test_swap_note_state PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
+# Two parties drive a note-split escrow through the peer messages, with reloads and attacks.
+add_executable(test_note_swap_session
+    SwapDaemon/tests/test_note_swap_session.cpp)
+target_link_libraries(test_note_swap_session PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
 # HashedTimelock registry runtime-code pin (remediation R3).
@@ -1295,6 +1302,7 @@ set(_TEST_DAEMON_TARGETS
     test_ctr_lock_notice
     test_note_peer_messages
     test_swap_note_state
+    test_note_swap_session
     test_htlc_registry_pin
     test_swap_keystore
     test_spv_chain_rules

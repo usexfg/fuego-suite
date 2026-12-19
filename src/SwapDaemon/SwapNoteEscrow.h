@@ -71,6 +71,10 @@ struct SwapNoteAgreement {
 
 std::string swapNoteOfferRefusal(const SwapNoteOffer& offer, const SwapNoteAgreement& agreement);
 
+// Party A signs with its swap secret plus the note tweak; party B with its swap secret alone.
+bool ourPartialSecretOfNote(Crypto::SwapNoteRole role, const Crypto::SecretKey& swapSecret, const SwapNote& note,
+                            Crypto::SecretKey& partialSecret);
+
 bool computeOurNoteImage(SwapNote& note, Crypto::SwapNoteRole role, const Crypto::SecretKey& partialSecret);
 bool partialPublicOfNote(const SwapNote& note, Crypto::SwapNoteRole role, Crypto::PublicKey& partialPublic);
 bool checkPeerNoteImage(const SwapNote& note, Crypto::SwapNoteRole role);

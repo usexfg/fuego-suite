@@ -38,6 +38,7 @@ struct NoteEscrowNote {
   Crypto::PublicKey adaptorHashed;
   Crypto::DLEQProof adaptorProof;
   bool adaptorKnown = false;
+  bool peerImagesAccepted = false;
 
   SwapNoteRingMembers ring;
   bool ringAgreed = false;
@@ -59,6 +60,7 @@ struct NoteEscrowRecord {
   Crypto::Hash fundingTxHash;
   uint32_t refundHeight = 0;
   Crypto::PublicKey refundKey;
+  std::string payoutAddress;
   std::vector<NoteEscrowNote> notes;
 };
 

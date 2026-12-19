@@ -101,6 +101,7 @@ enum class PeerMessageType : uint8_t {
 constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 3;
 constexpr size_t MAX_NOTE_MESSAGE_ENTRIES = 32;
 constexpr size_t MAX_NOTE_RING_MEMBERS = 64;
+constexpr size_t MAX_NOTE_PAYOUT_ADDRESS = 256;
 
 struct MsgKeyExchange {
   Crypto::PublicKey swapPubKey;
@@ -164,15 +165,19 @@ struct MsgNoteTerms {
   std::vector<Crypto::PublicKey> noteKeys;
 };
 
+// Bob's message also carries one hashed adaptor point and proof per note; Alice's carries none.
 struct MsgNoteKeyImages {
   std::vector<Crypto::KeyImage> images;
   std::vector<Crypto::DLEQProof> proofs;
+  std::vector<Crypto::PublicKey> adaptorHashed;
+  std::vector<Crypto::DLEQProof> adaptorProofs;
 };
 
 struct MsgNoteRings {
   std::vector<std::vector<uint32_t>> globalIndices;
   std::vector<std::vector<Crypto::PublicKey>> ringKeys;
   std::vector<uint32_t> realIndices;
+  std::string payoutAddress;
 };
 
 struct MsgNoteNonceCommit {

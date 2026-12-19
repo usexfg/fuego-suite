@@ -60,6 +60,8 @@ static PeerMessage noteMessage(PeerMessageType type, size_t count) {
         std::memset(&proof, static_cast<int>(i + 9), sizeof(proof));
         msg.noteKeyImages.images.push_back(image);
         msg.noteKeyImages.proofs.push_back(proof);
+        msg.noteKeyImages.adaptorHashed.push_back(randomKey());
+        msg.noteKeyImages.adaptorProofs.push_back(proof);
         break;
       }
       case PeerMessageType::NOTE_RINGS: {
@@ -72,6 +74,7 @@ static PeerMessage noteMessage(PeerMessageType type, size_t count) {
         msg.noteRings.globalIndices.push_back(indices);
         msg.noteRings.ringKeys.push_back(keys);
         msg.noteRings.realIndices.push_back(static_cast<uint32_t>(i % 3));
+        msg.noteRings.payoutAddress = "fire1payoutaddress";
         break;
       }
       case PeerMessageType::NOTE_NONCE_COMMIT:
@@ -151,6 +154,18 @@ static void testTamperingBreaksTheSignature() {
   changed.noteRings.ringKeys[0][1] = randomKey();
   check(!verifyPeerMessage(changed, pub), "changed ring key breaks the signature");
 
+  PeerMessage images = noteMessage(PeerMessageType::NOTE_KEY_IMAGES, 2);
+  signPeerMessage(images, pub, sec);
+  changed = images;
+  changed.noteKeyImages.adaptorHashed[0] = randomKey();
+  check(!verifyPeerMessage(changed, pub), "changed hashed adaptor breaks the signature");
+  changed = images;
+  changed.noteKeyImages.adaptorProofs[1].challenge.data[0] ^= 1;
+  check(!verifyPeerMessage(changed, pub), "changed adaptor proof breaks the signature");
+  changed = rings;
+  changed.noteRings.payoutAddress += "x";
+  check(!verifyPeerMessage(changed, pub), "changed payout address breaks the signature");
+
   PeerMessage commits = noteMessage(PeerMessageType::NOTE_NONCE_COMMIT, 2);
   signPeerMessage(commits, pub, sec);
   PeerMessage reordered = commits;
@@ -194,6 +209,22 @@ static void testMalformedMessagesAreRefused() {
   images.noteKeyImages.proofs.pop_back();
   signPeerMessage(images, pub, sec);
   check(!deserializePeerMessage(serializePeerMessage(images), received), "images without a proof each are refused");
+
+  PeerMessage halfAdaptors = noteMessage(PeerMessageType::NOTE_KEY_IMAGES, 2);
+  halfAdaptors.noteKeyImages.adaptorProofs.pop_back();
+  signPeerMessage(halfAdaptors, pub, sec);
+  check(!deserializePeerMessage(serializePeerMessage(halfAdaptors), received), "adaptor points without a proof each are refused");
+
+  PeerMessage plainImages = noteMessage(PeerMessageType::NOTE_KEY_IMAGES, 2);
+  plainImages.noteKeyImages.adaptorHashed.clear();
+  plainImages.noteKeyImages.adaptorProofs.clear();
+  signPeerMessage(plainImages, pub, sec);
+  check(deserializePeerMessage(serializePeerMessage(plainImages), received), "images without adaptors are accepted");
+
+  PeerMessage longAddress = noteMessage(PeerMessageType::NOTE_RINGS, 1);
+  longAddress.noteRings.payoutAddress = std::string(MAX_NOTE_PAYOUT_ADDRESS + 1, 'a');
+  signPeerMessage(longAddress, pub, sec);
+  check(!deserializePeerMessage(serializePeerMessage(longAddress), received), "an oversized payout address is refused");
 
   PeerMessage reveal = noteMessage(PeerMessageType::NOTE_NONCE_REVEAL, 2);
   reveal.noteNonceReveal.hashedPoints.pop_back();

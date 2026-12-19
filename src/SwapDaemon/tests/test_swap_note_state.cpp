@@ -18,6 +18,7 @@
 #include "crypto/crypto.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -30,7 +31,8 @@ static void check(bool condition, const char* label) {
   ++g_checks;
   if (!condition) {
     ++g_failures;
-    std::printf("FAIL: %s\n", label);
+    std::printf("FAIL: %s\n%d checks, %d failures\n", label, g_checks, g_failures);
+    std::exit(1);
   }
 }
 
@@ -203,6 +205,7 @@ static void testMigrationDefaults() {
 }
 
 static void testLegacySwapPersistsAsLegacy() {
+  check(SwapParams{}.escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "a swap is not note-split until it adopts notes");
   SwapParams params{};
   params.swapId = "legacy-path-swap";
   params.role = SwapRole::BOB;

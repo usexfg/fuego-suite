@@ -124,27 +124,33 @@ struct EscrowScenario {
   SwapSecrets secrets = makeSwapSecrets();
   std::vector<EscrowNote> notes;
   Crypto::Hash fundingTxId{};
+  uint32_t nextSourceBlock = 1;
 
   explicit EscrowScenario(uint32_t v11Height = 0) : node(v11Height) {}
 };
 
-std::vector<SpendableOutput> matureCoinbaseSources(TestNode& node, uint64_t needed) {
+std::vector<SpendableOutput> matureCoinbaseSources(TestNode& node, uint64_t needed, uint32_t firstBlock = 1,
+                                                   uint32_t* nextBlock = nullptr) {
   std::vector<SpendableOutput> sources;
   uint64_t total = 0;
-  for (uint32_t blockHeight = 1; blockHeight + 2 < node.height() && total < needed; ++blockHeight) {
+  uint32_t blockHeight = firstBlock;
+  for (; blockHeight + 2 < node.height() && total < needed; ++blockHeight) {
     sources.push_back(node.largestCoinbaseOutputOfBlock(blockHeight));
     total += sources.back().amount;
   }
+  if (nextBlock != nullptr) *nextBlock = blockHeight;
   return sources;
 }
 
 Transaction fundingTransaction(TestNode& node, std::vector<EscrowNote>& notes, uint8_t blockMajorVersion,
-                               uint64_t unlockTime, const TransactionOutputTarget* targetOverride = nullptr) {
+                               uint64_t unlockTime, const TransactionOutputTarget* targetOverride = nullptr,
+                               uint32_t* sourceCursor = nullptr) {
   uint64_t escrowTotal = 0;
   for (const EscrowNote& note : notes) escrowTotal += note.terms.amount;
 
   uint64_t budget = escrowTotal + 4 * node.currency.minimumFee(blockMajorVersion, notes.size() + 8);
-  std::vector<SpendableOutput> sources = matureCoinbaseSources(node, budget);
+  std::vector<SpendableOutput> sources =
+      matureCoinbaseSources(node, budget, sourceCursor != nullptr ? *sourceCursor : 1, sourceCursor);
   uint64_t inputTotal = 0;
   for (const SpendableOutput& source : sources) inputTotal += source.amount;
 
@@ -1094,7 +1100,7 @@ bool fundNoteSwap(EscrowScenario& scenario, NoteSwap& swap) {
     swap.funded.push_back(escrow);
   }
   const uint8_t major = scenario.node.nextTemplate().majorVersion;
-  const Transaction funding = fundingTransaction(scenario.node, swap.funded, major, 0);
+  const Transaction funding = fundingTransaction(scenario.node, swap.funded, major, 0, nullptr, &scenario.nextSourceBlock);
   if (!scenario.node.poolAccepts(funding) || !scenario.node.mineNext()) return false;
   std::vector<uint32_t> globalIndexes;
   if (!scenario.node.chain().getTransactionOutputGlobalIndexes(swap.funded[0].fundingTxId, globalIndexes)) return false;
@@ -1136,14 +1142,19 @@ struct ClaimOutcome {
   std::vector<XfgSwap::SwapNoteRingMembers> rings;
 };
 
-ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool revealAdaptor) {
+ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool revealAdaptor,
+                               const std::vector<XfgSwap::SwapNoteRingMembers>* chosenRings = nullptr) {
   ClaimOutcome outcome;
   const size_t count = swap.aliceNotes.size();
   for (size_t i = 0; i < count; ++i) {
     XfgSwap::SwapNoteRingMembers ring;
-    ring.globalIndices = {swap.aliceNotes[i].globalIndex};
-    ring.keys = {swap.aliceNotes[i].key};
-    ring.realIndex = 0;
+    if (chosenRings != nullptr) {
+      ring = (*chosenRings)[i];
+    } else {
+      ring.globalIndices = {swap.aliceNotes[i].globalIndex};
+      ring.keys = {swap.aliceNotes[i].key};
+      ring.realIndex = 0;
+    }
     if (!XfgSwap::ringMembersAreSound(ring, swap.aliceNotes[i], 1)) return outcome;
     outcome.rings.push_back(ring);
   }
@@ -1246,8 +1257,9 @@ ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool re
     }
     std::vector<Crypto::Signature> withoutAdaptor;
     std::vector<Crypto::Signature> withAdaptor;
-    Crypto::completeSwapNoteRingSignature(aliceChallenge, 0, aliceResponse, bobResponse, nullptr, withoutAdaptor);
-    Crypto::completeSwapNoteRingSignature(aliceChallenge, 0, aliceResponse, bobResponse,
+    Crypto::completeSwapNoteRingSignature(aliceChallenge, outcome.rings[i].realIndex, aliceResponse, bobResponse, nullptr,
+                                          withoutAdaptor);
+    Crypto::completeSwapNoteRingSignature(aliceChallenge, outcome.rings[i].realIndex, aliceResponse, bobResponse,
                                           revealAdaptor ? &swap.adaptorSecret : nullptr, withAdaptor);
     presigned.push_back(withoutAdaptor);
     complete.push_back(withAdaptor);
@@ -1295,6 +1307,64 @@ void testNoteSwapClaimRoundTrip(size_t expectedNotes, uint64_t xfgAmount) {
   }
   std::sort(payoutKeys.begin(), payoutKeys.end());
   TEST(std::adjacent_find(payoutKeys.begin(), payoutKeys.end()) == payoutKeys.end());
+}
+
+void testNoteSwapClaimWithChainDecoys(uint64_t xfgAmount) {
+  constexpr size_t RING_SIZE = 8;
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 40));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, 80);
+
+  std::vector<NoteSwap> others;
+  for (size_t round = 0; round + 1 < RING_SIZE; ++round) {
+    others.push_back(makeNoteSwap(refundHeight, xfgAmount));
+    TEST(fundNoteSwap(scenario, others.back()));
+  }
+  NoteSwap swap = makeNoteSwap(refundHeight, xfgAmount);
+  TEST(fundNoteSwap(scenario, swap));
+  TEST(exchangeNoteImages(swap));
+
+  std::vector<XfgSwap::SwapNoteRingMembers> rings;
+  for (size_t i = 0; i < swap.aliceNotes.size(); ++i) {
+    std::vector<std::pair<uint32_t, Crypto::PublicKey>> members;
+    members.emplace_back(swap.aliceNotes[i].globalIndex, swap.aliceNotes[i].key);
+    for (const NoteSwap& other : others) {
+      TEST(other.aliceNotes[i].terms.amount == swap.aliceNotes[i].terms.amount);
+      members.emplace_back(other.aliceNotes[i].globalIndex, other.aliceNotes[i].key);
+    }
+    std::sort(members.begin(), members.end(),
+              [](const std::pair<uint32_t, Crypto::PublicKey>& a, const std::pair<uint32_t, Crypto::PublicKey>& b) {
+                return a.first < b.first;
+              });
+    XfgSwap::SwapNoteRingMembers ring;
+    for (size_t m = 0; m < members.size(); ++m) {
+      ring.globalIndices.push_back(members[m].first);
+      ring.keys.push_back(members[m].second);
+      if (members[m].first == swap.aliceNotes[i].globalIndex) ring.realIndex = m;
+    }
+    TEST(ring.keys.size() == RING_SIZE);
+    TEST(XfgSwap::ringMembersAreSound(ring, swap.aliceNotes[i], RING_SIZE));
+    rings.push_back(ring);
+  }
+
+  const ClaimOutcome outcome = signNoteSwapClaim(scenario, swap, true, &rings);
+  TEST(outcome.built);
+  TEST(XfgSwap::swapClaimVerifies(outcome.claim, outcome.rings));
+  const ClaimOutcome withoutSecret = signNoteSwapClaim(scenario, swap, false, &rings);
+  TEST(withoutSecret.built && !XfgSwap::swapClaimVerifies(withoutSecret.claim, withoutSecret.rings));
+  for (const Transaction* tx : {&outcome.claim}) {
+    for (size_t i = 0; i < tx->inputs.size(); ++i) {
+      const KeyInput& input = boost::get<KeyInput>(tx->inputs[i]);
+      TEST(input.outputIndexes.size() == RING_SIZE);
+      TEST(tx->signatures[i].size() == RING_SIZE);
+    }
+  }
+  TEST(scenario.node.poolAccepts(outcome.claim));
+  TEST(scenario.node.mineNext());
+  TEST(scenario.node.chain().haveTransaction(getObjectHash(outcome.claim)));
+  for (const XfgSwap::SwapNote& note : swap.aliceNotes) TEST(keyImageSpent(scenario.node, note.keyImage));
 }
 
 void testNoteSwapUnilateralRefundRoundTrip(size_t expectedNotes, uint64_t xfgAmount) {
@@ -1367,6 +1437,7 @@ int main() {
   testNoteSwapClaimRoundTrip(1, 100000000ULL);
   testNoteSwapClaimRoundTrip(2, 130000000ULL);
   testNoteSwapClaimRoundTrip(7, 1444000000ULL);
+  testNoteSwapClaimWithChainDecoys(130000000ULL);
   testNoteSwapUnilateralRefundRoundTrip(1, 100000000ULL);
   testNoteSwapUnilateralRefundRoundTrip(2, 130000000ULL);
   testNoteSwapUnilateralRefundRoundTrip(7, 1444000000ULL);

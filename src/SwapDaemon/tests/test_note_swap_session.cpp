@@ -765,12 +765,38 @@ static void testClaimFeeIsFixedAtPresig() {
   CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(claim), claimPrefix);
   CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(bobClaim), bobPrefix);
   check(sameHash(claimPrefix, bobPrefix), "both parties assemble the same claim");
+  reloadInPlace(swap.alice);
+  CryptoNote::Transaction reloadedClaim;
+  Crypto::Hash reloadedPrefix;
+  check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, reloadedClaim), "a reloaded session still claims");
+  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(reloadedClaim), reloadedPrefix);
+  check(sameHash(claimPrefix, reloadedPrefix), "the fee table survives a reload");
   uint64_t inputTotal = 0;
   for (const NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) inputTotal += entry.note.terms.amount;
   uint64_t outputTotal = 0;
   for (const CryptoNote::TransactionOutput& output : claim.outputs) outputTotal += output.amount;
   check(inputTotal - outputTotal >= feeFloor(claim.outputs.size()) && inputTotal - outputTotal < feeFloor(claim.outputs.size()) + 5000,
         "the claim pays the fee floor of the presig, not the changed one");
+}
+
+static void testProvenButUncommittedNonceIsRefused() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings), "commitments are exchanged");
+  MsgNoteNonceReveal reveal;
+  for (const NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) {
+    Crypto::SwapNoteNonce other;
+    check(Crypto::generateSwapNoteNonce(entry.signer.noteKey, other), "a different nonce is drawn");
+    Crypto::DLEQProof knowledge;
+    const Crypto::Hash context = Crypto::swapNoteNonceProofContext(entry.signer.binding, entry.signer.noteIndex,
+                                                                   Crypto::SwapNoteRole::PartyA, entry.signer.ourCommitment);
+    check(Crypto::generateSwapNoteNonceProof(other, entry.signer.noteKey, context, knowledge), "its proof is valid");
+    reveal.points.push_back(other.point);
+    reveal.hashedPoints.push_back(other.hashedPoint);
+    reveal.proofs.push_back(knowledge);
+  }
+  check(!swap.bob.session().acceptNonceReveal(reveal).empty(), "a proven nonce that differs from its commitment is refused");
 }
 
 int main() {
@@ -785,6 +811,7 @@ int main() {
   testAdversarialInputs();
   testRefundBuildsOnlyForTheFunder();
   testRogueNonceIsRefused();
+  testProvenButUncommittedNonceIsRefused();
   testFunderSignsOnlyAfterClaimerPartialsVerify();
   testNoRestartOnceThePeerPartialsAreHeld();
   testRingChangeRestartsSigningUntilPartialsAreHeld();

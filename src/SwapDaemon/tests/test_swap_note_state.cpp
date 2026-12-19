@@ -185,7 +185,7 @@ static void testMigrationDefaults() {
   for (uint8_t version : {uint8_t(1), uint8_t(2)}) {
     SwapParams params = paramsWithNotes(1, version);
     params.noteEscrow = NoteEscrowRecord();
-    params.escrowFormat = EscrowFormat::NOTE_SPLIT;
+    params.escrowFormat = escrowFormatOfLegacyRecord(version);
     SwapStateMachine sm(params);
     sm.setEncryptionKey(ENCRYPTION_KEY);
     Common::JsonValue root = Common::JsonValue::fromString(sm.serialize());
@@ -199,7 +199,42 @@ static void testMigrationDefaults() {
           "a record without an escrow format takes the one its amount protocol implies");
     check(loaded.params().noteEscrow.notes.empty(), "a migrated record carries no notes");
   }
-  check(SwapParams{}.escrowFormat == EscrowFormat::NOTE_SPLIT, "new swaps split the escrow into notes");
+  check(SwapParams{}.escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "a swap is not note-split until it adopts notes");
+}
+
+static void testLegacySwapPersistsAsLegacy() {
+  SwapParams params{};
+  params.swapId = "legacy-path-swap";
+  params.role = SwapRole::BOB;
+  params.xfgAmount = 10000;
+  params.pair = SwapPair::BCH;
+  params.amountProtocolVersion = 2;
+  Crypto::generate_keys(params.ourSwapPubKey, params.ourSwapSecKey);
+  SwapStateMachine sm(params);
+  sm.setEncryptionKey(ENCRYPTION_KEY);
+  const std::string wire = sm.serialize();
+  check(!wire.empty(), "a swap that never adopted notes persists");
+  check(wire.find("\"noteEscrow\"") == std::string::npos, "a swap that never adopted notes persists no note record");
+  SwapStateMachine loaded = SwapStateMachine::deserialize(wire);
+  check(loaded.params().escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "it reloads as a legacy escrow");
+
+  SwapParams split = params;
+  split.escrowFormat = EscrowFormat::NOTE_SPLIT;
+  SwapStateMachine empty(split);
+  empty.setEncryptionKey(ENCRYPTION_KEY);
+  check(empty.serialize().empty(), "a note-split swap without notes is not persisted");
+
+  SwapStateMachine withNotes(paramsWithNotes(2));
+  withNotes.setEncryptionKey(ENCRYPTION_KEY);
+  Common::JsonValue root = Common::JsonValue::fromString(withNotes.serialize());
+  Common::JsonValue record = root("noteEscrow");
+  record.erase("notes");
+  record.insert("notes", Common::JsonValue(Common::JsonValue::ARRAY));
+  root.erase("noteEscrow");
+  root.insert("noteEscrow", record);
+  bool threw = false;
+  try { SwapStateMachine::deserialize(root.toString()); } catch (const std::exception&) { threw = true; }
+  check(threw, "a note-split record without notes is refused on load");
 }
 
 static void testCorruptRecordsAreRefused() {
@@ -241,6 +276,7 @@ static void testCorruptRecordsAreRefused() {
 }
 
 int main() {
+  testLegacySwapPersistsAsLegacy();
   testRoundTrip();
   testNonceSecretIsNotWrittenInTheClear();
   testSpentSessionRestarts();

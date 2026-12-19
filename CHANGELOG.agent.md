@@ -8910,5 +8910,5 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Build compiles | see the final report for the full build |
 | Tests pass | `swap_note_refund_tests` 819/819, `swap_note_ring_tests` 107/107, `swap_note_escrow_tests` 92/92, `wallet_operations_tests` 15/15, `test_note_peer_messages` 161/161, `test_swap_note_state` 69/69, `test_note_swap_session` 124/124, `test_swap_escrow_claim` 88/88 |
 | Mutation check | DONE for every new module; results in `se-mutations.md`; survivors are equivalent or redundant layers and are named in the report |
-| Not proven | Live node, wallet and daemon interaction; ring size above 1 on chain; chain-level KeyInput checks are rerun after the 1.10.13 merge; until then the claims are verified with `swapClaimVerifies` |
+| Not proven | Live node, wallet and daemon interaction; chain-level KeyInput checks are rerun after the 1.10.13 merge; until then the claims are verified with `swapClaimVerifies` |
 | Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-19 (tasks 1-12; tasks 13-14 open) |

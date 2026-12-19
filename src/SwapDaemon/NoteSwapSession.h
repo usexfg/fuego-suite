@@ -28,6 +28,7 @@ using AddressParser = std::function<bool(const std::string& text, CryptoNote::Ac
 
 struct NoteFundingOutput {
   Crypto::PublicKey key;
+  uint64_t amount = 0;
   uint32_t outputIndex = 0;
   uint32_t globalIndex = 0;
 };
@@ -69,7 +70,7 @@ public:
   std::string acceptPresig(const MsgNotePresig& message, const MinimumFee& minimumFee);
 
   // The claim with adaptor-incomplete signatures, or complete ones once `adaptorSecret` is known.
-  bool claimTransaction(const MinimumFee& minimumFee, const Crypto::SecretKey* adaptorSecret,
+  bool claimTransaction(const Crypto::SecretKey* adaptorSecret,
                         CryptoNote::Transaction& tx);
 
   // Funder only: one transaction refunding every unspent note to `payoutAddress`.
@@ -87,7 +88,11 @@ private:
 
   Crypto::SwapNoteRole ourRole() const;
   Crypto::Hash binding() const;
-  bool buildClaimContext(const MinimumFee& minimumFee, ClaimContext& context) const;
+  bool buildClaimContext(ClaimContext& context) const;
+  bool anyCommitmentExists() const;
+  void restartAllSessions();
+  MinimumFee fixedMinimumFee() const;
+  void fixMinimumFee(const MinimumFee& minimumFee);
   bool noteChallenge(const ClaimContext& context, size_t index, Crypto::SwapNoteRingChallenge& challenge) const;
   void adoptNotes(const std::vector<SwapNote>& notes, const SwapNoteKeys& keys);
 

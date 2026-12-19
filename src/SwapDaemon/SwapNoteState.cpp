@@ -224,12 +224,16 @@ void restartSigningSession(NoteEscrowNote& note) {
 }
 
 bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& pack, Common::JsonValue& out) {
+  if (record.notes.empty()) return false;
   out = Common::JsonValue(Common::JsonValue::OBJECT);
   out.insert("format", static_cast<int64_t>(static_cast<uint8_t>(record.format)));
   out.insert("fundingTxHash", hexOf(record.fundingTxHash));
   out.insert("refundHeight", static_cast<int64_t>(record.refundHeight));
   out.insert("refundKey", hexOf(record.refundKey));
   out.insert("payoutAddress", record.payoutAddress);
+  Common::JsonValue floors(Common::JsonValue::ARRAY);
+  for (uint64_t floor : record.claimFeeFloors) floors.pushBack(std::to_string(floor));
+  out.insert("claimFeeFloors", floors);
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
     std::string encryptedHex;
@@ -255,13 +259,23 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
   if (!in.contains("payoutAddress") || !in("payoutAddress").isString()) return false;
   record.payoutAddress = in("payoutAddress").getString();
   if (in("notes").size() > MAX_SWAP_NOTES) return false;
+  record.claimFeeFloors.clear();
+  if (!in.contains("claimFeeFloors") || !in("claimFeeFloors").isArray() ||
+      (in("claimFeeFloors").size() != 0 && in("claimFeeFloors").size() != CLAIM_FEE_TABLE_SIZE))
+    return false;
+  for (size_t i = 0; i < in("claimFeeFloors").size(); ++i) {
+    if (!in("claimFeeFloors")[i].isString()) return false;
+    const std::string& text = in("claimFeeFloors")[i].getString();
+    if (text.empty() || text.size() > 20 || text.find_first_not_of("0123456789") != std::string::npos) return false;
+    record.claimFeeFloors.push_back(std::stoull(text));
+  }
   record.notes.clear();
   for (size_t i = 0; i < in("notes").size(); ++i) {
     NoteEscrowNote entry;
     if (!noteFromJson(in("notes")[i], entry)) return false;
     record.notes.push_back(entry);
   }
-  return true;
+  return !record.notes.empty();
 }
 
 size_t restoreNoteEscrowSecrets(NoteEscrowRecord& record, const NonceSecretUnpacker& unpack) {

@@ -388,6 +388,8 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       for (const auto& point : msg.noteNonceReveal.points) appendPod(buf, point);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.hashedPoints.size()));
       for (const auto& point : msg.noteNonceReveal.hashedPoints) appendPod(buf, point);
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.proofs.size()));
+      for (const auto& proof : msg.noteNonceReveal.proofs) appendPod(buf, proof);
       break;
     case PeerMessageType::NOTE_PRESIG:
       appendU32LE(buf, static_cast<uint32_t>(msg.notePresig.responses.size()));
@@ -533,6 +535,7 @@ std::string serializePeerMessage(const PeerMessage& msg) {
     case PeerMessageType::NOTE_NONCE_REVEAL:
       payload.insert("points", encodePods(msg.noteNonceReveal.points));
       payload.insert("hashedPoints", encodePods(msg.noteNonceReveal.hashedPoints));
+      payload.insert("proofs", encodePods(msg.noteNonceReveal.proofs));
       break;
 
     case PeerMessageType::NOTE_PRESIG:
@@ -779,9 +782,12 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
 
       case PeerMessageType::NOTE_NONCE_REVEAL:
         if (!p.contains("points") || !p("points").isString() || !p.contains("hashedPoints") ||
-            !p("hashedPoints").isString() || !decodePods(p("points").getString(), msg.noteNonceReveal.points) ||
+            !p("hashedPoints").isString() || !p.contains("proofs") || !p("proofs").isString() ||
+            !decodePods(p("points").getString(), msg.noteNonceReveal.points) ||
             !decodePods(p("hashedPoints").getString(), msg.noteNonceReveal.hashedPoints) ||
+            !decodePods(p("proofs").getString(), msg.noteNonceReveal.proofs) ||
             msg.noteNonceReveal.points.size() != msg.noteNonceReveal.hashedPoints.size() ||
+            msg.noteNonceReveal.points.size() != msg.noteNonceReveal.proofs.size() ||
             msg.noteNonceReveal.points.empty())
           return false;
         break;

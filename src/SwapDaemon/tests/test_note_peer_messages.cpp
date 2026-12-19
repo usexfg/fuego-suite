@@ -83,6 +83,11 @@ static PeerMessage noteMessage(PeerMessageType type, size_t count) {
       case PeerMessageType::NOTE_NONCE_REVEAL:
         msg.noteNonceReveal.points.push_back(randomKey());
         msg.noteNonceReveal.hashedPoints.push_back(randomKey());
+        {
+          Crypto::DLEQProof proof;
+          std::memset(&proof, static_cast<int>(i + 5), sizeof(proof));
+          msg.noteNonceReveal.proofs.push_back(proof);
+        }
         break;
       case PeerMessageType::NOTE_PRESIG: {
         Crypto::EllipticCurveScalar response;
@@ -178,6 +183,10 @@ static void testTamperingBreaksTheSignature() {
   changed.noteNonceReveal.hashedPoints[1] = randomKey();
   check(!verifyPeerMessage(changed, pub), "changed hashed nonce breaks the signature");
 
+  changed = reveal;
+  changed.noteNonceReveal.proofs[0].response.data[0] ^= 1;
+  check(!verifyPeerMessage(changed, pub), "changed nonce proof breaks the signature");
+
   PeerMessage presig = noteMessage(PeerMessageType::NOTE_PRESIG, 2);
   signPeerMessage(presig, pub, sec);
   changed = presig;
@@ -209,6 +218,11 @@ static void testMalformedMessagesAreRefused() {
   images.noteKeyImages.proofs.pop_back();
   signPeerMessage(images, pub, sec);
   check(!deserializePeerMessage(serializePeerMessage(images), received), "images without a proof each are refused");
+
+  PeerMessage unproven = noteMessage(PeerMessageType::NOTE_NONCE_REVEAL, 2);
+  unproven.noteNonceReveal.proofs.pop_back();
+  signPeerMessage(unproven, pub, sec);
+  check(!deserializePeerMessage(serializePeerMessage(unproven), received), "a reveal without a proof for every nonce is refused");
 
   PeerMessage halfAdaptors = noteMessage(PeerMessageType::NOTE_KEY_IMAGES, 2);
   halfAdaptors.noteKeyImages.adaptorProofs.pop_back();

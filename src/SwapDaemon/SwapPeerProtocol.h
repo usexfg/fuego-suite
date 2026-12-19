@@ -187,6 +187,7 @@ struct MsgNoteNonceCommit {
 struct MsgNoteNonceReveal {
   std::vector<Crypto::PublicKey> points;
   std::vector<Crypto::PublicKey> hashedPoints;
+  std::vector<Crypto::DLEQProof> proofs;
 };
 
 struct MsgNotePresig {

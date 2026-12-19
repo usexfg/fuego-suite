@@ -32,12 +32,18 @@ struct SwapNoteRingChallenge {
 };
 
 bool swapNoteSharedPoint(const SecretKey& ours, const PublicKey& peer, EllipticCurvePoint& shared);
-Hash swapNoteDecoySeed(const EllipticCurvePoint& shared, const Hash& binding, uint32_t noteIndex);
+Hash swapNoteDecoySeed(const EllipticCurvePoint& shared, const Hash& binding, uint32_t noteIndex,
+                       const Hash& claimPrefixHash);
 
 Hash swapNoteNonceCommitment(const Hash& binding, uint32_t noteIndex, const PublicKey& noncePoint,
                              const PublicKey& nonceHashedPoint);
 bool generateSwapNoteNonce(const PublicKey& noteKey, SwapNoteNonce& nonce);
 void wipeSwapNoteNonce(SwapNoteNonce& nonce);
+
+Hash swapNoteNonceProofContext(const Hash& binding, uint32_t noteIndex, SwapNoteRole role, const Hash& commitment);
+bool generateSwapNoteNonceProof(const SwapNoteNonce& nonce, const PublicKey& noteKey, const Hash& context, DLEQProof& proof);
+bool checkSwapNoteNonceProof(const PublicKey& point, const PublicKey& hashedPoint, const PublicKey& noteKey,
+                             const Hash& context, const DLEQProof& proof);
 
 Hash swapNoteAdaptorContext(const Hash& binding, uint32_t noteIndex);
 bool generateSwapNoteAdaptor(const SecretKey& adaptorSecret, const PublicKey& adaptorPoint, const PublicKey& noteKey,

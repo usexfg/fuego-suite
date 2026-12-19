@@ -156,7 +156,7 @@ SignedNote signNote(const Parties& p, const NoteSession& s) {
   terms.ringKeys = s.ring;
   terms.realIndex = s.realIndex;
   terms.keyImage = s.image;
-  terms.decoySeed = swapNoteDecoySeed(sharedAlice, p.binding, s.terms.noteIndex);
+  terms.decoySeed = swapNoteDecoySeed(sharedAlice, p.binding, s.terms.noteIndex, s.prefix);
 
   EllipticCurvePoint nonceSum;
   EllipticCurvePoint hashedSum;
@@ -265,10 +265,15 @@ void testDecoysAreSecretToTheTwoParties() {
   generate_keys(strangerPublic, stranger);
   EllipticCurvePoint sharedStranger;
   CHECK(swapNoteSharedPoint(stranger, p.partyBPublic, sharedStranger));
-  const Hash partySeed = swapNoteDecoySeed(sharedAlice, p.binding, 0);
-  CHECK(same(partySeed, swapNoteDecoySeed(sharedBob, p.binding, 0)));
-  CHECK(!same(partySeed, swapNoteDecoySeed(sharedStranger, p.binding, 0)));
-  CHECK(!same(partySeed, swapNoteDecoySeed(sharedAlice, p.binding, 1)));
+  Hash claimPrefix{};
+  claimPrefix.data[0] = 3;
+  Hash otherClaimPrefix{};
+  otherClaimPrefix.data[0] = 4;
+  const Hash partySeed = swapNoteDecoySeed(sharedAlice, p.binding, 0, claimPrefix);
+  CHECK(same(partySeed, swapNoteDecoySeed(sharedBob, p.binding, 0, claimPrefix)));
+  CHECK(!same(partySeed, swapNoteDecoySeed(sharedStranger, p.binding, 0, claimPrefix)));
+  CHECK(!same(partySeed, swapNoteDecoySeed(sharedAlice, p.binding, 1, claimPrefix)));
+  CHECK(!same(partySeed, swapNoteDecoySeed(sharedAlice, p.binding, 0, otherClaimPrefix)));
 
   PublicKey orderTwo;
   const unsigned char ORDER_TWO[32] = {0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,

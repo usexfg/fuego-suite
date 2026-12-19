@@ -4,6 +4,7 @@
 #include "CryptoNoteCore/TransactionUtils.h"
 #include "../UnitTests/fixtures/Release11013InputTags.h"
 #include "crypto/SwapNote.h"
+#include "SwapDaemon/SwapNoteEscrow.h"
 #include "BlockchainExplorer/BlockchainExplorerDataBuilder.h"
 #include "CryptoNoteProtocol/ICryptoNoteProtocolQuery.h"
 extern "C" {
@@ -1031,6 +1032,320 @@ void testInputTagsAgreeWithRelease11013() {
   }
 }
 
+struct NoteSwap {
+  Crypto::SecretKey partyAKey;
+  Crypto::SecretKey partyBKey;
+  Crypto::SecretKey refundSecret;
+  Crypto::SecretKey adaptorSecret;
+  Crypto::PublicKey partyAPublic;
+  Crypto::PublicKey partyBPublic;
+  Crypto::PublicKey adaptorPoint;
+  Crypto::Hash swapId{};
+  std::vector<XfgSwap::SwapNote> aliceNotes;
+  std::vector<XfgSwap::SwapNote> bobNotes;
+  std::vector<EscrowNote> funded;
+};
+
+NoteSwap makeNoteSwap(uint32_t refundHeight, uint64_t xfgAmount) {
+  NoteSwap swap;
+  Crypto::generate_keys(swap.partyAPublic, swap.partyAKey);
+  Crypto::generate_keys(swap.partyBPublic, swap.partyBKey);
+  Crypto::generate_keys(swap.adaptorPoint, swap.adaptorSecret);
+  Crypto::generate_random_bytes(sizeof(swap.swapId), swap.swapId.data);
+  XfgSwap::SwapNoteKeys keys;
+  keys.binding = XfgSwap::swapNoteBinding(swap.swapId);
+  keys.partyAKey = swap.partyAPublic;
+  keys.partyBKey = swap.partyBPublic;
+  keys.refundHeight = refundHeight;
+  XfgSwap::deriveSwapRefundKey(swap.partyBKey, swap.swapId, swap.refundSecret, keys.refundKey);
+  std::vector<uint64_t> amounts;
+  XfgSwap::planSwapNotes(xfgAmount, amounts);
+  XfgSwap::deriveSwapNotes(keys, amounts, swap.aliceNotes);
+  swap.bobNotes = swap.aliceNotes;
+  return swap;
+}
+
+bool aliceAcceptsTerms(const NoteSwap& swap, uint64_t xfgAmount, uint32_t currentHeight, uint32_t earliestRefundHeight) {
+  XfgSwap::SwapNoteOffer offer;
+  offer.keys.binding = swap.aliceNotes[0].terms.binding;
+  offer.keys.partyAKey = swap.partyAPublic;
+  offer.keys.partyBKey = swap.partyBPublic;
+  offer.keys.refundKey = swap.aliceNotes[0].terms.refundKey;
+  offer.keys.refundHeight = static_cast<uint32_t>(swap.aliceNotes[0].terms.refundHeight);
+  for (const XfgSwap::SwapNote& note : swap.aliceNotes) {
+    offer.amounts.push_back(note.terms.amount);
+    offer.noteKeys.push_back(note.key);
+  }
+  XfgSwap::SwapNoteAgreement agreement;
+  agreement.binding = offer.keys.binding;
+  agreement.partyAKey = swap.partyAPublic;
+  agreement.partyBKey = swap.partyBPublic;
+  agreement.xfgAmount = xfgAmount;
+  agreement.earliestRefundHeight = earliestRefundHeight;
+  agreement.currentHeight = currentHeight;
+  return XfgSwap::swapNoteOfferRefusal(offer, agreement).empty();
+}
+
+bool fundNoteSwap(EscrowScenario& scenario, NoteSwap& swap) {
+  for (const XfgSwap::SwapNote& note : swap.aliceNotes) {
+    EscrowNote escrow;
+    escrow.terms = note.terms;
+    escrow.key = note.key;
+    swap.funded.push_back(escrow);
+  }
+  const uint8_t major = scenario.node.nextTemplate().majorVersion;
+  const Transaction funding = fundingTransaction(scenario.node, swap.funded, major, 0);
+  if (!scenario.node.poolAccepts(funding) || !scenario.node.mineNext()) return false;
+  std::vector<uint32_t> globalIndexes;
+  if (!scenario.node.chain().getTransactionOutputGlobalIndexes(swap.funded[0].fundingTxId, globalIndexes)) return false;
+  for (size_t i = 0; i < swap.funded.size(); ++i) {
+    for (auto* notes : {&swap.aliceNotes, &swap.bobNotes}) {
+      (*notes)[i].fundingTxId = swap.funded[i].fundingTxId;
+      (*notes)[i].outputIndex = swap.funded[i].outputIndex;
+      (*notes)[i].globalIndex = globalIndexes[swap.funded[i].outputIndex];
+    }
+  }
+  return true;
+}
+
+bool exchangeNoteImages(NoteSwap& swap) {
+  for (size_t i = 0; i < swap.aliceNotes.size(); ++i) {
+    Crypto::EllipticCurveScalar tweak;
+    Crypto::swapNoteTweak(swap.aliceNotes[i].terms, tweak);
+    const Crypto::SecretKey aliceSecret = addScalars(swap.partyAKey, tweak);
+    if (!XfgSwap::computeOurNoteImage(swap.aliceNotes[i], Crypto::SwapNoteRole::PartyA, aliceSecret)) return false;
+    if (!XfgSwap::computeOurNoteImage(swap.bobNotes[i], Crypto::SwapNoteRole::PartyB, swap.partyBKey)) return false;
+    swap.bobNotes[i].partyAImage = swap.aliceNotes[i].partyAImage;
+    swap.bobNotes[i].partyAProof = swap.aliceNotes[i].partyAProof;
+    swap.aliceNotes[i].partyBImage = swap.bobNotes[i].partyBImage;
+    swap.aliceNotes[i].partyBProof = swap.bobNotes[i].partyBProof;
+    if (!XfgSwap::joinNoteKeyImage(swap.aliceNotes[i]) || !XfgSwap::joinNoteKeyImage(swap.bobNotes[i])) return false;
+    if (std::memcmp(&swap.aliceNotes[i].keyImage, &swap.bobNotes[i].keyImage, sizeof(Crypto::KeyImage)) != 0) return false;
+  }
+  return true;
+}
+
+XfgSwap::MinimumFee feeFloorOf(TestNode& node) {
+  return [&node](size_t outputs) { return node.currency.minimumFee(BLOCK_MAJOR_VERSION_11, outputs); };
+}
+
+struct ClaimOutcome {
+  bool built = false;
+  Transaction presigned;
+  Transaction claim;
+  std::vector<XfgSwap::SwapNoteRingMembers> rings;
+};
+
+ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool revealAdaptor) {
+  ClaimOutcome outcome;
+  const size_t count = swap.aliceNotes.size();
+  for (size_t i = 0; i < count; ++i) {
+    XfgSwap::SwapNoteRingMembers ring;
+    ring.globalIndices = {swap.aliceNotes[i].globalIndex};
+    ring.keys = {swap.aliceNotes[i].key};
+    ring.realIndex = 0;
+    if (!XfgSwap::ringMembersAreSound(ring, swap.aliceNotes[i], 1)) return outcome;
+    outcome.rings.push_back(ring);
+  }
+  XfgSwap::SwapPayout alicePayout;
+  alicePayout.address = scenario.node.minerAddress();
+  XfgSwap::SwapPayout bobPayout = alicePayout;
+  const Crypto::Hash binding = swap.aliceNotes[0].terms.binding;
+  if (!XfgSwap::swapClaimTxKey(swap.partyAKey, swap.partyBPublic, binding, alicePayout.address, alicePayout.txKey) ||
+      !XfgSwap::swapClaimTxKey(swap.partyBKey, swap.partyAPublic, binding, bobPayout.address, bobPayout.txKey)) {
+    return outcome;
+  }
+  if (std::memcmp(&alicePayout.txKey.secretKey, &bobPayout.txKey.secretKey, sizeof(Crypto::SecretKey)) != 0) return outcome;
+
+  Transaction aliceTx;
+  Transaction bobTx;
+  Crypto::Hash alicePrefix;
+  Crypto::Hash bobPrefix;
+  const XfgSwap::MinimumFee floor = feeFloorOf(scenario.node);
+  if (!XfgSwap::buildSwapClaimSkeleton(swap.aliceNotes, outcome.rings, alicePayout, floor, aliceTx, alicePrefix) ||
+      !XfgSwap::buildSwapClaimSkeleton(swap.bobNotes, outcome.rings, bobPayout, floor, bobTx, bobPrefix)) {
+    return outcome;
+  }
+  if (std::memcmp(&alicePrefix, &bobPrefix, sizeof(Crypto::Hash)) != 0) return outcome;
+
+  Crypto::EllipticCurvePoint sharedAlice;
+  Crypto::EllipticCurvePoint sharedBob;
+  if (!Crypto::swapNoteSharedPoint(swap.partyAKey, swap.partyBPublic, sharedAlice) ||
+      !Crypto::swapNoteSharedPoint(swap.partyBKey, swap.partyAPublic, sharedBob)) {
+    return outcome;
+  }
+
+  std::vector<std::vector<Crypto::Signature>> presigned;
+  std::vector<std::vector<Crypto::Signature>> complete;
+  for (size_t i = 0; i < count; ++i) {
+    const XfgSwap::SwapNote& aliceNote = swap.aliceNotes[i];
+    XfgSwap::SwapNoteSigner alice(binding, aliceNote.terms.noteIndex, aliceNote.key);
+    XfgSwap::SwapNoteSigner bob(binding, aliceNote.terms.noteIndex, aliceNote.key);
+    Crypto::SwapNoteNonce aliceReveal;
+    Crypto::SwapNoteNonce bobReveal;
+    if (!alice.prepare() || !bob.prepare() || !alice.acceptPeerCommitment(bob.commitment()) ||
+        !bob.acceptPeerCommitment(alice.commitment()) || !alice.revealNonce(aliceReveal) || !bob.revealNonce(bobReveal) ||
+        !alice.acceptPeerNonce(bobReveal.point, bobReveal.hashedPoint) ||
+        !bob.acceptPeerNonce(aliceReveal.point, aliceReveal.hashedPoint)) {
+      return outcome;
+    }
+
+    Crypto::PublicKey hashedAdaptor;
+    Crypto::DLEQProof adaptorProof;
+    const Crypto::Hash adaptorContext = Crypto::swapNoteAdaptorContext(binding, aliceNote.terms.noteIndex);
+    if (!Crypto::generateSwapNoteAdaptor(swap.adaptorSecret, swap.adaptorPoint, aliceNote.key, adaptorContext, hashedAdaptor,
+                                         adaptorProof) ||
+        !Crypto::checkSwapNoteAdaptor(swap.adaptorPoint, aliceNote.key, hashedAdaptor, adaptorContext, adaptorProof)) {
+      return outcome;
+    }
+
+    Crypto::SwapNoteRingTerms aliceTerms;
+    Crypto::SwapNoteRingTerms bobTerms;
+    if (!XfgSwap::makeNoteRingTerms(alicePrefix, outcome.rings[i], aliceNote, sharedAlice, aliceTerms) ||
+        !XfgSwap::makeNoteRingTerms(bobPrefix, outcome.rings[i], swap.bobNotes[i], sharedBob, bobTerms)) {
+      return outcome;
+    }
+    Crypto::PublicKey aggregate;
+    Crypto::PublicKey aggregateHashed;
+    Crypto::PublicKey bobAggregate;
+    Crypto::PublicKey bobAggregateHashed;
+    if (!XfgSwap::aggregateNoteNonces(alice.ourPublicNonce(), alice.peerPublicNonce(), swap.adaptorPoint, hashedAdaptor,
+                                      aggregate, aggregateHashed) ||
+        !XfgSwap::aggregateNoteNonces(bob.ourPublicNonce(), bob.peerPublicNonce(), swap.adaptorPoint, hashedAdaptor,
+                                      bobAggregate, bobAggregateHashed)) {
+      return outcome;
+    }
+    Crypto::SwapNoteRingChallenge aliceChallenge;
+    Crypto::SwapNoteRingChallenge bobChallenge;
+    if (!Crypto::swapNoteRingChallenge(aliceTerms, aggregate, aggregateHashed, aliceChallenge) ||
+        !Crypto::swapNoteRingChallenge(bobTerms, bobAggregate, bobAggregateHashed, bobChallenge) ||
+        std::memcmp(&aliceChallenge.realChallenge, &bobChallenge.realChallenge, sizeof(Crypto::EllipticCurveScalar)) != 0) {
+      return outcome;
+    }
+
+    Crypto::EllipticCurveScalar tweak;
+    Crypto::swapNoteTweak(aliceNote.terms, tweak);
+    const Crypto::SecretKey aliceSecret = addScalars(swap.partyAKey, tweak);
+    Crypto::EllipticCurveScalar aliceResponse;
+    Crypto::EllipticCurveScalar bobResponse;
+    if (!alice.partialResponse(aliceChallenge.realChallenge, aliceSecret, aliceResponse) ||
+        !bob.partialResponse(bobChallenge.realChallenge, swap.partyBKey, bobResponse)) {
+      return outcome;
+    }
+    Crypto::PublicKey alicePublic;
+    Crypto::swapNotePartyAPublic(aliceNote.terms, alicePublic);
+    if (!Crypto::checkSwapNotePartialResponse(swap.partyBPublic, aliceNote.partyBImage, aliceNote.key, bob.ourPublicNonce(),
+                                              aliceChallenge.realChallenge, bobResponse) ||
+        !Crypto::checkSwapNotePartialResponse(alicePublic, aliceNote.partyAImage, aliceNote.key, alice.ourPublicNonce(),
+                                              bobChallenge.realChallenge, aliceResponse)) {
+      return outcome;
+    }
+    std::vector<Crypto::Signature> withoutAdaptor;
+    std::vector<Crypto::Signature> withAdaptor;
+    Crypto::completeSwapNoteRingSignature(aliceChallenge, 0, aliceResponse, bobResponse, nullptr, withoutAdaptor);
+    Crypto::completeSwapNoteRingSignature(aliceChallenge, 0, aliceResponse, bobResponse,
+                                          revealAdaptor ? &swap.adaptorSecret : nullptr, withAdaptor);
+    presigned.push_back(withoutAdaptor);
+    complete.push_back(withAdaptor);
+  }
+  outcome.presigned = aliceTx;
+  outcome.claim = aliceTx;
+  if (!XfgSwap::attachNoteRingSignatures(outcome.presigned, outcome.rings, presigned) ||
+      !XfgSwap::attachNoteRingSignatures(outcome.claim, outcome.rings, complete)) {
+    return outcome;
+  }
+  outcome.built = true;
+  return outcome;
+}
+
+void testNoteSwapClaimRoundTrip(size_t expectedNotes, uint64_t xfgAmount) {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, 40);
+  NoteSwap swap = makeNoteSwap(refundHeight, xfgAmount);
+  TEST(swap.aliceNotes.size() == expectedNotes);
+  TEST(aliceAcceptsTerms(swap, xfgAmount, scenario.node.height(), refundHeight));
+  TEST(!aliceAcceptsTerms(swap, xfgAmount, scenario.node.height(), refundHeight + 1));
+  TEST(fundNoteSwap(scenario, swap));
+  TEST(exchangeNoteImages(swap));
+
+  const ClaimOutcome withoutSecret = signNoteSwapClaim(scenario, swap, false);
+  TEST(withoutSecret.built);
+  TEST(!XfgSwap::swapClaimVerifies(withoutSecret.claim, withoutSecret.rings));
+
+  const ClaimOutcome outcome = signNoteSwapClaim(scenario, swap, true);
+  TEST(outcome.built);
+  TEST(XfgSwap::swapClaimVerifies(outcome.claim, outcome.rings));
+  TEST(!XfgSwap::swapClaimVerifies(outcome.presigned, outcome.rings));
+  TEST(outcome.claim.inputs.size() == expectedNotes);
+  TEST(scenario.node.poolAccepts(outcome.claim));
+  TEST(scenario.node.mineNext());
+  TEST(scenario.node.chain().haveTransaction(getObjectHash(outcome.claim)));
+  for (const XfgSwap::SwapNote& note : swap.aliceNotes) TEST(keyImageSpent(scenario.node, note.keyImage));
+
+  std::vector<Crypto::PublicKey> payoutKeys;
+  for (const TransactionOutput& output : outcome.claim.outputs) {
+    payoutKeys.push_back(boost::get<KeyOutput>(output.target).key);
+  }
+  std::sort(payoutKeys.begin(), payoutKeys.end());
+  TEST(std::adjacent_find(payoutKeys.begin(), payoutKeys.end()) == payoutKeys.end());
+}
+
+void testNoteSwapUnilateralRefundRoundTrip(size_t expectedNotes, uint64_t xfgAmount) {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+  NoteSwap swap = makeNoteSwap(refundHeight, xfgAmount);
+  TEST(swap.aliceNotes.size() == expectedNotes);
+  TEST(fundNoteSwap(scenario, swap));
+  TEST(exchangeNoteImages(swap));
+
+  XfgSwap::SwapPayout bobPayout;
+  bobPayout.address = scenario.node.minerAddress();
+  Crypto::generate_keys(bobPayout.txKey.publicKey, bobPayout.txKey.secretKey);
+  Transaction refund;
+  TEST(XfgSwap::buildSwapRefund(swap.bobNotes, swap.refundSecret, bobPayout, feeFloorOf(scenario.node), refund));
+  TEST(!scenario.node.poolAccepts(refund));
+  TEST(scenario.node.mineUpTo(refundHeight));
+  TEST(scenario.node.poolAccepts(refund));
+  TEST(scenario.node.mineNext());
+  for (const XfgSwap::SwapNote& note : swap.bobNotes) TEST(keyImageSpent(scenario.node, note.keyImage));
+
+  Crypto::SecretKey otherRefund;
+  Crypto::PublicKey otherRefundPublic;
+  Crypto::generate_keys(otherRefundPublic, otherRefund);
+  Transaction refused;
+  TEST(!XfgSwap::buildSwapRefund(swap.bobNotes, otherRefund, bobPayout, feeFloorOf(scenario.node), refused));
+}
+
+void testNoteSwapRefundAfterClaimIsRefused() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+  NoteSwap swap = makeNoteSwap(refundHeight, 130000000ULL);
+  TEST(fundNoteSwap(scenario, swap));
+  TEST(exchangeNoteImages(swap));
+  const ClaimOutcome claim = signNoteSwapClaim(scenario, swap, true);
+  TEST(claim.built);
+  TEST(scenario.node.poolAccepts(claim.claim));
+  TEST(scenario.node.mineNext());
+  TEST(scenario.node.mineUpTo(refundHeight));
+
+  XfgSwap::SwapPayout bobPayout;
+  bobPayout.address = scenario.node.minerAddress();
+  Crypto::generate_keys(bobPayout.txKey.publicKey, bobPayout.txKey.secretKey);
+  Transaction refund;
+  TEST(XfgSwap::buildSwapRefund(swap.bobNotes, swap.refundSecret, bobPayout, feeFloorOf(scenario.node), refund));
+  TEST(!scenario.node.poolAccepts(refund));
+  TEST(!connects(scenario.node, {refund}));
+}
+
 }  // namespace
 
 int main() {
@@ -1045,6 +1360,13 @@ int main() {
   testTorsionShiftedKeyImageWithGroundProofIsRefused();
   testTwoClaimsOfOneSwapEscrowNeverShareATemplate();
   testExplorerDescribesABlockWithARefund();
+  testNoteSwapClaimRoundTrip(1, 100000000ULL);
+  testNoteSwapClaimRoundTrip(2, 130000000ULL);
+  testNoteSwapClaimRoundTrip(7, 1444000000ULL);
+  testNoteSwapUnilateralRefundRoundTrip(1, 100000000ULL);
+  testNoteSwapUnilateralRefundRoundTrip(2, 130000000ULL);
+  testNoteSwapUnilateralRefundRoundTrip(7, 1444000000ULL);
+  testNoteSwapRefundAfterClaimIsRefused();
   testClaimAndRefundOfOneNoteExcludeEachOther();
   testDoubleRefundIsRefused();
   testRefundWaitsForTheFundingTransactionToUnlock();

@@ -49,46 +49,6 @@ void testNotePlanning() {
   CHECK(planSwapNotes(thirtyTwoOrFewer, amounts) && amounts.size() == notes.size());
 }
 
-void testFeeQuoteRoundsInTheProtocolsFavour() {
-  SwapFeeQuote quote;
-  CHECK(quoteSwapFees(1000500, 7, 100, 10000, quote));
-  CHECK(quote.feeEach == 10005);
-  CHECK(quote.prepaidByFunder == 20010);
-  CHECK(quote.counterRepayment == 1);
-  CHECK(quote.counterToLock == 8);
-
-  CHECK(quoteSwapFees(100 * COIN, 5000000, 100, 10000, quote));
-  CHECK(quote.feeEach == COIN);
-  CHECK(quote.counterRepayment == 50000);
-  CHECK(quote.counterToLock == 5050000);
-
-  CHECK(quoteSwapFees(1000001, 100, 100, 10000, quote));
-  CHECK(quote.feeEach == 10001);
-
-  CHECK(!quoteSwapFees(0, 100, 100, 10000, quote));
-  CHECK(!quoteSwapFees(1000, 0, 100, 10000, quote));
-  CHECK(!quoteSwapFees(1000, 100, 0, 10000, quote));
-  CHECK(!quoteSwapFees(1000, 100, 100, 0, quote));
-  CHECK(!quoteSwapFees(1000000, UINT64_MAX, 100, 10000, quote));
-  CHECK(quoteSwapFees(UINT64_MAX / 2, 1000, 100, 10000, quote));
-  CHECK(!quoteSwapFees(UINT64_MAX, 1000, 10000, 10000, quote));
-}
-
-void testFeeBindingSeparatesRolesSwapsAndNonces() {
-  Crypto::Hash swap{};
-  Crypto::Hash nonce{};
-  swap.data[0] = 1;
-  const Crypto::Hash base = swapFeeBinding(swap, 0, nonce);
-  Crypto::Hash otherSwap = swap;
-  otherSwap.data[0] = 2;
-  Crypto::Hash otherNonce = nonce;
-  otherNonce.data[31] = 1;
-  CHECK(same(base, swapFeeBinding(swap, 0, nonce)));
-  CHECK(!same(base, swapFeeBinding(swap, 1, nonce)));
-  CHECK(!same(base, swapFeeBinding(otherSwap, 0, nonce)));
-  CHECK(!same(base, swapFeeBinding(swap, 0, otherNonce)));
-}
-
 struct OfferFixture {
   Crypto::SecretKey partyASecret;
   Crypto::SecretKey partyBSecret;
@@ -232,8 +192,6 @@ void testSignerEnforcesCommitThenRevealThenSingleUse() {
 
 int main() {
   testNotePlanning();
-  testFeeQuoteRoundsInTheProtocolsFavour();
-  testFeeBindingSeparatesRolesSwapsAndNonces();
   testAliceRefusesBadNoteTerms();
   testSignerEnforcesCommitThenRevealThenSingleUse();
   std::printf("Passed: %d / %d\n", checksRun - checksFailed, checksRun);

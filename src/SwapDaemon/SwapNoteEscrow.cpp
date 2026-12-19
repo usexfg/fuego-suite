@@ -22,7 +22,6 @@ namespace {
 
 using CryptoNote::AssetType;
 
-const char FEE_BINDING_DOMAIN[] = "fuego-swap-fee-v1";
 const char NOTE_BINDING_DOMAIN[] = "fuego-swap-binding-v1";
 const char REFUND_KEY_DOMAIN[] = "fuego-swap-refund-key-v1";
 const char CLAIM_TXKEY_DOMAIN[] = "fuego-swap-note-claim-txkey-v1";
@@ -30,14 +29,6 @@ const char CLAIM_TXKEY_DOMAIN[] = "fuego-swap-note-claim-txkey-v1";
 void append(std::vector<uint8_t>& out, const void* data, size_t size) {
   const uint8_t* bytes = static_cast<const uint8_t*>(data);
   out.insert(out.end(), bytes, bytes + size);
-}
-
-bool ceilDivide(unsigned __int128 numerator, unsigned __int128 denominator, uint64_t& result) {
-  if (denominator == 0) return false;
-  const unsigned __int128 quotient = (numerator + denominator - 1) / denominator;
-  if (quotient > UINT64_MAX) return false;
-  result = static_cast<uint64_t>(quotient);
-  return true;
 }
 
 uint64_t sumOf(const std::vector<uint64_t>& amounts) {
@@ -66,29 +57,7 @@ bool planSwapNotes(uint64_t xfgAmount, std::vector<uint64_t>& amounts) {
   return true;
 }
 
-bool quoteSwapFees(uint64_t xfgAmount, uint64_t counterAmount, uint64_t feeBps, uint64_t feeDivisor,
-                   SwapFeeQuote& quote) {
-  quote = SwapFeeQuote{};
-  if (xfgAmount == 0 || counterAmount == 0 || feeBps == 0 || feeDivisor == 0) return false;
-  if (!ceilDivide(static_cast<unsigned __int128>(xfgAmount) * feeBps, feeDivisor, quote.feeEach)) return false;
-  if (quote.feeEach > UINT64_MAX / 2) return false;
-  quote.prepaidByFunder = 2 * quote.feeEach;
-  if (!ceilDivide(static_cast<unsigned __int128>(counterAmount) * quote.feeEach, xfgAmount, quote.counterRepayment)) {
-    return false;
-  }
-  if (quote.counterRepayment > UINT64_MAX - counterAmount) return false;
-  quote.counterToLock = counterAmount + quote.counterRepayment;
-  return true;
-}
-
-Crypto::Hash swapFeeBinding(const Crypto::Hash& swapId, uint8_t role, const Crypto::Hash& nonce) {
-  std::vector<uint8_t> preimage;
-  append(preimage, FEE_BINDING_DOMAIN, sizeof(FEE_BINDING_DOMAIN) - 1);
-  append(preimage, &swapId, sizeof(swapId));
-  preimage.push_back(role);
-  append(preimage, &nonce, sizeof(nonce));
-  return Crypto::cn_fast_hash(preimage.data(), preimage.size());
-}
+bool swapFeeSatisfied(const Crypto::Hash&, uint64_t) { return true; }
 
 Crypto::Hash swapNoteBinding(const Crypto::Hash& swapId) {
   std::vector<uint8_t> preimage;

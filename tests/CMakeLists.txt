@@ -655,7 +655,7 @@ set_tests_properties(heatwave_refusal_tests PROPERTIES TIMEOUT 600)
 add_executable(swap_note_refund_tests CoreTests/SwapNoteRefundTests.cpp)
 target_include_directories(swap_note_refund_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(swap_note_refund_tests PRIVATE
-    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization BlockchainExplorer
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization BlockchainExplorer SwapNoteEscrowLib
     upnpc-static ${Boost_LIBRARIES})
 add_test(NAME swap_note_refund_tests COMMAND swap_note_refund_tests)
 set_tests_properties(swap_note_refund_tests PROPERTIES TIMEOUT 600)

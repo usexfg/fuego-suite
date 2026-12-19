@@ -349,7 +349,8 @@ namespace CryptoNote
       uint64_t mixIn,
       uint64_t unlockTimestamp,
       const std::vector<TransactionMessage> &messages,
-      uint64_t ttl)
+      uint64_t ttl,
+      const std::vector<Crypto::PublicKey> *fixedOutputKeys)
   try
   {
     throwIf(transfers.empty(), error::ZERO_DESTINATION);
@@ -357,6 +358,11 @@ namespace CryptoNote
     uint64_t neededMoney;
 
     std::shared_ptr<SendTransactionContext> context = std::make_shared<SendTransactionContext>();
+    if (fixedOutputKeys)
+    {
+      throwIf(optimize || fixedOutputKeys->size() > transfers.size(), error::INTERNAL_WALLET_ERROR);
+      context->fixedOutputKeys = *fixedOutputKeys;
+    }
     context->dustPolicy.dustThreshold = m_currency.defaultDustThreshold();
     const uint8_t version = outputRulesVersion();
     context->outputVersion = version;
@@ -838,6 +844,7 @@ namespace CryptoNote
 
       std::vector<TransactionDestinationEntry> splittedDests;
       splitDestinations(transaction.firstTransferId, transaction.transferCount, changeDts, context->dustPolicy, context->outputVersion, splittedDests);
+      pinOutputKeys(transaction.firstTransferId, context->fixedOutputKeys, splittedDests);
 
       Transaction tx;
       constructTx(m_keys, sources, splittedDests, transaction.extra, transaction.unlockTime, m_upperTransactionSizeLimit, tx, context->messages, context->ttl, transactionSK,
@@ -1191,6 +1198,19 @@ namespace CryptoNote
     if (0 != dust && !dustPolicy.addToFee)
     {
       splittedDests.push_back(TransactionDestinationEntry(dust, dustPolicy.addrForDust));
+    }
+  }
+
+  void WalletTransactionSender::pinOutputKeys(TransferId firstTransferId, const std::vector<Crypto::PublicKey> &keys,
+                                              std::vector<TransactionDestinationEntry> &dests)
+  {
+    throwIf(keys.size() > dests.size(), error::INTERNAL_WALLET_ERROR);
+    for (size_t i = 0; i < keys.size(); ++i)
+    {
+      const WalletLegacyTransfer &transfer = m_transactionsCache.getTransfer(firstTransferId + i);
+      throwIf(dests[i].amount != static_cast<uint64_t>(transfer.amount), error::INTERNAL_WALLET_ERROR);
+      dests[i].hasFixedOutputKey = true;
+      dests[i].fixedOutputKey = keys[i];
     }
   }
 

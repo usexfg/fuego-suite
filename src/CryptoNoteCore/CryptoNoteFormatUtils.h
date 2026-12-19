@@ -53,6 +53,8 @@ struct TransactionDestinationEntry {
   uint64_t amount;                    //money
   AccountPublicAddress addr;          //destination address
   bool isSubaddress;
+  bool hasFixedOutputKey = false;
+  Crypto::PublicKey fixedOutputKey = boost::value_initialized<Crypto::PublicKey>();
 
   TransactionDestinationEntry() : amount(0), addr(boost::value_initialized<AccountPublicAddress>()), isSubaddress(false) {}
   TransactionDestinationEntry(uint64_t amount, const AccountPublicAddress &addr, bool isSubaddress = false)

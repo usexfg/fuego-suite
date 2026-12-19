@@ -61,7 +61,8 @@ public:
                                                  uint64_t mixIn = 0,
                                                  uint64_t unlockTimestamp = 0,
                                                  const std::vector<TransactionMessage>& messages = std::vector<TransactionMessage>(),
-                                                 uint64_t ttl = 0);
+                                                 uint64_t ttl = 0,
+                                                 const std::vector<Crypto::PublicKey>* fixedOutputKeys = nullptr);
 
   std::unique_ptr<WalletRequest> makeDepositRequest(TransactionId& transactionId,
                                                     std::deque<std::unique_ptr<WalletLegacyEvent>>& events,
@@ -280,6 +281,8 @@ private:
                                                                std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::outs_for_amount>& outs,
                                                                uint64_t mixIn);
   std::vector<MultisignatureInput> prepareMultisignatureInputs(const std::vector<TransactionOutputInformation>& selectedTransfers);
+  void pinOutputKeys(TransferId firstTransferId, const std::vector<Crypto::PublicKey>& keys,
+                     std::vector<TransactionDestinationEntry>& dests);
   void splitDestinations(TransferId firstTransferId, size_t transfersCount, const TransactionDestinationEntry& changeDts,
     const TxDustPolicy& dustPolicy, uint8_t version, std::vector<TransactionDestinationEntry>& splittedDests);
   void noteSplitStrategy(TransferId firstTransferId, size_t transfersCount, const TransactionDestinationEntry& change_dst,

@@ -115,6 +115,7 @@ public:
                                         uint64_t unlockTimestamp = 0,
                                         const std::vector<TransactionMessage>& messages = std::vector<TransactionMessage>(),
                                         uint64_t ttl = 0) override;
+  virtual TransactionId sendSwapNotes(Crypto::SecretKey& transactionSK, const std::vector<SwapNoteDestination>& notes, uint64_t fee, uint64_t mixIn) override;
   virtual size_t estimateFusion(const uint64_t& threshold) override;
   virtual std::list<TransactionOutputInformation> selectFusionTransfersToSend(uint64_t threshold, size_t minInputCount, size_t maxInputCount) override;
   virtual TransactionId sendFusionTransaction(const std::list<TransactionOutputInformation>& fusionInputs, uint64_t fee, const std::string& extra = "", uint64_t mixIn = 0, uint64_t unlockTimestamp = 0) override;

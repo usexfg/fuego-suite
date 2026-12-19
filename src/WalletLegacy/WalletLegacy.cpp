@@ -42,6 +42,7 @@
 #include "Common/ShuffleGenerator.h"
 #include "Logging/ConsoleLogger.h"
 #include "WalletLegacy/WalletHelper.h"
+#include "WalletLegacy/WalletOperations.h"
 #include "WalletLegacy/WalletLegacySerialization.h"
 #include "WalletLegacy/WalletLegacySerializer.h"
 #include "WalletLegacy/WalletUtils.h"
@@ -49,6 +50,8 @@
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "WalletLegacy/WalletLegacyEvent.h"
 #include "WalletLegacy/WalletLegacy.h"
+#include "CryptoNoteCore/NoteDenominations.h"
+#include "crypto/SwapNote.h"
 
 // Forward declarations
 namespace CryptoNote {
@@ -667,6 +670,40 @@ TransactionId WalletLegacy::sendTransaction(Crypto::SecretKey& transactionSK,
   throwIfNotInitialised();
 
   return sendTransaction(transactionSK, transfers, fee, extra, mixIn, unlockTimestamp, messages, ttl);
+}
+
+TransactionId WalletLegacy::sendSwapNotes(Crypto::SecretKey& transactionSK, const std::vector<SwapNoteDestination>& notes,
+                                          uint64_t fee, uint64_t mixIn) {
+  throwIfNotInitialised();
+  const std::string refusal = swapNoteFundingRefusal(notes);
+  if (!refusal.empty()) {
+    throw std::system_error(make_error_code(error::WRONG_AMOUNT), refusal);
+  }
+  std::vector<Crypto::PublicKey> keys;
+  std::vector<WalletLegacyTransfer> transfers;
+  for (const SwapNoteDestination& note : notes) {
+    WalletLegacyTransfer transfer;
+    transfer.address = getAddress();
+    transfer.amount = static_cast<int64_t>(note.amount);
+    transfers.push_back(transfer);
+    keys.push_back(note.key);
+  }
+  fee = std::max(fee, m_currency.minimumFee());
+
+  TransactionId txId = 0;
+  std::unique_ptr<WalletRequest> request;
+  std::deque<std::unique_ptr<WalletLegacyEvent>> events;
+  {
+    std::unique_lock<std::mutex> lock(m_cacheMutex);
+    request = m_sender->makeSendRequest(transactionSK, false, txId, events, transfers, fee, "", mixIn, 0,
+                                        std::vector<TransactionMessage>(), 0, &keys);
+  }
+  notifyClients(events);
+  if (request) {
+    m_asyncContextCounter.addAsyncContext();
+    request->perform(m_node, std::bind(&WalletLegacy::sendTransactionCallback, this, std::placeholders::_1, std::placeholders::_2));
+  }
+  return txId;
 }
 
 TransactionId WalletLegacy::sendTransaction(Crypto::SecretKey& transactionSK,

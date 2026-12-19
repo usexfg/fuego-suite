@@ -35,6 +35,12 @@ struct WalletSendPlan {
   std::string extra;
 };
 
+constexpr size_t MAX_SWAP_NOTE_OUTPUTS = 32;
+
+// Why a swap escrow funding request cannot be sent, or "" when it can: one to
+// 32 notes, each a canonical XFG denomination, each key a distinct prime-order point.
+std::string swapNoteFundingRefusal(const std::vector<SwapNoteDestination>& notes);
+
 // An alias is exactly 8 characters of [a-z0-9&].
 // Alias owners are (0, ALIAS_MINOR_BASE + k), k from 0, the range a restored
 // wallet scans and Valise uses (docs/developer/funsa-subaddress-rollout-plan.md 4.4).

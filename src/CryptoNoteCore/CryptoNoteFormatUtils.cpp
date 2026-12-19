@@ -201,11 +201,16 @@ bool constructTransaction(
       return false;
     }
     PublicKey out_eph_public_key;
-    bool r = derivePlannedOutputKey(
-        dst_entr,
-        subPlan,
-        output_index,
-        out_eph_public_key);
+    bool r = dst_entr.hasFixedOutputKey;
+    if (r) {
+      out_eph_public_key = dst_entr.fixedOutputKey;
+    } else {
+      r = derivePlannedOutputKey(
+          dst_entr,
+          subPlan,
+          output_index,
+          out_eph_public_key);
+    }
     if (!(r)) {
       logger(ERROR, BRIGHT_RED)
         << "at creation outs: failed to derive subaddress output key at index "

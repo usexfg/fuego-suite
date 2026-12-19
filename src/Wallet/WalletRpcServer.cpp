@@ -162,6 +162,7 @@ void wallet_rpc_server::processRequest(const CryptoNote::HttpRequest& request, C
       { "create_afk_lock", makeMemberMethod(&wallet_rpc_server::on_create_afk_lock) },
       { "claim_afk_swap",  makeMemberMethod(&wallet_rpc_server::on_claim_afk_swap)  },
       { "transfer", makeMemberMethod(&wallet_rpc_server::on_transfer) },
+      { "fund_swap_notes", makeMemberMethod(&wallet_rpc_server::on_fund_swap_notes) },
       { "store", makeMemberMethod(&wallet_rpc_server::on_store) },
       { "get_messages", makeMemberMethod(&wallet_rpc_server::on_get_messages) },
       { "get_payments", makeMemberMethod(&wallet_rpc_server::on_get_payments) },
@@ -472,6 +473,44 @@ bool wallet_rpc_server::on_claim_afk_swap(const wallet_rpc::COMMAND_RPC_CLAIM_AF
   return true;
 }
 
+//------------------------------------------------------------------------------------------------------------------------------
+bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SWAP_NOTES::request& req, wallet_rpc::COMMAND_RPC_FUND_SWAP_NOTES::response& res) {
+  std::vector<CryptoNote::SwapNoteDestination> notes;
+  for (const auto& entry : req.notes) {
+    CryptoNote::SwapNoteDestination note;
+    if (!Common::podFromHex(entry.key, note.key)) {
+      throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_WRONG_ADDRESS, "note key is not 64 hex characters");
+    }
+    note.amount = entry.amount;
+    notes.push_back(note);
+  }
+  try {
+    CryptoNote::WalletHelper::SendCompleteResultObserver sent;
+    WalletHelper::IWalletRemoveObserverGuard removeGuard(m_wallet, sent);
+
+    Crypto::SecretKey transactionSK;
+    const CryptoNote::TransactionId tx = m_wallet.sendSwapNotes(transactionSK, notes, m_currency.minimumFee(), req.mixin);
+    if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
+      throw std::runtime_error("Couldn't send transaction");
+    }
+    const std::error_code sendError = sent.wait(tx);
+    removeGuard.removeObserver();
+    if (sendError) {
+      throw std::system_error(sendError);
+    }
+    CryptoNote::WalletLegacyTransaction txInfo;
+    m_wallet.getTransaction(tx, txInfo);
+    res.tx_hash = Common::podToHex(txInfo.hash);
+    res.tx_secret_key = Common::podToHex(transactionSK);
+  } catch (const std::system_error& e) {
+    logger(WARNING) << "Wallet RPC fund_swap_notes refused: " << e.what();
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, e.what());
+  } catch (const std::exception& e) {
+    logger(WARNING) << "Wallet RPC handler error: " << e.what();
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, "Internal wallet error");
+  }
+  return true;
+}
 //------------------------------------------------------------------------------------------------------------------------------
 bool wallet_rpc_server::on_transfer(const wallet_rpc::COMMAND_RPC_TRANSFER::request& req, wallet_rpc::COMMAND_RPC_TRANSFER::response& res) {
   std::vector<CryptoNote::WalletLegacyTransfer> transfers;

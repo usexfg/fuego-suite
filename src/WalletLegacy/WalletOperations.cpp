@@ -19,11 +19,15 @@
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <set>
 #include <stdexcept>
 
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/Currency.h"
+#include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteCore/TransactionExtra.h"
+#include "crypto/SwapNote.h"
+#include "crypto/crypto.h"
 #include "crypto/hash.h"
 
 namespace CryptoNote {
@@ -225,6 +229,22 @@ std::string choosePaymentSubaddressIndex(const std::vector<std::string>& args,
     return "Minor indexes from 0x80000000 under major 0 are reserved for alias owners.";
   }
   return {};
+}
+
+std::string swapNoteFundingRefusal(const std::vector<SwapNoteDestination>& notes) {
+  if (notes.empty() || notes.size() > MAX_SWAP_NOTE_OUTPUTS) {
+    return "swap escrow takes 1 to 32 notes";
+  }
+  std::set<Crypto::PublicKey> seen;
+  for (const SwapNoteDestination& note : notes) {
+    if (!isCanonicalNote(AssetType::XFG, note.amount)) {
+      return "swap escrow note is not a canonical denomination";
+    }
+    if (!Crypto::check_key(note.key) || !Crypto::isPrimeOrderPoint(note.key) || !seen.insert(note.key).second) {
+      return "swap escrow note key is invalid or repeated";
+    }
+  }
+  return "";
 }
 
 }

@@ -12,6 +12,8 @@
 // You should have received a copy of the GNU General Public License
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
+#include <algorithm>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -23,6 +25,9 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "Logging/ConsoleLogger.h"
 #include "WalletLegacy/WalletOperations.h"
+#include "CryptoNoteCore/CryptoNoteFormatUtils.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
+#include "CryptoNoteCore/Account.h"
 #include "crypto/crypto.h"
 
 using namespace CryptoNote;
@@ -158,4 +163,100 @@ TEST(PaymentSubaddressIndex, NeverReachesTheAliasOwnerRange) {
   EXPECT_EQ(2u, index.minor);
 }
 
+}
+
+namespace {
+
+SwapNoteDestination noteTo(uint64_t amount) {
+  SwapNoteDestination note;
+  Crypto::SecretKey unused;
+  Crypto::generate_keys(note.key, unused);
+  note.amount = amount;
+  return note;
+}
+
+}
+
+TEST(SwapNoteFunding, AcceptsOneToThirtyTwoCanonicalNotes) {
+  EXPECT_EQ("", swapNoteFundingRefusal({noteTo(1000)}));
+  std::vector<SwapNoteDestination> full;
+  for (int i = 0; i < 32; ++i) full.push_back(noteTo(10000000000ULL));
+  EXPECT_EQ("", swapNoteFundingRefusal(full));
+}
+
+TEST(SwapNoteFunding, RefusesNoNotesAndMoreThanThirtyTwo) {
+  EXPECT_NE("", swapNoteFundingRefusal({}));
+  std::vector<SwapNoteDestination> tooMany;
+  for (int i = 0; i < 33; ++i) tooMany.push_back(noteTo(10000000000ULL));
+  EXPECT_NE("", swapNoteFundingRefusal(tooMany));
+}
+
+TEST(SwapNoteFunding, RefusesNonCanonicalAmounts) {
+  EXPECT_NE("", swapNoteFundingRefusal({noteTo(1001)}));
+  EXPECT_NE("", swapNoteFundingRefusal({noteTo(0)}));
+  EXPECT_NE("", swapNoteFundingRefusal({noteTo(2000)}));
+}
+
+TEST(SwapNoteFunding, RefusesRepeatedKeys) {
+  SwapNoteDestination first = noteTo(1000);
+  SwapNoteDestination second = noteTo(3000);
+  second.key = first.key;
+  EXPECT_NE("", swapNoteFundingRefusal({first, second}));
+}
+
+TEST(SwapNoteFunding, RefusesKeysThatAreNotPrimeOrderPoints) {
+  SwapNoteDestination note = noteTo(1000);
+  note.key = Crypto::PublicKey{};
+  EXPECT_NE("", swapNoteFundingRefusal({note}));
+  std::fill(note.key.data, note.key.data + sizeof(note.key.data), 0xff);
+  EXPECT_NE("", swapNoteFundingRefusal({note}));
+}
+
+TEST(SwapNoteFunding, TransactionPaysExactlyTheRequestedKeys) {
+  Logging::ConsoleLogger logger;
+  AccountBase sender;
+  sender.generate();
+  const AccountKeys& keys = sender.getAccountKeys();
+
+  KeyPair realOutput = generateKeyPair();
+  TransactionSourceEntry source;
+  source.amount = 100000000000ULL;
+  source.realTransactionPublicKey = generateKeyPair().publicKey;
+  source.realOutputIndexInTransaction = 0;
+  Crypto::KeyDerivation derivation;
+  ASSERT_TRUE(Crypto::generate_key_derivation(source.realTransactionPublicKey, keys.viewSecretKey, derivation));
+  Crypto::PublicKey ownOutputKey;
+  ASSERT_TRUE(Crypto::derive_public_key(derivation, 0, keys.address.spendPublicKey, ownOutputKey));
+  source.outputs.push_back(std::make_pair(0u, ownOutputKey));
+  source.realOutput = 0;
+
+  const std::vector<SwapNoteDestination> notes = {noteTo(1000), noteTo(30000), noteTo(1000000)};
+  std::vector<TransactionDestinationEntry> destinations;
+  for (const SwapNoteDestination& note : notes) {
+    TransactionDestinationEntry destination(note.amount, keys.address);
+    destination.hasFixedOutputKey = true;
+    destination.fixedOutputKey = note.key;
+    destinations.push_back(destination);
+  }
+  TransactionDestinationEntry change(source.amount - 1031000 - 100000, keys.address);
+  destinations.push_back(change);
+
+  Transaction tx;
+  Crypto::SecretKey transactionSK;
+  ASSERT_TRUE(constructTransaction(keys, {source}, destinations, std::vector<uint8_t>(), tx, 0, logger, transactionSK));
+
+  std::set<Crypto::PublicKey> paid;
+  for (const TransactionOutput& output : tx.outputs) {
+    paid.insert(boost::get<KeyOutput>(output.target).key);
+  }
+  for (const SwapNoteDestination& note : notes) {
+    EXPECT_EQ(1u, paid.count(note.key));
+  }
+  uint64_t toNotes = 0;
+  for (const TransactionOutput& output : tx.outputs) {
+    if (paid.count(boost::get<KeyOutput>(output.target).key) && std::any_of(notes.begin(), notes.end(), [&](const SwapNoteDestination& n) { return n.key == boost::get<KeyOutput>(output.target).key; })) {
+      toNotes += output.amount;
+    }
+  }
+  EXPECT_EQ(1031000u, toNotes);
 }

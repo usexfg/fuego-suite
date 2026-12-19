@@ -124,6 +124,42 @@ using CryptoNote::ISerializer;
     };
   };
 
+  struct swap_note_destination
+  {
+    std::string key;
+    uint64_t amount = 0;
+
+    void serialize(ISerializer& s) {
+      KV_MEMBER(key)
+      KV_MEMBER(amount)
+    }
+  };
+
+  struct COMMAND_RPC_FUND_SWAP_NOTES
+  {
+    struct request
+    {
+      std::list<swap_note_destination> notes;
+      uint64_t mixin = 0;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(notes)
+        KV_MEMBER(mixin)
+      }
+    };
+
+    struct response
+    {
+      std::string tx_hash;
+      std::string tx_secret_key;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(tx_hash)
+        KV_MEMBER(tx_secret_key)
+      }
+    };
+  };
+
   struct COMMAND_RPC_STORE
   {
     typedef CryptoNote::EMPTY_STRUCT request;

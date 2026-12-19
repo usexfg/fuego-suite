@@ -64,6 +64,7 @@ struct SendTransactionContext
   bool dynamicRingSize = false; // true: select optimal ring size from actual daemon-returned outs
   uint8_t outputVersion = 0;    // walletRulesVersion when the request was made
   bool isFusion = false;
+  std::vector<Crypto::PublicKey> fixedOutputKeys; // keys of the first transfers, one canonical note each
 
   // v10 auth context
   bool isV10HeatMint = false;

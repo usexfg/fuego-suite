@@ -114,6 +114,25 @@
   text-wrap: balance;
 }
 
+/* Instance badge: tells the canonical Charming explorer apart from its
+   mirrors at a glance. The Cloudflare copy overrides content/tint. */
+#app .fuego-title::after {
+  content: "CANONICAL · CHARMING";
+  display: inline-block;
+  margin-left: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--fuego-glass-edge-strong);
+  background: rgba(212, 175, 95, 0.14);
+  color: var(--fuego-accent-bright);
+  font-family: var(--fuego-font);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 /* HEAT glyph: the ONLY gold text in the app (.heat-glyph spans, per
    usexfg.org), never titles, numbers or data text. Flat foil gradient
    clipped to the glyph (brighter stop range so thin strokes survive at
@@ -271,7 +290,6 @@
   letter-spacing: -0.03em;
   color: #f7f2e6;
   font-variant-numeric: tabular-nums;
-  text-align: center;
 }
 
 #app .fuego-hero-sub {

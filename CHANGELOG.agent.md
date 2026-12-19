@@ -20,6 +20,29 @@ Owner request: try centering `div.fuego-hero-value` (the TVL number). One-line c
 
 ---
 
+## Charming app: revert hero centering; instance badges to tell explorers apart (rev 46)
+
+**Started**: 2026-12-19
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 46 published; fresh temporary Cloudflare mirror redeployed and verified)
+**Scope**: `charming/styles.css`, `charming/cloudflare/{public/styles.css,public/index.html}`
+
+Owner requests: revert the TVL number centering (rev 45), and find a way to break up the different explorers now that instances are spreading between hosts.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Remove `text-align: center` from `.fuego-hero-value` in Charming styles and the Cloudflare mirror copy | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 2 | Instance badge via `.fuego-title::after`: `CANONICAL · CHARMING` (gold pill) on Charming; the Cloudflare copy overrides it to `MIRROR · CLOUDFLARE` (sage pill), gets a distinct page title, and a `noindex` robots meta so the mirror does not compete with the canonical page | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 3 | Republish Charming rev 46; redeploy a fresh temporary Cloudflare Worker (previous temporary account/token invalid); verify both instances anonymously | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app, CSS/HTML-only change); Wrangler compiled and uploaded the temporary Worker/assets | Muse Ember 1.1 Free 2026-12-19 |
+| Tests pass | Charming rev 46: hero `text-align: start`, badge `CANONICAL · CHARMING`, overflow 0, zero console errors. Cloudflare mirror: hero `start`, badge `MIRROR · CLOUDFLARE`, title suffixed, robots `noindex`, overflow 0, zero console errors; screenshot shows the sage mirror pill beside the title | Muse Ember 1.1 Free 2026-12-19 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-19 |
+
+---
+
 ## Charming app: Cloudflare Worker mirror spun up (temporary deployment)
 
 **Started**: 2026-12-19

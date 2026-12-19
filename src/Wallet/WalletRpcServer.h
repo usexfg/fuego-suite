@@ -73,6 +73,7 @@ namespace Tools
     bool on_create_afk_lock(const wallet_rpc::COMMAND_RPC_CREATE_AFK_LOCK::request& req, wallet_rpc::COMMAND_RPC_CREATE_AFK_LOCK::response& res);
     bool on_claim_afk_swap(const wallet_rpc::COMMAND_RPC_CLAIM_AFK_SWAP::request& req, wallet_rpc::COMMAND_RPC_CLAIM_AFK_SWAP::response& res);
     bool on_create_integrated(const wallet_rpc::COMMAND_RPC_CREATE_INTEGRATED::request& req, wallet_rpc::COMMAND_RPC_CREATE_INTEGRATED::response& res);
+    bool on_auntpol_fee(const wallet_rpc::COMMAND_RPC_AUNTPOL_FEE::request& req, wallet_rpc::COMMAND_RPC_AUNTPOL_FEE::response& res);
     bool on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SWAP_NOTES::request& req, wallet_rpc::COMMAND_RPC_FUND_SWAP_NOTES::response& res);
     bool on_transfer(const wallet_rpc::COMMAND_RPC_TRANSFER::request& req, wallet_rpc::COMMAND_RPC_TRANSFER::response& res);
     bool on_store(const wallet_rpc::COMMAND_RPC_STORE::request& req, wallet_rpc::COMMAND_RPC_STORE::response& res);

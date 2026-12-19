@@ -16,6 +16,7 @@
 
 #include <string>
 #include <cstdint>
+#include <utility>
 #include <vector>
 #include "crypto/hash.h"
 #include "crypto/crypto.h"
@@ -122,6 +123,13 @@ public:
   // Send XFG via wallet RPC "transfer" method.
   // address: base58-encoded destination, amount: atomic units.
   // Returns true on success, fills result with tx hash and secret key.
+  // Pays `notes` (key hex, amount) straight to per-note output keys via the
+  // wallet RPC fund_swap_notes; txHash and txSecretKey come back in `result`.
+  bool fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin, TransferResult& result);
+
+  // Pays an AuntPoL fee bound to `bindingHex` via the wallet RPC auntpol_fee.
+  bool payAuntPolFee(uint64_t amount, const std::string& bindingHex, std::string& txHash);
+
   bool sendTransfer(const std::string& address, uint64_t amount,
                     uint64_t mixin, TransferResult& result);
 

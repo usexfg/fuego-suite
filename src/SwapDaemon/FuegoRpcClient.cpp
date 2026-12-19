@@ -465,6 +465,55 @@ bool FuegoRpcClient::sendTransfer(const std::string& address, uint64_t amount,
   }
 }
 
+namespace {
+
+bool walletResultObject(const std::string& responseBody, Common::JsonValue& result) {
+  Common::JsonValue json = Common::JsonValue::fromString(responseBody);
+  if (!json.isObject() || json.contains("error") || !json.contains("result") || !json("result").isObject()) {
+    return false;
+  }
+  result = json("result");
+  return true;
+}
+
+}
+
+bool FuegoRpcClient::fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,
+                                   TransferResult& result) {
+  try {
+    std::ostringstream params;
+    params << "{\"notes\":[";
+    for (size_t i = 0; i < notes.size(); ++i) {
+      params << (i ? "," : "") << "{\"key\":\"" << notes[i].first << "\",\"amount\":" << notes[i].second << "}";
+    }
+    params << "],\"mixin\":" << mixin << "}";
+    Common::JsonValue res;
+    if (!walletResultObject(walletJsonRpc("fund_swap_notes", params.str()), res) || !res.contains("tx_hash")) {
+      return false;
+    }
+    result.txHash = res("tx_hash").getString();
+    result.txSecretKey = res.contains("tx_secret_key") ? res("tx_secret_key").getString() : "";
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& bindingHex, std::string& txHash) {
+  try {
+    std::ostringstream params;
+    params << "{\"amount\":" << amount << ",\"binding\":\"" << bindingHex << "\"}";
+    Common::JsonValue res;
+    if (!walletResultObject(walletJsonRpc("auntpol_fee", params.str()), res) || !res.contains("tx_hash")) {
+      return false;
+    }
+    txHash = res("tx_hash").getString();
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 // ── Daemon RPC: transaction inspection ───────────────────────────────
 
 bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,

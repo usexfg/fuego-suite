@@ -160,6 +160,29 @@ using CryptoNote::ISerializer;
     };
   };
 
+  struct COMMAND_RPC_AUNTPOL_FEE
+  {
+    struct request
+    {
+      uint64_t amount = 0;
+      std::string binding;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(amount)
+        KV_MEMBER(binding)
+      }
+    };
+
+    struct response
+    {
+      std::string tx_hash;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(tx_hash)
+      }
+    };
+  };
+
   struct COMMAND_RPC_STORE
   {
     typedef CryptoNote::EMPTY_STRUCT request;

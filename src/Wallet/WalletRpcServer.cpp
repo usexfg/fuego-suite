@@ -36,6 +36,7 @@
 #include "CryptoNoteCore/CryptoNoteBasicImpl.h"
 #include "WalletLegacy/HearthQuote.h"
 #include "WalletLegacy/WalletHelper.h"
+#include "WalletLegacy/WalletOperations.h"
 #include "Common/Base58.h"
 #include "Common/CommandLine.h"
 #include "Common/SignalHandler.h"
@@ -52,6 +53,7 @@
 #include "CryptoNoteCore/Account.h"
 #include "crypto/hash.h"
 #include "WalletLegacy/WalletHelper.h"
+#include "WalletLegacy/WalletOperations.h"
 #include "CryptoNoteConfig.h"
 // #include "wallet_errors.h"
 
@@ -162,6 +164,7 @@ void wallet_rpc_server::processRequest(const CryptoNote::HttpRequest& request, C
       { "create_afk_lock", makeMemberMethod(&wallet_rpc_server::on_create_afk_lock) },
       { "claim_afk_swap",  makeMemberMethod(&wallet_rpc_server::on_claim_afk_swap)  },
       { "transfer", makeMemberMethod(&wallet_rpc_server::on_transfer) },
+      { "auntpol_fee", makeMemberMethod(&wallet_rpc_server::on_auntpol_fee) },
       { "fund_swap_notes", makeMemberMethod(&wallet_rpc_server::on_fund_swap_notes) },
       { "store", makeMemberMethod(&wallet_rpc_server::on_store) },
       { "get_messages", makeMemberMethod(&wallet_rpc_server::on_get_messages) },
@@ -473,6 +476,41 @@ bool wallet_rpc_server::on_claim_afk_swap(const wallet_rpc::COMMAND_RPC_CLAIM_AF
   return true;
 }
 
+//------------------------------------------------------------------------------------------------------------------------------
+bool wallet_rpc_server::on_auntpol_fee(const wallet_rpc::COMMAND_RPC_AUNTPOL_FEE::request& req, wallet_rpc::COMMAND_RPC_AUNTPOL_FEE::response& res) {
+  Crypto::Hash binding;
+  if (!Common::podFromHex(req.binding, binding)) {
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_WRONG_ADDRESS, "binding must be 64 hex characters");
+  }
+  try {
+    const CryptoNote::WalletSendPlan payment = CryptoNote::planAuntPolFee(m_currency, m_wallet.getAddress(), req.amount, binding);
+    CryptoNote::WalletHelper::SendCompleteResultObserver sent;
+    WalletHelper::IWalletRemoveObserverGuard removeGuard(m_wallet, sent);
+
+    Crypto::SecretKey transactionSK;
+    std::vector<CryptoNote::WalletLegacyTransfer> transfers = payment.transfers;
+    const CryptoNote::TransactionId tx = m_wallet.sendTransaction(transactionSK, transfers, payment.fee, payment.extra,
+                                                                  CryptoNote::parameters::MIN_TX_MIXIN_SIZE, 0,
+                                                                  std::vector<CryptoNote::TransactionMessage>(), 0);
+    if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
+      throw std::runtime_error("Couldn't send transaction");
+    }
+    const std::error_code sendError = sent.wait(tx);
+    removeGuard.removeObserver();
+    if (sendError) {
+      throw std::system_error(sendError);
+    }
+    CryptoNote::WalletLegacyTransaction txInfo;
+    m_wallet.getTransaction(tx, txInfo);
+    res.tx_hash = Common::podToHex(txInfo.hash);
+  } catch (const std::invalid_argument& e) {
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, e.what());
+  } catch (const std::exception& e) {
+    logger(WARNING) << "Wallet RPC auntpol_fee failed: " << e.what();
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, "AuntPoL fee transaction failed");
+  }
+  return true;
+}
 //------------------------------------------------------------------------------------------------------------------------------
 bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SWAP_NOTES::request& req, wallet_rpc::COMMAND_RPC_FUND_SWAP_NOTES::response& res) {
   std::vector<CryptoNote::SwapNoteDestination> notes;

@@ -8874,7 +8874,7 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | 6 | `CoreTestNode.h` harness extracted from `HeatwaveRefusalTests.cpp`; `swap_note_refund_tests` target; 1.10.13 input-tag fixture | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
 | 7 | Tests: boundary, 23 forgeries, foreign secrets, amount below key terms, torsion image with ground proof, claim vs refund, double refund, reorg by pop and push, unlock, N=7, below v11 on pool, keptByBlock and block paths | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
 | 8 | Mutation proofs of the validator, push, pop, pool, serialization and gates | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
-| 9 | Phase 2: swapd, wallet RPC, peer protocol v3, builders, recovery, migration, fee prepay, D1, D2 | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | TODO |
+| 9 | Phase 2 (see SE2 below) | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | IN PROGRESS, daemon state-machine integration open |
 
 | Gate | Status |
 |------|--------|
@@ -8883,3 +8883,32 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Mutation check | DONE, results in the Phase 1 report; layers that are redundant by design survive singly (validator version gate, validator key-image subgroup check, core subgroup check, pool spent-input check) and are caught when removed together |
 | Not proven | Reorg through a real alternative-chain switch (alt blocks need PoW); multi-node propagation; the pre-existing SwapEscrow input is still not tracked in pool key images |
 | Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-18 (Phase 1 only) |
+
+### SE2: note-split swap escrow, option A, phase 2 (swapd, wallet, peer protocol 3)
+
+**Start date**: 2026-12-18
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Pool tracks `TransactionInputSwapEscrow` (0x6) key images at five sites; test that two claims of one escrow never share a template | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 2 | Explorer describes 0x9 and 0x6 inputs | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 3 | `crypto/SwapNoteRing`: adaptor ring presignature, decoy seed from the ECDH shared point (D1), nonce commit-then-reveal (D2), wiping | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 4 | `SwapNoteEscrowLib`: note planning (1..32 canonical notes), offer refusal (refund height, amounts, keys), signer with single-use nonce, ring soundness, payout plan, claim skeleton, refund builder, fee seam `swapFeeSatisfied` | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 5 | Chain-level flow tests N=1, 2, 7: claim, unilateral refund, refund after claim refused | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 6 | Wallet pays notes to fixed output keys: `TransactionDestinationEntry` pins a key, `WalletLegacy::sendSwapNotes`, `fund_swap_notes` RPC, `swapNoteFundingRefusal` (1..32, canonical, distinct prime-order keys) | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 7 | `auntpol_fee` wallet RPC and `FuegoRpcClient::payAuntPolFee`, `fundSwapNotes` (plumbing only; fee prepay, verification and quote netting are not built) | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 8 | Peer protocol 3: messages 20-25, digest marker 0x13, protocol 2 key exchanges refused, bounds | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 9 | Record persistence (serialization 7): `escrowFormat`, per-note signer state, nonce secret encrypted, migration defaults, restart of spent sessions | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 10 | `NoteSwapSession`: both parties through the peer messages; reload between steps; restart rule; adversarial inputs | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 11 | `noteSplitSwapRefusal` and `escrowFormatForNewSwap` in `SwapTxBuilder` | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 12 | Alice validates refund height and every note term before locking (`swapNoteOfferRefusal`) | Claude Sonnet 5.5 (Thread SE) | 2026-12-18 | DONE |
+| 13 | swapd state-machine integration: funding call, peer message dispatch for types 20-25, claim and refund routes, global indices from the daemon, confirmation depth, spent-check before refund, `swapFeeSatisfied` call site, lifting the v11 refusal in `newSwapRefusal` | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | TODO |
+| 14 | D3 (multi-note payout) for the legacy route | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | TODO |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | see the final report for the full build |
+| Tests pass | `swap_note_refund_tests` 819/819, `swap_note_ring_tests` 107/107, `swap_note_escrow_tests` 92/92, `wallet_operations_tests` 15/15, `test_note_peer_messages` 161/161, `test_swap_note_state` 69/69, `test_note_swap_session` 124/124, `test_swap_escrow_claim` 88/88 |
+| Mutation check | DONE for every new module; results in `se-mutations.md`; survivors are equivalent or redundant layers and are named in the report |
+| Not proven | Live node, wallet and daemon interaction; ring size above 1 on chain; chain-level KeyInput checks are rerun after the 1.10.13 merge; until then the claims are verified with `swapClaimVerifies` |
+| Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-19 (tasks 1-12; tasks 13-14 open) |

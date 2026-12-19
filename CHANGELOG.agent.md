@@ -1,3 +1,25 @@
+## Charming app: FCI panel moved to the bottom, full width (rev 44)
+
+**Started**: 2026-12-18
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 44 published and rendered anonymously)
+**Scope**: `charming/ui.js`
+
+Owner request: FCI at the bottom as a full panel. The FCI card moved from after HEAT COLLATERAL to the end of the grid (below PROTOCOL HELD) and widened with `fuego-card-wide`; content unchanged.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Move FCI card to last grid position and give it `fuego-card-wide` | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 2 | Republish rev 44 and verify anonymously | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app); `node --check charming/ui.js` passed | Muse Ember 1.1 Free 2026-12-18 |
+| Tests pass | anonymous rev 44 render: card order ends `... BLOCK ACTIVITY, PROTOCOL HELD, FCI`, FCI is the last grid child at 100% width with 9 rows, overflow 0, zero console errors; screenshot shows the full-width FCI panel below Protocol Held | Muse Ember 1.1 Free 2026-12-18 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-18 |
+
+---
+
 ## Daemon + app: FCI group and circulating supply in get_network_summary (rev 43)
 
 **Started**: 2026-12-18

@@ -3441,18 +3441,6 @@ function renderSummary(summary) {
       row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
     ], `XFG used to mint ${heatGlyph()}: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.`)}
 
-    ${fci ? card('FCI', [
-      row('HEARTHSTONE', fci.hearthstone_cents ? `$${fixed(dec(fci.hearthstone_cents) / 100, 4)}` : (hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash)),
-      row('FCI index', `${num(fci.index_cents, 0)}`, 'Par is 100 at the launch basket'),
-      row('Power', `$${fixed(dec(fci.basket_power_milli_usd_per_kwh) / 1000, 3)}/kWh`),
-      row('Gas', `$${fixed(dec(fci.basket_gas_cents_per_gallon) / 100, 2)}/gal`),
-      row('Rice', `$${fixed(dec(fci.basket_rice_cents_per_kg) / 100, 2)}/kg`),
-      row('Milk', `$${fixed(dec(fci.basket_milk_cents_per_gallon) / 100, 2)}/gal`),
-      row('Bread', `$${fixed(dec(fci.basket_bread_cents_per_kg) / 100, 2)}/kg`),
-      row('Eggs', `$${fixed(dec(fci.basket_eggs_cents_per_dozen) / 100, 2)}/dozen`),
-      row('Epoch in quarter', `${num(fci.epoch_in_quarter, 0)}/${num(fci.epochs_per_quarter, 0)}`),
-    ], 'Miner-voted consumer basket, trimmed median per category. HEARTHSTONE is the purchasing-power reference: it re-bases quarterly from v12, at most 5.04% per quarter; under v11 the index records votes without moving the reference.') : ''}
-
     <div class="fuego-hearth-wrap">
       ${hearthMeter('heat-per-xfg', heatPerXfg, 0.125, '#e8c96a')}
       ${card('HEARTH FLOOR', [
@@ -3499,6 +3487,18 @@ function renderSummary(summary) {
       row('AuntPoL XFG', `${num(auntXfgLeg, 2)} XFG`),
       row('Protocol Owned Wealth Reserve (PWR)', pwrXfg !== null ? `${num(pwrXfg, 2)} XFG` : dash),
     ], 'Protocol-owned liquidity (AuntPoL) and the Protocol Owned Wealth Reserve (PWR). HEAT legs are shown in HEAT; XFG legs natively in XFG. PWR XFG is removed from circulation, not from supply; the Eternal Flame share is recycled as future block rewards. The bar breaks the held total down in XFG equivalents at the Hearth spot.', 'fuego-card-wide', auntChart)}
+
+    ${fci ? card('FCI', [
+      row('HEARTHSTONE', fci.hearthstone_cents ? `$${fixed(dec(fci.hearthstone_cents) / 100, 4)}` : (hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash)),
+      row('FCI index', `${num(fci.index_cents, 0)}`, 'Par is 100 at the launch basket'),
+      row('Power', `$${fixed(dec(fci.basket_power_milli_usd_per_kwh) / 1000, 3)}/kWh`),
+      row('Gas', `$${fixed(dec(fci.basket_gas_cents_per_gallon) / 100, 2)}/gal`),
+      row('Rice', `$${fixed(dec(fci.basket_rice_cents_per_kg) / 100, 2)}/kg`),
+      row('Milk', `$${fixed(dec(fci.basket_milk_cents_per_gallon) / 100, 2)}/gal`),
+      row('Bread', `$${fixed(dec(fci.basket_bread_cents_per_kg) / 100, 2)}/kg`),
+      row('Eggs', `$${fixed(dec(fci.basket_eggs_cents_per_dozen) / 100, 2)}/dozen`),
+      row('Epoch in quarter', `${num(fci.epoch_in_quarter, 0)}/${num(fci.epochs_per_quarter, 0)}`),
+    ], 'Miner-voted consumer basket, trimmed median per category. HEARTHSTONE is the purchasing-power reference: it re-bases quarterly from v12, at most 5.04% per quarter; under v11 the index records votes without moving the reference.', 'fuego-card-wide') : ''}
   </section>`;
 
   const updated = new Date().toLocaleTimeString();

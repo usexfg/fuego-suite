@@ -271,6 +271,7 @@
   letter-spacing: -0.03em;
   color: #f7f2e6;
   font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 #app .fuego-hero-sub {

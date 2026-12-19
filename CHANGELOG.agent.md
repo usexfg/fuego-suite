@@ -1,3 +1,25 @@
+## Charming app: center the TVL hero value (rev 45)
+
+**Started**: 2026-12-19
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (rev 45 published and verified in the owner's browser tab)
+**Scope**: `charming/styles.css`, `charming/cloudflare/public/styles.css`
+
+Owner request: try centering `div.fuego-hero-value` (the TVL number). One-line change: `text-align: center` on `.fuego-hero-value`, applied to both the Charming styles and the Cloudflare mirror copy. Hero label, sub-line and caveat keep their existing alignment.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Add `text-align: center` to `.fuego-hero-value` in `charming/styles.css` and `charming/cloudflare/public/styles.css` | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 2 | Publish rev 45 and verify in the owner's tab: computed `text-align: center`, text-center delta vs hero center 0px, overflow 0, zero console errors | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a (Charming app, CSS-only change) | Muse Ember 1.1 Free 2026-12-19 |
+| Tests pass | anonymous/owner-tab rev 45 render: `textAlign: center`, hero text center delta 0, screenshot shows centered `2,000 ΗΞΔŦ` with label/sub unchanged | Muse Ember 1.1 Free 2026-12-19 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-19 |
+
+---
+
 ## Charming app: Cloudflare Worker mirror spun up (temporary deployment)
 
 **Started**: 2026-12-19

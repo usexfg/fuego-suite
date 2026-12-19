@@ -3292,6 +3292,7 @@ function renderSummary(summary) {
   const audit = data.public_audit || {};
   const tvlInfo = data.tvl || {};
   const xfgSupply = data.xfg_supply || {};
+  const fci = data.fci || null;
   const recentBlocks = Array.isArray(data.recent_blocks) ? data.recent_blocks : [];
 
   const status = data.status || 'unknown';
@@ -3310,6 +3311,12 @@ function renderSummary(summary) {
   const pwrLegXfg = totalBurnedXfg > eternalFlameXfg ? totalBurnedXfg - eternalFlameXfg : 0;
   const pwrLegShare = totalBurnedXfg > 0 ? (pwrLegXfg / totalBurnedXfg) * 100 : null;
   const legacyDeposits = fmtXfg(info.full_deposit_amount);
+  // Circulating XFG (PaymentGate definition; daemon now reports it directly
+  // in xfg_supply.circulating_supply, fallback recomputes for older nodes):
+  // emitted minus Eternal Flame burns minus legacy deposit locks.
+  const circulatingXfg = has(xfgSupply.circulating_supply)
+    ? fmtXfg(xfgSupply.circulating_supply)
+    : Math.max(0, fmtXfg(xfgSupply.total_supply) - fmtXfg(ethereal.ethereal_xfg) - legacyDeposits);
 
   // HEAT/XFG both directions. The pool reserves are the source of truth and
   // keep the launch 8,000 XFG / 1,000 ΗΞΔŦ seed at exactly 8 XFG per ΗΞΔŦ.
@@ -3420,6 +3427,7 @@ function renderSummary(summary) {
 
     ${card('XFG SUPPLY', [
       row('Emitted', `${num(fmtXfg(xfgSupply.total_supply), 2)} XFG`),
+      row('Circulating', `${num(circulatingXfg, 2)} XFG`, 'Emitted minus Eternal Flame burns and legacy deposits'),
       row('Max supply', `${num(fmtXfg(xfgSupply.max_supply), 2)} XFG`),
       row('Unminted', `${num(fmtXfg(xfgSupply.remaining_supply), 2)} XFG`),
       row('Last block reward', `${num(fmtXfg(xfgSupply.last_block_reward), 7)} XFG`),
@@ -3433,12 +3441,23 @@ function renderSummary(summary) {
       row('Eternal Flame', `${num(eternalFlameXfg, 2)} XFG${eternalShare !== null ? ` · ${num(eternalShare, 1)}%` : ''}`),
     ], `XFG used to mint ${heatGlyph()}: half is recycled to the Eternal Flame and half to the Private Wealth Reserve (PWR), so it is collateral rather than destruction.`)}
 
+    ${fci ? card('FCI', [
+      row('HEARTHSTONE', fci.hearthstone_cents ? `$${fixed(dec(fci.hearthstone_cents) / 100, 4)}` : (hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash)),
+      row('FCI index', `${num(fci.index_cents, 0)}`, 'Par is 100 at the launch basket'),
+      row('Power', `$${fixed(dec(fci.basket_power_milli_usd_per_kwh) / 1000, 3)}/kWh`),
+      row('Gas', `$${fixed(dec(fci.basket_gas_cents_per_gallon) / 100, 2)}/gal`),
+      row('Rice', `$${fixed(dec(fci.basket_rice_cents_per_kg) / 100, 2)}/kg`),
+      row('Milk', `$${fixed(dec(fci.basket_milk_cents_per_gallon) / 100, 2)}/gal`),
+      row('Bread', `$${fixed(dec(fci.basket_bread_cents_per_kg) / 100, 2)}/kg`),
+      row('Eggs', `$${fixed(dec(fci.basket_eggs_cents_per_dozen) / 100, 2)}/dozen`),
+      row('Epoch in quarter', `${num(fci.epoch_in_quarter, 0)}/${num(fci.epochs_per_quarter, 0)}`),
+    ], 'Miner-voted consumer basket, trimmed median per category. HEARTHSTONE is the purchasing-power reference: it re-bases quarterly from v12, at most 5.04% per quarter; under v11 the index records votes without moving the reference.') : ''}
+
     <div class="fuego-hearth-wrap">
       ${hearthMeter('heat-per-xfg', heatPerXfg, 0.125, '#e8c96a')}
       ${card('HEARTH FLOOR', [
       row('XFG reserve', `${num(reserveXfg, 2)} XFG`),
       row(`${heatGlyph()} reserve`, `${num(reserveHeat, 2)} ${heatGlyph()}`),
-      row('HEARTHSTONE', hearthstone > 0 ? `$${fixed(hearthstone, 4)}` : dash),
       row('XFG spot', xfgSpotUsd > 0 ? `$${fixed(xfgSpotUsd, 4)}` : dash),
       row(`1 ${heatGlyph()}`, xfgPerHeat !== null ? `${fixed(xfgPerHeat, 8)} XFG` : dash),
       row('1 XFG', heatPerXfg !== null ? `${fixed(heatPerXfg, 8)} ${heatGlyph()}` : dash),

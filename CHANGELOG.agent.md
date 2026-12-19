@@ -1,3 +1,28 @@
+## Daemon + app: FCI group and circulating supply in get_network_summary (rev 43)
+
+**Started**: 2026-12-18
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (daemon rebuilt/restarted and serving the new fields; app rev 43 published and rendered anonymously)
+**Scope**: `src/{CryptoNoteCore/Blockchain.{h,cpp},Rpc/CoreRpcServerCommandsDefinitions.h,Rpc/RpcServer.cpp}`, `charming/ui.js`, `docs/api-reference/overview.mdx`, `mcp/fuego-mcp-server/src/context.ts` (+ rebuilt dist)
+
+Owner requests: add FCI data to the summary pull with its own panel including HEARTHSTONE; add XFG circulating supply.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `Blockchain::getFciSnapshot()` accessor (locked read of `FuegoCostIndex::snapshot()`, mirroring `getHearthstoneCents`) | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 2 | Additive RPC fields: `fci` group (index/hearthstone cents+USD, six basket medians in vote units, completed epochs, quarter position, last-quorum epochs) and `xfg_supply.circulating_supply` (emitted - Eternal Flame burns - legacy deposits, the PaymentGate definition, saturating at zero). No existing field changed meaning | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 3 | Rebuild daemon (`make -j4` in build/release, 100%), restart on the new binary, verify fields live through the bridge: index 100, hearthstone 158c/$1.5800, baselines, epoch_in_quarter 15/18, circulating present | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 4 | App: FCI panel after HEAT COLLATERAL (HEARTHSTONE moved in from Hearth Floor; basket rows in weight order; quarter note), Circulating row in XFG SUPPLY with older-node fallback recompute | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+| 5 | Docs (overview.mdx) and MCP context (+ `tsc` dist rebuild) updated for both additions | Muse Ember 1.1 Free | 2026-12-18 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `make -j4` in build/release completed 100% | Muse Ember 1.1 Free 2026-12-18 |
+| Tests pass | live bridge pull: fci group complete (index_cents 100, hearthstone $1.5800, medians at baselines, epoch_in_quarter 15/18), circulating_supply 74508883401390 atomics; anonymous rev 43 render: FCI rows exact, Circulating 7,450,888.62 XFG (= emitted - 254,250 legacy deposits, EF burns 0), HEARTHSTONE row gone from Hearth Floor, overflow 0, zero console errors | Muse Ember 1.1 Free 2026-12-18 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-18 |
+
+---
+
 ## Charming app: vertical 0-8 spot meters flanking Hearth (rev 42)
 
 **Started**: 2026-12-18

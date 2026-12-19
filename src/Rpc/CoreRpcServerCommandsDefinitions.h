@@ -2898,6 +2898,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     uint64_t total_supply = 0;      // emitted so far
     uint64_t max_supply = 0;        // consensus money supply cap
     uint64_t remaining_supply = 0;  // max_supply - total_supply
+    uint64_t circulating_supply = 0;  // emitted - Eternal Flame burns - legacy deposits
     uint64_t last_block_reward = 0;
     std::string status;
 
@@ -2905,7 +2906,46 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
       KV_MEMBER(total_supply)
       KV_MEMBER(max_supply)
       KV_MEMBER(remaining_supply)
+      KV_MEMBER(circulating_supply)
       KV_MEMBER(last_block_reward)
+      KV_MEMBER(status)
+    }
+  };
+
+  // Fuego Cost Index state: miner-voted basket trimmed medians (in vote
+  // units: power is milli-USD per kWh, the rest are cents per retail unit),
+  // the composite index (par = FCI_INDEX_SCALE = 100 at baseline), and the
+  // hearthstone reference it re-bases quarterly from v12.
+  struct fci_info {
+    uint64_t index_cents = 0;
+    uint64_t hearthstone_cents = 0;
+    std::string hearthstone_usd;  // decimal string, e.g. "1.5800"
+    uint64_t basket_power_milli_usd_per_kwh = 0;
+    uint64_t basket_milk_cents_per_gallon = 0;
+    uint64_t basket_bread_cents_per_kg = 0;
+    uint64_t basket_eggs_cents_per_dozen = 0;
+    uint64_t basket_gas_cents_per_gallon = 0;
+    uint64_t basket_rice_cents_per_kg = 0;
+    uint64_t completed_epochs = 0;
+    uint64_t epochs_per_quarter = 0;
+    uint64_t epoch_in_quarter = 0;  // completed_epochs % epochs_per_quarter
+    std::vector<uint64_t> last_quorum_epochs;  // per category, basket order
+    std::string status;
+
+    void serialize(ISerializer &s) {
+      KV_MEMBER(index_cents)
+      KV_MEMBER(hearthstone_cents)
+      KV_MEMBER(hearthstone_usd)
+      KV_MEMBER(basket_power_milli_usd_per_kwh)
+      KV_MEMBER(basket_milk_cents_per_gallon)
+      KV_MEMBER(basket_bread_cents_per_kg)
+      KV_MEMBER(basket_eggs_cents_per_dozen)
+      KV_MEMBER(basket_gas_cents_per_gallon)
+      KV_MEMBER(basket_rice_cents_per_kg)
+      KV_MEMBER(completed_epochs)
+      KV_MEMBER(epochs_per_quarter)
+      KV_MEMBER(epoch_in_quarter)
+      KV_MEMBER(last_quorum_epochs)
       KV_MEMBER(status)
     }
   };
@@ -2931,6 +2971,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
     COMMAND_RPC_PUBLIC_AUDIT_BALANCES::response public_audit;
     tvl_info tvl;
     xfg_supply_info xfg_supply;
+    fci_info fci;
     std::vector<f_block_short_response> recent_blocks;
     std::string note;
 
@@ -2955,6 +2996,7 @@ struct COMMAND_RPC_GET_NETWORK_SUMMARY {
       KV_MEMBER(public_audit)
       KV_MEMBER(tvl)
       KV_MEMBER(xfg_supply)
+      KV_MEMBER(fci)
       KV_MEMBER(recent_blocks)
       KV_MEMBER(note)
     }

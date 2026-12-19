@@ -159,6 +159,7 @@ namespace CryptoNote {
     // The coinbase's last output pays exactly `amount` to the dev fund.
     bool coinbasePaysRemint(const Transaction& coinbase, uint64_t amount) const;
     uint64_t getHearthstoneCents() const;
+    FuegoCostIndex::Snapshot getFciSnapshot() const;
     uint64_t getHeatOnDeposit() const { return m_heatOnDeposit; }
     uint64_t getDigmSupply() const { return m_digmSupply; }
     uint64_t getHeatCdFeePool() const { return m_heatCdFeePool; }

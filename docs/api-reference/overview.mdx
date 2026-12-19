@@ -30,8 +30,13 @@ Its `tvl` group values AMM reserves plus locked CD HEAT at the live pool spot, i
 atomic XFG and in USD; at the 8,000 XFG / 1,000 HΞ∆Ŧ launch seed that is 16,000 XFG.
 Its `recent_blocks` array carries the last 100 block headers (height, hash,
 timestamp, tx count, difficulty, size), newest first. Its `xfg_supply` group
-reports the emitted total, the consensus max supply, the unminted remainder and
-the last block reward.
+reports the emitted total, the circulating supply (emitted minus Eternal Flame
+burns minus legacy deposits), the consensus max supply, the unminted remainder and
+the last block reward. Its `fci` group carries the Fuego Cost Index state: the
+composite index (par 100 at the launch basket), the hearthstone reference in cents
+and USD, the six miner-voted basket medians in vote units (power in milli-USD/kWh,
+the rest in cents per retail unit), and the epoch position inside the current
+quarter.
 
 ## Units
 

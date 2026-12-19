@@ -6146,6 +6146,11 @@ uint64_t CryptoNote::Blockchain::getHearthstoneCents() const {
   return m_fuegoCostIndex.hearthstoneCents();
 }
 
+FuegoCostIndex::Snapshot CryptoNote::Blockchain::getFciSnapshot() const {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  return m_fuegoCostIndex.snapshot();
+}
+
 void CryptoNote::Blockchain::rebuildFciState(uint32_t blockCount) {
   m_fuegoCostIndex.reset();
   m_fciEpochSnapshots.clear();

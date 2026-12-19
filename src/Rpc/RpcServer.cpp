@@ -3257,6 +3257,48 @@ bool RpcServer::on_get_network_summary(const COMMAND_RPC_GET_NETWORK_SUMMARY::re
     on_get_ethereal_flame(COMMAND_RPC_GET_ETHERNAL_FLAME::request(), ethereal);
     res.ethereal = ethereal;
 
+    // Circulating supply (PaymentGate definition): emitted minus Eternal
+    // Flame burns minus legacy deposit locks, saturating at zero.
+    {
+      uint64_t circulating = res.xfg_supply.total_supply;
+      circulating = (circulating > ethereal.ethereal_xfg)
+        ? (circulating - ethereal.ethereal_xfg) : 0;
+      circulating = (circulating > get_info.full_deposit_amount)
+        ? (circulating - get_info.full_deposit_amount) : 0;
+      res.xfg_supply.circulating_supply = circulating;
+    }
+
+    // FCI: basket medians in vote units (power, milk, bread, eggs, gas,
+    // rice), composite index at par 100, and the hearthstone reference.
+    {
+      const auto fciSnap = m_core.get_blockchain_storage().getFciSnapshot();
+      const uint64_t epochBlocks = m_core.currency().isTestnet()
+        ? parameters::TESTNET_EPOCH_DURATION_BLOCKS
+        : parameters::EPOCH_DURATION_BLOCKS;
+      const uint64_t completedEpochs =
+        (epochBlocks > 0) ? (get_height.height / epochBlocks) : 0;
+      res.fci.index_cents = fciSnap.indexCents;
+      res.fci.hearthstone_cents = fciSnap.hearthstoneCents;
+      char fciBuf[64];
+      snprintf(fciBuf, sizeof(fciBuf), "%.4f",
+        static_cast<double>(fciSnap.hearthstoneCents) /
+          static_cast<double>(parameters::FCI_INDEX_SCALE));
+      res.fci.hearthstone_usd = fciBuf;
+      res.fci.basket_power_milli_usd_per_kwh = fciSnap.medianPrices[0];
+      res.fci.basket_milk_cents_per_gallon = fciSnap.medianPrices[1];
+      res.fci.basket_bread_cents_per_kg = fciSnap.medianPrices[2];
+      res.fci.basket_eggs_cents_per_dozen = fciSnap.medianPrices[3];
+      res.fci.basket_gas_cents_per_gallon = fciSnap.medianPrices[4];
+      res.fci.basket_rice_cents_per_kg = fciSnap.medianPrices[5];
+      res.fci.completed_epochs = completedEpochs;
+      res.fci.epochs_per_quarter = parameters::FCI_EPOCHS_PER_QUARTER;
+      res.fci.epoch_in_quarter = (parameters::FCI_EPOCHS_PER_QUARTER > 0)
+        ? (completedEpochs % parameters::FCI_EPOCHS_PER_QUARTER) : 0;
+      res.fci.last_quorum_epochs.assign(
+        fciSnap.lastQuorumEpochs.begin(), fciSnap.lastQuorumEpochs.end());
+      res.fci.status = CORE_RPC_STATUS_OK;
+    }
+
 
     COMMAND_RPC_GET_ACTIVE_SWAPS::response active_swaps;
     on_get_active_swaps(COMMAND_RPC_GET_ACTIVE_SWAPS::request(), active_swaps);

@@ -426,7 +426,13 @@ get_network_summary
                   recent_blocks: [{ height, hash, timestamp, tx_count, difficulty,
                   cumul_size }, ...],
                   xfg_supply: { total_supply, max_supply, remaining_supply,
-                  last_block_reward, status },
+                  circulating_supply, last_block_reward, status },
+                  fci: { index_cents, hearthstone_cents, hearthstone_usd,
+                  basket_power_milli_usd_per_kwh, basket_milk_cents_per_gallon,
+                  basket_bread_cents_per_kg, basket_eggs_cents_per_dozen,
+                  basket_gas_cents_per_gallon, basket_rice_cents_per_kg,
+                  completed_epochs, epochs_per_quarter, epoch_in_quarter,
+                  last_quorum_epochs, status },
                   note }
   → Single pull composing heat_metrics + amm_pool_info + get_treasury_info +
     get_fuego_price plus every parameterless read-only single-node endpoint
@@ -438,8 +444,12 @@ get_network_summary
     0.125 HΞ∆Ŧ per XFG, 8 XFG per HΞ∆Ŧ). tvl values AMM reserves + locked CD HEAT
     at the pool spot in atomic XFG and USD (16,000 XFG at the launch seed).
     recent_blocks lists the last 100 block headers, newest first. xfg_supply
-    carries the emitted total, the consensus max supply, the unminted
-    remainder and the last block reward.
+    carries the emitted total, the circulating supply (emitted minus Eternal
+    Flame burns minus legacy deposits), the consensus max supply, the
+    unminted remainder and the last block reward. fci carries the Fuego Cost
+    Index: composite index (par 100), the hearthstone reference, the six
+    miner-voted basket medians in vote units (power milli-USD/kWh, rest
+    cents), and the epoch position inside the current quarter.
 
 ### Mining
 \`\`\`

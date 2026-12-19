@@ -1,3 +1,28 @@
+## Charming app: Cloudflare Worker mirror spun up (temporary deployment)
+
+**Started**: 2026-12-19
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (temporary Cloudflare Worker deployment verified anonymously; durable production requires claiming/recreating it under a real Cloudflare account)
+**Scope**: `charming/cloudflare/{README.md,wrangler.toml,src/worker.js,public/{index.html,app.js,styles.css}}`
+
+Owner requests: expand the free explorer pattern to a Charming-like free service by spinning up a Cloudflare mirror, and assess whether `usexfg/xfg-api` would work better than `fuegod` as the data source.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Port the Charming UI to a static browser app (`public/app.js`) with a same-origin `/api/*` shim preserving the one-pull + 60-second tip-check model | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 2 | Add Worker allowlist proxy (`get_network_summary`, `getheight`, `getinfo`, `peers`; POST only, 403 otherwise) serving static assets and forwarding to `UPSTREAM_ORIGIN` | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 3 | Verify locally with Wrangler Pages/Worker dev, then deploy proof build with `wrangler deploy --temporary`; verify public `/api/getheight`, `/api/get_network_summary`, non-allowlisted rejection, rendered page, overflow, and console | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 4 | Assess `xfg-api`: it is a REST gateway over `fuegod`, not a replacement. It would fan the one-pull architecture back out, add process/database/wallet coupling, and expose broader write-capable routes behind optional auth. Its rolling Hearth candle poller is useful only as a separate continuously running historical-price feed | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 5 | Preserve scrubbed deployable source in `charming/cloudflare/` (placeholder tunnel origin only) and mirror the Worker+Assets template/assessment into the `free-service-explorer` skill | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `node --check` passed for `src/worker.js` and `public/app.js`; Wrangler compiled and uploaded the temporary Worker/assets | Muse Ember 1.1 Free 2026-12-19 |
+| Tests pass | Local dev and public temporary deployment returned height/summary (FCI index 100; circulating present), non-allowlisted paths returned 403, anonymous browser render showed all card titles, zero console errors, and no horizontal overflow | Muse Ember 1.1 Free 2026-12-19 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-19 |
+
+---
+
 ## Charming app: FCI panel moved to the bottom, full width (rev 44)
 
 **Started**: 2026-12-18

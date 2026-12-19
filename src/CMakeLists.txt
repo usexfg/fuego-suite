@@ -408,6 +408,12 @@ add_executable(test_ctr_lock_notice
 target_link_libraries(test_ctr_lock_notice PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
+# Note-split escrow peer messages (protocol 3): round trip, signature coverage, bounds.
+add_executable(test_note_peer_messages
+    SwapDaemon/tests/test_note_peer_messages.cpp)
+target_link_libraries(test_note_peer_messages PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
 # HashedTimelock registry runtime-code pin (remediation R3).
 add_executable(test_htlc_registry_pin
     SwapDaemon/tests/test_htlc_registry_pin.cpp)
@@ -1281,6 +1287,7 @@ set(_TEST_DAEMON_TARGETS
     test_utxo_htlc
     test_utxo_htlc_spv
     test_ctr_lock_notice
+    test_note_peer_messages
     test_htlc_registry_pin
     test_swap_keystore
     test_spv_chain_rules

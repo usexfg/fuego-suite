@@ -18,6 +18,7 @@
 #include "Crypto/CrossCurveDleq.h"
 #include "crypto/hash.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -103,6 +104,93 @@ static bool decodePubKeys(const std::string& hex, std::vector<Crypto::PublicKey>
   return true;
 }
 
+template <typename T>
+static std::string encodePods(const std::vector<T>& values) {
+  std::string out;
+  out.reserve(values.size() * sizeof(T) * 2);
+  for (const T& v : values) out += Common::toHex(&v, sizeof(T));
+  return out;
+}
+
+template <typename T>
+static bool decodePods(const std::string& hex, std::vector<T>& values) {
+  values.clear();
+  const size_t width = sizeof(T) * 2;
+  if (hex.size() % width != 0 || hex.size() / width > MAX_NOTE_MESSAGE_ENTRIES) return false;
+  for (size_t off = 0; off < hex.size(); off += width) {
+    T v{};
+    if (!Common::podFromHex(hex.substr(off, width), v)) return false;
+    values.push_back(v);
+  }
+  return true;
+}
+
+static std::string encodeAmounts(const std::vector<uint64_t>& amounts) {
+  std::string out;
+  for (size_t i = 0; i < amounts.size(); ++i) out += (i ? "," : "") + std::to_string(amounts[i]);
+  return out;
+}
+
+static bool decodeAmounts(const std::string& text, std::vector<uint64_t>& amounts) {
+  amounts.clear();
+  size_t start = 0;
+  while (start <= text.size() && !text.empty()) {
+    const size_t end = text.find(',', start);
+    const std::string token = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    if (token.empty() || token.size() > 20 || token.find_first_not_of("0123456789") != std::string::npos) return false;
+    if (token.size() > 1 && token[0] == '0') return false;
+    const unsigned long long value = std::strtoull(token.c_str(), nullptr, 10);
+    if (std::to_string(value) != token) return false;
+    amounts.push_back(value);
+    if (amounts.size() > MAX_NOTE_MESSAGE_ENTRIES) return false;
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return true;
+}
+
+static std::string encodeRingTable(const std::vector<std::vector<uint32_t>>& indices,
+                                   const std::vector<std::vector<Crypto::PublicKey>>& keys,
+                                   const std::vector<uint32_t>& real) {
+  std::string out;
+  for (size_t i = 0; i < indices.size(); ++i) {
+    out += (i ? ";" : "") + std::to_string(real[i]) + ":" + encodeIndices(indices[i]) + ":" + encodePubKeys(keys[i]);
+  }
+  return out;
+}
+
+static bool decodeRingTable(const std::string& text, std::vector<std::vector<uint32_t>>& indices,
+                            std::vector<std::vector<Crypto::PublicKey>>& keys, std::vector<uint32_t>& real) {
+  indices.clear();
+  keys.clear();
+  real.clear();
+  size_t start = 0;
+  while (start <= text.size() && !text.empty()) {
+    const size_t end = text.find(';', start);
+    const std::string entry = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    const size_t first = entry.find(':');
+    const size_t second = first == std::string::npos ? std::string::npos : entry.find(':', first + 1);
+    if (second == std::string::npos) return false;
+    const std::string realText = entry.substr(0, first);
+    if (realText.empty() || realText.size() > 9 || realText.find_first_not_of("0123456789") != std::string::npos) return false;
+    std::vector<uint32_t> ringIndices;
+    std::vector<Crypto::PublicKey> ringKeys;
+    if (!decodeIndices(entry.substr(first + 1, second - first - 1), ringIndices) ||
+        !decodePubKeys(entry.substr(second + 1), ringKeys) || ringIndices.size() != ringKeys.size() ||
+        ringKeys.empty() || ringKeys.size() > MAX_NOTE_RING_MEMBERS)
+      return false;
+    const uint32_t realIndex = static_cast<uint32_t>(std::strtoul(realText.c_str(), nullptr, 10));
+    if (realIndex >= ringKeys.size()) return false;
+    indices.push_back(ringIndices);
+    keys.push_back(ringKeys);
+    real.push_back(realIndex);
+    if (indices.size() > MAX_NOTE_MESSAGE_ENTRIES) return false;
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  return true;
+}
+
 // ── digest / sign / verify ───────────────────────────────────────────
 //
 // Canonical layout (length-prefix-free; types are fixed-size or have a
@@ -117,7 +205,7 @@ static bool decodePubKeys(const std::string& hex, std::vector<Crypto::PublicKey>
 // Bound into every version-2 key exchange signature. A peer that builds claim
 // and refund outputs by another rule (before the v11 note rule) signs a digest
 // without it, so its key exchange is refused before either side funds.
-static constexpr uint8_t kNoteSettlementMarker = 0x12;
+static constexpr uint8_t kNoteSettlementMarker = 0x13;
 
 static void appendU32LE(std::vector<uint8_t>& buf, uint32_t v) {
   buf.push_back(static_cast<uint8_t>(v & 0xFF));
@@ -260,6 +348,45 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
     case PeerMessageType::XMR_SHARE_REVEAL:
       appendPod(buf, msg.xmrShareReveal.spendShare);
       break;
+    case PeerMessageType::NOTE_TERMS:
+      appendPod(buf, msg.noteTerms.refundKey);
+      appendU32LE(buf, msg.noteTerms.refundHeight);
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteTerms.amounts.size()));
+      for (uint64_t amount : msg.noteTerms.amounts) appendU64LE(buf, amount);
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteTerms.noteKeys.size()));
+      for (const auto& key : msg.noteTerms.noteKeys) appendPod(buf, key);
+      break;
+    case PeerMessageType::NOTE_KEY_IMAGES:
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteKeyImages.images.size()));
+      for (const auto& image : msg.noteKeyImages.images) appendPod(buf, image);
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteKeyImages.proofs.size()));
+      for (const auto& proof : msg.noteKeyImages.proofs) appendPod(buf, proof);
+      break;
+    case PeerMessageType::NOTE_RINGS:
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteRings.globalIndices.size()));
+      for (size_t i = 0; i < msg.noteRings.globalIndices.size(); ++i) {
+        appendU32LE(buf, i < msg.noteRings.realIndices.size() ? msg.noteRings.realIndices[i] : 0);
+        appendU32LE(buf, static_cast<uint32_t>(msg.noteRings.globalIndices[i].size()));
+        for (uint32_t index : msg.noteRings.globalIndices[i]) appendU32LE(buf, index);
+        appendU32LE(buf, i < msg.noteRings.ringKeys.size() ? static_cast<uint32_t>(msg.noteRings.ringKeys[i].size()) : 0);
+        if (i < msg.noteRings.ringKeys.size())
+          for (const auto& key : msg.noteRings.ringKeys[i]) appendPod(buf, key);
+      }
+      break;
+    case PeerMessageType::NOTE_NONCE_COMMIT:
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceCommit.commitments.size()));
+      for (const auto& commitment : msg.noteNonceCommit.commitments) appendPod(buf, commitment);
+      break;
+    case PeerMessageType::NOTE_NONCE_REVEAL:
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.points.size()));
+      for (const auto& point : msg.noteNonceReveal.points) appendPod(buf, point);
+      appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.hashedPoints.size()));
+      for (const auto& point : msg.noteNonceReveal.hashedPoints) appendPod(buf, point);
+      break;
+    case PeerMessageType::NOTE_PRESIG:
+      appendU32LE(buf, static_cast<uint32_t>(msg.notePresig.responses.size()));
+      for (const auto& response : msg.notePresig.responses) appendPod(buf, response);
+      break;
     case PeerMessageType::ABORT:
       break;
   }
@@ -372,6 +499,35 @@ std::string serializePeerMessage(const PeerMessage& msg) {
 
     case PeerMessageType::XMR_SHARE_REVEAL:
       payload.insert("spendShare", podHex(msg.xmrShareReveal.spendShare));
+      break;
+
+    case PeerMessageType::NOTE_TERMS:
+      payload.insert("refundKey", podHex(msg.noteTerms.refundKey));
+      payload.insert("refundHeight", static_cast<int64_t>(msg.noteTerms.refundHeight));
+      payload.insert("amounts", encodeAmounts(msg.noteTerms.amounts));
+      payload.insert("noteKeys", encodePods(msg.noteTerms.noteKeys));
+      break;
+
+    case PeerMessageType::NOTE_KEY_IMAGES:
+      payload.insert("images", encodePods(msg.noteKeyImages.images));
+      payload.insert("proofs", encodePods(msg.noteKeyImages.proofs));
+      break;
+
+    case PeerMessageType::NOTE_RINGS:
+      payload.insert("rings", encodeRingTable(msg.noteRings.globalIndices, msg.noteRings.ringKeys, msg.noteRings.realIndices));
+      break;
+
+    case PeerMessageType::NOTE_NONCE_COMMIT:
+      payload.insert("commitments", encodePods(msg.noteNonceCommit.commitments));
+      break;
+
+    case PeerMessageType::NOTE_NONCE_REVEAL:
+      payload.insert("points", encodePods(msg.noteNonceReveal.points));
+      payload.insert("hashedPoints", encodePods(msg.noteNonceReveal.hashedPoints));
+      break;
+
+    case PeerMessageType::NOTE_PRESIG:
+      payload.insert("responses", encodePods(msg.notePresig.responses));
       break;
 
     case PeerMessageType::ABORT:
@@ -556,6 +712,60 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
 
       case PeerMessageType::XMR_SHARE_REVEAL:
         if (!hexPod(p("spendShare").getString(), msg.xmrShareReveal.spendShare)) return false;
+        break;
+
+      case PeerMessageType::NOTE_TERMS: {
+        if (!p.contains("refundKey") || !p("refundKey").isString() || !p.contains("refundHeight") ||
+            !p("refundHeight").isInteger() || !p.contains("amounts") || !p("amounts").isString() ||
+            !p.contains("noteKeys") || !p("noteKeys").isString())
+          return false;
+        const int64_t refundHeight = p("refundHeight").getInteger();
+        if (refundHeight < 0 || refundHeight > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) return false;
+        msg.noteTerms.refundHeight = static_cast<uint32_t>(refundHeight);
+        if (!hexPod(p("refundKey").getString(), msg.noteTerms.refundKey) ||
+            !decodeAmounts(p("amounts").getString(), msg.noteTerms.amounts) ||
+            !decodePods(p("noteKeys").getString(), msg.noteTerms.noteKeys) ||
+            msg.noteTerms.amounts.size() != msg.noteTerms.noteKeys.size() || msg.noteTerms.amounts.empty())
+          return false;
+        break;
+      }
+
+      case PeerMessageType::NOTE_KEY_IMAGES:
+        if (!p.contains("images") || !p("images").isString() || !p.contains("proofs") || !p("proofs").isString() ||
+            !decodePods(p("images").getString(), msg.noteKeyImages.images) ||
+            !decodePods(p("proofs").getString(), msg.noteKeyImages.proofs) ||
+            msg.noteKeyImages.images.size() != msg.noteKeyImages.proofs.size() || msg.noteKeyImages.images.empty())
+          return false;
+        break;
+
+      case PeerMessageType::NOTE_RINGS:
+        if (!p.contains("rings") || !p("rings").isString() ||
+            !decodeRingTable(p("rings").getString(), msg.noteRings.globalIndices, msg.noteRings.ringKeys,
+                             msg.noteRings.realIndices) ||
+            msg.noteRings.globalIndices.empty())
+          return false;
+        break;
+
+      case PeerMessageType::NOTE_NONCE_COMMIT:
+        if (!p.contains("commitments") || !p("commitments").isString() ||
+            !decodePods(p("commitments").getString(), msg.noteNonceCommit.commitments) ||
+            msg.noteNonceCommit.commitments.empty())
+          return false;
+        break;
+
+      case PeerMessageType::NOTE_NONCE_REVEAL:
+        if (!p.contains("points") || !p("points").isString() || !p.contains("hashedPoints") ||
+            !p("hashedPoints").isString() || !decodePods(p("points").getString(), msg.noteNonceReveal.points) ||
+            !decodePods(p("hashedPoints").getString(), msg.noteNonceReveal.hashedPoints) ||
+            msg.noteNonceReveal.points.size() != msg.noteNonceReveal.hashedPoints.size() ||
+            msg.noteNonceReveal.points.empty())
+          return false;
+        break;
+
+      case PeerMessageType::NOTE_PRESIG:
+        if (!p.contains("responses") || !p("responses").isString() ||
+            !decodePods(p("responses").getString(), msg.notePresig.responses) || msg.notePresig.responses.empty())
+          return false;
         break;
 
       case PeerMessageType::ABORT:

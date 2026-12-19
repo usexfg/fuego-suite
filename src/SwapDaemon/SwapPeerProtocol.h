@@ -21,6 +21,7 @@
 #include "SwapTypes.h"
 
 #include <string>
+#include <vector>
 #include <cstdint>
 
 namespace XfgSwap {
@@ -79,6 +80,14 @@ enum class PeerMessageType : uint8_t {
   // revealed*G == the peer's published spend pubkey.
   XMR_SHARE_REVEAL    = 18,
 
+  // Note-split escrow (peer protocol 3). Each message carries one entry per note.
+  NOTE_TERMS          = 20,   // refund key, refund height, note amounts and note keys
+  NOTE_KEY_IMAGES     = 21,   // the sender's partial key images with their DLEQ proofs
+  NOTE_RINGS          = 22,   // the agreed ring of every note
+  NOTE_NONCE_COMMIT   = 23,   // commitments to the sender's ring nonces
+  NOTE_NONCE_REVEAL   = 24,   // the nonces behind those commitments
+  NOTE_PRESIG         = 25,   // partial ring responses
+
   // Control
   ABORT               = 99,   // Abort the swap
 };
@@ -89,7 +98,9 @@ enum class PeerMessageType : uint8_t {
 // Builds before this field existed sent none (version 1). Version 2 claim and
 // refund transactions carry no protocol-fee output, so peers on different
 // versions cannot agree on the signed message and must not start a swap.
-constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 2;
+constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 3;
+constexpr size_t MAX_NOTE_MESSAGE_ENTRIES = 32;
+constexpr size_t MAX_NOTE_RING_MEMBERS = 64;
 
 struct MsgKeyExchange {
   Crypto::PublicKey swapPubKey;
@@ -144,6 +155,37 @@ struct MsgRingRound1 {
   std::vector<uint32_t> ringGlobalIndices;    // sorted, incl. real escrow entry
   std::vector<Crypto::PublicKey> ringPubKeys; // parallel to ringGlobalIndices
   bool janusFiller = false;                   // leader's F8 0x09 decision, echoed by the follower
+};
+
+struct MsgNoteTerms {
+  Crypto::PublicKey refundKey;
+  uint32_t refundHeight = 0;
+  std::vector<uint64_t> amounts;
+  std::vector<Crypto::PublicKey> noteKeys;
+};
+
+struct MsgNoteKeyImages {
+  std::vector<Crypto::KeyImage> images;
+  std::vector<Crypto::DLEQProof> proofs;
+};
+
+struct MsgNoteRings {
+  std::vector<std::vector<uint32_t>> globalIndices;
+  std::vector<std::vector<Crypto::PublicKey>> ringKeys;
+  std::vector<uint32_t> realIndices;
+};
+
+struct MsgNoteNonceCommit {
+  std::vector<Crypto::Hash> commitments;
+};
+
+struct MsgNoteNonceReveal {
+  std::vector<Crypto::PublicKey> points;
+  std::vector<Crypto::PublicKey> hashedPoints;
+};
+
+struct MsgNotePresig {
+  std::vector<Crypto::EllipticCurveScalar> responses;
 };
 
 // Phase 5b (Round 2): Partial response for the real ring position.
@@ -214,6 +256,12 @@ struct PeerMessage {
   MsgCtrLocked ctrLocked;
   MsgXmrKeys xmrKeys;
   MsgXmrShareReveal xmrShareReveal;
+  MsgNoteTerms noteTerms;
+  MsgNoteKeyImages noteKeyImages;
+  MsgNoteRings noteRings;
+  MsgNoteNonceCommit noteNonceCommit;
+  MsgNoteNonceReveal noteNonceReveal;
+  MsgNotePresig notePresig;
 
   // Ed25519 signature over peerMessageDigest(msg) by the sender's swap pubkey.
   // For KEY_EXCHANGE: signed by the keyExchange.swapPubKey carried in the body

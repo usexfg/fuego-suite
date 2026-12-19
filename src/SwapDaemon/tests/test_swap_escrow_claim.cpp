@@ -339,6 +339,23 @@ static bool test_amount_above_the_money_supply_is_not_planned() {
   return true;
 }
 
+static bool test_note_split_swaps_start_only_on_v11_blocks() {
+  std::cout << "[8b] Note-split swaps start only when the next block is v11\n";
+  Logging::LoggerGroup logger;
+  const CryptoNote::Currency mainnet = CryptoNote::CurrencyBuilder(logger).currency();
+  const uint32_t fork = mainnet.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11);
+  CHECK(!SwapTxBuilder::noteSplitSwapRefusal(mainnet, fork).empty(), "the last v10 block cannot start a note-split swap");
+  CHECK(SwapTxBuilder::noteSplitSwapRefusal(mainnet, fork + 1).empty(), "the first v11 block can");
+  CHECK(SwapTxBuilder::noteSplitSwapRefusal(mainnet, fork + 5000).empty(), "later v11 blocks can");
+  CHECK(!SwapTxBuilder::noteSplitSwapRefusal(mainnet, fork - 179).empty(), "the refusal window does not start one");
+  CHECK(SwapTxBuilder::escrowFormatForNewSwap(mainnet, fork + 1, 2) == EscrowFormat::NOTE_SPLIT, "v11 swaps split into notes");
+  CHECK(SwapTxBuilder::escrowFormatForNewSwap(mainnet, fork - 500, 2) == EscrowFormat::SWAP_ESCROW_OUTPUT,
+        "an amount protocol 2 swap before v11 keeps the escrow output");
+  CHECK(SwapTxBuilder::escrowFormatForNewSwap(mainnet, fork - 500, 1) == EscrowFormat::LEGACY_KEYOUTPUT,
+        "an amount protocol 1 swap before v11 keeps the key output");
+  return true;
+}
+
 static bool test_new_swaps_are_refused_from_two_pool_lifetimes_before_v11() {
   std::cout << "[8] New swaps are refused from the wallet-rules margin before v11\n";
   Logging::LoggerGroup logger;
@@ -403,6 +420,7 @@ int main() {
   test_peer_without_the_note_rule_is_refused_before_funding();
   test_amount_above_the_money_supply_is_not_planned();
   test_new_swaps_are_refused_from_two_pool_lifetimes_before_v11();
+  test_note_split_swaps_start_only_on_v11_blocks();
   test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow();
   test_escrow_spend_of_several_notes_is_not_built();
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";

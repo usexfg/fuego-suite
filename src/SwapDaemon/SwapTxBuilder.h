@@ -108,6 +108,15 @@ public:
   static std::string newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
   static std::string newSwapRefusal(uint32_t nextBlockHeight);
 
+  // A note-split escrow needs the note refund input, which only a v11 block accepts:
+  // "" when the next block is a v11 block, else why not.
+  static std::string noteSplitSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
+
+  // The escrow format a swap started at `nextBlockHeight` uses: note-split once the
+  // next block is v11, else the format its amount protocol version implies.
+  static EscrowFormat escrowFormatForNewSwap(const CryptoNote::Currency& currency, uint32_t nextBlockHeight,
+                                             uint8_t amountProtocolVersion);
+
   // A persisted refund is replaced only when it breaks the v11 note rules, the
   // node answered that it does not have it, and the escrow is confirmed unspent.
   // An RPC failure or a spent escrow keeps the persisted refund and its txid.

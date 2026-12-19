@@ -130,6 +130,19 @@ std::string SwapTxBuilder::newSwapRefusal(const CryptoNote::Currency& currency, 
          std::to_string(currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1);
 }
 
+std::string SwapTxBuilder::noteSplitSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
+  const uint32_t firstV11Block = currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1;
+  if (nextBlockHeight >= firstV11Block) return "";
+  return "Note-split escrow starts at block height " + std::to_string(firstV11Block) +
+         ": the note refund input is not valid before v11";
+}
+
+EscrowFormat SwapTxBuilder::escrowFormatForNewSwap(const CryptoNote::Currency& currency, uint32_t nextBlockHeight,
+                                                   uint8_t amountProtocolVersion) {
+  if (noteSplitSwapRefusal(currency, nextBlockHeight).empty()) return EscrowFormat::NOTE_SPLIT;
+  return escrowFormatOfLegacyRecord(amountProtocolVersion);
+}
+
 std::string SwapTxBuilder::newSwapRefusal(uint32_t nextBlockHeight) {
   return newSwapRefusal(defaultCurrency(), nextBlockHeight);
 }

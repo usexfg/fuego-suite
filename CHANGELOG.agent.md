@@ -8912,3 +8912,29 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Mutation check | DONE for every new module; results in `se-mutations.md`; survivors are equivalent or redundant layers and are named in the report |
 | Not proven | Live node, wallet and daemon interaction; chain-level KeyInput checks are rerun after the 1.10.13 merge; until then the claims are verified with `swapClaimVerifies` |
 | Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-19 (tasks 1-12; tasks 13-14 open) |
+
+### SE2-fix: guardian round SE2 findings (C1, H1, M1, M2, L1-L4)
+
+**Start date**: 2026-12-19
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | C1(b): every nonce reveal carries a DLEQ proof of knowledge per note (`NONCE_PROOF_DOMAIN`, context binds swap, note, role and the nonce commitment); `acceptPeerNonce` verifies it | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 2 | C1(a): the funder signs only after the claimer's partial responses verify; tests reordered (claimer signs, funder accepts, funder signs, claimer accepts) | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 3 | H1: no restart once the peer's presignatures are held, for both roles; a new commitment is refused | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 4 | M1: `SwapParams::escrowFormat` defaults to the legacy format; a note-split record with no notes is neither written nor loaded | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 5 | M2: a commit needs agreed rings and payout; a ring change after a commit restarts every signer, and is refused once the peer's presignatures are held | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 6 | L1: the claim prefix hash is part of the decoy seed | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 7 | L2: funding outputs carry an amount that must equal the note amount | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 8 | L3: fee table of 128 floors fixed at the first presignature and persisted; complete claims verify before they are returned | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 9 | L4: custom test harnesses stop on the first failed check; one chain claim with ring size 8 built from real chain outputs | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 10 | Spec text: signing order, nonce proof, decoy seed, ring position | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | DONE |
+| 11 | swapd state-machine integration (SE2 task 13) and D3 (task 14) | Claude Sonnet 5.5 (Thread SE) | 2026-12-19 | TODO |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | `ninja -j2` completes with no errors |
+| Tests pass | see the final report for the suite counts and `ctest` |
+| Mutation check | DONE; every fix is killed by a failing check; results in `se-mutations.md` |
+| Not proven | chain-level KeyInput checks are rerun after the 1.10.13 merge; until then the claims are verified with `swapClaimVerifies` |
+| Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-19 (tasks 1-10; task 11 open) |

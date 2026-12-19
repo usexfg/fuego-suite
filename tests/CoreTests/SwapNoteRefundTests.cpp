@@ -1183,10 +1183,14 @@ ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool re
     XfgSwap::SwapNoteSigner bob(binding, aliceNote.terms.noteIndex, aliceNote.key);
     Crypto::SwapNoteNonce aliceReveal;
     Crypto::SwapNoteNonce bobReveal;
+    Crypto::DLEQProof aliceKnowledge;
+    Crypto::DLEQProof bobKnowledge;
     if (!alice.prepare() || !bob.prepare() || !alice.acceptPeerCommitment(bob.commitment()) ||
-        !bob.acceptPeerCommitment(alice.commitment()) || !alice.revealNonce(aliceReveal) || !bob.revealNonce(bobReveal) ||
-        !alice.acceptPeerNonce(bobReveal.point, bobReveal.hashedPoint) ||
-        !bob.acceptPeerNonce(aliceReveal.point, aliceReveal.hashedPoint)) {
+        !bob.acceptPeerCommitment(alice.commitment()) ||
+        !alice.revealNonce(Crypto::SwapNoteRole::PartyA, aliceReveal, aliceKnowledge) ||
+        !bob.revealNonce(Crypto::SwapNoteRole::PartyB, bobReveal, bobKnowledge) ||
+        !alice.acceptPeerNonce(Crypto::SwapNoteRole::PartyB, bobReveal.point, bobReveal.hashedPoint, bobKnowledge) ||
+        !bob.acceptPeerNonce(Crypto::SwapNoteRole::PartyA, aliceReveal.point, aliceReveal.hashedPoint, aliceKnowledge)) {
       return outcome;
     }
 

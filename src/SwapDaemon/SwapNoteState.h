@@ -61,6 +61,7 @@ struct NoteEscrowRecord {
   uint32_t refundHeight = 0;
   Crypto::PublicKey refundKey;
   std::string payoutAddress;
+  std::vector<uint64_t> claimFeeFloors;
   std::vector<NoteEscrowNote> notes;
 };
 

@@ -20,6 +20,7 @@ namespace {
 const char DECOY_SEED_DOMAIN[] = "fuego-swap-decoy-seed-v1";
 const char DECOY_SCALAR_DOMAIN[] = "fuego-swap-decoy-scalar-v1";
 const char NONCE_COMMIT_DOMAIN[] = "fuego-swap-nonce-commit-v1";
+const char NONCE_PROOF_DOMAIN[] = "fuego-swap-nonce-proof-v1";
 const char ADAPTOR_DOMAIN[] = "fuego-swap-note-adaptor-v1";
 
 void append(std::vector<uint8_t>& out, const void* data, size_t size) {
@@ -66,12 +67,14 @@ bool swapNoteSharedPoint(const SecretKey& ours, const PublicKey& peer, EllipticC
   return true;
 }
 
-Hash swapNoteDecoySeed(const EllipticCurvePoint& shared, const Hash& binding, uint32_t noteIndex) {
+Hash swapNoteDecoySeed(const EllipticCurvePoint& shared, const Hash& binding, uint32_t noteIndex,
+                       const Hash& claimPrefixHash) {
   std::vector<uint8_t> preimage;
   append(preimage, DECOY_SEED_DOMAIN, sizeof(DECOY_SEED_DOMAIN) - 1);
   append(preimage, &shared, sizeof(shared));
   append(preimage, &binding, sizeof(binding));
   appendLittleEndian32(preimage, noteIndex);
+  append(preimage, &claimPrefixHash, sizeof(claimPrefixHash));
   return cn_fast_hash(preimage.data(), preimage.size());
 }
 
@@ -101,6 +104,30 @@ bool generateSwapNoteNonce(const PublicKey& noteKey, SwapNoteNonce& nonce) {
 void wipeSwapNoteNonce(SwapNoteNonce& nonce) {
   volatile unsigned char* secret = reinterpret_cast<volatile unsigned char*>(&nonce.secret);
   for (size_t i = 0; i < sizeof(nonce.secret); ++i) secret[i] = 0;
+}
+
+Hash swapNoteNonceProofContext(const Hash& binding, uint32_t noteIndex, SwapNoteRole role, const Hash& commitment) {
+  std::vector<uint8_t> preimage;
+  append(preimage, NONCE_PROOF_DOMAIN, sizeof(NONCE_PROOF_DOMAIN) - 1);
+  append(preimage, &binding, sizeof(binding));
+  appendLittleEndian32(preimage, noteIndex);
+  preimage.push_back(static_cast<uint8_t>(role));
+  append(preimage, &commitment, sizeof(commitment));
+  return cn_fast_hash(preimage.data(), preimage.size());
+}
+
+bool generateSwapNoteNonceProof(const SwapNoteNonce& nonce, const PublicKey& noteKey, const Hash& context, DLEQProof& proof) {
+  PublicKey base;
+  hashToPoint(noteKey, base);
+  return generate_dleq_proof(base, nonce.point, nonce.hashedPoint, nonce.secret, context, proof);
+}
+
+bool checkSwapNoteNonceProof(const PublicKey& point, const PublicKey& hashedPoint, const PublicKey& noteKey,
+                             const Hash& context, const DLEQProof& proof) {
+  PublicKey base;
+  hashToPoint(noteKey, base);
+  return isPrimeOrderPoint(point) && isPrimeOrderPoint(hashedPoint) &&
+         check_dleq_proof(base, point, hashedPoint, context, proof);
 }
 
 Hash swapNoteAdaptorContext(const Hash& binding, uint32_t noteIndex) {

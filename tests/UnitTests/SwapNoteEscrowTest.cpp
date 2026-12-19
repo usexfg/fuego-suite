@@ -137,14 +137,16 @@ void testSignerEnforcesCommitThenRevealThenSingleUse() {
   SwapNoteSigner alice(binding, 0, noteKey);
   SwapNoteSigner bob(binding, 0, noteKey);
   Crypto::SwapNoteNonce scratch;
-  CHECK(!alice.revealNonce(scratch));
+  Crypto::DLEQProof scratchProof;
+  CHECK(!alice.revealNonce(Crypto::SwapNoteRole::PartyA, scratch, scratchProof));
   CHECK(alice.prepare());
   CHECK(!alice.prepare());
   CHECK(bob.prepare());
-  CHECK(!alice.revealNonce(scratch));
+  CHECK(!alice.revealNonce(Crypto::SwapNoteRole::PartyA, scratch, scratchProof));
 
   Crypto::SwapNoteNonce bobNonceEarly = bob.ourPublicNonce();
-  CHECK(!alice.acceptPeerNonce(bobNonceEarly.point, bobNonceEarly.hashedPoint));
+  Crypto::DLEQProof bobProof;
+  CHECK(!alice.acceptPeerNonce(Crypto::SwapNoteRole::PartyB, bobNonceEarly.point, bobNonceEarly.hashedPoint, bobProof));
 
   CHECK(alice.acceptPeerCommitment(bob.commitment()));
   CHECK(bob.acceptPeerCommitment(alice.commitment()));
@@ -155,9 +157,15 @@ void testSignerEnforcesCommitThenRevealThenSingleUse() {
 
   Crypto::SwapNoteNonce unrelated;
   CHECK(Crypto::generateSwapNoteNonce(noteKey, unrelated));
-  CHECK(!alice.acceptPeerNonce(unrelated.point, unrelated.hashedPoint));
-  CHECK(!alice.acceptPeerNonce(bobNonceEarly.point, unrelated.hashedPoint));
-  CHECK(!alice.acceptPeerNonce(unrelated.point, bobNonceEarly.hashedPoint));
+  const Crypto::SwapNoteRole aliceRole = Crypto::SwapNoteRole::PartyA;
+  const Crypto::SwapNoteRole bobRole = Crypto::SwapNoteRole::PartyB;
+  Crypto::DLEQProof unrelatedProof;
+  const Crypto::Hash unrelatedContext =
+      Crypto::swapNoteNonceProofContext(binding, 0, bobRole, bob.commitment());
+  CHECK(Crypto::generateSwapNoteNonceProof(unrelated, noteKey, unrelatedContext, unrelatedProof));
+  CHECK(!alice.acceptPeerNonce(bobRole, unrelated.point, unrelated.hashedPoint, unrelatedProof));
+  CHECK(!alice.acceptPeerNonce(bobRole, bobNonceEarly.point, unrelated.hashedPoint, unrelatedProof));
+  CHECK(!alice.acceptPeerNonce(bobRole, unrelated.point, bobNonceEarly.hashedPoint, unrelatedProof));
 
   Crypto::EllipticCurveScalar challenge{};
   challenge.data[0] = 5;
@@ -167,10 +175,16 @@ void testSignerEnforcesCommitThenRevealThenSingleUse() {
   Crypto::EllipticCurveScalar response;
   CHECK(!alice.partialResponse(challenge, partial, response));
 
-  CHECK(alice.revealNonce(scratch));
+  CHECK(alice.revealNonce(aliceRole, scratch, scratchProof));
   CHECK(!alice.partialResponse(challenge, partial, response));
-  CHECK(alice.acceptPeerNonce(bobNonceEarly.point, bobNonceEarly.hashedPoint));
-  CHECK(!alice.acceptPeerNonce(bobNonceEarly.point, bobNonceEarly.hashedPoint));
+  Crypto::SwapNoteNonce bobRevealed;
+  CHECK(bob.revealNonce(bobRole, bobRevealed, bobProof));
+  CHECK(!alice.acceptPeerNonce(aliceRole, bobRevealed.point, bobRevealed.hashedPoint, bobProof));
+  Crypto::DLEQProof tamperedProof = bobProof;
+  tamperedProof.challenge.data[0] ^= 1;
+  CHECK(!alice.acceptPeerNonce(bobRole, bobRevealed.point, bobRevealed.hashedPoint, tamperedProof));
+  CHECK(alice.acceptPeerNonce(bobRole, bobRevealed.point, bobRevealed.hashedPoint, bobProof));
+  CHECK(!alice.acceptPeerNonce(bobRole, bobRevealed.point, bobRevealed.hashedPoint, bobProof));
   CHECK(alice.readyForChallenge());
 
   const SwapNoteSignerState beforeSigning = alice.state();
@@ -339,14 +353,18 @@ void testSignerRefusesTorsionNoncesAndSigningBeforeReveal() {
   SwapNoteSigner victim(binding, 0, noteKey);
   CHECK(victim.prepare());
   CHECK(victim.acceptPeerCommitment(Crypto::swapNoteNonceCommitment(binding, 0, torsion, torsion)));
-  CHECK(!victim.acceptPeerNonce(torsion, torsion));
+  Crypto::DLEQProof noProof;
+  CHECK(!victim.acceptPeerNonce(Crypto::SwapNoteRole::PartyB, torsion, torsion, noProof));
 
   SwapNoteSigner quiet(binding, 0, noteKey);
   SwapNoteSigner peer(binding, 0, noteKey);
   CHECK(quiet.prepare() && peer.prepare());
   CHECK(quiet.acceptPeerCommitment(peer.commitment()));
-  const Crypto::SwapNoteNonce peerNonce = peer.ourPublicNonce();
-  CHECK(quiet.acceptPeerNonce(peerNonce.point, peerNonce.hashedPoint));
+  Crypto::SwapNoteNonce peerNonce;
+  Crypto::DLEQProof peerProof;
+  CHECK(peer.acceptPeerCommitment(quiet.commitment()));
+  CHECK(peer.revealNonce(Crypto::SwapNoteRole::PartyB, peerNonce, peerProof));
+  CHECK(quiet.acceptPeerNonce(Crypto::SwapNoteRole::PartyB, peerNonce.point, peerNonce.hashedPoint, peerProof));
   Crypto::EllipticCurveScalar challenge{};
   challenge.data[0] = 9;
   Crypto::SecretKey partialSecret;

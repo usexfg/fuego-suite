@@ -377,9 +377,9 @@ struct SwapParams {
   bool xmrShareSent = false;
 
   // How the XFG side is escrowed. Records written before the field existed
-  // take the format their amountProtocolVersion implies; new swaps split the
-  // escrow into notes.
-  EscrowFormat escrowFormat = EscrowFormat::NOTE_SPLIT;
+  // take the format their amountProtocolVersion implies; a swap uses the note
+  // split only once NoteSwapSession adopts notes.
+  EscrowFormat escrowFormat = EscrowFormat::LEGACY_KEYOUTPUT;
   NoteEscrowRecord noteEscrow;
 
   std::vector<uint8_t> encBlob;        // encrypted adaptorSecret blob (from disk)

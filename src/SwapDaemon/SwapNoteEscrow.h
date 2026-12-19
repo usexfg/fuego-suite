@@ -18,6 +18,7 @@
 namespace XfgSwap {
 
 constexpr size_t MAX_SWAP_NOTES = 32;
+constexpr size_t CLAIM_FEE_TABLE_SIZE = 128;
 constexpr uint64_t SWAP_NOTE_UNIT = 1000;
 
 bool planSwapNotes(uint64_t xfgAmount, std::vector<uint64_t>& amounts);
@@ -103,8 +104,9 @@ public:
   bool prepare();
   Crypto::Hash commitment() const { return m_state.ourCommitment; }
   bool acceptPeerCommitment(const Crypto::Hash& commitment);
-  bool revealNonce(Crypto::SwapNoteNonce& revealed);
-  bool acceptPeerNonce(const Crypto::PublicKey& point, const Crypto::PublicKey& hashedPoint);
+  bool revealNonce(Crypto::SwapNoteRole ourRole, Crypto::SwapNoteNonce& revealed, Crypto::DLEQProof& knowledgeProof);
+  bool acceptPeerNonce(Crypto::SwapNoteRole peerRole, const Crypto::PublicKey& point, const Crypto::PublicKey& hashedPoint,
+                       const Crypto::DLEQProof& knowledgeProof);
   bool partialResponse(const Crypto::EllipticCurveScalar& challenge, const Crypto::SecretKey& partialSecret,
                        Crypto::EllipticCurveScalar& response);
   bool readyForChallenge() const { return m_state.peerNonceAccepted && !m_state.nonceConsumed; }

@@ -217,16 +217,22 @@ bool SwapNoteSigner::acceptPeerCommitment(const Crypto::Hash& commitment) {
   return true;
 }
 
-bool SwapNoteSigner::revealNonce(Crypto::SwapNoteNonce& revealed) {
+bool SwapNoteSigner::revealNonce(Crypto::SwapNoteRole ourRole, Crypto::SwapNoteNonce& revealed,
+                                 Crypto::DLEQProof& knowledgeProof) {
   if (!m_state.prepared || !m_state.peerCommitmentKnown || m_state.nonceConsumed) return false;
+  const Crypto::Hash context = Crypto::swapNoteNonceProofContext(m_state.binding, m_state.noteIndex, ourRole, m_state.ourCommitment);
+  if (!Crypto::generateSwapNoteNonceProof(m_state.ourNonce, m_state.noteKey, context, knowledgeProof)) return false;
   revealed = ourPublicNonce();
   m_state.nonceRevealed = true;
   return true;
 }
 
-bool SwapNoteSigner::acceptPeerNonce(const Crypto::PublicKey& point, const Crypto::PublicKey& hashedPoint) {
+bool SwapNoteSigner::acceptPeerNonce(Crypto::SwapNoteRole peerRole, const Crypto::PublicKey& point,
+                                     const Crypto::PublicKey& hashedPoint, const Crypto::DLEQProof& knowledgeProof) {
   if (!m_state.peerCommitmentKnown || m_state.peerNonceAccepted) return false;
   if (!Crypto::isPrimeOrderPoint(point) || !Crypto::isPrimeOrderPoint(hashedPoint)) return false;
+  const Crypto::Hash context = Crypto::swapNoteNonceProofContext(m_state.binding, m_state.noteIndex, peerRole, m_state.peerCommitment);
+  if (!Crypto::checkSwapNoteNonceProof(point, hashedPoint, m_state.noteKey, context, knowledgeProof)) return false;
   const Crypto::Hash expected = Crypto::swapNoteNonceCommitment(m_state.binding, m_state.noteIndex, point, hashedPoint);
   if (!sameBytes(&expected, &m_state.peerCommitment, sizeof(Crypto::Hash))) return false;
   m_state.peerNonce.point = point;
@@ -394,7 +400,7 @@ bool makeNoteRingTerms(const Crypto::Hash& prefixHash, const SwapNoteRingMembers
   terms.ringKeys = ring.keys;
   terms.realIndex = ring.realIndex;
   terms.keyImage = note.keyImage;
-  terms.decoySeed = Crypto::swapNoteDecoySeed(sharedPoint, note.terms.binding, note.terms.noteIndex);
+  terms.decoySeed = Crypto::swapNoteDecoySeed(sharedPoint, note.terms.binding, note.terms.noteIndex, prefixHash);
   return true;
 }
 

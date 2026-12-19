@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "SwapDaemon/SwapNoteState.h"
 #include <string>
 #include <cstdint>
 #include <vector>
@@ -374,6 +375,12 @@ struct SwapParams {
   bool peerXmrKeysReceived = false;
   bool peerXmrShareReceived = false;
   bool xmrShareSent = false;
+
+  // How the XFG side is escrowed. Records written before the field existed
+  // take the format their amountProtocolVersion implies; new swaps split the
+  // escrow into notes.
+  EscrowFormat escrowFormat = EscrowFormat::NOTE_SPLIT;
+  NoteEscrowRecord noteEscrow;
 
   std::vector<uint8_t> encBlob;        // encrypted adaptorSecret blob (from disk)
   std::vector<uint8_t> encSecKeyBlob;  // encrypted ourSwapSecKey blob (from disk)

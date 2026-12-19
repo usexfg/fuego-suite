@@ -275,7 +275,7 @@ std::string SwapStateMachine::serialize() const {
   Common::JsonValue root(Common::JsonValue::OBJECT);
 
   // Serialization version — bump when adding new fields.
-  root.insert("serVersion", static_cast<int64_t>(6));
+  root.insert("serVersion", static_cast<int64_t>(7));
 
   root.insert("swapId", m_params.swapId);
   root.insert("pair", static_cast<int64_t>(static_cast<uint8_t>(m_params.pair)));
@@ -316,7 +316,11 @@ std::string SwapStateMachine::serialize() const {
   const bool musig2NonceLive = isNonZeroBytes(
       reinterpret_cast<const uint8_t*>(&m_params.musig2.ourSecNonce),
       sizeof(Crypto::Musig2SecNonce));
-  const bool needEnc = isNonZero(m_params.adaptorSecret) || isNonZero(m_params.ourSwapSecKey)
+  bool noteNonceLive = false;
+  for (const NoteEscrowNote& entry : m_params.noteEscrow.notes) {
+    noteNonceLive = noteNonceLive || (entry.signer.prepared && !entry.signer.nonceConsumed);
+  }
+  const bool needEnc = isNonZero(m_params.adaptorSecret) || noteNonceLive || isNonZero(m_params.ourSwapSecKey)
       || m_params.ringOurRound1MaterialValid || musig2NonceLive
       || isNonZero(m_params.xmrSpendSec) || isNonZero(m_params.xmrViewSec)
       || isNonZero(m_params.peerXmrSpendShare);
@@ -479,6 +483,18 @@ std::string SwapStateMachine::serialize() const {
   root.insert("musig2PeerPartialSigVerified",
               static_cast<int64_t>(m_params.musig2.peerPartialSigVerified ? 1 : 0));
 
+  root.insert("escrowFormat", static_cast<int64_t>(static_cast<uint8_t>(m_params.escrowFormat)));
+  if (m_params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+    NoteEscrowRecord record = m_params.noteEscrow;
+    record.format = m_params.escrowFormat;
+    Common::JsonValue noteJson;
+    const NonceSecretPacker pack = [&](const Crypto::SecretKey& secret, std::string& hexOut) {
+      return hasEncryptionKey() && packEncrypted(secret, hexOut);
+    };
+    if (!noteEscrowToJson(record, pack, noteJson)) return "";
+    root.insert("noteEscrow", noteJson);
+  }
+
   root.insert("createdAt", static_cast<int64_t>(m_createdAt));
   root.insert("updatedAt", static_cast<int64_t>(m_updatedAt));
   root.insert("recordVersion", static_cast<int64_t>(m_recordVersion));
@@ -502,7 +518,7 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   params.xfgAmount = static_cast<uint64_t>(root("xfgAmount").getInteger());
   const int64_t serVersion = root.contains("serVersion")
       ? root("serVersion").getInteger() : 0;
-  if (serVersion < 0 || serVersion > 6)
+  if (serVersion < 0 || serVersion > 7)
     throw std::runtime_error("unsupported swap record serialization version");
   if (serVersion >= 6) {
     if (!root("ctrAmount").isString() ||
@@ -726,6 +742,20 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   if (root.contains("musig2PeerPartialSigVerified"))
     params.musig2.peerPartialSigVerified = root("musig2PeerPartialSigVerified").getInteger() != 0;
 
+  params.escrowFormat = escrowFormatOfLegacyRecord(params.amountProtocolVersion);
+  if (serVersion >= 7) {
+    if (!root.contains("escrowFormat") || !root("escrowFormat").isInteger())
+      throw std::runtime_error("swap record without an escrow format");
+    const int64_t format = root("escrowFormat").getInteger();
+    if (format < 0 || format > 2)
+      throw std::runtime_error("unsupported swap escrow format");
+    params.escrowFormat = static_cast<EscrowFormat>(static_cast<uint8_t>(format));
+    if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+      if (!root.contains("noteEscrow") || !noteEscrowFromJson(root("noteEscrow"), params.noteEscrow))
+        throw std::runtime_error("invalid note escrow record");
+    }
+  }
+
   SwapStateMachine sm(params);
   sm.m_state = static_cast<SwapState>(static_cast<uint8_t>(root("state").getInteger()));
   // Older records did not persist claim attempts. Both the ordinary
@@ -774,6 +804,8 @@ void SwapStateMachine::decryptStoredSecret() {
     std::memcpy(encrypted.tag.data(), blob.data() + CHACHA8_NONCE_SIZE + SALT_SIZE + 32, TAG_SIZE);
     return SwapSecretEncryption::decrypt(encrypted, m_encryptionKey, out);
   };
+
+  restoreNoteEscrowSecrets(m_params.noteEscrow, unpack);
 
   if (!m_params.encBlob.empty() && unpack(m_params.encBlob, m_params.adaptorSecret)) {
     m_params.encBlob.clear();

@@ -238,7 +238,7 @@ add_library(NodeRpcProxy STATIC ${NodeRpcProxy})
 
 # Swap core library: shared by libRpc and the xfg-swapd binary
 # Active sources: adaptor-signature atomic swaps (v1)
-add_library(SwapNoteEscrowLib STATIC SwapDaemon/SwapNoteEscrow.cpp)
+add_library(SwapNoteEscrowLib STATIC SwapDaemon/SwapNoteEscrow.cpp SwapDaemon/SwapNoteState.cpp)
 target_include_directories(SwapNoteEscrowLib PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(SwapNoteEscrowLib PUBLIC Crypto CryptoNoteCore Common Serialization OpenSSL::Crypto)
 
@@ -412,6 +412,12 @@ target_link_libraries(test_ctr_lock_notice PRIVATE
 add_executable(test_note_peer_messages
     SwapDaemon/tests/test_note_peer_messages.cpp)
 target_link_libraries(test_note_peer_messages PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
+# Note-split escrow record: persistence, nonce secrecy, migration, restart rules.
+add_executable(test_swap_note_state
+    SwapDaemon/tests/test_swap_note_state.cpp)
+target_link_libraries(test_swap_note_state PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
 # HashedTimelock registry runtime-code pin (remediation R3).
@@ -1288,6 +1294,7 @@ set(_TEST_DAEMON_TARGETS
     test_utxo_htlc_spv
     test_ctr_lock_notice
     test_note_peer_messages
+    test_swap_note_state
     test_htlc_registry_pin
     test_swap_keystore
     test_spv_chain_rules

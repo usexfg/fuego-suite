@@ -210,13 +210,11 @@ const SwapXFG = (() => {
     if (typeof MaisonTypeface !== 'undefined') MaisonTypeface.init();
     initOracleChart();
     initChainSelect();
-    initBridgeForm();
     initOrdergraphShell();
     initFilterHandlers();
 
     loadOffersAndSwaps();
     loadChainRates();
-    loadSPVStatus();
     loadWalletBalance();
 
     App.on('swap_update', (data) => {
@@ -289,11 +287,14 @@ const SwapXFG = (() => {
       const c = CHAIN_INFO[k];
       return `<div class="ordergraph-axis-cell empty" data-chain="${k}">
         <div class="ordergraph-depth"><i style="width:0%;background:${c.color}"></i></div>
+        <img class="ordergraph-axis-logo" src="${escapeAttr(c.icon)}" alt=""
+             data-fallback-label="${escapeAttr(c.ticker)}" data-fallback-color="${escapeAttr(c.color)}">
         <div class="chain-name">${escapeHtml(c.name)}</div>
         <div class="chain-ticker">${escapeHtml(c.ticker)}</div>
         <div class="chain-count">0</div>
       </div>`;
     }).join('');
+    bindImageFallbacks(axis);
   }
 
   // ── Oracle Chart ──
@@ -339,9 +340,11 @@ const SwapXFG = (() => {
       lineWidth: 1, priceLineVisible: false,
       lastValueVisible: true, priceLineStyle: 2
     });
-    new ResizeObserver(() => {
-      if (oracleChart && container) oracleChart.applyOptions({ width: container.clientWidth });
-    }).observe(container);
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (oracleChart && container) oracleChart.applyOptions({ width: container.clientWidth });
+      }).observe(container);
+    }
 
     App.on('theme', () => {
       if (!oracleChart) return;
@@ -422,6 +425,7 @@ const SwapXFG = (() => {
   }
 
   function bindImageFallbacks(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
     root.querySelectorAll('img[data-fallback-label]').forEach(img => {
       const label = img.dataset.fallbackLabel || '?';
       const color = img.dataset.fallbackColor || '#555566';
@@ -448,13 +452,6 @@ const SwapXFG = (() => {
       ? info.ticker
       : `${info.ticker} · ${info.implementation === 'staged' ? 'staged' : 'setup required'}`;
     updateEstimate();
-  }
-
-  function initBridgeForm() {
-    const xfgAmount = document.getElementById('bridge-amount');
-    const ctrAmount = document.getElementById('ctr-amount');
-    if (xfgAmount) xfgAmount.addEventListener('input', updateEstimate);
-    if (ctrAmount) ctrAmount.addEventListener('input', updateEstimate);
   }
 
   function formatAtomicUnits(amount, decimals) {
@@ -541,6 +538,19 @@ const SwapXFG = (() => {
     offers = rawOffers.map(normalizeOffer).filter(o =>
       o.pairKey && CHAIN_INFO[o.pairKey]?.ready && o.remaining > 0);
 
+    // A refresh can fill or expire the selected offer. Never leave its details
+    // in the form when it no longer exists.
+    if (selectedOfferId && !offers.some(o => o.offerId === selectedOfferId)) {
+      selectedOfferId = null;
+      const summary = document.getElementById('selected-offer-summary');
+      if (summary) { summary.hidden = true; summary.textContent = ''; }
+      const bridgeAmount = document.getElementById('bridge-amount');
+      if (bridgeAmount) bridgeAmount.value = '';
+      const ctrAmount = document.getElementById('ctr-amount');
+      if (ctrAmount) ctrAmount.value = '';
+      updateEstimate();
+    }
+
     // Recompute fair % after height/oracle
     offers.forEach(o => { o.fairPct = fairPctFor(o.pairKey, o.rateXfgPerCtr); });
 
@@ -598,8 +608,10 @@ const SwapXFG = (() => {
 
     const countEl = document.getElementById('offer-count');
     const depthEl = document.getElementById('total-depth-badge');
+    const emptyEl = document.getElementById('ordergraph-empty');
     if (countEl) countEl.textContent = `${visibleOffers.length} Open`;
     if (depthEl) depthEl.textContent = `${formatAtomicUnits(totalDepth, 7)} XFG Depth`;
+    if (emptyEl) emptyEl.hidden = visibleOffers.length > 0;
 
     const maxAbs = 15;
 
@@ -639,6 +651,8 @@ const SwapXFG = (() => {
         el.style.background = info.color;
         el.style.opacity = String(opacity);
         el.setAttribute('role', 'button');
+        el.setAttribute('aria-label',
+          `${o.isSell ? 'Sell' : 'Buy'} XFG offer, ${formatAtomicUnits(o.remainingAtomic, 7)} XFG remaining, ${info.ticker || o.pairKey}`);
         el.tabIndex = 0;
         const img = document.createElement('img');
         setImageSource(img, logo, o.isSell ? 'XFG' : info.ticker, o.isSell ? '#ff6b35' : info.color);
@@ -746,7 +760,7 @@ const SwapXFG = (() => {
                 <div class="ob-title">${escapeHtml(side)} · ${escapeHtml(info.name)}</div>
                 <div class="ob-sub">${escapeHtml(idShort)}${o.isSoftOrder ? ' · soft order' : ''}</div>
               </div>
-              <span class="badge ${o.isSell ? 'badge-firegold' : 'badge-blue'}">${o.isSell ? "Release XFG" : "Acquire XFG"}</span>
+              <span class="badge ${o.isSell ? 'badge-firegold' : 'badge-blue'}">${o.isSell ? "Sell XFG" : "Buy XFG"}</span>
             </div>
             <div class="ob-grid">
               <div><span class="k">Remaining</span><span class="v">${formatAtomicUnits(o.remainingAtomic, 7)} XFG</span></div>
@@ -943,35 +957,32 @@ const SwapXFG = (() => {
   // ── Chain Rates & SPV ──
 
   async function loadChainRates() {
+    const tbody = document.getElementById('chain-rates');
+    if (!tbody) return;
     try {
       const data = await App.daemonGet('/getswapprice');
-      if (data && data.prices) {
-        oraclePrices = data.prices;
-        const tbody = document.getElementById('chain-rates');
-        tbody.innerHTML = Object.entries(data.prices).map(([chain, info]) => {
-          const key = pairKeyFromIndex(chain) || chain;
-          const ci = CHAIN_INFO[key] || { icon: '', color: '#888', ticker: chain };
+      const implied = Array.isArray(data && data.pairImplied) ? data.pairImplied : [];
+      if (implied.length) {
+        tbody.innerHTML = implied.map(entry => {
+          const key = pairKeyFromIndex(entry.pair) || String(entry.pair);
+          const ci = CHAIN_INFO[key] || { icon: '', color: '#888888', ticker: key };
+          const usd = Number(entry.impliedUsd);
           return `<tr>
-            <td><img src="${ci.icon || ''}" alt="" data-fallback-label="${escapeAttr(ci.ticker)}" data-fallback-color="${ci.color || '#888888'}" style="width:16px;height:16px;border-radius:50%;vertical-align:middle;margin-right:6px;object-fit:contain;">${escapeHtml(ci.ticker)}</td>
-            <td style="text-align:right">${info.price != null ? App.fmtPrice(info.price) : '—'}</td>
-            <td style="text-align:right">${info.spread != null ? App.fmtPct(info.spread) : '—'}</td>
+            <td><img src="${escapeAttr(ci.icon)}" alt="" data-fallback-label="${escapeAttr(ci.ticker)}" data-fallback-color="${escapeAttr(ci.color)}" style="width:16px;height:16px;border-radius:50%;vertical-align:middle;margin-right:6px;object-fit:contain;">${escapeHtml(ci.ticker)}</td>
+            <td class="ta-end">${Number.isFinite(usd) ? '$' + usd.toFixed(4) : '—'}</td>
+            <td class="ta-end muted">USD</td>
           </tr>`;
         }).join('');
         bindImageFallbacks(tbody);
-        // refresh fair positions if we have offers
-        if (offers.length) {
-          offers.forEach(o => { o.fairPct = fairPctFor(o.pairKey, o.rateXfgPerCtr); });
-          renderOrdergraph();
-          renderOrderbook();
-        }
+        return;
       }
+      const rate = Number(data && data.compositeRate);
+      tbody.innerHTML = Number.isFinite(rate) && rate > 0
+        ? `<tr><td>Composite</td><td class="ta-end">${rate.toFixed(7)}</td><td class="ta-end muted">XFG/CTR</td></tr>`
+        : '<tr><td class="muted pad-md">No swap prices reported yet.</td><td></td><td></td></tr>';
     } catch {
-      // offline
+      tbody.innerHTML = '<tr><td class="muted pad-md">Swap daemon unreachable.</td><td></td><td></td></tr>';
     }
-  }
-
-  function loadSPVStatus() {
-    App.on('spv_status', updateSPVFromWS);
   }
 
   function updateSPVFromWS(data) {

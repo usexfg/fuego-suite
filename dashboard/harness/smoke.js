@@ -160,7 +160,8 @@ function buildDom(html) {
   };
 
   const nav = { clipboard: { writeText: () => Promise.resolve() }, platform: 'MacIntel', userAgent: 'harness', language: 'en-US' };
-  global.navigator = nav;
+  // Node >= 21 exposes a getter-only global `navigator`; plain assignment throws.
+  Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true, writable: true });
   global.window = {
     addEventListener() {},
     location: { protocol: 'http:', host: '127.0.0.1:18918', platform: 'MacIntel', href: 'http://127.0.0.1:18918/' },
@@ -236,8 +237,13 @@ const THEMES = ['maison', 'fulltrade', 'reference'];
 // The typeface rules must all be scoped to the maison register, and every family
 // they name must have a matching @font-face, or the switch silently falls back.
 (function checkTypefaceCss() {
+  // A sheet may import another; checks run against the flattened text so a
+  // theme can live in one file without the harness losing sight of it.
+  const readSheet = sheet => fs.readFileSync(path.join(ROOT, 'css', sheet), 'utf8')
+    .replace(/@import\s+url\("([^"]+)"\);/g,
+      (_, imported) => fs.readFileSync(path.join(ROOT, 'css', imported), 'utf8'));
   for (const sheet of ['style.css', 'hearthtest.css']) {
-    const css = fs.readFileSync(path.join(ROOT, 'css', sheet), 'utf8');
+    const css = readSheet(sheet);
     // Capture the FULL selector, not just the attribute fragment — otherwise a
     // rule that forgets [data-theme="maison"] would still be counted as scoped.
     const rules = [...css.matchAll(/([^{}]*\[data-typeface="([a-z]+)"\])\s*\{([^}]*)\}/g)];

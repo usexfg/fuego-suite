@@ -66,7 +66,6 @@ const App = (() => {
 
     ws.onopen = () => {
       console.log('[ws] connected');
-      updateStatusDot('ws', true);
     };
 
     ws.onmessage = (evt) => {
@@ -80,7 +79,6 @@ const App = (() => {
 
     ws.onclose = () => {
       console.log('[ws] disconnected, reconnecting in 3s');
-      updateStatusDot('ws', false);
       wsReconnectTimer = setTimeout(connectWS, 3000);
     };
 
@@ -205,20 +203,22 @@ const App = (() => {
   function copyToClipboard(text) {
     navigator.clipboard.writeText(text).then(() => {
       showToast('Copied to clipboard');
-    });
+    }).catch(() => showToast('Copy failed'));
   }
 
+  let toastTimer = null;
   function showToast(msg) {
     let toast = document.getElementById('app-toast');
     if (!toast) {
       toast = document.createElement('div');
       toast.id = 'app-toast';
-      toast.style.cssText = 'position:fixed;bottom:24px;right:24px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border);padding:10px 16px;border-radius:6px;font-size:13px;z-index:9999;transition:opacity 0.3s;opacity:0;';
+      toast.style.cssText = 'opacity:0;';
       document.body.appendChild(toast);
     }
     toast.textContent = msg;
     toast.style.opacity = '1';
-    setTimeout(() => { toast.style.opacity = '0'; }, 2000);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.style.opacity = '0'; }, 2000);
   }
 
   // ── Health Polling ──

@@ -28,7 +28,7 @@ test('buy XFG spends HEAT and sell XFG spends XFG', () => {
   assert.equal(buy.outputAsset, 'XFG');
   const sell = HearthOrder.market(1, '2.5', { expected_output: 10000000 });
   assert.equal(sell.params.direction, 0);
-  assert.equal(sell.outputAsset, 'HEAT');
+  assert.equal(sell.outputAsset, 'HΞ∆Ŧ');
   assert.throws(() => HearthOrder.market(0, '1', { expected_output: 0 }), /no exact/);
 });
 
@@ -65,8 +65,8 @@ test('the Hearth preview never exposes an execution method', async () => {
   };
   try {
     await HearthOrder._ui.showOrderPreview();
-    assert.match(node('order-modal-details').innerHTML, /2.5 HEAT/);
-    assert.match(node('order-modal-details').innerHTML, /inspection only/);
+    assert.match(node('order-modal-details').innerHTML, /2.5 HΞ∆Ŧ/);
+    assert.match(node('order-modal-details').innerHTML, /review only/);
     assert.equal(HearthOrder._ui.executeOrder, undefined);
   } finally {
     global.document = originalDocument;
@@ -126,7 +126,7 @@ test('quoted AMM preview is read-only and uses the live daemon quote', async () 
     node('order-amount').value = '2.5';
     await HearthOrder._ui.showOrderPreview();
     assert.match(node('order-modal-details').innerHTML, /1.25 XFG/);
-    assert.match(node('order-modal-details').innerHTML, /inspection only/);
+    assert.match(node('order-modal-details').innerHTML, /read-only/);
     assert.equal(quotes.length, 1);
     assert.deepEqual(quotes[0], { input_amount: 25000000, direction: 1 });
     assert.equal(HearthOrder._ui.executeOrder, undefined);

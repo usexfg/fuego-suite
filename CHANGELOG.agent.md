@@ -1,3 +1,36 @@
+## Dashboard: Terminal register, plain-language copy, click-path fixes
+
+**Started**: 2026-12-19
+**Agent**: SubQ Savant 1.4 Free (OpenCode)
+**Status**: DONE (verified in the in-app browser at 1000px in all three registers and at 375px in the Terminal register; unit tests and smoke harness pass)
+**Scope**: `dashboard/{main.go,harness/smoke.js,tests/hearth_order.test.cjs}`, `dashboard/static/{hearth,hearthtest,swapxfg}.html`, `dashboard/static/css/{style.css,hearthtest.css}`, `dashboard/static/js/{app,hearth,hearthtest,swapxfg,theme-boot}.js`
+
+Owner requests: fix the dashboard UI/UX, keep the charts, simplify the ordergraph (chain logos were invisible), stop the mansion/butler copy and never show "house" in the UI, and make one of the three themes industrial-brutalist with emerald teal in place of red. A parallel subagent audited every clickable surface.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Copy pass across all three pages and JS: plain trading terms (Buy/Sell, Limit order/Market, Preview order), HEAT spelled normally, no salon/atelier/maison wording and no "house" anywhere; theme labels Quiet/Warm/Terminal | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 2 | Terminal register rebuilt as tactical telemetry: emerald phosphor accent (`--accent: #17c98f`) replacing hazard red, white-phosphor ink, 90° corners, CRT scanlines, ASCII framing, inverted phosphor controls, macro spot numeral | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 3 | `hearthtest.css` consolidated to an `@import` of `style.css` plus the bench banner (was a 1,958-line near-duplicate) | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 4 | Ordegraph: sized the marker `<img>` (it rendered at natural size inside a 7px dot), added chain logos to the axis (the 20px strip clipped its own labels), added an explicit empty state | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 5 | Chart overlays: caption moved to an in-flow status strip, indicators above the plot, drawing tools off the price axis; nav made responsive (badges/status words shed, page tabs get their own row) | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 6 | Click-path audit fixes: `/network_summary` → `/get_network_summary`; wallet poller JSON tags; ordergraph marker `pointer-events`; theme boot moved out of the CSP-blocked inline script; modal Escape/backdrop + dialog semantics; stale offer selection; duplicate SPV listener; listeners on readonly inputs; toast timer; clipboard failure; bench epoch math; touch targets; smoke harness `navigator` and CSS-import handling | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 7 | Restored the HΞ∆Ŧ glyph everywhere HΞ∆Ŧ is displayed (labels, values, order previews, tooltips, toasts); plain "HEAT" remains only in internal identifiers | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 8 | Hearth page rebuilt to the fireplace layout of the unserved `dashboard/hearth.html` prototype: mantelpiece register, stone bid/ask flanks, firebox with chart and ticket, floor slab; tokenised so Quiet, Warm and Terminal all work, single-column below 1000px | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 9 | Removed the stray `dashboard/dashboard` Go build artifact (a duplicate of the canonical, gitignored `dashboard/fuego-dashboard` binary) | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 10 | High-end visual pass on the fireplace: double-bezel shell/core with concentric radii, nested CTA with a trailing mark in its own circle, staggered settle motion, and a fluid easing token replacing every `linear` transition | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+| 11 | Colour and typography pass: WCAG audit of all three registers (dim ink and error red lifted until every text token clears 4.5:1), one filled action per view, translucent material nav with reduced-transparency fallback, 44px coarse-pointer targets, 16px mobile inputs, `font-variant-numeric` replaces the raw OpenType tag, balanced/pretty wrapping, and an `h1` on the Hearth page | SubQ Savant 1.4 Free | 2026-12-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `go build ./...` exit 0 in `dashboard/`; `node --check static/js/*.js` passes for every file | SubQ Savant 1.4 Free 2026-12-19 |
+| Tests pass | `node --test tests/hearth_order.test.cjs tests/swapxfg_pairs.test.cjs` 10/10; `node harness/smoke.js` → "all pages initialise cleanly in every register"; browser render verified at 1000px (Quiet, Warm, Terminal) and 375px (Terminal); fireplace verified at 1000px in Terminal and Warm and at 720px in Terminal; WCAG audit script over the three token blocks reports no text token below 4.5:1 on any surface it renders on | SubQ Savant 1.4 Free 2026-12-19 |
+| All tasks done | DONE | SubQ Savant 1.4 Free 2026-12-19 |
+
+Note: the `okoc` skill is not installed in this environment. The gates it enforces were applied by hand: surgical scope, the changelog entry above, stated assumptions, and verification with checks that can fail. The hotfix-branch merge was offered and skipped by owner choice (25 conflicting files, no dashboard changes in it).
+
+---
+
 ## Charming app: center the TVL hero value (rev 45)
 
 **Started**: 2026-12-19

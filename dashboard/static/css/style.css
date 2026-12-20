@@ -153,6 +153,7 @@
   --z-hud: 10;
   --z-pop: 20;
   --z-chrome: 50;
+  --z-grain: 60;
   --z-modal: 100;
   --z-toast: 900;
   --glow: none;
@@ -164,7 +165,8 @@
   /* The soft ring around a status lamp. Purely cosmetic, so a register can
      zero it. */
   --halo: 0 0 0 3px var(--ok-tint);
-  --transition: 80ms linear;
+  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+  --transition: 180ms var(--ease-fluid);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -179,6 +181,7 @@
   --surface-hover: #15161b;
   --surface-active: #1c1d23;
   --surface-inset: #030304;
+  --surface-veil: rgba(10, 10, 12, 0.82);
 
   --ink-100: rgba(255, 255, 255, 1.00);
   --ink-90: rgba(255, 255, 255, 0.88);
@@ -226,7 +229,7 @@
 
   --ok: #2f9e63; --ok-tint: rgba(47, 158, 99, 0.10);
   --warn: #b8932f; --warn-tint: rgba(184, 147, 47, 0.10);
-  --bad: #d9503f; --bad-tint: rgba(196, 69, 61, 0.10);
+  --bad: #e96653; --bad-tint: rgba(233, 102, 83, 0.10);
   --rate: #bfa470;
 
   --radius-card: 8px; --radius-ctl: 6px; --radius-pill: 8px;
@@ -234,7 +237,7 @@
   --fs-input: 12px; --fw-input: 500; --fs-display: 19px;
   --glow: none;
   --cta-fill: none;
-  --transition: 80ms linear;
+  --transition: 140ms var(--ease-fluid);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -249,12 +252,13 @@
   --surface-hover:  #262838;
   --surface-active: #2e3040;
   --surface-inset:  #121319;
+  --surface-veil:   rgba(26, 27, 35, 0.82);
 
   --ink-100: #ffffff;
   --ink-90: #f2f2f5;
   --ink-70: #b8b8c0;
-  --ink-50: #9a9aa4;
-  --ink-30: #86868f;
+  --ink-50: #a8a8b2;
+  --ink-30: #9a9aa2;
   --ink-20:  #4a4a52;
 
   --hairline:      rgba(255, 255, 255, 0.12);
@@ -292,7 +296,7 @@
 
   --ok: #4caf50; --ok-tint: rgba(76, 175, 80, 0.14);
   --warn: #ffa726; --warn-tint: rgba(255, 167, 38, 0.14);
-  --bad: #ef5350; --bad-tint: rgba(239, 83, 80, 0.14);
+  --bad: #ff7b70; --bad-tint: rgba(255, 123, 112, 0.14);
   --rate: #8bc34a;
 
   --radius-card: 16px;
@@ -314,7 +318,7 @@
   --cta-fill: linear-gradient(135deg, #ff8a5c 0%, #ff5f28 100%);
   --cta-ink: #14100a;   /* 6.24:1 on the fill's dark stop; white was 3.03:1 */
   --halo: 0 0 0 3px var(--accent-tint);
-  --transition: 120ms ease;
+  --transition: 200ms var(--ease-fluid);
 }
 
 
@@ -324,111 +328,98 @@
 
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   THEME — REFERENCE
-   The doctrine applied without compromise. This register is the specification
-   itself, not a house variation of it:
+   THEME — TERMINAL  (data-theme="reference")
+   Tactical telemetry. A deactivated CRT: white-phosphor ink on near-black,
+   one emerald-teal phosphor standing in for the hazard red, 90° corners,
+   visible compartments, and micro metadata set against macro numerals.
 
-     · zero radius on every element, without exception
-     · no shadows anywhere — not on cards, not on modals, not on popovers
-     · no gradients on any surface; the call to action is flat
-     · hairline gaps do the structural work, the 1px-gap grid pattern
-     · two chromatic hues for direction, one accent, everything else neutral
-     · the canvas sits at 3-6% brightness, not 0% and not 10%
-     · five elevation levels, each a single brightness increment
-     · density over decoration: 20px rows, 4-8px panel padding, 11-12px data
+   The register id stays "reference" so stored preferences keep working;
+   only the mood it names has changed.
 
-   Palette: Tokyo Night, re-stepped to the doctrine's canvas band. The three
-   tiers that already cleared 4.5:1 are TN's own values, kept for the palette's
-   character; the two that failed were lifted along TN's 229deg foreground hue
-   until they cleared, and the bottom three step down in saturation so they
-   recede rather than compete. The doctrine's own opacity table (40-50%,
-   20-30%) cannot clear 4.5:1 on a near-black canvas — that is an internal
-   tension in the spec, and the accessibility section wins.
-
-   Direction: warm rises, cool falls. Held across every register on purpose —
-   a change of mood must never change what a colour means.
+   Direction: emerald phosphor rises, muted steel falls. Held across every
+   register on purpose so a change of mood never changes what a colour means.
    ═══════════════════════════════════════════════════════════════════════════ */
 [data-theme="reference"] {
-  /* Canvas 3-6%: TN's own #1a1b26 is ~10%, well above the doctrine's band. */
-  --surface-base:   #0a0a0f;
-  --surface-panel:  #0e0e15;
-  --surface-raised: #13131c;
-  --surface-hover:  #191924;
-  --surface-active: #20202c;
-  --surface-inset:  #07070c;
+  /* Deactivated CRT, not pure black. Five elevation steps, one brightness
+     increment each. */
+  --surface-base:   #0a0a0a;
+  --surface-panel:  #0e0e0e;
+  --surface-raised: #131313;
+  --surface-hover:  #191919;
+  --surface-active: #1f1f1f;
+  --surface-inset:  #060606;
+  --surface-veil:   rgba(14, 14, 14, 0.82);
 
-  /* Five distinct tiers, each solved to clear 4.5:1 on --surface-raised,
-     the lightest surface these inks actually render on. No selector puts
-     ink text on --surface-hover/--surface-active, so those do not bind. */
-  --ink-100: #bbc6f4;
-  --ink-90:  #9daceb;
-  --ink-70:  #8091d7;
-  --ink-50:  #7281c3;
-  --ink-30:  #707cae;
-  --ink-20:  rgba(152, 160, 200, 0.14); /* decorative only — never text */
+  /* White phosphor, six tiers. */
+  --ink-100: #eaeae5;
+  --ink-90:  #d9d9d3;
+  --ink-70:  #b6b6b0;
+  --ink-50:  #91918b;
+  --ink-30:  #87877f;
+  --ink-20:  rgba(234, 234, 229, 0.14); /* decorative only — never text */
 
-  --hairline:      rgba(152, 160, 200, 0.11);
-  --hairline-soft: rgba(152, 160, 200, 0.06);
-  --hairline-lit:  rgba(152, 160, 200, 0.20);
-  --trim:          rgba(152, 160, 200, 0.11);
-  --trim-bright:   rgba(152, 160, 200, 0.20);
+  --hairline:      rgba(234, 234, 229, 0.16);
+  --hairline-soft: rgba(234, 234, 229, 0.08);
+  --hairline-lit:  rgba(234, 234, 229, 0.30);
+  --trim:          rgba(234, 234, 229, 0.16);
+  --trim-bright:   rgba(234, 234, 229, 0.30);
 
-  /* Directional: Tokyo Night's red and blue, warm rising and cool falling. */
-  --dir-up:        #f7768e;
-  --dir-up-bright: #ff8fa3;
-  --dir-up-mid:    rgba(247, 118, 142, 0.66);
-  --dir-up-line:   rgba(247, 118, 142, 0.34);
-  --dir-up-tint:   rgba(247, 118, 142, 0.10);
-  --dir-up-ghost:  rgba(247, 118, 142, 0.045);
+  /* Directional: emerald phosphor rises, muted steel falls. */
+  --dir-up:        #1fbf87;
+  --dir-up-bright: #3ee6ab;
+  --dir-up-mid:    rgba(31, 191, 135, 0.66);
+  --dir-up-line:   rgba(31, 191, 135, 0.38);
+  --dir-up-tint:   rgba(31, 191, 135, 0.12);
+  --dir-up-ghost:  rgba(31, 191, 135, 0.05);
 
-  --dir-down:        #7aa2f7;
-  --dir-down-bright: #93b5f9;
-  --dir-down-mid:    rgba(122, 162, 247, 0.66);
-  --dir-down-line:   rgba(122, 162, 247, 0.34);
-  --dir-down-tint:   rgba(122, 162, 247, 0.10);
-  --dir-down-ghost:  rgba(122, 162, 247, 0.045);
+  --dir-down:        #7c8f99;
+  --dir-down-bright: #a3b6c0;
+  --dir-down-mid:    rgba(124, 143, 153, 0.66);
+  --dir-down-line:   rgba(124, 143, 153, 0.38);
+  --dir-down-tint:   rgba(124, 143, 153, 0.12);
+  --dir-down-ghost:  rgba(124, 143, 153, 0.05);
 
-  /* The one permitted non-directional hue. Tokyo Night's yellow, held at low
-     saturation so it is never mistaken for either direction. */
-  --accent:        #e0af68;
-  --accent-bright: #eec488;
-  --accent-mid:    rgba(224, 175, 104, 0.60);
-  --accent-line:   rgba(224, 175, 104, 0.32);
-  --accent-tint:   rgba(224, 175, 104, 0.09);
-  --accent-ghost:  rgba(224, 175, 104, 0.04);
+  /* The one emissive hue. Emerald teal phosphor replaces hazard red. */
+  --accent:        #17c98f;
+  --accent-bright: #3ee6ab;
+  --accent-mid:    rgba(23, 201, 143, 0.62);
+  --accent-line:   rgba(23, 201, 143, 0.38);
+  --accent-tint:   rgba(23, 201, 143, 0.12);
+  --accent-ghost:  rgba(23, 201, 143, 0.05);
 
-  --flame:        #7dcfff;
-  --flame-bright: #a5dcfb;
-  --flame-line:   rgba(125, 207, 255, 0.32);
-  --flame-tint:   rgba(125, 207, 255, 0.09);
+  --flame:        #9ef2d4;
+  --flame-bright: #c6f7e6;
+  --flame-line:   rgba(158, 242, 212, 0.38);
+  --flame-tint:   rgba(158, 242, 212, 0.12);
 
-  --ok: #9ece6a; --ok-tint: rgba(158, 206, 106, 0.10);
-  --warn: #e0af68; --warn-tint: rgba(224, 175, 104, 0.10);
-  --bad: #f7768e; --bad-tint: rgba(247, 118, 142, 0.10);
-  --rate: #e0af68;
+  --ok: #17c98f; --ok-tint: rgba(23, 201, 143, 0.10);
+  --warn: #d8a02a; --warn-tint: rgba(216, 160, 42, 0.10);
+  --bad: #ef6a56; --bad-tint: rgba(239, 106, 86, 0.10);
+  --rate: #9ef2d4;
 
-  /* Geometry: zero radius, and the density the doctrine asks for. */
+  /* Geometry: 90 degrees everywhere, dense terminal scale. */
   --radius-card: 0;
   --radius-ctl: 0;
   --radius-pill: 0;
-  --h-nav: 28px;
-  --h-header: 22px;
+  --h-nav: 30px;
+  --h-header: 24px;
   --h-input: 24px;
-  --h-cta: 24px;
+  --h-cta: 26px;
   --h-row: 20px;
   --fs-label: 10px;
   --fs-data: 11px;
   --fs-ctl: 10px;
   --fs-input: 12px;
   --fw-input: 500;
-  --fs-display: 16px;
+  --fs-display: 18px;
   --pad-panel: var(--space-sm);
-  --glow: none;                 /* zero shadows, as specified */
-  --cta-fill: none;             /* flat action, no gradient */
+  --glow: none;
+  --cta-fill: none;
+  --cta-ink: var(--surface-base);
   --shadow-modal: none;
   --shadow-pop: none;
-  --halo: none;                 /* not even the status-lamp ring */
-  --transition: 60ms linear;    /* under 100ms; state changes read as instant */
+  --halo: none;
+  --transition: 120ms var(--ease-fluid);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -444,6 +435,7 @@ html, body {
   line-height: 1.4;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   transition: background var(--transition), color var(--transition);
 }
 
@@ -454,7 +446,6 @@ html, body {
 .form-input, .code-block, .bridge-input-group, .rf-value, tbody td, .value-lg,
 .value-output, .value-xl {
   font-variant-numeric: tabular-nums lining-nums;
-  font-feature-settings: 'tnum' 1, 'lnum' 1;
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; border-radius: 0; }
@@ -498,6 +489,9 @@ html, body {
   height: var(--h-nav);
   padding: 0 var(--space-md);
   background: var(--surface-panel);
+  background: var(--surface-veil, var(--surface-panel));
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
   border-bottom: var(--hair) solid var(--trim);
   position: sticky;
   top: 0;
@@ -539,12 +533,13 @@ html, body {
   white-space: nowrap;
 }
 
-.nav-links-wrap { display: flex; align-items: stretch; flex: 1; min-width: 0; }
+.nav-links-wrap { display: flex; align-items: stretch; flex: 1; min-width: 0; overflow: hidden; }
 .nav-link {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 1px;
+  min-width: 0;
   padding: 0 var(--space-lg);
   border-right: var(--hair) solid var(--hairline-soft);
   text-decoration: none;
@@ -552,6 +547,7 @@ html, body {
   border-radius: 0;
   transition: background var(--transition), color var(--transition);
 }
+.nav-link > span { overflow: hidden; text-overflow: ellipsis; }
 .nav-link:hover { background: var(--surface-hover); color: var(--ink-90); }
 .nav-link.active {
   color: var(--ink-100);
@@ -1030,12 +1026,15 @@ html, body {
 
 .hearth-chart-wrap {
   position: relative;
+  display: flex;
+  flex-direction: column;
   height: clamp(300px, 46vh, 520px);
   background: var(--surface-inset);
   border: var(--hair) solid var(--hairline);
   border-radius: var(--radius-card);
   overflow: hidden;
 }
+.hearth-chart-wrap .chart-container { flex: 1 1 auto; min-height: 0; height: auto; }
 .chart-container { width: 100%; height: 100%; }
 
 .chart-crosshair {
@@ -1062,10 +1061,12 @@ html, body {
 .chart-crosshair #ch-time { margin-left: auto; }
 
 .chart-indicators {
-  position: absolute;
-  top: var(--space-sm); right: var(--space-md);
+  order: -1;
   display: flex;
   gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-md);
+  background: var(--surface-panel);
+  border-bottom: var(--hair) solid var(--hairline);
   z-index: var(--z-hud);
 }
 .ind-btn {
@@ -1099,9 +1100,10 @@ html, body {
 
 .chart-drawing-tools {
   position: absolute;
-  top: 36px; right: var(--space-md);
+  left: var(--space-md);
+  bottom: 48px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: var(--space-xs);
   z-index: var(--z-hud);
 }
@@ -1128,21 +1130,23 @@ html, body {
 /* The pool chart shows either the live HΞΔŦ-per-XFG feed or the real XFG/USD
    archive. Those are different units, so the caption is the unit declaration —
    it moves to the right edge because the crosshair OHLC readout owns the left. */
+/* The unit declaration is a status strip under the plot, never an overlay:
+   it is the one label that must stay readable at every width. */
 .chart-caption {
-  position: absolute;
-  top: var(--space-sm);
-  right: var(--space-md);
-  z-index: var(--z-hud);
-  max-width: 62%;
-  padding: 2px var(--space-sm);
+  order: 5;
+  flex: 0 0 auto;
+  max-width: none;
+  padding: 2px var(--space-md);
   font-family: var(--font-mono);
   font-size: var(--fs-label);
   line-height: 1.4;
   letter-spacing: 0.06em;
   color: var(--ink-50);
-  background: var(--surface-active);
-  border: var(--hair) solid var(--hairline-lit);
-  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+  border-top: var(--hair) solid var(--hairline);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
 }
 
@@ -1334,6 +1338,11 @@ select.form-input { cursor: pointer; }
   padding: var(--space-xl);
 }
 .modal-overlay.active { display: flex; }
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.modal-overlay.active .modal { animation: modal-in 240ms var(--ease-fluid) both; }
 .modal {
   width: 100%;
   max-width: 480px;
@@ -1475,7 +1484,7 @@ select.form-input { cursor: pointer; }
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  width: 66px;
+  width: 74px;
   padding: var(--space-sm) var(--space-sm) var(--space-sm) 0;
   flex-shrink: 0;
   text-align: right;
@@ -1485,7 +1494,7 @@ select.form-input { cursor: pointer; }
 }
 .equator-label {
   font-size: var(--fs-label);
-  letter-spacing: 0.10em;
+  letter-spacing: 0.04em;
   color: var(--accent-mid);
   text-transform: uppercase;
   font-weight: 600;
@@ -1525,17 +1534,13 @@ select.form-input { cursor: pointer; }
 }
 .ordergraph-depth {
   position: absolute;
-  left: 1px; right: 1px;
+  left: 0; right: 0; bottom: 0;
+  height: 2px;
   background: var(--dir-up-ghost);
   border-top: var(--hair) solid var(--dir-up-line);
-  border-radius: var(--radius-ctl) var(--radius-ctl) 0 0;
   pointer-events: none;
 }
-.ordergraph-depth.neg {
-  background: var(--dir-down-ghost);
-  border-top-color: var(--dir-down-line);
-  border-radius: 0 0 var(--radius-ctl) var(--radius-ctl);
-}
+.ordergraph-depth > i { display: block; height: 100%; }
 .ordergraph-marker {
   position: absolute;
   width: 7px; height: 7px;
@@ -1544,12 +1549,25 @@ select.form-input { cursor: pointer; }
   border-radius: 50%;
   background: var(--accent);
   z-index: 3;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+/* The marker's whole point is the chain mark inside it. Without an explicit
+   box the <img> renders at its natural size and bursts the marker. */
+.ordergraph-marker img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
   pointer-events: none;
 }
 .ordergraph-axis {
   display: flex;
   gap: 1px;
-  height: 20px;
+  height: 52px;
   margin-top: var(--space-xs);
   background: var(--surface-panel);
   border: var(--hair) solid var(--hairline-soft);
@@ -1557,16 +1575,62 @@ select.form-input { cursor: pointer; }
   overflow: hidden;
 }
 .ordergraph-axis-cell {
+  position: relative;
   flex: 1;
   min-width: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
   align-items: center;
-  justify-content: center;
+  column-gap: var(--space-xs);
+  padding: 0 var(--space-xs);
   font-size: var(--fs-label);
   color: var(--ink-30);
   overflow: hidden;
   white-space: nowrap;
 }
+.ordergraph-axis-logo {
+  grid-row: 1 / span 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  object-fit: contain;
+}
+.ordergraph-axis-cell .chain-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-label);
+  color: var(--ink-70);
+}
+.ordergraph-axis-cell .chain-ticker {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-label);
+  color: var(--ink-30);
+}
+.ordergraph-axis-cell .chain-count {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  font-size: 8px;
+  color: var(--ink-30);
+}
+.ordergraph-axis-cell.empty { opacity: 0.45; }
+.ordergraph-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-label);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-30);
+  pointer-events: none;
+  z-index: 4;
+}
+.ordergraph-empty[hidden] { display: none; }
 .ordergraph-tooltip {
   position: absolute;
   padding: var(--space-sm) var(--space-md);
@@ -1636,6 +1700,26 @@ select.form-input { cursor: pointer; }
   border: var(--hair) solid var(--hairline);
   border-radius: var(--radius-ctl);
 }
+/* The offer amount is a read-only well, not a native white text field. */
+.bridge-amount-input {
+  width: 100%;
+  height: var(--h-input);
+  padding: 0 var(--space-md);
+  font-family: var(--font-mono);
+  font-size: var(--fs-input);
+  font-weight: var(--fw-input);
+  color: var(--ink-100);
+  background: var(--surface-inset);
+  border: var(--hair) solid var(--hairline);
+  border-radius: var(--radius-ctl);
+}
+.bridge-amount-input::placeholder { color: var(--ink-30); }
+.bridge-amount-input:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-tint);
+  outline: none;
+}
+.bridge-amount-input[readonly] { cursor: default; }
 .bridge-chain-input::placeholder, .search-chain-input::placeholder { color: var(--ink-30); }
 .bridge-chain-input:focus, .search-chain-input:focus {
   border-color: var(--accent-line);
@@ -1748,7 +1832,15 @@ tbody td {
 tbody tr:hover td { background: var(--surface-hover); }
 
 .ob-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1px; background: var(--hairline-soft); }
-.ob-main { padding: var(--space-md); background: var(--surface-panel); }
+.ob-main { flex: 1; min-width: 0; padding: var(--space-md); background: var(--surface-panel); }
+.ob-grid .k {
+  display: block;
+  font-size: var(--fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-30);
+}
+.ob-grid .v { display: block; font-size: var(--fs-data); color: var(--ink-90); }
 .ob-top { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-sm); }
 .ob-title { font-size: var(--fs-label); letter-spacing: 0.10em; color: var(--ink-30); text-transform: uppercase; }
 .ob-sub { font-size: var(--fs-label); color: var(--ink-50); }
@@ -1765,7 +1857,17 @@ tbody tr:hover td { background: var(--surface-hover); }
   transition: background var(--transition);
 }
 .ob-row:hover { background: var(--surface-hover); }
-.ob-marker { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.ob-marker {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ob-marker img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ob-actions { display: flex; gap: var(--space-xs); flex-shrink: 0; }
 
 .loupe-header {
@@ -1956,14 +2058,42 @@ tbody tr:hover td { background: var(--surface-hover); }
   .ladder-asks { order: 3; }
 }
 
+@media (max-width: 900px) {
+  /* The nav sheds its least load-bearing text before anything is allowed to
+     collide: badge subtitles first, then the status words (lamps stay). */
+  .nav-link-badge { display: none; }
+  .nav-status-item > span:last-child { display: none; }
+  .nav-status { gap: var(--space-sm); }
+}
+
 @media (max-width: 720px) {
-  .nav { height: auto; flex-wrap: wrap; padding: var(--space-sm); }
+  .nav {
+    height: auto;
+    flex-wrap: wrap;
+    padding: var(--space-sm);
+    row-gap: var(--space-sm);
+  }
   .nav-status { display: none; }
-  .theme-switch { border-left: 0; padding-left: 0; }
+  .nav-brand { border-right: 0; padding-right: 0; }
+  .nav-brand-sub { display: none; }
+  /* The two page tabs get their own full-width row instead of being squeezed
+     under the theme buttons. */
+  .nav-links-wrap { order: 3; flex: 1 1 100%; }
+  .nav-link {
+    flex: 1;
+    justify-content: center;
+    padding: var(--space-sm) var(--space-md);
+    border-right: 0;
+  }
+  .theme-switch { border-left: 0; padding-left: 0; margin-left: auto; }
+  .typeface-switch { order: 4; flex: 1 1 100%; justify-content: space-between; }
   .telemetry-grid { grid-template-columns: repeat(2, 1fr); }
   .order-ticket-top { flex-direction: column; align-items: stretch; }
   .hearth-spot-bar { flex-direction: column; align-items: flex-start; }
   .grow-narrow { min-width: 0; }
+  /* Paired panels stack instead of crushing to a sliver. */
+  .dexfg-form-row { flex-direction: column; }
+  .dexfg-form-row > * { flex: 1 1 100%; min-width: 0; }
   /* Touch targets: the control scale shrinks, the hit area does not. */
   .tf-pusher, .type-chip, .side-btn { min-height: 40px; }
   .theme-opt { height: 32px; }
@@ -1971,4 +2101,472 @@ tbody tr:hover td { background: var(--surface-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+/* Reading details: balanced headings, pretty descriptions, and 16px inputs on
+   mobile so iOS never zooms the page on focus. */
+.mantel-label, .dexfg-header h1, .section-title, .card-header > span { text-wrap: balance; }
+.rf-note, .dexfg-lede, .dexfg-note, .bench-banner, .hint { text-wrap: pretty; }
+@media (max-width: 768px) {
+  .form-input,
+  .bridge-amount-input,
+  .bridge-chain-input,
+  .search-chain-input,
+  .typeface-select { font-size: 16px; }
+  .rf-note, .dexfg-lede, .dexfg-note, .bench-banner { font-size: 14px; }
+}
+/* Translucency is a preference, not a constant. */
+@media (prefers-reduced-transparency: reduce) {
+  .nav {
+    background: var(--surface-panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE HEARTH FIREPLACE
+   The exchange as a physical hearth: a mantel carrying the pool register,
+   stone flanks for the two sides of the book, and a firebox holding the chart
+   and the ticket. Every colour is a token, so the same structure reads as a
+   warm parlour, a quiet salon, or a CRT furnace depending on the register.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Nothing appears statically: one-shot settle, transform and opacity only. */
+@keyframes hearth-settle {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.hearth-page { padding: var(--space-md); }
+
+/* Double-bezel: an aluminium tray (outer shell) holding a glass plate (core).
+   Radii stay concentric: core = shell − padding. */
+.hearth-fireplace {
+  height: clamp(560px, calc(100dvh - var(--h-nav) - 24px), 1100px);
+  padding: var(--space-xs);
+  background: var(--surface-panel);
+  border: var(--hair) solid var(--hairline-soft);
+  border-radius: calc(var(--radius-card) + 4px);
+  animation: hearth-settle 620ms var(--ease-fluid) both;
+}
+.hearth-core {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-base);
+  border: var(--hair) solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 1px 1px var(--hairline-lit);
+}
+
+/* ── Mantelpiece ── */
+.hearth-mantel {
+  position: relative;
+  flex-shrink: 0;
+  padding: var(--space-xs) 0 0;
+  background:
+    linear-gradient(180deg, var(--accent-ghost), transparent 70%),
+    linear-gradient(180deg, var(--surface-raised) 0%, var(--surface-panel) 45%, var(--surface-inset) 100%);
+  border-bottom: 3px solid var(--accent-line);
+  box-shadow: inset 0 1px 0 var(--hairline-lit), inset 0 -6px 14px rgba(0, 0, 0, 0.45);
+  animation: hearth-settle 700ms var(--ease-fluid) 60ms both;
+}
+.hearth-mantel::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent-mid), var(--accent-bright), var(--accent-mid), transparent);
+}
+.mantel-crown {
+  position: absolute;
+  top: 1px; left: 50%;
+  transform: translateX(-50%);
+  width: 64px; height: 8px;
+  background: radial-gradient(ellipse at center, var(--accent-bright) 0%, var(--accent-mid) 40%, transparent 70%);
+  border-radius: 50%;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.mantel-title { text-align: center; padding: var(--space-xs) 0 2px; }
+.mantel-label {
+  font-family: var(--font-sans);
+  font-size: var(--fs-data);
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--accent-bright);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  text-wrap: balance;
+}
+.mantel-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-sm) var(--space-xl);
+  padding: 2px var(--space-lg) var(--space-sm);
+}
+.mantel-stat {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: 2px;
+  background: var(--accent-ghost);
+  border: var(--hair) solid var(--hairline-soft);
+  border-radius: calc(var(--radius-ctl) + 2px);
+  transition: background var(--transition), border-color var(--transition);
+}
+.mantel-stat:hover {
+  background: var(--accent-tint);
+  border-color: var(--accent-line);
+}
+.mantel-stat-label {
+  padding-left: var(--space-xs);
+  font-family: var(--font-sans);
+  font-size: var(--fs-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-30);
+  white-space: nowrap;
+}
+.mantel-stat-val {
+  padding: 1px var(--space-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-data);
+  font-weight: 700;
+  color: var(--ink-100);
+  background: var(--surface-inset);
+  border-radius: var(--radius-ctl);
+  box-shadow: inset 0 1px 1px var(--hairline-lit);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.mantel-stat-val.up { color: var(--dir-up-bright); }
+.mantel-stat-val.heat { color: var(--flame-bright); }
+.mantel-stat-val.accent { color: var(--accent-bright); }
+
+/* ── Firebox body ── */
+.hearth-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(320px, 5fr) minmax(150px, 1fr);
+  animation: hearth-settle 760ms var(--ease-fluid) 100ms both;
+}
+
+/* ── Stone flanks ── */
+.hearth-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-sm) var(--space-sm) 0;
+  background-image:
+    linear-gradient(180deg, var(--dir-up-ghost), transparent 55%),
+    repeating-linear-gradient(0deg, transparent 0 21px, var(--hairline-soft) 21px 22px),
+    repeating-linear-gradient(90deg, transparent 0 43px, var(--hairline-soft) 43px 44px);
+}
+.hearth-side-bids { border-right: 2px solid var(--surface-active); }
+.hearth-side-asks {
+  border-left: 2px solid var(--surface-active);
+  background-image:
+    linear-gradient(180deg, var(--dir-down-ghost), transparent 55%),
+    repeating-linear-gradient(0deg, transparent 0 21px, var(--hairline-soft) 21px 22px),
+    repeating-linear-gradient(90deg, transparent 0 43px, var(--hairline-soft) 43px 44px);
+}
+.hearth-side .ladder-list { flex: 1; min-height: 0; overflow-y: auto; }
+.hearth-side-label {
+  flex-shrink: 0;
+  text-align: center;
+  padding: var(--space-xs) 0 var(--space-sm);
+  margin-bottom: var(--space-xs);
+  border-bottom: var(--hair) solid var(--hairline-soft);
+  font-family: var(--font-sans);
+  font-size: var(--fs-label);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.hearth-side-bids .hearth-side-label { color: var(--dir-up-mid); }
+.hearth-side-asks .hearth-side-label { color: var(--dir-down-mid); }
+
+/* ── The firebox ── */
+.fireplace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-base);
+  overflow: hidden;
+}
+.fireplace::after {
+  content: "";
+  position: absolute;
+  left: 8%; right: 8%; bottom: 0;
+  height: 42%;
+  background: radial-gradient(ellipse at 50% 100%, var(--accent-tint), transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+.fireplace > * { position: relative; z-index: 1; }
+
+.fireplace-chart {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 240px;
+}
+.fireplace-chart .chart-container { flex: 1 1 auto; min-height: 0; height: auto; }
+
+/* ── Price bench ── */
+.price-display {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin: var(--space-sm) var(--space-md) 0;
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  background: var(--surface-inset);
+  border: var(--hair) solid var(--hairline);
+  border-radius: calc(var(--radius-ctl) + 2px);
+  box-shadow: inset 0 1px 1px var(--hairline-lit);
+}
+.price-main {
+  font-family: var(--font-sans);
+  font-size: clamp(22px, 2.6vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--accent-bright);
+  text-shadow: 0 0 14px var(--accent-tint);
+}
+.price-usd { font-size: var(--fs-data); color: var(--ink-50); }
+.price-display .timeframe-pushers { margin-top: var(--space-xs); }
+
+/* ── Ticket in the firebox ── */
+.fireplace-orders {
+  flex-shrink: 0;
+  margin: var(--space-sm) var(--space-md) var(--space-md);
+  background: var(--surface-panel);
+  border: var(--hair) solid var(--hairline);
+  border-radius: calc(var(--radius-card) + 2px);
+  overflow: hidden;
+  box-shadow: inset 0 1px 1px var(--hairline-lit);
+}
+.fireplace-orders .order-ticket-top { border-bottom: var(--hair) solid var(--hairline); }
+.fireplace-orders .order-fee-notice { border-top: var(--hair) solid var(--hairline-soft); }
+.fireplace-orders .order-inputs-grid { align-items: end; }
+
+/* ── Floor slab ── */
+.hearth-floor {
+  flex-shrink: 0;
+  height: 12px;
+  border-top: 2px solid var(--accent-line);
+  background: repeating-linear-gradient(90deg,
+    var(--surface-active) 0 30px,
+    var(--surface-raised) 30px 32px);
+  animation: hearth-settle 900ms var(--ease-fluid) 160ms both;
+}
+
+/* Haptic micro-interactions: press physics, and a nested trailing mark that
+   gains its own kinetic tension on hover. Transform and opacity only. */
+.btn, .side-btn, .type-chip, .tf-pusher, .pct-chip, .ind-btn, .draw-btn,
+.theme-opt, .filter-chip, .ladder-row, .ob-row, .archive-tf, .modal-close {
+  transition: background var(--transition), color var(--transition),
+              border-color var(--transition), box-shadow var(--transition),
+              transform var(--transition);
+}
+.btn:active, .side-btn:active, .type-chip:active, .tf-pusher:active,
+.pct-chip:active, .ind-btn:active, .draw-btn:active, .theme-opt:active,
+.filter-chip:active, .archive-tf:active, .modal-close:active {
+  transform: scale(0.97);
+}
+.btn-trail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: var(--space-sm);
+  border: var(--hair) solid currentColor;
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+  transition: transform var(--transition), background var(--transition);
+}
+.btn:hover .btn-trail { transform: translate(2px, -1px) scale(1.08); }
+
+/* Small screens: the firebox leads, the flanks become shelves below it. */
+@media (max-width: 1000px) {
+  .hearth-fireplace { height: auto; }
+  .hearth-core { height: auto; }
+  .hearth-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+  .fireplace { order: 1; min-height: 680px; }
+  .fireplace-chart { min-height: 340px; }
+  .hearth-side-bids { order: 2; border-right: 0; border-top: 2px solid var(--surface-active); min-height: 180px; }
+  .hearth-side-asks { order: 3; border-left: 0; border-top: 2px solid var(--surface-active); min-height: 180px; }
+  .mantel-stats { gap: var(--space-xs) var(--space-lg); }
+}
+@media (max-width: 720px) {
+  .hearth-page { padding: var(--space-sm); }
+  .mantel-stat-label { font-size: 9px; }
+  .price-main { font-size: 22px; }
+}
+
+/* Touch: the visual scale stays dense, the hit area does not. */
+@media (pointer: coarse) {
+  .pct-chip, .filter-chip, .ind-btn, .archive-tf,
+  .tf-pusher, .type-chip, .side-btn, .theme-opt, .btn { min-height: 44px; }
+  .draw-btn, .modal-close { width: 44px; height: 44px; }
+  .ladder-row, .ob-row { min-height: 44px; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   TERMINAL REGISTER COMPONENTS
+   The token block above sets the mood; these rules make it tactical: CRT
+   scanlines, ASCII framing, inverted phosphor blocks, and macro numerals
+   against micro metadata. Everything is scoped to the register, so the other
+   two moods are untouched.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Scanlines over the whole surface: pointer-transparent, under modals. */
+[data-theme="reference"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-grain);
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0 2px,
+    rgba(0, 0, 0, 0.16) 2px 4px
+  );
+}
+
+/* Nav: a hard phosphor rule, a registration mark, inverted active tab. */
+[data-theme="reference"] .nav { border-bottom: 2px solid var(--accent); }
+[data-theme="reference"] .nav-brand-title::after {
+  content: "®";
+  margin-left: 2px;
+  font-size: 0.7em;
+  vertical-align: super;
+  color: var(--accent);
+}
+[data-theme="reference"] .nav-link.active {
+  background: var(--accent-tint);
+  color: var(--accent-bright);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+[data-theme="reference"] .nav-link.active .nav-link-badge { color: var(--accent-mid); opacity: 1; }
+[data-theme="reference"] .theme-opt[aria-pressed="true"] {
+  background: var(--accent-tint);
+  color: var(--accent-bright);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* Panel headers are compartment rules, not decoration. */
+[data-theme="reference"] .fascia-header,
+[data-theme="reference"] .ladder-header,
+[data-theme="reference"] .card-header {
+  background: var(--surface-inset);
+  border-bottom: 2px solid var(--accent);
+}
+[data-theme="reference"] .ladder-header span:first-child::before { content: "[ "; color: var(--accent); }
+[data-theme="reference"] .ladder-header span:first-child::after  { content: " ]"; color: var(--accent); }
+[data-theme="reference"] .fascia-title > span:last-child::before {
+  content: "/// ";
+  color: var(--accent);
+  letter-spacing: 0;
+}
+
+/* The fascia marker becomes a crosshair, not a dot. */
+[data-theme="reference"] .fascia-title .dot {
+  width: 10px; height: 10px;
+  border-radius: 0;
+  background: var(--accent);
+  clip-path: polygon(0 40%, 40% 40%, 40% 0, 60% 0, 60% 40%, 100% 40%, 100% 60%,
+                    60% 60%, 60% 100%, 40% 100%, 40% 60%, 0 60%);
+}
+
+/* Macro numerals against micro metadata. */
+[data-theme="reference"] .spot-price-main {
+  font-size: clamp(26px, 3.6vw, 44px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 0.9;
+}
+
+/* Compartments: hard 1px gaps over a brighter rule. */
+[data-theme="reference"] .telemetry-grid,
+[data-theme="reference"] .metrics-grid,
+[data-theme="reference"] .ordergraph-wrap { background: var(--hairline); }
+
+/* The primary action is an inverted phosphor block; hover empties it. */
+[data-theme="reference"] .btn-firegold {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface-base);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+[data-theme="reference"] .btn-firegold:hover {
+  background: transparent;
+  color: var(--accent-bright);
+  border-color: var(--accent);
+}
+
+/* Side and chip controls: tinted states. The filled block is reserved for the
+   single primary action (the preview CTA), so the eye is never torn. */
+[data-theme="reference"] .side-btn.buy-side.active {
+  background: var(--dir-up-tint);
+  border-color: var(--dir-up-line);
+  color: var(--dir-up-bright);
+}
+[data-theme="reference"] .side-btn.sell-side.active {
+  background: var(--dir-down-tint);
+  border-color: var(--dir-down-line);
+  color: var(--dir-down-bright);
+}
+[data-theme="reference"] .type-chip.active,
+[data-theme="reference"] .tf-pusher.active {
+  background: var(--accent-tint);
+  border-color: var(--accent-line);
+  color: var(--accent-bright);
+}
+
+/* Inputs read as terminals, not forms. */
+[data-theme="reference"] .form-input {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  caret-color: var(--accent);
+}
+[data-theme="reference"] .form-input:focus {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* Row hover lights the phosphor, never a soft fill. */
+[data-theme="reference"] .ladder-row:hover,
+[data-theme="reference"] .ob-row:hover { background: var(--accent-ghost); }
+
+/* Percent keys. */
+[data-theme="reference"] .pct-chip { text-transform: uppercase; letter-spacing: 0.08em; }
+[data-theme="reference"] .pct-chip:hover {
+  background: var(--accent-tint);
+  color: var(--accent-bright);
+  border-color: var(--accent-line);
+}
+
+/* Modals are the one surface that stays above the scanlines: a hard frame. */
+[data-theme="reference"] .modal { border: 2px solid var(--accent); }
+[data-theme="reference"] .modal-header {
+  background: var(--surface-inset);
+  border-bottom: 2px solid var(--accent);
 }

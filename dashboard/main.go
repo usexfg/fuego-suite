@@ -257,8 +257,8 @@ func pollWallet(bus *EventBus, walletPort int) {
 		resp.Body.Close()
 		var rpcResp struct {
 			Result struct {
-				AvailableBalance uint64 `json:"availableBalance"`
-				LockedAmount     uint64 `json:"lockedAmount"`
+				AvailableBalance uint64 `json:"available_balance"`
+				LockedAmount     uint64 `json:"locked_amount"`
 			} `json:"result"`
 		}
 		if json.Unmarshal(body, &rpcResp) == nil {
@@ -623,7 +623,7 @@ func main() {
 	mux.HandleFunc("/amm_quote", proxyHandler(daemonProxy))
 	mux.HandleFunc("/get_limit_orders", proxyHandler(daemonProxy))
 	mux.HandleFunc("/get_fuego_price", proxyHandler(daemonProxy))
-	mux.HandleFunc("/network_summary", proxyHandler(daemonProxy))
+	mux.HandleFunc("/get_network_summary", proxyHandler(daemonProxy))
 	mux.HandleFunc("/getswapprice", proxyHandler(daemonProxy))
 
 	// Swap daemon status (offers + active swaps JSON from xfg-swapd HTTP root)

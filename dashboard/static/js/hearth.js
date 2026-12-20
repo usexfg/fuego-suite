@@ -114,7 +114,7 @@ const HearthOrder = (() => {
   }
 
   function limit(side, amountText, priceText, expiryText) {
-    const amount = atomic(amountText, side === 0 ? 'HEAT budget' : 'XFG amount');
+    const amount = atomic(amountText, side === 0 ? 'HΞ∆Ŧ budget' : 'XFG amount');
     const targetPrice = atomic(priceText, 'HEAT/XFG price');
     if (targetPrice % 100000 !== 0) {
       throw new Error('Limit price must be a multiple of 0.01 HEAT/XFG');
@@ -126,15 +126,15 @@ const HearthOrder = (() => {
       throw new Error('Expiry height is outside the supported range');
     }
     return {
-      type: 'limit', side, inputAsset: side === 0 ? 'HEAT' : 'XFG', amount,
+      type: 'limit', side, inputAsset: side === 0 ? 'HΞ∆Ŧ' : 'XFG', amount,
       params: { side, amount, target_price: targetPrice, expiration, fee: 0, mixin: 0 }
     };
   }
 
   function market(side, amountText, quote) {
     const direction = side === 0 ? 1 : 0; // buy XFG spends HEAT
-    const inputAsset = side === 0 ? 'HEAT' : 'XFG';
-    const outputAsset = side === 0 ? 'XFG' : 'HEAT';
+    const inputAsset = side === 0 ? 'HΞ∆Ŧ' : 'XFG';
+    const outputAsset = side === 0 ? 'XFG' : 'HΞ∆Ŧ';
     const inputAmount = atomic(amountText, `${inputAsset} input`);
     const expected = Number(quote && quote.expected_output);
     if (!Number.isSafeInteger(expected) || expected <= 0) {
@@ -296,10 +296,8 @@ const Hearth = (() => {
       return;
     }
     if (!priceChart) return;
-    const s = XfgArchive.span();
     chartSource = 'archive';
-    setCaption(`XFG / USD · ${tf === '1w' ? 'weekly' : 'daily'} archive · `
-      + `${s.first} – ${s.last} · not the pool price`);
+    setCaption(`XFG / USD · ${tf === '1w' ? 'weekly' : 'daily'} archive · not the pool price`);
     priceChart.applyNewData(XfgArchive.series(tf));
   }
 
@@ -313,9 +311,9 @@ const Hearth = (() => {
       renderHearthOrderbook(data);
     } catch (e) {
       document.getElementById('hearth-bids').innerHTML =
-        '<div class="hearth-empty">Live orders unavailable</div>';
+        '<div class="hearth-empty-state">Order book offline</div>';
       document.getElementById('hearth-asks').innerHTML =
-        '<div class="hearth-empty">Live orders unavailable</div>';
+        '<div class="hearth-empty-state">Order book offline</div>';
     }
   }
 
@@ -340,7 +338,7 @@ const Hearth = (() => {
         <span class="amt-val">${amount} ${asset}</span>
       </div>`;
     }).join('');
-    bidsContainer.innerHTML = renderRows(bids, 'HEAT') ||
+    bidsContainer.innerHTML = renderRows(bids, 'HΞ∆Ŧ') ||
       '<div class="hearth-empty-state">No live bids</div>';
     asksContainer.innerHTML = renderRows(asks, 'XFG') ||
       '<div class="hearth-empty-state">No live asks</div>';
@@ -373,17 +371,17 @@ const Hearth = (() => {
       Number(data.spot_price) > 0;
     currentSpotPrice = valid ? Number(data.spot_price) : null;
     setMetricText('pool-xfg', valid ? App.fmtXfg(data.reserve_xfg) + ' XFG' : '—');
-    setMetricText('pool-heat', valid ? App.fmtHeat(data.reserve_heat) + ' HΞ∆Ŧ' : '—');
+    setMetricText('pool-heat', valid ? App.fmtHeat(data.reserve_heat) + ' HEAT' : '—');
     setMetricText('price-xfg-heat', valid
       ? App.fmtPrice(data.spot_price) + ' HΞ∆Ŧ / XFG' : '—');
     setMetricText('price-spread', valid && Number.isSafeInteger(Number(data.height))
-      ? `Live pool · height ${data.height}` : 'Live pool unavailable');
+      ? `Pool · height ${data.height}` : 'Pool unavailable');
     updateOrderEstimate();
   }
 
   function updateHeatMetrics(data) {
     const valid = data && data.status === 'OK';
-    setMetricText('heat-supply', valid ? App.fmtHeat(data.heat_supply) + ' HΞ∆Ŧ' : '—');
+    setMetricText('heat-supply', valid ? App.fmtHeat(data.heat_supply) + ' HEAT' : '—');
     setMetricText('heat-burned', valid ? App.fmtXfg(data.total_burned_xfg) + ' XFG' : '—');
     const numerator = valid ? Number(data.redemption_price_num) : 0;
     const denominator = valid ? Number(data.redemption_price_denom) : 0;
@@ -398,14 +396,14 @@ const Hearth = (() => {
     setMetricText('heat-peg', Number.isFinite(peg) && peg > 0
       ? `1 HΞ∆Ŧ ≋ $${peg.toFixed(4)}` : '—');
     setMetricText('price-xfg-usd', Number.isFinite(impliedXfgUsd) && impliedXfgUsd > 0
-      ? `Reference-implied $${impliedXfgUsd.toFixed(4)}` : 'Reference-implied USD unavailable');
+      ? `USD reference $${impliedXfgUsd.toFixed(4)}` : 'USD reference unavailable');
   }
 
   async function refreshMetrics() {
     // Single pull: the daemon aggregates HEAT metrics + AMM pool + price + treasury
     // into one /network_summary response instead of three parallel calls.
     try {
-      const data = await App.daemonPost('/network_summary');
+      const data = await App.daemonPost('/get_network_summary');
       updatePoolInfo(data.amm || data);
       updateHeatMetrics(data.heat || data);
       updateReferencePrice(data.price || data);
@@ -451,19 +449,22 @@ const Hearth = (() => {
       chip.addEventListener('click', () => {
         const percent = Number(chip.dataset.pct) * 100;
         if (orderSide === 0) {
-          App.showToast('HEAT balance unavailable; enter an exact HEAT budget');
+          App.showToast('HΞ∆Ŧ balance unavailable. Enter an exact amount.');
           return;
         }
         if (!Number.isSafeInteger(userWalletBalance) || userWalletBalance <= 0) {
           App.showToast('XFG balance unavailable');
           return;
         }
-        if (!Number.isInteger(percent) || percent <= 0 || percent >= 100) {
-          App.showToast('Enter an exact amount and leave XFG for the network fee');
+        if (!Number.isInteger(percent) || percent <= 0 || percent > 100) {
+          App.showToast('Enter an exact amount');
           return;
         }
-        const amount = BigInt(userWalletBalance) * BigInt(percent) / 100n;
+        // 100% would leave nothing for the network fee, so Max keeps 1% back.
+        const usable = percent === 100 ? 99 : percent;
+        const amount = BigInt(userWalletBalance) * BigInt(usable) / 100n;
         document.getElementById('order-amount').value = HearthOrder.formatAtomic(amount);
+        if (percent === 100) App.showToast('Max keeps 1% XFG for the network fee');
         updateOrderEstimate();
       });
     });
@@ -479,9 +480,22 @@ const Hearth = (() => {
     if (previewBtn) previewBtn.addEventListener('click', showOrderPreview);
 
     const closeBtn = document.getElementById('order-modal-close');
+    const modal = document.getElementById('order-modal');
     if (closeBtn) closeBtn.addEventListener('click', () => {
       document.getElementById('order-modal').classList.remove('active');
     });
+    // A modal must be dismissible the way people expect: backdrop and Escape,
+    // not only the small × .
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.classList.remove('active');
+      });
+      if (typeof document.addEventListener === 'function') {
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') modal.classList.remove('active');
+        });
+      }
+    }
 
     updateOrderFields();
     updateOrderButton();
@@ -499,14 +513,14 @@ const Hearth = (() => {
     }
     const amountLabel = document.getElementById('order-amount-label');
     if (amountLabel) amountLabel.textContent = orderSide === 0
-      ? 'HEAT budget' : 'XFG amount';
+      ? 'Amount (HΞ∆Ŧ)' : 'Amount (XFG)';
   }
 
   function updateOrderButton() {
     const btn = document.getElementById('order-preview-btn');
     if (!btn) return;
-    const side = orderSide === 0 ? 'Acquire' : 'Release';
-    btn.textContent = `Inspect ${side} XFG`;
+    const side = orderSide === 0 ? 'Buy' : 'Sell';
+    btn.innerHTML = `<span class="btn-label">Preview ${side} Order</span><span class="btn-trail" aria-hidden="true">↗</span>`;
     btn.className = `btn btn-block ${orderSide === 0 ? 'btn-buy' : 'btn-sell'}`;
     updateOrderFields();
   }
@@ -515,8 +529,8 @@ const Hearth = (() => {
     const sub = document.getElementById('order-estimate-sub');
     if (!sub) return;
     sub.textContent = orderType === 'market'
-      ? 'Exact pool output is shown in a live read-only quote'
-      : 'Standing-order terms are shown for inspection; nothing is submitted here';
+      ? 'Exact pool output is quoted live, read-only.'
+      : 'Limit-order terms shown for review. Nothing is submitted here.';
   }
 
   async function showOrderPreview() {
@@ -532,7 +546,7 @@ const Hearth = (() => {
           document.getElementById('order-price').value,
           document.getElementById('order-expiry').value);
       } else {
-        const input = HearthOrder.atomic(amount, side === 0 ? 'HEAT input' : 'XFG input');
+        const input = HearthOrder.atomic(amount, side === 0 ? 'HΞ∆Ŧ input' : 'XFG input');
         const quote = await App.daemonPost('/amm_quote', {
           input_amount: input, direction: side === 0 ? 1 : 0
         });
@@ -542,12 +556,12 @@ const Hearth = (() => {
         }
         plan = HearthOrder.market(side, amount, quote);
       }
-      const sideLabel = plan.side === 0 ? 'Acquire XFG' : 'Release XFG';
+      const sideLabel = plan.side === 0 ? 'Buy XFG' : 'Sell XFG';
       const field = (label, value) =>
         `<div><span class="rf-label">${label}</span><span class="rf-value">${value}</span></div>`;
       let html = `<div class="rf"><div class="rf-head"><span class="rf-ref">HEARTH · ORDER REVIEW</span>`;
       html += `<span class="badge ${plan.side === 0 ? 'badge-green' : 'badge-red'}">${sideLabel}</span></div><div class="rf-grid">`;
-      html += field('Manner', plan.type === 'limit' ? 'Standing limit' : 'Immediate pool swap');
+      html += field('Order type', plan.type === 'limit' ? 'Limit order' : 'Market order (pool)');
       html += field('Input', `${HearthOrder.formatAtomic(plan.amount)} ${plan.inputAsset}`);
       if (plan.type === 'limit') {
         html += field('Limit', `${HearthOrder.formatAtomic(plan.params.target_price)} HEAT/XFG`);
@@ -557,9 +571,9 @@ const Hearth = (() => {
       }
       html += '</div></div>';
       if (plan.type === 'market') {
-        html += '<p class="rf-note">Live pool quote for inspection only. Execute in DeXFG Wallet or the Fuego terminal UI.</p>';
+        html += '<p class="rf-note">Live pool quote, read-only. Execute in DeXFG Wallet or the Fuego terminal.</p>';
       } else {
-        html += '<p class="rf-note">Standing-order terms for inspection only. No transaction can be submitted from this dashboard.</p>';
+        html += '<p class="rf-note">Limit-order terms for review only. No transaction can be submitted from this dashboard.</p>';
       }
       document.getElementById('order-modal-details').innerHTML = html;
       document.getElementById('order-modal').classList.add('active');

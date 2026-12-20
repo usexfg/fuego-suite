@@ -537,14 +537,14 @@ const HearthTest = (() => {
 
   function label() {
     const btn = document.getElementById('order-preview-btn');
-    btn.textContent = `${side === 0 ? 'Acquire' : 'Release'} · ${manner === 'limit' ? 'Standing Limit' : 'Immediate'}`;
+    btn.textContent = `${side === 0 ? 'Buy' : 'Sell'} · ${manner === 'limit' ? 'Limit Order' : 'Market'}`;
     btn.className = `btn btn-block ${side === 0 ? 'btn-buy' : 'btn-sell'}`;
   }
 
   function estimate() {
     const sub = document.getElementById('order-estimate-sub');
     const amt = parseFloat(document.getElementById('order-amount').value) || 0;
-    if (amt <= 0) { sub.textContent = 'Continuous depth against the salon pool'; return; }
+    if (amt <= 0) { sub.textContent = 'Continuous depth against the pool'; return; }
 
     let p = Demo.state.spot / Bench.COIN;
     if (manner === 'limit') {
@@ -556,8 +556,8 @@ const HearthTest = (() => {
     const net = side === 0 ? gross + fee : gross - fee;
 
     sub.innerHTML = side === 0
-      ? `Consideration <strong style="color:var(--ink-100)">${net.toFixed(4)} HΞ∆Ŧ</strong> · salon fee 1% · 70% to CD yield`
-      : `Proceeds <strong style="color:var(--ink-100)">${net.toFixed(4)} HΞ∆Ŧ</strong> · net of salon fee 1% · 70% to CD yield`;
+      ? `You pay <strong style="color:var(--ink-100)">${net.toFixed(4)} HΞ∆Ŧ</strong> · fee 1% · 70% to CD yield`
+      : `You receive <strong style="color:var(--ink-100)">${net.toFixed(4)} HΞ∆Ŧ</strong> · after 1% fee · 70% to CD yield`;
   }
 
   function review() {
@@ -571,7 +571,7 @@ const HearthTest = (() => {
       if (!(v > 0)) { Bench.toast('Enter a limit price'); return; }
       p = v.toFixed(4);
       const b = document.getElementById('order-expiry').value || '4320';
-      term = `${b} blocks · ~${(parseInt(b) / 720).toFixed(1)} epochs`;
+      term = `${b} blocks · ~${(parseInt(b) / 900).toFixed(1)} epochs`;
     }
 
     const gross = (amt * parseFloat(p)).toFixed(4);
@@ -583,20 +583,20 @@ const HearthTest = (() => {
       <div class="rf">
         <div class="rf-head">
           <span class="rf-ref">Bench · ${(Math.random() * 0xffff).toString(16).toUpperCase().padStart(4, '0')}</span>
-          <span class="badge ${side === 0 ? 'badge-green' : 'badge-red'}">${side === 0 ? 'Acquire XFG' : 'Release XFG'}</span>
+          <span class="badge ${side === 0 ? 'badge-green' : 'badge-red'}">${side === 0 ? 'Buy XFG' : 'Sell XFG'}</span>
         </div>
         <div class="rf-grid">
-          ${field('Manner', manner === 'limit' ? 'Standing Limit' : 'Immediate (Pool)')}
-          ${field('Amount', amt.toFixed(2) + ' XFG', '--maison-bright')}
-          ${field('Price', p + ' HΞ∆Ŧ', '--heat-bright')}
-          ${field('Consideration', '≈ ' + gross + ' HΞ∆Ŧ')}
-          ${field('Salon Fee 1%', '70% CD yield · ' + cd + ' HΞ∆Ŧ')}
-          ${field('Term', term)}
+          ${field('Order type', manner === 'limit' ? 'Limit order' : 'Market (pool)')}
+          ${field('Amount', amt.toFixed(2) + ' XFG', '--accent-bright')}
+          ${field('Price', p + ' HΞ∆Ŧ', '--flame-bright')}
+          ${field('You pay', '≈ ' + gross + ' HΞ∆Ŧ')}
+          ${field('Fee 1%', '70% CD yield · ' + cd + ' HΞ∆Ŧ')}
+          ${field('Expiry', term)}
         </div>
       </div>
       <p class="rf-note">
-        The bench simulates the standing-order sheet. Nothing is broadcast, signed,
-        or committed; no vault is consulted.
+        The bench simulates the order sheet. Nothing is broadcast, signed,
+        or committed; no wallet is consulted.
       </p>`;
 
     document.getElementById('order-modal').classList.add('active');

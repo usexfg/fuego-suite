@@ -869,6 +869,15 @@ TransactionOutput commitmentOut(uint64_t amount, uint32_t term) {
   return out;
 }
 
+TransactionOutput legacyCommitmentOut(uint64_t amount, uint32_t term) {
+  TransactionOutputCommitment commitment{};
+  commitment.term = term;
+  TransactionOutput out;
+  out.amount = amount;
+  out.target = commitment;
+  return out;
+}
+
 // XFG key inputs only: validateSettlement neither resolves nor signs them.
 Transaction settlementTx(const std::vector<uint64_t>& xfgInputs,
                          const std::vector<TransactionOutput>& outputs,
@@ -1834,12 +1843,14 @@ void testVersionGatesUseConsensusAuthority() {
   // Term 0xDEADBEEF is in no recognized class: it is neither 0, HEAT_TERM, DIGM_TERM,
   // a pool/LP/swap marker, nor within [depositMinTerm, depositMaxTerm]. Only the
   // v11 whitelist rejects it.
-  tx.outputs.push_back(commitmentOut(1, 0xDEADBEEFu));
+  tx.outputs.push_back(legacyCommitmentOut(1, 0xDEADBEEFu));
+  Transaction v11Tx = tx;
+  v11Tx.outputs = {commitmentOut(1, 0xDEADBEEFu)};
 
   // v10 at the upgrade height: the v11 term whitelist must NOT apply.
   TEST(VaultCoreTestAccess::txOutputsValid(t.chain, tx, atUpgrade, BLOCK_MAJOR_VERSION_10));
   // v11 one block later: it must apply.
-  TEST(!VaultCoreTestAccess::txOutputsValid(t.chain, tx, atUpgrade + 1, BLOCK_MAJOR_VERSION_11));
+  TEST(!VaultCoreTestAccess::txOutputsValid(t.chain, v11Tx, atUpgrade + 1, BLOCK_MAJOR_VERSION_11));
 
   // Passing 0 (the mempool/template convention) must resolve to the same version as
   // the height-derived lookup -- not height+1, which was the original defect.
@@ -5217,7 +5228,7 @@ void testCoinbaseMintsOnlyKeyOutputsFromV11() {
       t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_12, keyOut(50 * parameters::COIN)), 1));
   // Pre-v11 replay keeps its original rule.
   TEST(VaultCoreTestAccess::prevalidateCoinbase(
-      t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_10, keyedCommitmentOut(parameters::HEAT_TERM)), 1));
+      t.chain, coinbaseWithOutput(BLOCK_MAJOR_VERSION_10, legacyCommitmentOut(50 * parameters::COIN, parameters::HEAT_TERM)), 1));
 }
 
 // From v11 every note a transaction creates has its own one-time key: two
@@ -5863,6 +5874,12 @@ TransactionOutput keyedCommitmentOut(uint64_t amount, uint32_t term) {
   return out;
 }
 
+TransactionOutput keyedLegacyCommitmentOut(uint64_t amount, uint32_t term) {
+  TransactionOutput out = legacyCommitmentOut(amount, term);
+  boost::get<TransactionOutputCommitment>(out.target).commitKey = generateKeyPair().publicKey;
+  return out;
+}
+
 TransactionOutput payToFreshKey(uint64_t amount) {
   TransactionOutput out;
   out.amount = amount;
@@ -5936,7 +5953,7 @@ struct V10MintChain {
     std::vector<uint8_t> extra;
     TEST(addHeatMintAuthToExtra(extra, declaredBurn, declaredHeat));
     return spendMinedOutput(sources[index],
-                            {keyedCommitmentOut(heat, parameters::HEAT_TERM), payToFreshKey(sources[index].amount / 4)}, extra);
+                            {keyedLegacyCommitmentOut(heat, parameters::HEAT_TERM), payToFreshKey(sources[index].amount / 4)}, extra);
   }
   uint64_t heatOf(size_t index) const { return sources[index].amount / 2; }
   Transaction firstTransactionFiller() const {

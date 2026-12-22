@@ -8970,7 +8970,8 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | 4 | Block cache archive version 30 to 31; legacy struct value-initialized; explorer type `TransactionOutputNoteDetails`; `OutputType::TermNote` | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
 | 5 | `TransactionInputSwapNoteRefund.refundScheme` ahead of `refundKey`; note-key tweak commits to it; `SwapNote`, `SwapNoteEscrow`, `NoteSwapSession`, `SwapNoteState` (JSON), `SwapPeerProtocol` (NOTE_TERMS) carry it; unknown schemes refused in parsing, `validateSwapNoteRefundInput`, `swapNoteOfferRefusal`, the state loader and the peer parser | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
 | 6 | Tests: `note_output_tests` (wire bytes, strict parsing, 1.10.13 output tags, pool/template/block gates in both directions, pop restores the indexes, outputs 0x5/0x6 and input 0x5 refused at v11), refund scheme tests, E2E poisoned-memory note tests through WalletLegacy and WalletGreen | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
-| 7 | Output 0x7 (swap escrow) and input 0x6 (swap escrow) are still accepted at v11; the rule is left unchanged and reported | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | IN PROGRESS |
+| 7 | Output 0x7 (swap escrow) is still accepted at v11 and input 0x6 (swap escrow) is still wired into input validation; the rule is left unchanged, owner decision needed | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | TODO |
+| 8 | Tests: v10 cases in `core_tests` build tag 0x4 outputs again; asset classification expectations corrected | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 
 | Gate | Status |
 |------|--------|
@@ -8978,4 +8979,4 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Tests pass | see the final report for suite counts and `ctest` |
 | Mutation check | each new test fails when its change is reverted; results in `of-mutations.md` |
 | Guardian pass | pending, run by the orchestrator before push |
-| Signed | Claude Sonnet 5.5 (Thread OF), 2026-12-22 (tasks 1-6; task 7 open, decision needed) |
+| Signed | Claude Sonnet 5.5 (Thread OF), 2026-12-22 (tasks 1-6); Claude Sonnet 5.6 (Thread OF), 2026-12-22 (task 8, mutation and suite runs); task 7 open |

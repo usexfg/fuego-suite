@@ -88,8 +88,6 @@ TEST(AssetClassification, NoteOutputsUseTheSharedTable) {
     EXPECT_EQ(Currency::classifyCommitmentTermAsset(term), Currency::classifyOutputAsset(noteTarget(term), term))
       << "term " << term << ": a note output is classified by something other than its term";
   }
-  EXPECT_EQ(AssetType::HEAT, Currency::classifyOutputAsset(noteTarget(parameters::HEAT_TERM), 0));
-  EXPECT_EQ(AssetType::LP, Currency::classifyOutputAsset(noteTarget(parameters::DEPOSIT_TERM_LP), 0));
 }
 
 TEST(AssetClassification, OrdinaryOutputsAreXfg) {

@@ -948,7 +948,10 @@ html, body {
   cursor: pointer;
   border-bottom: var(--hair) solid var(--hairline-soft);
   transition: background var(--transition);
+  white-space: nowrap;
+  overflow: hidden;
 }
+.ladder-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ladder-row:hover { background: var(--surface-hover); }
 .ladder-bids .price-val { color: var(--dir-up-mid); }
 .ladder-asks .price-val { color: var(--dir-down-mid); }
@@ -2255,6 +2258,7 @@ tbody tr:hover td { background: var(--surface-hover); }
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(150px, 1fr) minmax(320px, 5fr) minmax(150px, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   animation: hearth-settle 760ms var(--ease-fluid) 100ms both;
 }
 
@@ -2263,6 +2267,7 @@ tbody tr:hover td { background: var(--surface-hover); }
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
   padding: var(--space-sm) var(--space-sm) 0;
   background-image:
     linear-gradient(180deg, var(--dir-up-ghost), transparent 55%),
@@ -2277,7 +2282,7 @@ tbody tr:hover td { background: var(--surface-hover); }
     repeating-linear-gradient(0deg, transparent 0 21px, var(--hairline-soft) 21px 22px),
     repeating-linear-gradient(90deg, transparent 0 43px, var(--hairline-soft) 43px 44px);
 }
-.hearth-side .ladder-list { flex: 1; min-height: 0; overflow-y: auto; }
+.hearth-side .ladder-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .hearth-side-label {
   flex-shrink: 0;
   text-align: center;
@@ -2323,19 +2328,35 @@ tbody tr:hover td { background: var(--surface-hover); }
 }
 .fireplace-chart .chart-container { flex: 1 1 auto; min-height: 0; height: auto; }
 
-/* ── Price bench ── */
-.price-display {
-  flex-shrink: 0;
+/* ── Bench above the chart: time selectors, centred price, pool status ── */
+.chart-bench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--surface-inset);
+  border-bottom: var(--hair) solid var(--hairline);
+}
+.chart-bench .timeframe-pushers { justify-self: start; }
+.bench-price {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  margin: var(--space-sm) var(--space-md) 0;
-  padding: var(--space-sm) var(--space-md) var(--space-md);
-  background: var(--surface-inset);
-  border: var(--hair) solid var(--hairline);
-  border-radius: calc(var(--radius-ctl) + 2px);
-  box-shadow: inset 0 1px 1px var(--hairline-lit);
+  gap: 1px;
+  min-width: 0;
+  text-align: center;
+}
+.bench-status {
+  justify-self: end;
+  text-align: right;
+  min-width: 0;
+}
+.bench-status .price-usd {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .price-main {
   font-family: var(--font-sans);
@@ -2347,7 +2368,6 @@ tbody tr:hover td { background: var(--surface-hover); }
   text-shadow: 0 0 14px var(--accent-tint);
 }
 .price-usd { font-size: var(--fs-data); color: var(--ink-50); }
-.price-display .timeframe-pushers { margin-top: var(--space-xs); }
 
 /* ── Ticket in the firebox ── */
 .fireplace-orders {
@@ -2423,6 +2443,14 @@ tbody tr:hover td { background: var(--surface-hover); }
   .hearth-fireplace { height: auto; }
   .hearth-core { height: auto; }
   .hearth-body { min-height: 560px; }
+  /* In an auto-height row the ladder would otherwise stretch the flanks; cap
+     them so the list scrolls instead. */
+  .hearth-side { max-height: 44vh; }
+  /* Price centred on its own row; the selectors and status share the next. */
+  .chart-bench { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-xs); }
+  .bench-price { grid-column: 1 / -1; grid-row: 1; }
+  .chart-bench .timeframe-pushers { grid-row: 2; }
+  .bench-status { grid-row: 2; }
   .mantel-stat-label { font-size: 9px; }
   .price-main { font-size: 22px; }
   .hearth-side-label { font-size: 9px; letter-spacing: 0.08em; }

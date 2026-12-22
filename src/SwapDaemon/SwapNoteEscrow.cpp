@@ -407,7 +407,7 @@ bool buildSwapClaimSkeleton(const std::vector<SwapNote>& notes, const std::vecto
                             Crypto::Hash& prefixHash) {
   if (notes.empty() || notes.size() != rings.size() || notes.size() > MAX_SWAP_NOTES) return false;
   tx = CryptoNote::Transaction{};
-  tx.version = CryptoNote::TRANSACTION_VERSION_2;
+  tx.version = CryptoNote::TRANSACTION_VERSION_1;
   tx.unlockTime = 0;
   uint64_t inputTotal = 0;
   for (size_t i = 0; i < notes.size(); ++i) {

@@ -35,8 +35,10 @@ namespace XfgSwap {
 namespace {
 
 constexpr uint32_t NOTE_FUNDING_CONFIRMATIONS = 10;
-constexpr size_t NOTE_RING_DECOYS = 8;
-constexpr size_t NOTE_RING_MINIMUM = 8;
+// Rings are as large as a wallet payment's when the chain has the outputs, and
+// never smaller than the network minimum.
+constexpr size_t NOTE_RING_DECOYS = CryptoNote::parameters::MAX_TX_MIXIN_SIZE;
+constexpr size_t NOTE_RING_MINIMUM = CryptoNote::parameters::MIN_TX_MIXIN_SIZE;
 constexpr uint32_t FEE_BATCH_DUE_CONFIRMATIONS = NOTE_FUNDING_CONFIRMATIONS - (SWAP_FEE_CONFIRMATIONS + 1);
 
 bool isZeroBytes(const void* data, size_t size) {
@@ -175,7 +177,7 @@ bool SwapDaemon::noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std
     }
     if (usable) decoys.push_back(candidate);
   }
-  return decoys.size() == NOTE_RING_DECOYS;
+  return decoys.size() >= NOTE_RING_MINIMUM;
 }
 
 bool SwapDaemon::buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings) {

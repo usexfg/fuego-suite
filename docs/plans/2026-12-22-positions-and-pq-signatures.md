@@ -35,7 +35,10 @@ A **position** is value the chain holds for one owner: an LP deposit or a limit 
 
 - Scheme 2 is SLH-DSA-SHAKE-128s from FIPS 205: public key 32 bytes, signature 7,856 bytes. It relies on hash functions only, and signing twice with one key is safe.
 - Positions accept scheme 2 only. Scheme 1 stays the scheme of notes. Any other value is refused in parsing, pool, template and block.
-- The code lives in the tree under `external/`, from a source with a compatible licence, pinned by commit. It never links to a system library, because a library update must not change a verdict.
+- Candidate: [slhdsa-c](https://github.com/pq-code-package/slhdsa-c) at commit `4d41884ab277ad7511fdc54123744a565b79b9a1`, plain C, no dependencies, MIT, ISC or Apache-2.0 licence.
+- **Its authors do not recommend it for production yet.** Activation needs either their first stable release or an outside review of the pinned code. Until then it stays a v11 candidate.
+- Checked on 2026-12-22: all 1,248 NIST ACVP cases pass, and the independent Python package `slh-dsa` 0.2.5 accepts 4 of 4 of its signatures and refuses damaged ones. Measured on a busy build machine: key generation about 0.13 s, signing 1.0 to 1.5 s, verification 0.9 to 1.9 ms.
+- The code lives in the tree under `external/`, pinned by commit. It never links to a system library, because a library update must not change a verdict.
 - It has to pass the NIST test vectors for key generation, signing and verification, and agree with a second independent implementation on random and damaged inputs.
 - Signing uses the hedged mode with system randomness. Secrets are wiped after use.
 - Verification cost is measured. The fee floor for a claim has to make a flood of claims cost at least as much per millisecond of checking as ring spends do.

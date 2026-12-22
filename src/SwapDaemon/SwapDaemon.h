@@ -628,6 +628,7 @@ public:
    std::thread           m_tickThread;
    std::atomic<bool>     m_running{false};
    std::mutex            m_tickMutex;
+   std::recursive_mutex  m_swapMutex;
     std::condition_variable m_tickCv;
 
     // SPV header stores for Neutrino clients (must outlive the chain clients)

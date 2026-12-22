@@ -58,6 +58,11 @@ struct SwapDaemonTestAccess {
     return daemon.noteSwapAmountRefusal(params);
   }
   static FuegoRpcClient& rpc(SwapDaemon& daemon) { return daemon.m_rpc; }
+  static bool deliver(SwapDaemon& daemon, const PeerMessage& message) { return daemon.handlePeerMessage(message); }
+  static bool sign(SwapDaemon& daemon, PeerMessage& message, const SwapParams& sender) {
+    (void)daemon;
+    return signPeerMessage(message, sender.ourSwapPubKey, sender.ourSwapSecKey);
+  }
   static std::string feeRefusal(SwapDaemon& daemon, const SwapParams& params) { return daemon.noteFeeRefusal(params); }
   static std::vector<RandomOutputEntry> outputsOf(SwapDaemon& daemon, uint64_t amount) {
     std::vector<RandomOutputEntry> outputs;
@@ -1163,6 +1168,35 @@ TEST_F(SwapNoteScenario, APaymentTheWalletRefusedIsTriedAgainWithoutAskingAnyone
   ASSERT_TRUE(runUntil(swapId, [&] {
     return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
   }, 120)) << describe(swapId);
+}
+
+TEST_F(SwapNoteScenario, ASwapCompletesWhileMessagesKeepArriving) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId = "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
+  createSwap(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] {
+    const NoteEscrowRecord record_ = record(alice, swapId).params().noteEscrow;
+    return !record_.notes.empty() && record_.notes[0].peerImagesAccepted;
+  })) << describe(swapId);
+  PeerMessage repeated;
+  repeated.type = PeerMessageType::NOTE_KEY_IMAGES;
+  repeated.swapId = swapId;
+  ASSERT_TRUE(SwapDaemonTestAccess::sign(*alice.daemon, repeated, record(bob, swapId).params()));
+  ASSERT_TRUE(SwapDaemonTestAccess::deliver(*alice.daemon, repeated));
+  std::atomic<bool> flooding{true};
+  std::thread flood([&] {
+    while (flooding) {
+      SwapDaemonTestAccess::deliver(*alice.daemon, repeated);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  });
+  const bool finished = runUntil(swapId, [&] {
+    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+  }, 120);
+  flooding = false;
+  flood.join();
+  EXPECT_TRUE(finished) << describe(swapId);
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

@@ -809,6 +809,7 @@ void SwapDaemon::tickLoop() {
     // Advance every non-terminal swap one step
     auto swapIds = m_db.listSwaps();
     for (const auto& id : swapIds) {
+      std::lock_guard<std::recursive_mutex> swapLock(m_swapMutex);
       SwapStateMachine sm;
       if (!m_db.loadSwap(id, sm)) continue;
       if (sm.isTerminal()) continue;
@@ -1507,6 +1508,7 @@ void SwapDaemon::checkStuckSwaps() {
 }
 
 bool SwapDaemon::checkTimeouts() {
+  std::lock_guard<std::recursive_mutex> lock(m_swapMutex);
   uint32_t currentHeight = 0;
   if (!m_rpc.getHeight(currentHeight)) {
     m_logger(Logging::ERROR) << "Cannot query fuegod height";
@@ -1601,6 +1603,7 @@ bool SwapDaemon::checkTimeouts() {
 }
 
 bool SwapDaemon::processSwap(const std::string& swapId) {
+  std::lock_guard<std::recursive_mutex> lock(m_swapMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
     const std::string refusal = m_db.loadRefusal(swapId);
@@ -3468,6 +3471,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
   m_logger(Logging::INFO) << "Peer message for swap " << msg.swapId
     << " type=" << static_cast<int>(msg.type);
 
+  std::lock_guard<std::recursive_mutex> lock(m_swapMutex);
   return m_db.updateSwap(msg.swapId, [&](SwapStateMachine& sm) -> bool {
     SwapParams& params = const_cast<SwapParams&>(sm.params());
 

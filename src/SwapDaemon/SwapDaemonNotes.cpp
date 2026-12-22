@@ -188,23 +188,42 @@ bool SwapDaemon::findNotePayment(const SwapParams& params, SwapPayment& payment)
   return true;
 }
 
-bool SwapDaemon::noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys) {
-  std::vector<RandomOutputEntry> offered;
-  if (!m_rpc.getRandomOutputs(amount, NOTE_RING_DECOYS + MAX_SWAP_NOTES, offered)) return false;
-  std::shuffle(offered.begin(), offered.end(), Crypto::random_engine<uint64_t>{});
+bool drawNoteDecoys(const DecoyDraw& draw, const std::vector<Crypto::PublicKey>& excluded,
+                    std::vector<RandomOutputEntry>& decoys) {
+  const uint64_t asked = CryptoNote::parameters::MAX_TX_MIXIN_SIZE + 1;
   decoys.clear();
-  for (const RandomOutputEntry& candidate : offered) {
-    bool usable = decoys.size() < NOTE_RING_DECOYS;
-    for (const NoteEscrowNote& entry : record.notes) {
-      usable = usable && std::memcmp(&candidate.outKey, &entry.note.key, sizeof(Crypto::PublicKey)) != 0;
+  for (int attempt = 0; attempt < 3 && decoys.size() < NOTE_RING_DECOYS; ++attempt) {
+    std::vector<RandomOutputEntry> offered;
+    if (!draw(asked, offered)) return false;
+    std::sort(offered.begin(), offered.end(), [](const RandomOutputEntry& a, const RandomOutputEntry& b) {
+      return a.globalIndex < b.globalIndex;
+    });
+    for (const RandomOutputEntry& candidate : offered) {
+      bool usable = decoys.size() < NOTE_RING_DECOYS;
+      for (const Crypto::PublicKey& key : excluded) {
+        usable = usable && std::memcmp(&candidate.outKey, &key, sizeof(Crypto::PublicKey)) != 0;
+      }
+      for (const RandomOutputEntry& taken : decoys) {
+        usable = usable && taken.globalIndex != candidate.globalIndex &&
+                 std::memcmp(&candidate.outKey, &taken.outKey, sizeof(Crypto::PublicKey)) != 0;
+      }
+      if (usable) decoys.push_back(candidate);
     }
-    for (const RandomOutputEntry& taken : decoys) {
-      usable = usable && taken.globalIndex != candidate.globalIndex &&
-               std::memcmp(&candidate.outKey, &taken.outKey, sizeof(Crypto::PublicKey)) != 0;
-    }
-    if (usable) decoys.push_back(candidate);
+    if (offered.size() < asked) break;
   }
-  return decoys.size() >= NOTE_RING_MINIMUM;
+  std::sort(decoys.begin(), decoys.end(), [](const RandomOutputEntry& a, const RandomOutputEntry& b) {
+    return a.globalIndex < b.globalIndex;
+  });
+  return true;
+}
+
+bool SwapDaemon::noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys) {
+  std::vector<Crypto::PublicKey> own;
+  for (const NoteEscrowNote& entry : record.notes) own.push_back(entry.note.key);
+  const DecoyDraw draw = [this, amount](uint64_t count, std::vector<RandomOutputEntry>& offered) {
+    return m_rpc.getRandomOutputs(amount, count, offered);
+  };
+  return drawNoteDecoys(draw, own, decoys) && decoys.size() >= NOTE_RING_MINIMUM;
 }
 
 bool SwapDaemon::buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings) {

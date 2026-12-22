@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
 #include <cstdint>
 #include <utility>
@@ -89,6 +90,10 @@ struct RandomOutputEntry {
   uint64_t globalIndex;
   Crypto::PublicKey outKey;
 };
+
+using DecoyDraw = std::function<bool(uint64_t count, std::vector<RandomOutputEntry>& offered)>;
+bool drawNoteDecoys(const DecoyDraw& draw, const std::vector<Crypto::PublicKey>& excluded,
+                    std::vector<RandomOutputEntry>& decoys);
 
 class FuegoRpcClient {
 public:

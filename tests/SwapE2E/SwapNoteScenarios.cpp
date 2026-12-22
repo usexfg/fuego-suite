@@ -1481,6 +1481,37 @@ TEST_F(SwapNoteScenario, ThePaymentSearchAnswersExactlyAndBoundsItsScans) {
   for (int i = 0; i < 40; ++i) EXPECT_FALSE(has(post("{\"tx_hash\":\"" + hash + "\"}"), " 429 "));
 }
 
+TEST(NoteDecoys, AreDrawnLikeTheWalletDrawsThem) {
+  const auto entry = [](uint64_t index) {
+    RandomOutputEntry result{};
+    result.globalIndex = index;
+    std::memcpy(&result.outKey, &index, sizeof(index));
+    return result;
+  };
+  std::vector<uint64_t> asked;
+  const DecoyDraw draw = [&](uint64_t count, std::vector<RandomOutputEntry>& offered) {
+    asked.push_back(count);
+    offered.clear();
+    for (uint64_t i = 0; i < count; ++i) offered.push_back(entry(1000 * asked.size() - i));
+    return true;
+  };
+
+  std::vector<RandomOutputEntry> decoys;
+  ASSERT_TRUE(drawNoteDecoys(draw, {}, decoys));
+  ASSERT_EQ(asked, std::vector<uint64_t>{CryptoNote::parameters::MAX_TX_MIXIN_SIZE + 1});
+  ASSERT_EQ(decoys.size(), 32u);
+  for (size_t i = 0; i < decoys.size(); ++i) EXPECT_EQ(decoys[i].globalIndex, 968 + i) << i;
+
+  asked.clear();
+  ASSERT_TRUE(drawNoteDecoys(draw, {entry(970).outKey, entry(971).outKey}, decoys));
+  EXPECT_EQ(asked.size(), 2u) << "the swap's own notes were not made up for with a second draw";
+  EXPECT_EQ(decoys.size(), 32u);
+  for (const RandomOutputEntry& decoy : decoys) {
+    EXPECT_NE(decoy.globalIndex, 970u);
+    EXPECT_NE(decoy.globalIndex, 971u);
+  }
+}
+
 TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

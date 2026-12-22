@@ -863,6 +863,21 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
             }));
   EXPECT_EQ(0u, chain.lockCalls);
 
+  SwapFeeProof proof;
+  ASSERT_TRUE(decodeSwapFeeProof(record(alice, swapId).params().noteEscrow.feeProof, proof));
+  Crypto::Hash blockId;
+  uint32_t paidAt = 0;
+  ASSERT_TRUE(core_().getBlockContainingTx(proof.feeTxHash, blockId, paidAt));
+  ASSERT_TRUE(core_().rollback_chain_to(paidAt - 1));
+  EXPECT_EQ("the fee transaction is not in a block",
+            SwapDaemonTestAccess::feeRefusal(*alice.daemon, record(alice, swapId).params()));
+  EXPECT_NE("", lockRefusal(unchanged));
+  for (int i = 0; i < 40 && !lockRefusal(unchanged).empty(); ++i) {
+    tick(bob, swapId);
+    mine(1);
+  }
+  ASSERT_EQ("", lockRefusal(unchanged));
+
   const Crypto::Hash hashLock = record(alice, swapId).params().hashLock;
   edit(alice, swapId, [](SwapParams& p) { p.hashLock = Crypto::Hash{}; });
   for (int i = 0; i < 3; ++i) tick(alice, swapId);

@@ -9010,3 +9010,29 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Mutation check | each gate and pay-once rule fails its test when removed, except the return to funded state after a reorg, which the presignature gate also covers |
 | Guardian pass | pending, run by the orchestrator before push |
 | Signed | Claude Sonnet 5.6 (Thread SE), 2026-12-22 |
+
+## Swap daemon: review findings on note escrow
+
+**Start date**: 2026-12-22
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 0 | Direct XMR swaps recorded as dropped and no legacy payout as possible, as the owner decided; the XMR refusal says so | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 1 | A swap that could meet a network upgrade is refused at start, accept, funding and lock | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 2 | `record-lock` records a counterparty lock whose reference was lost; `clear-payment-intent` searches the chain first | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 3 | Every candidate for a payment whose answer was lost is judged | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 4 | The wallet RPC says when it sent nothing, and the daemon tries again | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 4a | Peer messages and swap steps run one at a time | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 5 | A noted claim is sent again after a restart; record files are flushed before the rename; restart and SIGKILL tests | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 6 | `/find_swap_payment` searches without a transaction hash are limited to 10 a second per address | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 7 | Both sides start a swap through the control commands: wallet balance read from the wallet, no XFG funding asked of the buyer, seller's timeouts taken by the control RPC and the TUI | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 8 | Swap decoys are requested and kept as the wallet does (replaces the shuffled offer of B6) | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| 9 | User documentation: starting a swap, restarts, and the cases that can end badly | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | PASS: `ninja -j2` with no errors |
+| Tests pass | PASS: `ctest -j1 -E "swap_note\|heat_e2e"` 99 / 102, the three failures being the live-service tests (`test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e`); `swap_note_e2e_tests` 25 / 25; `swap_note_kill_tests` 1 / 1 (three seeds); `heat_e2e_tests` 36 / 36; `go test ./...` in `tui` |
+| Mutation check | each behaviour change fails its test when reverted, except the flush of record files to disk, which no test can show without a power cut |
+| Guardian pass | pending, run by the orchestrator before push |
+| Signed | Claude Sonnet 5.6 (Thread SE), 2026-12-22 |

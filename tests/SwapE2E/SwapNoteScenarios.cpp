@@ -856,7 +856,22 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
             lockRefusal([](SwapParams& p) { p.noteEscrow.notes[0].peerResponseReceived = false; }));
   EXPECT_EQ("not enough time is left for a lock",
             lockRefusal([](SwapParams& p) { p.ctrTimeoutBlock = kCounterHeight + 1000000; }));
+  // The claimer keeps a full claim runway beyond the counterparty timeout.
+  EXPECT_EQ("not enough time is left for a lock", lockRefusal([&](SwapParams& p) {
+              p.noteEscrow.refundHeight = height() + 25;
+              p.xfgTimeoutHeight = p.noteEscrow.refundHeight;
+            }));
   EXPECT_EQ(0u, chain.lockCalls);
+
+  const Crypto::Hash hashLock = record(alice, swapId).params().hashLock;
+  edit(alice, swapId, [](SwapParams& p) { p.hashLock = Crypto::Hash{}; });
+  for (int i = 0; i < 3; ++i) tick(alice, swapId);
+  EXPECT_FALSE(record(alice, swapId).params().noteEscrow.ctrLockIntended);
+  EXPECT_EQ(0u, chain.lockCalls);
+  edit(alice, swapId, [&](SwapParams& p) { p.hashLock = hashLock; });
+  tick(alice, swapId);
+  EXPECT_EQ(1u, chain.lockCalls);
+  EXPECT_EQ(SwapState::ADAPTOR_CTR_LOCKED, state(alice, swapId));
 }
 
 TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {

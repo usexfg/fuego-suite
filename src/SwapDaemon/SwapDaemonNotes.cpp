@@ -466,7 +466,8 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   uint64_t ctrHeight = 0;
   IChainClient* client = m_chainRegistry.getClient(params.pair);
   if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight) ||
-      !timelockOrderingOk(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock))
+      !timelockOrderingOk(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock,
+                          MIN_CLAIM_RUNWAY_BLOCKS * CryptoNote::parameters::DIFFICULTY_TARGET))
     return "not enough time is left for a lock";
   return noteFeeRefusal(params);
 }
@@ -484,8 +485,6 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
     m_logger(INFO) << "Swap " << params.swapId << " is not locking yet: " << refusal;
     return false;
   }
-  record.ctrLockIntended = true;
-  if (!m_db.saveSwap(sm)) return false;
   return handlePreSigsReady(sm);
 }
 

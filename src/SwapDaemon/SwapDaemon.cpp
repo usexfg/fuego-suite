@@ -1887,6 +1887,10 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
       m_db.saveSwap(sm);
       m_logger(Logging::INFO) << "  Shared XMR address: " << params.ctrAddress;
     }
+    if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+      params.noteEscrow.ctrLockIntended = true;
+      if (!m_db.saveSwap(sm)) return false;
+    }
     auto result = client->lock(counterChainTerms(params));
     if (result.success) {
       m_logger(Logging::INFO) << "  " << client->chainName()
@@ -2431,6 +2435,10 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
     }
 
     // 1. Lock the counterparty HTLC (once).
+    if (params.ctrLockTxId.empty() && params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+      m_logger(Logging::ERROR) << "  AFK: soft orders do not hold note escrow; not locking";
+      return false;
+    }
     if (params.ctrLockTxId.empty()) {
       auto lockResult = client->lock(counterChainTerms(params));
       if (!lockResult.success) {

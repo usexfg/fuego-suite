@@ -147,6 +147,30 @@ Assumptions:
 | All tasks done | Task 5 open | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
 
 ---
+## v11 valid output keys (spec 2026-12-22 positions, item 2, rule B)
+
+**Started**: 2026-12-22
+**Agent**: Claude Sonnet 5.6 (Thread OF)
+**Status**: DONE (local commit, not pushed); guardian review outstanding
+**Scope**: `Blockchain.cpp`, `tests/CoreTests/OutputKeyTests.cpp` (new), `tests/CoreTests/AuntPolCoreTests.cpp` (its outputs now carry real keys)
+
+Assumptions:
+- Valid means `Crypto::isPrimeOrderPoint`: on the curve, not the identity, no small-order component.
+- Covered: key, note and commitment, multisignature, swap escrow (all three points), unified and order outputs, in regular and coinbase transactions. An output type the rule does not know is refused. The transaction public key in `extra` is not an output key and is not covered.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `outputKeysAreValid` in `check_tx_outputs` and in the coinbase check, gated on the block's major version | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 2 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 3 | Guardian review | open | | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS: full `ninja -j2`, Linux x86-64 | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+| Tests pass | PASS: `output_key_tests` 41 / 41; `core_tests`, `heat_e2e_tests` 36 / 36, the `swap_note_e2e_tests` cases run one by one; other ctest failures only `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (need network); 8 of 8 mutants caught | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+| All tasks done | Task 3 open | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+
+---
 ## SLH-DSA signatures for positions (spec 2026-12-22, step 1)
 
 **Started**: 2026-12-22

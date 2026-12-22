@@ -2131,6 +2131,34 @@ static bool keyOutputsAreDistinct(const CryptoNote::Transaction& tx) {
   return true;
 }
 
+// From v11 every key an output carries is a point of the prime-order subgroup.
+static bool outputKeysAreValid(const CryptoNote::TransactionPrefix& tx, uint8_t blockMajorVersion) {
+  if (blockMajorVersion < CryptoNote::BLOCK_MAJOR_VERSION_11) return true;
+  for (const CryptoNote::TransactionOutput& out : tx.outputs) {
+    std::vector<Crypto::PublicKey> keys;
+    if (const auto* key = boost::get<CryptoNote::KeyOutput>(&out.target)) {
+      keys = {key->key};
+    } else if (const auto term = CryptoNote::termKeyOutputOf(out.target)) {
+      keys = {term->key};
+    } else if (const auto* multisignature = boost::get<CryptoNote::MultisignatureOutput>(&out.target)) {
+      keys = multisignature->keys;
+    } else if (const auto* escrow = boost::get<CryptoNote::TransactionOutputSwapEscrow>(&out.target)) {
+      keys = {escrow->claimKey, escrow->refundKey, escrow->adaptorPoint};
+    } else if (const auto* unified = boost::get<CryptoNote::TransactionOutputUnified>(&out.target)) {
+      keys = {unified->key};
+    } else if (const auto* order = boost::get<CryptoNote::TransactionOutputOrder>(&out.target)) {
+      keys = {order->spendKey, order->viewKey};
+    } else {
+      return false;
+    }
+    if (!std::all_of(keys.begin(), keys.end(),
+                     [](const Crypto::PublicKey& point) { return Crypto::isPrimeOrderPoint(point); })) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool paysOnlyKeyOutputs(const CryptoNote::Transaction& tx) {
   return std::all_of(tx.outputs.begin(), tx.outputs.end(), [](const CryptoNote::TransactionOutput& out) {
     return out.target.type() == typeid(CryptoNote::KeyOutput);
@@ -2173,6 +2201,11 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
   if (!transactionOutputsAllowedAt(b.baseTransaction, b.majorVersion)) {
     logger(INFO, BRIGHT_RED) << "miner transaction carries an output type or scheme that block version "
                              << static_cast<int>(b.majorVersion) << " refuses";
+    return false;
+  }
+
+  if (!outputKeysAreValid(b.baseTransaction, b.majorVersion)) {
+    logger(INFO, BRIGHT_RED) << "miner transaction has an output key outside the prime-order subgroup";
     return false;
   }
 
@@ -3928,6 +3961,10 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
       : getBlockMajorVersionForHeight(height);
   if (majorVersion >= BLOCK_MAJOR_VERSION_11 && !keyOutputsAreDistinct(tx)) {
     logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " pays two outputs to one key";
+    return false;
+  }
+  if (!outputKeysAreValid(tx, majorVersion)) {
+    logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " has an output key outside the prime-order subgroup";
     return false;
   }
   if (!transactionRetiredTypesAllowedAt(tx, majorVersion)) {

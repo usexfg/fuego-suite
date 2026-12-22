@@ -713,6 +713,15 @@ target_link_libraries(ring_rule_tests PRIVATE
 add_test(NAME ring_rule_tests COMMAND ring_rule_tests)
 set_tests_properties(ring_rule_tests PROPERTIES TIMEOUT 600)
 
+# Every output key is a prime-order point from v11.
+add_executable(output_key_tests CoreTests/OutputKeyTests.cpp)
+target_include_directories(output_key_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(output_key_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME output_key_tests COMMAND output_key_tests)
+set_tests_properties(output_key_tests PROPERTIES TIMEOUT 600)
+
 # The v11 note output (tag 0x8): exact wire bytes, strict parsing, the version rules in the pool,
 # the block template and a block, and the index restore on pop.
 add_executable(note_output_tests CoreTests/NoteOutputTests.cpp)

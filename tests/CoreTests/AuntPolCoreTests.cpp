@@ -856,7 +856,10 @@ void testHeatMetricsSeedRedemptionPrice() {
 TransactionOutput keyOut(uint64_t amount) {
   TransactionOutput out;
   out.amount = amount;
-  out.target = KeyOutput{};
+  KeyOutput target{};
+  Crypto::SecretKey unused;
+  Crypto::generate_keys(target.key, unused);
+  out.target = target;
   return out;
 }
 

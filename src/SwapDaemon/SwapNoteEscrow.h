@@ -90,6 +90,7 @@ struct SwapNoteSignerState {
   Crypto::Hash ourCommitment;
   Crypto::Hash peerCommitment;
   Crypto::SwapNoteNonce peerNonce;
+  Crypto::DLEQProof ourProof;
   bool prepared = false;
   bool peerCommitmentKnown = false;
   bool nonceRevealed = false;
@@ -122,6 +123,9 @@ private:
 bool aggregateNoteNonces(const Crypto::SwapNoteNonce& ours, const Crypto::SwapNoteNonce& peers,
                          const Crypto::PublicKey& adaptorPoint, const Crypto::PublicKey& hashedAdaptor,
                          Crypto::PublicKey& aggregate, Crypto::PublicKey& aggregateHashed);
+
+bool sumNoteNonces(const Crypto::SwapNoteNonce& ours, const Crypto::SwapNoteNonce& peers, Crypto::PublicKey& aggregate,
+                   Crypto::PublicKey& aggregateHashed);
 
 struct SwapNoteRingMembers {
   std::vector<uint32_t> globalIndices;

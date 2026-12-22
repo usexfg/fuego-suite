@@ -42,8 +42,28 @@ struct NoteSwapSession::ClaimContext {
   Crypto::EllipticCurvePoint sharedPoint;
 };
 
-NoteSwapSession::NoteSwapSession(SwapParams& params, AddressParser parseAddress)
-    : m_params(params), m_parseAddress(std::move(parseAddress)) {}
+NoteSwapSession::NoteSwapSession(SwapParams& params, AddressParser parseAddress, Round round)
+    : m_params(params), m_parseAddress(std::move(parseAddress)), m_round(round) {}
+
+NoteSigningRound& NoteSwapSession::roundOf(NoteEscrowNote& entry) const {
+  return m_round == Round::Claim ? static_cast<NoteSigningRound&>(entry) : entry.refundRound;
+}
+
+const NoteSigningRound& NoteSwapSession::roundOf(const NoteEscrowNote& entry) const {
+  return m_round == Round::Claim ? static_cast<const NoteSigningRound&>(entry) : entry.refundRound;
+}
+
+std::string& NoteSwapSession::payoutAddressOfRound() const {
+  return m_round == Round::Claim ? m_params.noteEscrow.payoutAddress : m_params.noteEscrow.refundPayoutAddress;
+}
+
+std::vector<uint64_t>& NoteSwapSession::feeFloorsOfRound() const {
+  return m_round == Round::Claim ? m_params.noteEscrow.claimFeeFloors : m_params.noteEscrow.refundFeeFloors;
+}
+
+bool NoteSwapSession::proposesRings() const {
+  return (m_params.role == SwapRole::ALICE) == (m_round == Round::Claim);
+}
 
 Crypto::SwapNoteRole NoteSwapSession::ourRole() const {
   return m_params.role == SwapRole::ALICE ? Crypto::SwapNoteRole::PartyA : Crypto::SwapNoteRole::PartyB;
@@ -65,9 +85,9 @@ void NoteSwapSession::adoptNotes(const std::vector<SwapNote>& notes, const SwapN
   for (const SwapNote& note : notes) {
     NoteEscrowNote entry;
     entry.note = note;
-    entry.signer.binding = note.terms.binding;
-    entry.signer.noteIndex = note.terms.noteIndex;
-    entry.signer.noteKey = note.key;
+    for (NoteSigningRound* round : {static_cast<NoteSigningRound*>(&entry), &entry.refundRound}) {
+      restartSigningSession(note, *round);
+    }
     record.notes.push_back(entry);
   }
   m_params.escrowFormat = EscrowFormat::NOTE_SPLIT;
@@ -162,24 +182,24 @@ bool NoteSwapSession::recordFunding(const Crypto::Hash& fundingTxHash, const std
 
 bool NoteSwapSession::anyCommitmentExists() const {
   for (const NoteEscrowNote& entry : m_params.noteEscrow.notes) {
-    if (entry.signer.prepared || entry.signer.peerCommitmentKnown) return true;
+    if (roundOf(entry).signer.prepared || roundOf(entry).signer.peerCommitmentKnown) return true;
   }
   return false;
 }
 
 void NoteSwapSession::restartAllSessions() {
-  for (NoteEscrowNote& entry : m_params.noteEscrow.notes) restartSigningSession(entry);
-  m_params.noteEscrow.claimFeeFloors.clear();
+  for (NoteEscrowNote& entry : m_params.noteEscrow.notes) restartSigningSession(entry.note, roundOf(entry));
+  feeFloorsOfRound().clear();
 }
 
 void NoteSwapSession::fixMinimumFee(const MinimumFee& minimumFee) {
-  std::vector<uint64_t>& floors = m_params.noteEscrow.claimFeeFloors;
+  std::vector<uint64_t>& floors = feeFloorsOfRound();
   if (!floors.empty()) return;
   for (size_t outputs = 1; outputs <= CLAIM_FEE_TABLE_SIZE; ++outputs) floors.push_back(minimumFee(outputs));
 }
 
 MinimumFee NoteSwapSession::fixedMinimumFee() const {
-  const std::vector<uint64_t> floors = m_params.noteEscrow.claimFeeFloors;
+  const std::vector<uint64_t> floors = feeFloorsOfRound();
   return [floors](size_t outputs) {
     if (outputs == 0 || outputs > floors.size()) return std::numeric_limits<uint64_t>::max();
     return floors[outputs - 1];
@@ -281,7 +301,7 @@ bool NoteSwapSession::proposeRings(const std::vector<SwapNoteRingMembers>& rings
                                    size_t minimumRingSize, MsgNoteRings& message) {
   NoteEscrowRecord& record = m_params.noteEscrow;
   CryptoNote::AccountPublicAddress parsed;
-  if (m_params.role != SwapRole::ALICE || rings.size() != record.notes.size() || !allImagesKnown() ||
+  if (!proposesRings() || rings.size() != record.notes.size() || !allImagesKnown() ||
       !m_parseAddress(payoutAddress, parsed))
     return false;
   for (size_t i = 0; i < rings.size(); ++i) {
@@ -291,13 +311,13 @@ bool NoteSwapSession::proposeRings(const std::vector<SwapNoteRingMembers>& rings
   if (anyCommitmentExists()) restartAllSessions();
   message = MsgNoteRings();
   for (size_t i = 0; i < rings.size(); ++i) {
-    record.notes[i].ring = rings[i];
-    record.notes[i].ringAgreed = true;
+    roundOf(record.notes[i]).ring = rings[i];
+    roundOf(record.notes[i]).ringAgreed = true;
     message.globalIndices.push_back(rings[i].globalIndices);
     message.ringKeys.push_back(rings[i].keys);
     message.realIndices.push_back(static_cast<uint32_t>(rings[i].realIndex));
   }
-  record.payoutAddress = payoutAddress;
+  payoutAddressOfRound() = payoutAddress;
   message.payoutAddress = payoutAddress;
   return true;
 }
@@ -305,7 +325,7 @@ bool NoteSwapSession::proposeRings(const std::vector<SwapNoteRingMembers>& rings
 std::string NoteSwapSession::acceptRings(const MsgNoteRings& message, size_t minimumRingSize) {
   NoteEscrowRecord& record = m_params.noteEscrow;
   CryptoNote::AccountPublicAddress parsed;
-  if (m_params.role != SwapRole::BOB) return "only the funder accepts rings";
+  if (proposesRings()) return "the proposer of the rings does not accept them";
   if (!allImagesKnown()) return "rings arrived before the key images";
   if (message.globalIndices.size() != record.notes.size() || message.ringKeys.size() != record.notes.size() ||
       message.realIndices.size() != record.notes.size())
@@ -321,18 +341,18 @@ std::string NoteSwapSession::acceptRings(const MsgNoteRings& message, size_t min
   if (allPeerPresigsAccepted()) return "the peer's presignatures are held; the rings cannot change";
   if (anyCommitmentExists()) restartAllSessions();
   for (size_t i = 0; i < rings.size(); ++i) {
-    record.notes[i].ring = rings[i];
-    record.notes[i].ringAgreed = true;
+    roundOf(record.notes[i]).ring = rings[i];
+    roundOf(record.notes[i]).ringAgreed = true;
   }
-  record.payoutAddress = message.payoutAddress;
+  payoutAddressOfRound() = message.payoutAddress;
   return "";
 }
 
 bool NoteSwapSession::ringsAgreed() const {
   const NoteEscrowRecord& record = m_params.noteEscrow;
-  if (record.notes.empty() || record.payoutAddress.empty()) return false;
+  if (record.notes.empty() || payoutAddressOfRound().empty()) return false;
   for (const NoteEscrowNote& entry : record.notes) {
-    if (!entry.ringAgreed) return false;
+    if (!roundOf(entry).ringAgreed) return false;
   }
   return true;
 }
@@ -342,10 +362,11 @@ bool NoteSwapSession::makeNonceCommit(MsgNoteNonceCommit& message) {
   if (record.notes.empty() || !ringsAgreed()) return false;
   message = MsgNoteNonceCommit();
   for (NoteEscrowNote& entry : record.notes) {
-    SwapNoteSigner signer(entry.signer);
-    if (!entry.signer.prepared && !signer.prepare()) return false;
-    entry.signer = signer.state();
-    message.commitments.push_back(entry.signer.ourCommitment);
+    NoteSigningRound& round = roundOf(entry);
+    SwapNoteSigner signer(round.signer);
+    if (!round.signer.prepared && !signer.prepare()) return false;
+    round.signer = signer.state();
+    message.commitments.push_back(round.signer.ourCommitment);
   }
   return true;
 }
@@ -356,7 +377,7 @@ std::string NoteSwapSession::acceptNonceCommit(const MsgNoteNonceCommit& message
   if (record.notes.empty() || message.commitments.size() != record.notes.size()) return "commitments do not match the notes";
   bool differs = false;
   for (size_t i = 0; i < record.notes.size(); ++i) {
-    const SwapNoteSignerState& state = record.notes[i].signer;
+    const SwapNoteSignerState& state = roundOf(record.notes[i]).signer;
     differs = differs || (state.peerCommitmentKnown && !sameBytes(state.peerCommitment, message.commitments[i]));
   }
   if (differs) {
@@ -366,11 +387,11 @@ std::string NoteSwapSession::acceptNonceCommit(const MsgNoteNonceCommit& message
   }
   std::vector<SwapNoteSignerState> updated;
   for (size_t i = 0; i < record.notes.size(); ++i) {
-    SwapNoteSigner signer(record.notes[i].signer);
+    SwapNoteSigner signer(roundOf(record.notes[i]).signer);
     if (!signer.acceptPeerCommitment(message.commitments[i])) return "a commitment differs from the one already received";
     updated.push_back(signer.state());
   }
-  for (size_t i = 0; i < record.notes.size(); ++i) record.notes[i].signer = updated[i];
+  for (size_t i = 0; i < record.notes.size(); ++i) roundOf(record.notes[i]).signer = updated[i];
   return "";
 }
 
@@ -380,7 +401,7 @@ bool NoteSwapSession::makeNonceReveal(MsgNoteNonceReveal& message) {
   message = MsgNoteNonceReveal();
   std::vector<SwapNoteSignerState> updated;
   for (const NoteEscrowNote& entry : record.notes) {
-    SwapNoteSigner signer(entry.signer);
+    SwapNoteSigner signer(roundOf(entry).signer);
     Crypto::SwapNoteNonce revealed;
     Crypto::DLEQProof knowledgeProof;
     if (!signer.revealNonce(ourRole(), revealed, knowledgeProof)) return false;
@@ -389,7 +410,7 @@ bool NoteSwapSession::makeNonceReveal(MsgNoteNonceReveal& message) {
     message.proofs.push_back(knowledgeProof);
     updated.push_back(signer.state());
   }
-  for (size_t i = 0; i < record.notes.size(); ++i) record.notes[i].signer = updated[i];
+  for (size_t i = 0; i < record.notes.size(); ++i) roundOf(record.notes[i]).signer = updated[i];
   return true;
 }
 
@@ -402,12 +423,12 @@ std::string NoteSwapSession::acceptNonceReveal(const MsgNoteNonceReveal& message
       ourRole() == Crypto::SwapNoteRole::PartyA ? Crypto::SwapNoteRole::PartyB : Crypto::SwapNoteRole::PartyA;
   std::vector<SwapNoteSignerState> updated;
   for (size_t i = 0; i < record.notes.size(); ++i) {
-    SwapNoteSigner signer(record.notes[i].signer);
+    SwapNoteSigner signer(roundOf(record.notes[i]).signer);
     if (!signer.acceptPeerNonce(peerRole, message.points[i], message.hashedPoints[i], message.proofs[i]))
       return "a revealed nonce does not match its commitment or carries no proof of knowledge";
     updated.push_back(signer.state());
   }
-  for (size_t i = 0; i < record.notes.size(); ++i) record.notes[i].signer = updated[i];
+  for (size_t i = 0; i < record.notes.size(); ++i) roundOf(record.notes[i]).signer = updated[i];
   return "";
 }
 
@@ -415,17 +436,17 @@ bool NoteSwapSession::allNoncesAccepted() const {
   const NoteEscrowRecord& record = m_params.noteEscrow;
   if (record.notes.empty()) return false;
   for (const NoteEscrowNote& entry : record.notes) {
-    if (!entry.signer.peerNonceAccepted) return false;
+    if (!roundOf(entry).signer.peerNonceAccepted) return false;
   }
   return true;
 }
 
 bool NoteSwapSession::buildClaimContext(ClaimContext& context) const {
   const NoteEscrowRecord& record = m_params.noteEscrow;
-  if (!ringsAgreed() || !allImagesKnown() || !m_parseAddress(record.payoutAddress, context.payout.address)) return false;
+  if (!ringsAgreed() || !allImagesKnown() || !m_parseAddress(payoutAddressOfRound(), context.payout.address)) return false;
   for (const NoteEscrowNote& entry : record.notes) {
     context.notes.push_back(entry.note);
-    context.rings.push_back(entry.ring);
+    context.rings.push_back(roundOf(entry).ring);
   }
   if (!swapClaimTxKey(m_params.ourSwapSecKey, m_params.peerSwapPubKey, record.notes[0].note.terms.binding,
                       context.payout.address, context.payout.txKey))
@@ -439,13 +460,18 @@ bool NoteSwapSession::buildClaimContext(ClaimContext& context) const {
 bool NoteSwapSession::noteChallenge(const ClaimContext& context, size_t index,
                                     Crypto::SwapNoteRingChallenge& challenge) const {
   const NoteEscrowNote& entry = m_params.noteEscrow.notes[index];
-  if (!entry.signer.peerNonceAccepted || !entry.adaptorKnown) return false;
-  const SwapNoteSigner signer(entry.signer);
+  const NoteSigningRound& round = roundOf(entry);
+  if (!round.signer.peerNonceAccepted || !entry.adaptorKnown) return false;
+  const SwapNoteSigner signer(round.signer);
   Crypto::SwapNoteRingTerms terms;
   Crypto::PublicKey aggregate;
   Crypto::PublicKey aggregateHashed;
-  return aggregateNoteNonces(signer.ourPublicNonce(), signer.peerPublicNonce(), m_params.adaptorPoint,
-                             entry.adaptorHashed, aggregate, aggregateHashed) &&
+  const bool aggregated =
+      m_round == Round::Claim
+          ? aggregateNoteNonces(signer.ourPublicNonce(), signer.peerPublicNonce(), m_params.adaptorPoint,
+                                entry.adaptorHashed, aggregate, aggregateHashed)
+          : sumNoteNonces(signer.ourPublicNonce(), signer.peerPublicNonce(), aggregate, aggregateHashed);
+  return aggregated &&
          makeNoteRingTerms(context.prefixHash, context.rings[index], context.notes[index], context.sharedPoint, aggregate,
                            aggregateHashed, terms) &&
          Crypto::swapNoteRingChallenge(terms, aggregate, aggregateHashed, challenge);
@@ -455,16 +481,17 @@ bool NoteSwapSession::makePresig(const MinimumFee& minimumFee, MsgNotePresig& me
   NoteEscrowRecord& record = m_params.noteEscrow;
   ClaimContext context;
   if (ourRole() == Crypto::SwapNoteRole::PartyB && !allPeerPresigsAccepted()) return false;
-  const bool tableIsNew = record.claimFeeFloors.empty();
+  const bool tableIsNew = feeFloorsOfRound().empty();
   fixMinimumFee(minimumFee);
   const auto refuse = [&]() {
-    if (tableIsNew) record.claimFeeFloors.clear();
+    if (tableIsNew) feeFloorsOfRound().clear();
     return false;
   };
   if (!buildClaimContext(context) || !allNoncesAccepted() || signedOurPresig()) return refuse();
   std::vector<Crypto::SwapNoteRingChallenge> challenges(record.notes.size());
   for (size_t i = 0; i < record.notes.size(); ++i) {
-    if (!record.notes[i].signer.nonceRevealed || record.notes[i].signer.nonceConsumed ||
+    const SwapNoteSignerState& state = roundOf(record.notes[i]).signer;
+    if (!state.nonceRevealed || state.nonceConsumed ||
         !noteChallenge(context, i, challenges[i]))
       return refuse();
   }
@@ -473,13 +500,14 @@ bool NoteSwapSession::makePresig(const MinimumFee& minimumFee, MsgNotePresig& me
     NoteEscrowNote& entry = record.notes[i];
     Crypto::SecretKey partialSecret;
     if (!ourPartialSecretOfNote(ourRole(), m_params.ourSwapSecKey, entry.note, partialSecret)) return false;
-    SwapNoteSigner signer(entry.signer);
+    NoteSigningRound& round = roundOf(entry);
+    SwapNoteSigner signer(round.signer);
     Crypto::EllipticCurveScalar response;
     const bool signed_ = signer.partialResponse(challenges[i].realChallenge, partialSecret, response);
     OPENSSL_cleanse(&partialSecret, sizeof(partialSecret));
-    entry.signer = signer.state();
+    round.signer = signer.state();
     if (!signed_) return false;
-    entry.ourResponse = response;
+    round.ourResponse = response;
     message.responses.push_back(response);
   }
   return true;
@@ -488,7 +516,7 @@ bool NoteSwapSession::makePresig(const MinimumFee& minimumFee, MsgNotePresig& me
 bool NoteSwapSession::signedOurPresig() const {
   const NoteEscrowRecord& record = m_params.noteEscrow;
   for (const NoteEscrowNote& entry : record.notes) {
-    if (entry.signer.nonceConsumed) return true;
+    if (roundOf(entry).signer.nonceConsumed) return true;
   }
   return false;
 }
@@ -497,10 +525,10 @@ std::string NoteSwapSession::acceptPresig(const MsgNotePresig& message, const Mi
   NoteEscrowRecord& record = m_params.noteEscrow;
   if (message.responses.size() != record.notes.size()) return "responses do not match the notes";
   ClaimContext context;
-  const bool tableIsNew = m_params.noteEscrow.claimFeeFloors.empty();
+  const bool tableIsNew = feeFloorsOfRound().empty();
   fixMinimumFee(minimumFee);
   const auto refuse = [&](const char* reason) {
-    if (tableIsNew) m_params.noteEscrow.claimFeeFloors.clear();
+    if (tableIsNew) feeFloorsOfRound().clear();
     return std::string(reason);
   };
   if (!buildClaimContext(context)) return refuse("the claim cannot be built yet");
@@ -514,14 +542,14 @@ std::string NoteSwapSession::acceptPresig(const MsgNotePresig& message, const Mi
     if (!partialPublicOfNote(entry.note, peerRole, peerPartialPublic)) return refuse("peer key cannot be derived");
     const Crypto::KeyImage& peerImage =
         peerRole == Crypto::SwapNoteRole::PartyA ? entry.note.partyAImage : entry.note.partyBImage;
-    const SwapNoteSigner signer(entry.signer);
+    const SwapNoteSigner signer(roundOf(entry).signer);
     if (!Crypto::checkSwapNotePartialResponse(peerPartialPublic, peerImage, entry.note.key, signer.peerPublicNonce(),
                                               challenge.realChallenge, message.responses[i]))
       return refuse("a partial response does not verify");
   }
   for (size_t i = 0; i < record.notes.size(); ++i) {
-    record.notes[i].peerResponse = message.responses[i];
-    record.notes[i].peerResponseReceived = true;
+    roundOf(record.notes[i]).peerResponse = message.responses[i];
+    roundOf(record.notes[i]).peerResponseReceived = true;
   }
   return "";
 }
@@ -530,7 +558,7 @@ bool NoteSwapSession::allPeerPresigsAccepted() const {
   const NoteEscrowRecord& record = m_params.noteEscrow;
   if (record.notes.empty()) return false;
   for (const NoteEscrowNote& entry : record.notes) {
-    if (!entry.peerResponseReceived) return false;
+    if (!roundOf(entry).peerResponseReceived) return false;
   }
   return true;
 }
@@ -544,18 +572,20 @@ bool NoteSwapSession::claimTransaction(const Crypto::SecretKey* adaptorSecret,
   for (size_t i = 0; i < record.notes.size(); ++i) {
     Crypto::SwapNoteRingChallenge challenge;
     if (!noteChallenge(context, i, challenge)) return false;
-    const NoteEscrowNote& entry = record.notes[i];
+    const NoteSigningRound& round = roundOf(record.notes[i]);
     const bool weAreA = ourRole() == Crypto::SwapNoteRole::PartyA;
     std::vector<Crypto::Signature> signature;
-    if (!Crypto::completeSwapNoteRingSignature(challenge, entry.ring.realIndex,
-                                               weAreA ? entry.ourResponse : entry.peerResponse,
-                                               weAreA ? entry.peerResponse : entry.ourResponse, adaptorSecret, signature))
+    if (!Crypto::completeSwapNoteRingSignature(challenge, round.ring.realIndex,
+                                               weAreA ? round.ourResponse : round.peerResponse,
+                                               weAreA ? round.peerResponse : round.ourResponse, adaptorSecret, signature))
       return false;
     signatures.push_back(signature);
   }
   CryptoNote::Transaction assembled = context.skeleton;
   if (!attachNoteRingSignatures(assembled, context.rings, signatures)) return false;
-  if (adaptorSecret != nullptr && !swapClaimVerifies(assembled, context.rings)) return false;
+  const bool complete = adaptorSecret != nullptr || m_round == Round::CooperativeRefund;
+  if (m_round == Round::CooperativeRefund && adaptorSecret != nullptr) return false;
+  if (complete && !swapClaimVerifies(assembled, context.rings)) return false;
   tx = assembled;
   return true;
 }

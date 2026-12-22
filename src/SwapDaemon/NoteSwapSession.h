@@ -39,7 +39,12 @@ struct NoteFundingOutput {
 // can lose a message but never repeat a signature.
 class NoteSwapSession {
 public:
-  NoteSwapSession(SwapParams& params, AddressParser parseAddress);
+  // Claim: the claimer proposes rings and takes the payout. CooperativeRefund: the
+  // funder proposes rings and takes the payout, and no adaptor is involved. In
+  // both, the claimer signs first.
+  enum class Round : uint8_t { Claim = 0, CooperativeRefund = 1 };
+
+  NoteSwapSession(SwapParams& params, AddressParser parseAddress, Round round = Round::Claim);
 
   // Funder (Bob): fixes the notes and the refund height.
   bool planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms);
@@ -92,12 +97,18 @@ private:
   bool anyCommitmentExists() const;
   void restartAllSessions();
   MinimumFee fixedMinimumFee() const;
+  NoteSigningRound& roundOf(NoteEscrowNote& entry) const;
+  const NoteSigningRound& roundOf(const NoteEscrowNote& entry) const;
+  std::string& payoutAddressOfRound() const;
+  std::vector<uint64_t>& feeFloorsOfRound() const;
+  bool proposesRings() const;
   void fixMinimumFee(const MinimumFee& minimumFee);
   bool noteChallenge(const ClaimContext& context, size_t index, Crypto::SwapNoteRingChallenge& challenge) const;
   void adoptNotes(const std::vector<SwapNote>& notes, const SwapNoteKeys& keys);
 
   SwapParams& m_params;
   AddressParser m_parseAddress;
+  Round m_round;
 };
 
 }  // namespace XfgSwap

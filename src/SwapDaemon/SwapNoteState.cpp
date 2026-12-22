@@ -109,6 +109,7 @@ Common::JsonValue signerToJson(const SwapNoteSignerState& state, const std::stri
   out.insert("peerCommitment", hexOf(state.peerCommitment));
   out.insert("peerPoint", hexOf(state.peerNonce.point));
   out.insert("peerHashedPoint", hexOf(state.peerNonce.hashedPoint));
+  out.insert("ourProof", hexOf(state.ourProof));
   out.insert("prepared", flagOf(state.prepared));
   out.insert("peerCommitmentKnown", flagOf(state.peerCommitmentKnown));
   out.insert("nonceRevealed", flagOf(state.nonceRevealed));
@@ -124,7 +125,7 @@ bool signerFromJson(const Common::JsonValue& in, SwapNoteSignerState& state, std
       !readPod(in, "noteKey", state.noteKey) || !readPod(in, "ourPoint", state.ourNonce.point) ||
       !readPod(in, "ourHashedPoint", state.ourNonce.hashedPoint) || !readPod(in, "ourCommitment", state.ourCommitment) ||
       !readPod(in, "peerCommitment", state.peerCommitment) || !readPod(in, "peerPoint", state.peerNonce.point) ||
-      !readPod(in, "peerHashedPoint", state.peerNonce.hashedPoint) || !readFlag(in, "prepared", state.prepared) ||
+      !readPod(in, "peerHashedPoint", state.peerNonce.hashedPoint) || !readPod(in, "ourProof", state.ourProof) || !readFlag(in, "prepared", state.prepared) ||
       !readFlag(in, "peerCommitmentKnown", state.peerCommitmentKnown) ||
       !readFlag(in, "nonceRevealed", state.nonceRevealed) ||
       !readFlag(in, "peerNonceAccepted", state.peerNonceAccepted) || !readFlag(in, "nonceConsumed", state.nonceConsumed))
@@ -140,7 +141,25 @@ bool signerFromJson(const Common::JsonValue& in, SwapNoteSignerState& state, std
   return true;
 }
 
-Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& encryptedNonceHex) {
+void roundToJson(const NoteSigningRound& round, const std::string& encryptedNonceHex, Common::JsonValue& out) {
+  out.insert("ring", ringToJson(round.ring));
+  out.insert("ringAgreed", flagOf(round.ringAgreed));
+  out.insert("signer", signerToJson(round.signer, encryptedNonceHex));
+  out.insert("ourResponse", hexOf(round.ourResponse));
+  out.insert("peerResponse", hexOf(round.peerResponse));
+  out.insert("peerResponseReceived", flagOf(round.peerResponseReceived));
+}
+
+bool roundFromJson(const Common::JsonValue& in, NoteSigningRound& round) {
+  return in.isObject() && in.contains("ring") && ringFromJson(in("ring"), round.ring) &&
+         readFlag(in, "ringAgreed", round.ringAgreed) && in.contains("signer") &&
+         signerFromJson(in("signer"), round.signer, round.encryptedNonceSecret) &&
+         readPod(in, "ourResponse", round.ourResponse) && readPod(in, "peerResponse", round.peerResponse) &&
+         readFlag(in, "peerResponseReceived", round.peerResponseReceived);
+}
+
+Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& encryptedNonceHex,
+                             const std::string& encryptedRefundNonceHex) {
   Common::JsonValue out(Common::JsonValue::OBJECT);
   const SwapNote& note = entry.note;
   out.insert("partyAKey", hexOf(note.terms.partyAKey));
@@ -165,13 +184,10 @@ Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& enc
   out.insert("adaptorProof", hexOf(entry.adaptorProof));
   out.insert("adaptorKnown", flagOf(entry.adaptorKnown));
   out.insert("peerImagesAccepted", flagOf(entry.peerImagesAccepted));
-  out.insert("ring", ringToJson(entry.ring));
-  out.insert("ringAgreed", flagOf(entry.ringAgreed));
-  out.insert("signer", signerToJson(entry.signer, encryptedNonceHex));
-  out.insert("ourResponse", hexOf(entry.ourResponse));
-  out.insert("ourResponseSent", flagOf(entry.ourResponseSent));
-  out.insert("peerResponse", hexOf(entry.peerResponse));
-  out.insert("peerResponseReceived", flagOf(entry.peerResponseReceived));
+  roundToJson(entry, encryptedNonceHex, out);
+  Common::JsonValue refundRound(Common::JsonValue::OBJECT);
+  roundToJson(entry.refundRound, encryptedRefundNonceHex, refundRound);
+  out.insert("refundRound", refundRound);
   out.insert("claimed", flagOf(entry.claimed));
   out.insert("refunded", flagOf(entry.refunded));
   return out;
@@ -191,10 +207,9 @@ bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
       !readPod(in, "keyImage", note.keyImage) || !readPod(in, "partyAProof", note.partyAProof) ||
       !readPod(in, "partyBProof", note.partyBProof) || !readFlag(in, "imagesKnown", note.imagesKnown) ||
       !readPod(in, "adaptorHashed", entry.adaptorHashed) || !readPod(in, "adaptorProof", entry.adaptorProof) ||
-      !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "peerImagesAccepted", entry.peerImagesAccepted) || !readFlag(in, "ringAgreed", entry.ringAgreed) ||
-      !readPod(in, "ourResponse", entry.ourResponse) || !readFlag(in, "ourResponseSent", entry.ourResponseSent) ||
-      !readPod(in, "peerResponse", entry.peerResponse) ||
-      !readFlag(in, "peerResponseReceived", entry.peerResponseReceived) || !readFlag(in, "claimed", entry.claimed) ||
+      !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "peerImagesAccepted", entry.peerImagesAccepted) ||
+      !in.contains("refundRound") ||
+      !roundFromJson(in("refundRound"), entry.refundRound) || !readFlag(in, "claimed", entry.claimed) ||
       !readFlag(in, "refunded", entry.refunded))
     return false;
   note.terms.refundHeight = refundHeight;
@@ -203,8 +218,7 @@ bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
   if (amount.empty() || amount.size() > 20 || amount.find_first_not_of("0123456789") != std::string::npos) return false;
   note.terms.amount = std::strtoull(amount.c_str(), nullptr, 10);
   if (std::to_string(note.terms.amount) != amount) return false;
-  return in.contains("ring") && ringFromJson(in("ring"), entry.ring) && in.contains("signer") &&
-         signerFromJson(in("signer"), entry.signer, entry.encryptedNonceSecret);
+  return roundFromJson(in, entry);
 }
 
 }  // namespace
@@ -213,24 +227,75 @@ EscrowFormat escrowFormatOfLegacyRecord(uint8_t amountProtocolVersion) {
   return amountProtocolVersion >= 2 ? EscrowFormat::SWAP_ESCROW_OUTPUT : EscrowFormat::LEGACY_KEYOUTPUT;
 }
 
-bool signingSessionIsSpent(const NoteEscrowNote& note) {
-  return note.signer.nonceConsumed && !note.peerResponseReceived;
+namespace {
+
+bool isZero(const Crypto::EllipticCurveScalar& scalar) {
+  unsigned char bits = 0;
+  for (size_t i = 0; i < sizeof(scalar); ++i) bits |= reinterpret_cast<const unsigned char*>(&scalar)[i];
+  return bits == 0;
 }
 
-void restartSigningSession(NoteEscrowNote& note) {
+Common::JsonValue amountsToJson(const std::vector<uint64_t>& amounts) {
+  Common::JsonValue out(Common::JsonValue::ARRAY);
+  for (uint64_t amount : amounts) out.pushBack(std::to_string(amount));
+  return out;
+}
+
+bool feeTableFromJson(const Common::JsonValue& in, const char* name, std::vector<uint64_t>& floors) {
+  floors.clear();
+  if (!in.contains(name) || !in(name).isArray() || (in(name).size() != 0 && in(name).size() != CLAIM_FEE_TABLE_SIZE))
+    return false;
+  for (size_t i = 0; i < in(name).size(); ++i) {
+    if (!in(name)[i].isString()) return false;
+    const std::string& text = in(name)[i].getString();
+    if (text.empty() || text.size() > 20 || text.find_first_not_of("0123456789") != std::string::npos) return false;
+    const uint64_t floor = std::strtoull(text.c_str(), nullptr, 10);
+    if (std::to_string(floor) != text) return false;
+    floors.push_back(floor);
+  }
+  return true;
+}
+
+bool packRound(const NoteSigningRound& round, const NonceSecretPacker& pack, std::string& encryptedHex) {
+  if (round.signer.prepared && !round.signer.nonceConsumed) {
+    if (!round.encryptedNonceSecret.empty()) {
+      encryptedHex = Common::toHex(round.encryptedNonceSecret.data(), round.encryptedNonceSecret.size());
+      return true;
+    }
+    return pack(round.signer.ourNonce.secret, encryptedHex);
+  }
+  return true;
+}
+
+bool unpackRound(NoteSigningRound& round, const NonceSecretUnpacker& unpack) {
+  if (signingSessionIsSpent(round)) return false;
+  if (!round.signer.prepared || round.signer.nonceConsumed) return true;
+  if (round.encryptedNonceSecret.empty() || !unpack(round.encryptedNonceSecret, round.signer.ourNonce.secret))
+    return false;
+  round.encryptedNonceSecret.clear();
+  return true;
+}
+
+}  // namespace
+
+bool signingSessionIsSpent(const NoteSigningRound& round) {
+  return round.signer.nonceConsumed && !round.peerResponseReceived && isZero(round.ourResponse);
+}
+
+void restartSigningSession(const SwapNote& note, NoteSigningRound& round) {
   Crypto::SwapNoteNonce blank;
   std::memset(&blank, 0, sizeof(blank));
-  note.signer = SwapNoteSignerState();
-  note.signer.binding = note.note.terms.binding;
-  note.signer.noteIndex = note.note.terms.noteIndex;
-  note.signer.noteKey = note.note.key;
-  note.signer.ourNonce = blank;
-  note.signer.peerNonce = blank;
-  note.encryptedNonceSecret.clear();
-  std::memset(&note.ourResponse, 0, sizeof(note.ourResponse));
-  std::memset(&note.peerResponse, 0, sizeof(note.peerResponse));
-  note.ourResponseSent = false;
-  note.peerResponseReceived = false;
+  round.signer = SwapNoteSignerState();
+  round.signer.binding = note.terms.binding;
+  round.signer.noteIndex = note.terms.noteIndex;
+  round.signer.noteKey = note.key;
+  round.signer.ourNonce = blank;
+  round.signer.peerNonce = blank;
+  std::memset(&round.signer.ourProof, 0, sizeof(round.signer.ourProof));
+  round.encryptedNonceSecret.clear();
+  std::memset(&round.ourResponse, 0, sizeof(round.ourResponse));
+  std::memset(&round.peerResponse, 0, sizeof(round.peerResponse));
+  round.peerResponseReceived = false;
 }
 
 bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& pack, Common::JsonValue& out) {
@@ -242,16 +307,15 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("refundScheme", static_cast<int64_t>(record.refundScheme));
   out.insert("refundKey", hexOf(record.refundKey));
   out.insert("payoutAddress", record.payoutAddress);
-  Common::JsonValue floors(Common::JsonValue::ARRAY);
-  for (uint64_t floor : record.claimFeeFloors) floors.pushBack(std::to_string(floor));
-  out.insert("claimFeeFloors", floors);
+  out.insert("claimFeeFloors", amountsToJson(record.claimFeeFloors));
+  out.insert("refundPayoutAddress", record.refundPayoutAddress);
+  out.insert("refundFeeFloors", amountsToJson(record.refundFeeFloors));
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
     std::string encryptedHex;
-    if (entry.signer.prepared && !entry.signer.nonceConsumed) {
-      if (!pack(entry.signer.ourNonce.secret, encryptedHex)) return false;
-    }
-    notes.pushBack(noteToJson(entry, encryptedHex));
+    std::string encryptedRefundHex;
+    if (!packRound(entry, pack, encryptedHex) || !packRound(entry.refundRound, pack, encryptedRefundHex)) return false;
+    notes.pushBack(noteToJson(entry, encryptedHex, encryptedRefundHex));
   }
   out.insert("notes", notes);
   return true;
@@ -270,18 +334,11 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
   if (!in.contains("payoutAddress") || !in("payoutAddress").isString()) return false;
   record.payoutAddress = in("payoutAddress").getString();
   if (in("notes").size() > MAX_SWAP_NOTES) return false;
-  record.claimFeeFloors.clear();
-  if (!in.contains("claimFeeFloors") || !in("claimFeeFloors").isArray() ||
-      (in("claimFeeFloors").size() != 0 && in("claimFeeFloors").size() != CLAIM_FEE_TABLE_SIZE))
+  if (!feeTableFromJson(in, "claimFeeFloors", record.claimFeeFloors) ||
+      !feeTableFromJson(in, "refundFeeFloors", record.refundFeeFloors) || !in.contains("refundPayoutAddress") ||
+      !in("refundPayoutAddress").isString())
     return false;
-  for (size_t i = 0; i < in("claimFeeFloors").size(); ++i) {
-    if (!in("claimFeeFloors")[i].isString()) return false;
-    const std::string& text = in("claimFeeFloors")[i].getString();
-    if (text.empty() || text.size() > 20 || text.find_first_not_of("0123456789") != std::string::npos) return false;
-    const uint64_t floor = std::strtoull(text.c_str(), nullptr, 10);
-    if (std::to_string(floor) != text) return false;
-    record.claimFeeFloors.push_back(floor);
-  }
+  record.refundPayoutAddress = in("refundPayoutAddress").getString();
   record.notes.clear();
   for (size_t i = 0; i < in("notes").size(); ++i) {
     NoteEscrowNote entry;
@@ -292,23 +349,21 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
 }
 
 size_t restoreNoteEscrowSecrets(NoteEscrowRecord& record, const NonceSecretUnpacker& unpack) {
-  bool restartNeeded = false;
+  bool claimRestarts = false;
+  bool refundRestarts = false;
   for (NoteEscrowNote& entry : record.notes) {
-    if (signingSessionIsSpent(entry)) {
-      restartNeeded = true;
-      continue;
-    }
-    if (!entry.signer.prepared || entry.signer.nonceConsumed) continue;
-    if (entry.encryptedNonceSecret.empty() || !unpack(entry.encryptedNonceSecret, entry.signer.ourNonce.secret)) {
-      restartNeeded = true;
-      continue;
-    }
-    entry.encryptedNonceSecret.clear();
+    claimRestarts = !unpackRound(entry, unpack) || claimRestarts;
+    refundRestarts = !unpackRound(entry.refundRound, unpack) || refundRestarts;
   }
-  if (!restartNeeded) return 0;
-  for (NoteEscrowNote& entry : record.notes) restartSigningSession(entry);
-  record.claimFeeFloors.clear();
-  return record.notes.size();
+  if (claimRestarts) {
+    for (NoteEscrowNote& entry : record.notes) restartSigningSession(entry.note, entry);
+    record.claimFeeFloors.clear();
+  }
+  if (refundRestarts) {
+    for (NoteEscrowNote& entry : record.notes) restartSigningSession(entry.note, entry.refundRound);
+    record.refundFeeFloors.clear();
+  }
+  return (claimRestarts ? record.notes.size() : 0) + (refundRestarts ? record.notes.size() : 0);
 }
 
 }  // namespace XfgSwap

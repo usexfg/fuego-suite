@@ -33,23 +33,28 @@ enum class EscrowFormat : uint8_t {
 // What the format of a record written before the field existed must have been.
 EscrowFormat escrowFormatOfLegacyRecord(uint8_t amountProtocolVersion);
 
-struct NoteEscrowNote {
-  SwapNote note;
-  Crypto::PublicKey adaptorHashed;
-  Crypto::DLEQProof adaptorProof;
-  bool adaptorKnown = false;
-  bool peerImagesAccepted = false;
-
+// One ring signature being built jointly over one note.
+struct NoteSigningRound {
   SwapNoteRingMembers ring;
   bool ringAgreed = false;
 
   SwapNoteSignerState signer;
   std::vector<uint8_t> encryptedNonceSecret;
 
-  Crypto::EllipticCurveScalar ourResponse;
-  bool ourResponseSent = false;
-  Crypto::EllipticCurveScalar peerResponse;
+  Crypto::EllipticCurveScalar ourResponse{};
+  Crypto::EllipticCurveScalar peerResponse{};
   bool peerResponseReceived = false;
+};
+
+// The base round signs the claim; `refundRound` signs the cooperative refund,
+// which never involves the adaptor.
+struct NoteEscrowNote : NoteSigningRound {
+  NoteSigningRound refundRound;
+  SwapNote note;
+  Crypto::PublicKey adaptorHashed;
+  Crypto::DLEQProof adaptorProof;
+  bool adaptorKnown = false;
+  bool peerImagesAccepted = false;
 
   bool claimed = false;
   bool refunded = false;
@@ -63,18 +68,19 @@ struct NoteEscrowRecord {
   Crypto::PublicKey refundKey;
   std::string payoutAddress;
   std::vector<uint64_t> claimFeeFloors;
+  std::string refundPayoutAddress;
+  std::vector<uint64_t> refundFeeFloors;
   std::vector<NoteEscrowNote> notes;
 };
 
 using NonceSecretPacker = std::function<bool(const Crypto::SecretKey& secret, std::string& hexOut)>;
 using NonceSecretUnpacker = std::function<bool(const std::vector<uint8_t>& blob, Crypto::SecretKey& secret)>;
 
-// A signing session in which our partial response may already be with the peer
-// cannot continue: the nonce behind it is spent.
-bool signingSessionIsSpent(const NoteEscrowNote& note);
+// A nonce that was consumed without leaving a response to send again.
+bool signingSessionIsSpent(const NoteSigningRound& round);
 
-// Discards every per-note signing artefact so the next round starts from fresh nonces.
-void restartSigningSession(NoteEscrowNote& note);
+// Discards every signing artefact of one note's round so it starts from fresh nonces.
+void restartSigningSession(const SwapNote& note, NoteSigningRound& round);
 
 bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& pack, Common::JsonValue& out);
 bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record);

@@ -148,7 +148,7 @@ static void testSpentSessionRestarts() {
   NoteEscrowNote& spent = sm.params().noteEscrow.notes[1];
   spent.signer.nonceConsumed = true;
   std::memset(&spent.signer.ourNonce.secret, 0, sizeof(spent.signer.ourNonce.secret));
-  spent.ourResponseSent = true;
+  std::memset(&spent.ourResponse, 0, sizeof(spent.ourResponse));
   NoteEscrowNote& answered = sm.params().noteEscrow.notes[2];
   answered.signer.nonceConsumed = true;
   answered.peerResponseReceived = true;
@@ -162,7 +162,7 @@ static void testSpentSessionRestarts() {
 
   SwapStateMachine loaded = reload(sm);
   const NoteEscrowRecord& after = loaded.params().noteEscrow;
-  check(!after.notes[1].signer.prepared && !after.notes[1].signer.nonceConsumed && !after.notes[1].ourResponseSent,
+  check(!after.notes[1].signer.prepared && !after.notes[1].signer.nonceConsumed,
         "a consumed nonce without a peer response starts a new session");
   SwapNoteSigner resumed(after.notes[1].signer);
   Crypto::EllipticCurveScalar challenge{};
@@ -177,6 +177,36 @@ static void testSpentSessionRestarts() {
   check(!after.notes[2].signer.nonceConsumed && !after.notes[2].peerResponseReceived,
         "a restart takes every note with it, including one that held a peer response");
   check(!after.notes[0].signer.prepared, "an untouched session restarts with the others");
+}
+
+static void testStoredResponseSurvivesARestart() {
+  SwapStateMachine sm(paramsWithNotes(2));
+  sm.setEncryptionKey(ENCRYPTION_KEY);
+  for (NoteEscrowNote& entry : sm.params().noteEscrow.notes) {
+    entry.signer.nonceConsumed = true;
+    std::memset(&entry.ourResponse, 7, sizeof(entry.ourResponse));
+  }
+  SwapStateMachine loaded = reload(sm);
+  for (size_t i = 0; i < 2; ++i) {
+    const NoteEscrowNote& entry = loaded.params().noteEscrow.notes[i];
+    check(entry.signer.nonceConsumed &&
+              std::memcmp(&entry.ourResponse, &sm.params().noteEscrow.notes[i].ourResponse, sizeof(entry.ourResponse)) == 0,
+          "a signed response and its spent nonce reload together");
+  }
+}
+
+static void testLoadWithoutAKeyKeepsTheNonceSecretEncrypted() {
+  SwapStateMachine sm(paramsWithNotes(1));
+  sm.setEncryptionKey(ENCRYPTION_KEY);
+  const std::string wire = sm.serialize();
+  SwapStateMachine keyless = SwapStateMachine::deserialize(wire);
+  keyless.decryptStoredSecret();
+  check(keyless.serialize().empty(), "a record holding secrets is not rewritten without a key");
+  keyless.setEncryptionKey(ENCRYPTION_KEY);
+  keyless.decryptStoredSecret();
+  check(same(keyless.params().noteEscrow.notes[0].signer.ourNonce.secret,
+             sm.params().noteEscrow.notes[0].signer.ourNonce.secret),
+        "the stored nonce secret is still there once the key is");
 }
 
 static void testRestartClearsTheFeeTable() {
@@ -311,7 +341,9 @@ static void testLegacySwapPersistsAsLegacy() {
   split.escrowFormat = EscrowFormat::NOTE_SPLIT;
   SwapStateMachine empty(split);
   empty.setEncryptionKey(ENCRYPTION_KEY);
-  check(empty.serialize().empty(), "a note-split swap without notes is not persisted");
+  const std::string beforeNotes = empty.serialize();
+  check(!beforeNotes.empty() && SwapStateMachine::deserialize(beforeNotes).params().escrowFormat == EscrowFormat::NOTE_SPLIT,
+        "a note-split swap persists before it has notes and reloads as one");
 
   SwapStateMachine withNotes(paramsWithNotes(2));
   withNotes.setEncryptionKey(ENCRYPTION_KEY);
@@ -385,6 +417,8 @@ int main() {
   testRoundTrip();
   testNonceSecretIsNotWrittenInTheClear();
   testSpentSessionRestarts();
+  testStoredResponseSurvivesARestart();
+  testLoadWithoutAKeyKeepsTheNonceSecretEncrypted();
   testRestartClearsTheFeeTable();
   testFeeFloorsAreParsedStrictly();
   testWrongKeyRestartsInsteadOfSigningWithZero();

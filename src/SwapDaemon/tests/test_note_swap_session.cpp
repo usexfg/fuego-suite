@@ -70,7 +70,9 @@ static uint64_t feeFloor(size_t outputs) { return std::max<uint64_t>(8000, 1000 
 
 struct Party {
   SwapParams params{};
-  NoteSwapSession session() { return NoteSwapSession(params, parsePayout); }
+  NoteSwapSession session(NoteSwapSession::Round round = NoteSwapSession::Round::Claim) {
+    return NoteSwapSession(params, parsePayout, round);
+  }
 };
 
 static PeerMessage signedMessage(const Party& from, PeerMessage message) {
@@ -310,43 +312,97 @@ static void testFullFlow(uint64_t xfgAmount, size_t expectedNotes, size_t ringSi
   check(claim.inputs.size() == expectedNotes, "the claim spends every note");
 }
 
-static void testCrashAfterSigningRestartsBothSessions() {
+static void testCrashAfterSigningResendsTheStoredResponses() {
   Swap swap;
   setUp(swap, 13 * COIN);
   std::vector<SwapNoteRingMembers> rings;
-  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "session one reaches the signing step");
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "the session reaches the signing step");
+  MsgNoteNonceReveal revealed;
+  check(swap.alice.session().makeNonceReveal(revealed), "the claimer's reveal can be sent again");
   MsgNotePresig lost;
-  check(swap.alice.session().makePresig(feeFloor, lost), "the claimer signs in session one; the message is lost");
+  check(swap.alice.session().makePresig(feeFloor, lost), "the claimer signs; the message is lost");
 
   reloadInPlace(swap.alice);
+  MsgNoteNonceReveal afterRestart;
+  check(swap.alice.session().makeNonceReveal(afterRestart) && afterRestart.proofs.size() == revealed.proofs.size() &&
+            std::memcmp(afterRestart.proofs.data(), revealed.proofs.data(),
+                        revealed.proofs.size() * sizeof(Crypto::DLEQProof)) == 0,
+        "after a restart the reveal is the stored one, though the nonce is spent");
+  MsgNotePresig again;
+  check(!swap.alice.session().makePresig(feeFloor, again), "a restarted claimer does not sign a second time");
+  Presigs presigs;
   for (const NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) {
-    check(!entry.signer.prepared && !entry.signer.nonceConsumed, "a reloaded spent session holds fresh state");
+    presigs.alice.responses.push_back(entry.ourResponse);
   }
-  NoteSwapSession alice = swap.alice.session();
+  check(presigs.alice.responses.size() == lost.responses.size() &&
+            std::memcmp(presigs.alice.responses.data(), lost.responses.data(),
+                        lost.responses.size() * sizeof(Crypto::EllipticCurveScalar)) == 0,
+        "the stored responses are the bytes that were sent");
   NoteSwapSession bob = swap.bob.session();
-  MsgNoteNonceCommit aliceCommit;
-  check(alice.makeNonceCommit(aliceCommit), "Alice commits to new nonces");
-  PeerMessage message;
-  PeerMessage wire;
-  message.type = PeerMessageType::NOTE_NONCE_COMMIT;
-  message.noteNonceCommit = aliceCommit;
-  bool restarted = false;
-  check(deliver(swap.alice, swap.bob, message, wire) && bob.acceptNonceCommit(wire.noteNonceCommit, restarted).empty() &&
-            restarted,
-        "Bob restarts his session on a new commitment");
-  MsgNoteNonceCommit bobCommit;
-  check(bob.makeNonceCommit(bobCommit), "Bob commits to new nonces");
-  message.noteNonceCommit = bobCommit;
-  check(deliver(swap.bob, swap.alice, message, wire) && alice.acceptNonceCommit(wire.noteNonceCommit, restarted).empty(),
-        "Alice accepts Bob's new commitment");
-  check(revealNonces(swap), "the new nonces reveal");
-  Presigs second;
-  check(signBoth(swap, second) && exchangePresigs(swap, second), "the second session signs and verifies");
-
+  check(bob.acceptPresig(presigs.alice, feeFloor).empty() && bob.makePresig(feeFloor, presigs.bob) &&
+            swap.alice.session().acceptPresig(presigs.bob, feeFloor).empty(),
+        "the resent responses complete the exchange");
   CryptoNote::Transaction claim;
-  NoteSwapSession finalAlice = swap.alice.session();
-  check(finalAlice.claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
-        "the claim of the second session verifies");
+  check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
+        "the claim verifies");
+}
+
+static void testSigningWithoutTheNonceSecretIsRefused() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "the session reaches the signing step");
+  for (NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) {
+    std::memset(&entry.signer.ourNonce.secret, 0, sizeof(entry.signer.ourNonce.secret));
+  }
+  MsgNotePresig presig;
+  check(!swap.alice.session().makePresig(feeFloor, presig) && presig.responses.empty(),
+        "a nonce secret that was never decrypted signs nothing");
+  check(!swap.alice.session().signedOurPresig(), "and the nonce is not marked spent");
+}
+
+static void testCooperativeRefundSignsWithoutTheAdaptor() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "the claim round reaches the signing step");
+  MsgNotePresig claimPresig;
+  check(swap.alice.session().makePresig(feeFloor, claimPresig), "the claimer signs the claim");
+
+  NoteSwapSession alice = swap.alice.session(NoteSwapSession::Round::CooperativeRefund);
+  NoteSwapSession bob = swap.bob.session(NoteSwapSession::Round::CooperativeRefund);
+  MsgNoteRings message;
+  check(!alice.proposeRings(rings, PAYOUT, 3, message), "the claimer does not propose the refund");
+  check(bob.proposeRings(rings, PAYOUT, 3, message) && alice.acceptRings(message, 3).empty(),
+        "the funder proposes the refund rings and payout");
+  MsgNoteNonceCommit aliceCommit;
+  MsgNoteNonceCommit bobCommit;
+  MsgNoteNonceReveal aliceReveal;
+  MsgNoteNonceReveal bobReveal;
+  bool restarted = false;
+  check(alice.makeNonceCommit(aliceCommit) && bob.makeNonceCommit(bobCommit) &&
+            alice.acceptNonceCommit(bobCommit, restarted).empty() && bob.acceptNonceCommit(aliceCommit, restarted).empty() &&
+            alice.makeNonceReveal(aliceReveal) && bob.makeNonceReveal(bobReveal) &&
+            alice.acceptNonceReveal(bobReveal).empty() && bob.acceptNonceReveal(aliceReveal).empty(),
+        "the refund round runs its own nonces");
+  for (const NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) {
+    check(std::memcmp(&entry.signer.ourNonce.point, &entry.refundRound.signer.ourNonce.point,
+                      sizeof(Crypto::PublicKey)) != 0,
+          "the two rounds never share a nonce");
+  }
+  MsgNotePresig alicePartial;
+  MsgNotePresig bobPartial;
+  CryptoNote::Transaction refund;
+  check(!bob.makePresig(feeFloor, bobPartial), "the funder does not sign first");
+  check(alice.makePresig(feeFloor, alicePartial) && bob.acceptPresig(alicePartial, feeFloor).empty() &&
+            bob.makePresig(feeFloor, bobPartial) && bob.claimTransaction(nullptr, refund),
+        "the claimer's partial lets the funder complete the refund");
+  check(swapClaimVerifies(refund, rings), "the refund verifies as a ring signature without any adaptor secret");
+  CryptoNote::Transaction withAdaptor;
+  check(!bob.claimTransaction(&swap.bob.params.adaptorSecret, withAdaptor), "the refund takes no adaptor secret");
+  CryptoNote::Transaction claim;
+  check(!swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, claim),
+        "the claim round is still waiting for the funder's partials");
 }
 
 static void testCommitmentsAreStableAndRestartIsRefusedOnceSigned() {
@@ -368,7 +424,7 @@ static void testCommitmentsAreStableAndRestartIsRefusedOnceSigned() {
   setUp(other, 13 * COIN);
   other.alice.params.swapId = swap.alice.params.swapId;
   other.alice.params.noteEscrow = swap.alice.params.noteEscrow;
-  for (NoteEscrowNote& entry : other.alice.params.noteEscrow.notes) restartSigningSession(entry);
+  for (NoteEscrowNote& entry : other.alice.params.noteEscrow.notes) restartSigningSession(entry.note, entry);
   NoteSwapSession restarted = other.alice.session();
   check(restarted.makeNonceCommit(fresh), "a restarted peer commits again");
   bool bobRestarted = false;
@@ -622,7 +678,7 @@ static void testNoRestartOnceThePeerPartialsAreHeld() {
         "the funder holds the claimer's partials");
 
   Swap restarted = swap;
-  for (NoteEscrowNote& entry : restarted.alice.params.noteEscrow.notes) restartSigningSession(entry);
+  for (NoteEscrowNote& entry : restarted.alice.params.noteEscrow.notes) restartSigningSession(entry.note, entry);
   MsgNoteNonceCommit fresh;
   check(restarted.alice.session().makeNonceCommit(fresh), "the claimer commits to new nonces");
   bool restartedSession = false;
@@ -633,7 +689,7 @@ static void testNoRestartOnceThePeerPartialsAreHeld() {
   presigs.alice = aliceFirst;
   check(exchangePresigs(swap, presigs), "the claimer accepts the funder's partials");
   Swap restartedFunder = swap;
-  for (NoteEscrowNote& entry : restartedFunder.bob.params.noteEscrow.notes) restartSigningSession(entry);
+  for (NoteEscrowNote& entry : restartedFunder.bob.params.noteEscrow.notes) restartSigningSession(entry.note, entry);
   MsgNoteNonceCommit funderFresh;
   check(restartedFunder.bob.session().makeNonceCommit(funderFresh), "the funder commits to new nonces");
   check(!alice.acceptNonceCommit(funderFresh, restartedSession).empty() && !restartedSession &&
@@ -891,7 +947,9 @@ int main() {
   testFullFlow(1444000000ULL, 7, 3, false);
   testFullFlow(13 * COIN, 2, 3, true);
   testFullFlow(1444000000ULL, 7, 1, true);
-  testCrashAfterSigningRestartsBothSessions();
+  testCrashAfterSigningResendsTheStoredResponses();
+  testSigningWithoutTheNonceSecretIsRefused();
+  testCooperativeRefundSignsWithoutTheAdaptor();
   testCommitmentsAreStableAndRestartIsRefusedOnceSigned();
   testNoSecondSignatureInOneSession();
   testAdversarialInputs();

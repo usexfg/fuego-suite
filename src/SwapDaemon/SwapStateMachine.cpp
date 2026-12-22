@@ -318,7 +318,9 @@ std::string SwapStateMachine::serialize() const {
       sizeof(Crypto::Musig2SecNonce));
   bool noteNonceLive = false;
   for (const NoteEscrowNote& entry : m_params.noteEscrow.notes) {
-    noteNonceLive = noteNonceLive || (entry.signer.prepared && !entry.signer.nonceConsumed);
+    for (const NoteSigningRound* round : {static_cast<const NoteSigningRound*>(&entry), &entry.refundRound}) {
+      noteNonceLive = noteNonceLive || (round->signer.prepared && !round->signer.nonceConsumed);
+    }
   }
   const bool needEnc = isNonZero(m_params.adaptorSecret) || noteNonceLive || isNonZero(m_params.ourSwapSecKey)
       || m_params.ringOurRound1MaterialValid || musig2NonceLive
@@ -484,7 +486,9 @@ std::string SwapStateMachine::serialize() const {
               static_cast<int64_t>(m_params.musig2.peerPartialSigVerified ? 1 : 0));
 
   root.insert("escrowFormat", static_cast<int64_t>(static_cast<uint8_t>(m_params.escrowFormat)));
-  if (m_params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+  if (m_params.escrowFormat == EscrowFormat::NOTE_SPLIT)
+    root.insert("noteCount", static_cast<int64_t>(m_params.noteEscrow.notes.size()));
+  if (m_params.escrowFormat == EscrowFormat::NOTE_SPLIT && !m_params.noteEscrow.notes.empty()) {
     NoteEscrowRecord record = m_params.noteEscrow;
     record.format = m_params.escrowFormat;
     Common::JsonValue noteJson;
@@ -751,7 +755,10 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
       throw std::runtime_error("unsupported swap escrow format");
     params.escrowFormat = static_cast<EscrowFormat>(static_cast<uint8_t>(format));
     if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
-      if (!root.contains("noteEscrow") || !noteEscrowFromJson(root("noteEscrow"), params.noteEscrow))
+      if (!root.contains("noteCount") || !root("noteCount").isInteger())
+        throw std::runtime_error("invalid note escrow record");
+      if (root("noteCount").getInteger() != 0 &&
+          (!root.contains("noteEscrow") || !noteEscrowFromJson(root("noteEscrow"), params.noteEscrow)))
         throw std::runtime_error("invalid note escrow record");
     }
   }

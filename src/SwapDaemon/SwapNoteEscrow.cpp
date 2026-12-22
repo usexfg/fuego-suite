@@ -195,6 +195,16 @@ bool joinNoteKeyImage(SwapNote& note) {
   return true;
 }
 
+namespace {
+
+bool isZeroSecret(const Crypto::SecretKey& secret) {
+  unsigned char bits = 0;
+  for (size_t i = 0; i < sizeof(secret); ++i) bits |= reinterpret_cast<const unsigned char*>(&secret)[i];
+  return bits == 0;
+}
+
+}  // namespace
+
 SwapNoteSigner::SwapNoteSigner(const Crypto::Hash& binding, uint32_t noteIndex, const Crypto::PublicKey& noteKey) {
   m_state.binding = binding;
   m_state.noteIndex = noteIndex;
@@ -221,10 +231,17 @@ bool SwapNoteSigner::acceptPeerCommitment(const Crypto::Hash& commitment) {
 
 bool SwapNoteSigner::revealNonce(Crypto::SwapNoteRole ourRole, Crypto::SwapNoteNonce& revealed,
                                  Crypto::DLEQProof& knowledgeProof) {
-  if (!m_state.prepared || !m_state.peerCommitmentKnown || m_state.nonceConsumed) return false;
+  if (!m_state.prepared || !m_state.peerCommitmentKnown) return false;
+  if (m_state.nonceRevealed) {
+    revealed = ourPublicNonce();
+    knowledgeProof = m_state.ourProof;
+    return true;
+  }
+  if (m_state.nonceConsumed || isZeroSecret(m_state.ourNonce.secret)) return false;
   const Crypto::Hash context = Crypto::swapNoteNonceProofContext(m_state.binding, m_state.noteIndex, ourRole, m_state.ourCommitment);
   if (!Crypto::generateSwapNoteNonceProof(m_state.ourNonce, m_state.noteKey, context, knowledgeProof)) return false;
   revealed = ourPublicNonce();
+  m_state.ourProof = knowledgeProof;
   m_state.nonceRevealed = true;
   return true;
 }
@@ -246,6 +263,7 @@ bool SwapNoteSigner::acceptPeerNonce(Crypto::SwapNoteRole peerRole, const Crypto
 bool SwapNoteSigner::partialResponse(const Crypto::EllipticCurveScalar& challenge, const Crypto::SecretKey& partialSecret,
                                      Crypto::EllipticCurveScalar& response) {
   if (!m_state.prepared || !m_state.nonceRevealed || !m_state.peerNonceAccepted || m_state.nonceConsumed) return false;
+  if (isZeroSecret(m_state.ourNonce.secret)) return false;
   m_state.nonceConsumed = true;
   const bool signed_ = Crypto::swapNotePartialResponse(m_state.ourNonce.secret, challenge, partialSecret, response);
   Crypto::wipeSwapNoteNonce(m_state.ourNonce);
@@ -266,6 +284,18 @@ Crypto::SwapNoteNonce SwapNoteSigner::peerPublicNonce() const {
   publicNonce.point = m_state.peerNonce.point;
   publicNonce.hashedPoint = m_state.peerNonce.hashedPoint;
   return publicNonce;
+}
+
+bool sumNoteNonces(const Crypto::SwapNoteNonce& ours, const Crypto::SwapNoteNonce& peers, Crypto::PublicKey& aggregate,
+                   Crypto::PublicKey& aggregateHashed) {
+  Crypto::EllipticCurvePoint sum;
+  Crypto::EllipticCurvePoint hashedSum;
+  if (!Crypto::addPoints(asPoint(ours.point), asPoint(peers.point), sum) ||
+      !Crypto::addPoints(asPoint(ours.hashedPoint), asPoint(peers.hashedPoint), hashedSum))
+    return false;
+  std::memcpy(&aggregate, &sum, sizeof(aggregate));
+  std::memcpy(&aggregateHashed, &hashedSum, sizeof(aggregateHashed));
+  return true;
 }
 
 bool aggregateNoteNonces(const Crypto::SwapNoteNonce& ours, const Crypto::SwapNoteNonce& peers,
@@ -292,8 +322,11 @@ bool ringMembersAreSound(const SwapNoteRingMembers& ring, const SwapNote& note, 
   }
   if (ring.globalIndices[ring.realIndex] != note.globalIndex) return false;
   if (!sameBytes(&ring.keys[ring.realIndex], &note.key, sizeof(Crypto::PublicKey))) return false;
-  for (const Crypto::PublicKey& key : ring.keys) {
-    if (!Crypto::check_key(key)) return false;
+  for (size_t i = 0; i < ring.keys.size(); ++i) {
+    if (!Crypto::check_key(ring.keys[i])) return false;
+    for (size_t j = 0; j < i; ++j) {
+      if (sameBytes(&ring.keys[i], &ring.keys[j], sizeof(Crypto::PublicKey))) return false;
+    }
   }
   return true;
 }

@@ -83,7 +83,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 31  // v31: HEAT notes, CDs, LP shares and pool markers are tag 0x8 note outputs and v11 blocks refuse tag 0x4 (a cache built before holds v11 commitment outputs). v30: the epoch swap-fee counters (current_epoch_swap_fees, total_swap_fees_collected) were fed by an RPC no block carries, so a cache built with a nonzero value replays. v29: the legacy spend cap keeps retired commitments and spends before the heatwave (a v28 cache counts retired burns as ring-spendable). v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 32  // v32: the usable ring outputs of the v11 ring minimum (a cache built before has none). v31: HEAT notes, CDs, LP shares and pool markers are tag 0x8 note outputs and v11 blocks refuse tag 0x4 (a cache built before holds v11 commitment outputs). v30: the epoch swap-fee counters (current_epoch_swap_fees, total_swap_fees_collected) were fed by an RPC no block carries, so a cache built with a nonzero value replays. v29: the legacy spend cap keeps retired commitments and spends before the heatwave (a v28 cache counts retired burns as ring-spendable). v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -539,6 +539,9 @@ public:
 
       logger(INFO) << operation << "legacy spend cap";
       s(m_bs.m_legacySpendCap, "legacy_spend_cap");
+
+      logger(INFO) << operation << "usable ring outputs";
+      s(m_bs.m_usableRingOutputs, "usable_ring_outputs");
 
       logger(INFO) << operation << "fee pool state";
       s(m_bs.m_feePoolBalance, "fee_pool_balance");
@@ -1087,7 +1090,8 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const CryptoNote::Transactio
     }
   }
 
-  return true;
+  // Outside the cache above: a later block can raise the number of usable outputs.
+  return ringsMeetMinimum(tx, nextBlockMajorVersion());
 }
 
 bool CryptoNote::Blockchain::haveSpentKeyImages(const CryptoNote::Transaction& tx) {
@@ -1442,6 +1446,7 @@ if (!m_upgradeDetectorV2.init() || !m_upgradeDetectorV3.init() || !m_upgradeDete
     m_indexManager.setReady(false);
     m_indexManager.clear();
     m_legacySpendCap.clear();
+    m_usableRingOutputs.clear();
     m_blockIndex.clear();
     m_commitmentIndex.clear();
     m_bankingIndex = BankingIndex(static_cast<BankingIndex::DepositHeight>(m_blocks.size()));
@@ -1642,6 +1647,7 @@ bool CryptoNote::Blockchain::resetAndSetGenesisBlock(const Block& b) {
   m_indexManager.setReady(false);
   m_indexManager.clear();
   m_legacySpendCap.clear();
+  m_usableRingOutputs.clear();
 
   m_indexManager.spentKeys().clear();
   m_alternative_chains.clear();
@@ -3141,7 +3147,102 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const Transaction& tx, const
       }
     }
 
-  return checkLegacySpendCap(tx, SpendTally(), blockMajorVersion);
+  const uint8_t judgedVersion =
+      blockMajorVersion != 0 ? blockMajorVersion : getBlockMajorVersionForHeight(getCurrentBlockchainHeight());
+  return ringsMeetMinimum(tx, judgedVersion) && checkLegacySpendCap(tx, SpendTally(), blockMajorVersion);
+}
+
+// The outputs a transaction of the block at `height` adds to the ring minimum's count. An off-curve
+// key, a timestamp lock (it opens by each node's clock) and a commitment no ring can spend never count.
+std::vector<CryptoNote::UsableRingOutput> CryptoNote::Blockchain::usableRingOutputsOf(
+    const TransactionPrefix& tx, uint32_t height, uint8_t blockMajorVersion) const {
+  std::vector<UsableRingOutput> usable;
+  if (tx.unlockTime >= m_currency.maxBlockHeight()) return usable;
+  const bool coinbase = !tx.inputs.empty() && boost::get<BaseInput>(&tx.inputs.front()) != nullptr;
+  const uint64_t atDepth = height + std::max<uint64_t>(m_currency.minedMoneyUnlockWindow(), 1);
+  const uint64_t delta = m_currency.lockedTxAllowedDeltaBlocks();
+  const uint64_t unlocked = tx.unlockTime + 1 > delta ? tx.unlockTime + 1 - delta : 0;
+
+  for (const TransactionOutput& output : tx.outputs) {
+    SpendIndex index;
+    index.amount = output.amount;
+    uint64_t from = std::max(atDepth, unlocked);
+    if (const KeyOutput* key = boost::get<KeyOutput>(&output.target)) {
+      if (!Crypto::check_key(key->key)) continue;
+    } else if (isTermKeyOutput(output.target)) {
+      const TermKeyOutput commitment = *termKeyOutputOf(output.target);
+      if (ringSpendabilityOf(commitment.term, blockMajorVersion, coinbase) != RingSpendability::Live ||
+          !Crypto::check_key(commitment.key)) {
+        continue;
+      }
+      index.kind = SpendIndexKind::Commitment;
+      index.asset = Currency::classifyCommitmentTermAsset(commitment.term);
+      if (isCdOutputTerm(commitment.term)) {
+        from = std::max(from, static_cast<uint64_t>(height) + commitment.term);
+      }
+    } else {
+      continue;
+    }
+    if (from <= std::numeric_limits<uint32_t>::max()) {
+      usable.push_back({index, static_cast<uint32_t>(from), from != atDepth});
+    }
+  }
+  return usable;
+}
+
+bool CryptoNote::Blockchain::ringsMeetMinimum(const Transaction& tx, uint8_t blockMajorVersion) {
+  if (blockMajorVersion < BLOCK_MAJOR_VERSION_11) return true;
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  const size_t minimum = m_currency.minMixin(blockMajorVersion);
+
+  for (const TransactionInput& input : tx.inputs) {
+    uint64_t amount = 0;
+    const std::vector<uint32_t>* offsets = nullptr;
+    std::set<uint64_t> members;
+    const KeyInput* keyInput = boost::get<KeyInput>(&input);
+    if (keyInput != nullptr) {
+      amount = keyInput->amount;
+      // Resolved as check_tx_input resolves them, 32-bit wrap included.
+      const std::vector<uint32_t> absolute = relative_output_offsets_to_absolute(keyInput->outputIndexes);
+      members.insert(absolute.begin(), absolute.end());
+    } else if (const auto* spend = boost::get<TransactionInputCommitmentSpend>(&input)) {
+      amount = spend->amount;
+      offsets = &spend->outputIndexes;
+    } else if (const auto* transfer = boost::get<TransactionInputCommitmentTransfer>(&input)) {
+      amount = transfer->amount;
+      offsets = &transfer->outputIndexes;
+    } else {
+      continue;
+    }
+    uint64_t absolute = 0;
+    if (offsets != nullptr) {
+      for (uint32_t offset : *offsets) {
+        absolute += offset;
+        members.insert(absolute);
+      }
+    }
+    if (members.size() >= minimum) continue;
+
+    SpendIndex index;
+    index.amount = amount;
+    if (offsets != nullptr) {
+      auto refs = m_indexManager.commitmentOutputs().find(amount);
+      if (offsets->empty() || refs == m_indexManager.commitmentOutputs().end() ||
+          offsets->front() >= refs->second.size()) {
+        return false;
+      }
+      // One asset per ring: checkCommitmentSpendInput and checkCommitmentTransferInput refuse a mix.
+      index.kind = SpendIndexKind::Commitment;
+      index.asset = Currency::classifyCommitmentTermAsset(refs->second[offsets->front()].term);
+    }
+    const uint64_t usable = m_usableRingOutputs.count(index, getCurrentBlockchainHeight(), minimum);
+    if (members.size() < usable) {
+      logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " has a ring of " << members.size()
+                                 << " members where the chain has at least " << usable << " usable outputs";
+      return false;
+    }
+  }
+  return true;
 }
 
 CryptoNote::Blockchain::RingSpendability CryptoNote::Blockchain::ringSpendabilityOf(
@@ -7500,6 +7601,9 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
   for (const auto& created : commitmentsCreated) {
     addCreatedCommitment(created.spendability, created.asset, created.amount);
   }
+  for (const UsableRingOutput& usable : usableRingOutputsOf(transaction.tx, block.height, block.bl.majorVersion)) {
+    m_usableRingOutputs.add(usable);
+  }
 
   guard.commit();
   return true;
@@ -7692,6 +7796,10 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
   SpendTally spends;
   tallyLegacySpends(transaction, spends);
   m_legacySpendCap.removeSpends(spends, majorVersion < BLOCK_MAJOR_VERSION_11);
+  const std::vector<UsableRingOutput> usable = usableRingOutputsOf(transaction, height, majorVersion);
+  for (auto output = usable.rbegin(); output != usable.rend(); ++output) {
+    m_usableRingOutputs.remove(*output);
+  }
 
   for (size_t inputIndex = 0; inputIndex < transaction.inputs.size(); ++inputIndex) {
     const auto& input = transaction.inputs[inputIndex];

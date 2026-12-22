@@ -55,6 +55,7 @@
 #include "BlockchainIndices.h"
 #include "IndexManager.h"
 #include "LegacySpendCap.h"
+#include "UsableRingOutputs.h"
 
 #include "MessageQueue.h"
 #include "BlockchainMessages.h"
@@ -1007,6 +1008,11 @@ namespace CryptoNote {
     bool checkCommitmentSpendInput(const TransactionInputCommitmentSpend& txin, const Crypto::Hash& tx_prefix_hash, const std::vector<Crypto::Signature>& sig, uint32_t* pmax_related_block_height = nullptr, uint8_t blockMajorVersion = 0);
     bool checkCommitmentTransferInput(const TransactionInputCommitmentTransfer& txin, const Crypto::Hash& tx_prefix_hash, const std::vector<Crypto::Signature>& sig, uint32_t* pmax_related_block_height = nullptr, uint8_t blockMajorVersion = 0);
     bool isUnspendableAfterHeatwave(const CommitmentOutputRef& ref) const;
+    // From v11 a ring has at least min(ring minimum, usable outputs of its amount and asset)
+    // distinct members. Usable is judged on the parent of the block being checked.
+    bool ringsMeetMinimum(const Transaction& tx, uint8_t blockMajorVersion);
+    std::vector<UsableRingOutput> usableRingOutputsOf(const TransactionPrefix& tx, uint32_t height,
+                                                      uint8_t blockMajorVersion) const;
     // From v11 no ring index may carry more spent key images than it has
     // outputs a ring can spend. `pending` counts spends of the same candidate
     // block that are not pushed yet (the block template).
@@ -1018,6 +1024,7 @@ namespace CryptoNote {
     void addCreatedCommitment(RingSpendability spendability, AssetType asset, uint64_t amount);
     void removeCreatedCommitment(RingSpendability spendability, AssetType asset, uint64_t amount);
     LegacySpendCap m_legacySpendCap;
+    UsableRingOutputs m_usableRingOutputs;
     static bool isTimeLockedRingMember(const CommitmentOutputRef& ref, uint8_t blockMajorVersion);
     bool removeLastBlock();
     bool checkCheckpoints(uint32_t &lastValidCheckpointHeight);

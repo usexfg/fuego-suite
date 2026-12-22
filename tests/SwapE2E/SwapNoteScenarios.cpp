@@ -492,6 +492,24 @@ protected:
     ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.actualBalance() >= kSwapAmount * 64; }));
   }
 
+  // The wallet gives every input the ring size of its scarcest one, so a payment that happens to
+  // pick a rare coinbase note is refused; another pick goes through.
+  bool sendUntilAccepted(ScenarioWallet& from, const WalletLegacyTransfer& transfer) {
+    for (int attempt = 0; attempt < 30; ++attempt) {
+      Crypto::SecretKey secret;
+      std::vector<WalletLegacyTransfer> transfers{transfer};
+      const TransactionId id = from.wallet.sendTransaction(secret, transfers, currency.minimumFee(), "", kRingMinimum);
+      WalletLegacyTransaction tx;
+      if (!waitFor([&] {
+            return from.wallet.getTransaction(id, tx) && tx.state != WalletLegacyTransactionState::Sending;
+          })) {
+        return false;
+      }
+      if (tx.state == WalletLegacyTransactionState::Active) return true;
+    }
+    return false;
+  }
+
   void startWalletRpc(Party& party) {
     ScenarioWallet* wallet = party.wallet;
     const uint16_t port = party.walletPort;
@@ -2000,6 +2018,25 @@ TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   EXPECT_NE(std::string::npos,
             shown.find("CTR fee part:     " + counterChainFeePart(AtomicAmount(kCounterAmount)).str())) << shown;
   EXPECT_NE(std::string::npos, shown.find("CTR lock total:   " + total.str())) << shown;
+}
+
+TEST_F(SwapNoteScenario, AWalletSpendsANoteWhoseAmountHasFewOutputs) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  // Above the block reward, so no coinbase pays this note.
+  const uint64_t amount = 100000000;
+  ASSERT_TRUE(waitFor([&] { return miner->wallet.actualBalance() >= amount * 2; }));
+  ASSERT_TRUE(sendUntilAccepted(*miner, {alice.wallet->wallet.getAddress(), static_cast<int64_t>(amount)}));
+  mine(20);
+  ASSERT_TRUE(waitFor([&] { return alice.wallet->wallet.actualBalance() == amount; }));
+  const std::vector<RandomOutputEntry> onChain = SwapDaemonTestAccess::outputsOf(*bob.daemon, amount);
+  ASSERT_GE(onChain.size(), 1u);
+  ASSERT_LT(onChain.size(), kRingMinimum);
+
+  send(*alice.wallet, {{minerAddress, static_cast<int64_t>(amount - currency.minimumFee() * 100)}});
+  mine(1);
+  EXPECT_TRUE(waitFor([&] { return alice.wallet->wallet.actualBalance() < amount; }));
+  EXPECT_TRUE(waitFor([&] { return core_().get_pool_transactions_count() == 0; }));
 }
 
 TEST_F(SwapNoteScenario, SevenEligibleOutputsAreTooFewAndEightAreEnough) {

@@ -704,6 +704,15 @@ target_link_libraries(position_signature_tests PRIVATE Crypto slhdsa Common ${Bo
 add_test(NAME position_signature_tests COMMAND position_signature_tests)
 set_tests_properties(position_signature_tests PROPERTIES TIMEOUT 900)
 
+# The v11 ring minimum in the pool, the template and a block, and the state behind it.
+add_executable(ring_rule_tests CoreTests/RingRuleTests.cpp)
+target_include_directories(ring_rule_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(ring_rule_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME ring_rule_tests COMMAND ring_rule_tests)
+set_tests_properties(ring_rule_tests PROPERTIES TIMEOUT 600)
+
 # The v11 note output (tag 0x8): exact wire bytes, strict parsing, the version rules in the pool,
 # the block template and a block, and the index restore on pop.
 add_executable(note_output_tests CoreTests/NoteOutputTests.cpp)

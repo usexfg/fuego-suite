@@ -333,6 +333,8 @@ bool core::get_stat_info(core_stat_info& st_inf) {
 }
 
 bool core::check_tx_mixin(const Transaction& tx, uint8_t blockMajorVersion, bool keeped_by_block) {
+  // From v11 the lower bound depends on the chain: Blockchain::ringsMeetMinimum.
+  const bool fixedMinimum = !keeped_by_block && blockMajorVersion < BLOCK_MAJOR_VERSION_11;
   size_t inputIndex = 0;
   for (const auto& txin : tx.inputs) {
     assert(inputIndex < tx.signatures.size());
@@ -342,7 +344,7 @@ bool core::check_tx_mixin(const Transaction& tx, uint8_t blockMajorVersion, bool
         logger(ERROR) << "Transaction " << getObjectHash(tx) << " has too large mixIn count, rejected";
         return false;
       }
-      if (!keeped_by_block && blockMajorVersion >= BLOCK_MAJOR_VERSION_7 && ringSize < m_currency.minMixin(blockMajorVersion)) {
+      if (fixedMinimum && blockMajorVersion >= BLOCK_MAJOR_VERSION_7 && ringSize < m_currency.minMixin(blockMajorVersion)) {
         logger(ERROR) << "Transaction " << getObjectHash(tx) << " has mixIn count " << ringSize
                       << " below the required minimum " << m_currency.minMixin(blockMajorVersion)
                       << " for block version " << (int)blockMajorVersion << ", rejected";
@@ -354,7 +356,7 @@ bool core::check_tx_mixin(const Transaction& tx, uint8_t blockMajorVersion, bool
         logger(ERROR) << "Transaction " << getObjectHash(tx) << " has too large commitment spend ring size, rejected";
         return false;
       }
-      if (!keeped_by_block && blockMajorVersion >= BLOCK_MAJOR_VERSION_10 && ringSize < m_currency.minMixin(blockMajorVersion)) {
+      if (fixedMinimum && blockMajorVersion >= BLOCK_MAJOR_VERSION_10 && ringSize < m_currency.minMixin(blockMajorVersion)) {
         logger(ERROR) << "Transaction " << getObjectHash(tx) << " has commitment spend ring size " << ringSize
                       << " below the required minimum " << m_currency.minMixin(blockMajorVersion)
                       << " for block version " << (int)blockMajorVersion << ", rejected";
@@ -364,12 +366,6 @@ bool core::check_tx_mixin(const Transaction& tx, uint8_t blockMajorVersion, bool
       uint64_t ringSize = boost::get<TransactionInputCommitmentTransfer>(txin).outputIndexes.size();
       if (!keeped_by_block && ringSize > m_currency.maxMixin() + 1) {
         logger(ERROR) << "Transaction " << getObjectHash(tx) << " has too large CD transfer ring size, rejected";
-        return false;
-      }
-      if (!keeped_by_block && blockMajorVersion >= BLOCK_MAJOR_VERSION_11 && ringSize < m_currency.minMixin(blockMajorVersion)) {
-        logger(ERROR) << "Transaction " << getObjectHash(tx) << " has CD transfer ring size " << ringSize
-                      << " below the required minimum " << m_currency.minMixin(blockMajorVersion)
-                      << " for block version " << (int)blockMajorVersion << ", rejected";
         return false;
       }
     } else if (txin.type() == typeid(TransactionInputUnified)) {

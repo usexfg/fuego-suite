@@ -106,6 +106,34 @@ Consensus change: the six `FCI_BASELINE_*` values. The vote's byte format is unc
 | All tasks done | PASS | Claude Opus 5.6, 2026-12-22 |
 
 ---
+## v11 ring minimum (spec 2026-12-22 positions, item 2, rule A)
+
+**Started**: 2026-12-22
+**Agent**: Claude Sonnet 5.6 (Thread OF)
+**Status**: DONE (local commit, not pushed); guardian review outstanding
+**Scope**: `Blockchain.cpp/.h`, `UsableRingOutputs.cpp/.h` (new), `Core.cpp` (`check_tx_mixin`), `tests/CoreTests/RingRuleTests.cpp` (new), `tests/SwapE2E/SwapNoteScenarios.cpp`
+
+Assumptions:
+- Usable means: below the block, past the mined money unlock window (60 blocks, 0 on testnet), not timestamp locked, height lock open, valid curve point, and for commitments spendable by a ring (not coinbase, pool marker, DIGM, pre-v11 burn) and a matured CD.
+- The minimum is `Currency::minMixin` (8 on mainnet, `testnetMinMixin` on testnet, default 0).
+- A CD ring that claims interest counts every output of its asset, non-CD included (open owner question).
+- Ring signature members are not required to be usable; only their number is checked. Spend checks already refuse unspendable commitments.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `ringsMeetMinimum` for pool, block and template re-check, gated on the block's major version | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 2 | `UsableRingOutputs`: per ring index the height each output counts from, pushed and popped with its transaction, kept in the block cache (archive 32) | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 3 | The pool's fixed minimum ring size stops at v11 | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 4 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 5 | Guardian review | open | | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS: full `ninja -j2`, Linux x86-64 | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+| Tests pass | PASS: `ring_rule_tests` 126 / 126; `heat_e2e_tests` 36 / 36; the 12 `swap_note_e2e_tests` cases pass, run one by one; other ctest failures only `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (need network); 26 mutants of the rule all caught | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+| All tasks done | Task 5 open | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+
+---
 ## SLH-DSA signatures for positions (spec 2026-12-22, step 1)
 
 **Started**: 2026-12-22

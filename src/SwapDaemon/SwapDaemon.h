@@ -38,6 +38,8 @@ namespace CryptoNote {
   class SwapOfferRelay;
 }
 
+#include "NoteSwapSession.h"
+
 #include <string>
 #include <memory>
 #include <thread>
@@ -363,6 +365,8 @@ public:
 
    // Attempt to refund a specific swap (if timeout has elapsed).
    bool refund(const std::string& swapId);
+   // Operator's answer that a payment the daemon could not find was never sent.
+   bool clearPaymentIntent(const std::string& swapId);
 
   // Access the price oracle for configuration.
   PriceOracle& priceOracle();
@@ -438,6 +442,38 @@ public:
   // access to its chain client even if current configuration is incomplete.
   bool hasConfirmedCounterpartyClaim(const SwapParams& params,
                                       IChainClient* client);
+
+  // Note-split swaps (SwapDaemonNotes.cpp).
+  SwapParams counterChainTerms(const SwapParams& params) const;
+  std::string noteSwapAmountRefusal(const SwapParams& params) const;
+  uint64_t noteSwapFunderCost(uint64_t xfgAmount) const;
+  NoteSwapSession noteSession(SwapParams& params, bool refundRound) const;
+  MinimumFee noteMinimumFee() const;
+  void sendKeyExchange(const SwapParams& params);
+  bool sendAdaptorExchange(const SwapParams& params);
+  void sendNoteMessage(const SwapParams& params, PeerMessage& message);
+  void announceNoteFunding(const SwapParams& params);
+  bool findNotePayment(const SwapParams& params, SwapPayment& payment);
+  bool noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys);
+  bool buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings);
+  bool noteRingsStillOnChain(const NoteEscrowRecord& record);
+  bool anyNoteSpent(const NoteEscrowRecord& record, bool& known);
+  bool trackNoteFunding(SwapStateMachine& sm, SwapPayment& payment);
+  bool fundNoteSwap(SwapStateMachine& sm);
+  bool setUpNoteSwap(SwapStateMachine& sm);
+  bool advanceNoteRound(SwapStateMachine& sm, bool refundRound);
+  std::string noteFeeRefusal(const SwapParams& params);
+  std::string noteLockRefusal(SwapStateMachine& sm);
+  bool lockNoteCounterChain(SwapStateMachine& sm);
+  bool payNoteSwapFees();
+  bool recordNoteFeeTransaction(const std::string& swapId, const Crypto::Hash& txHash);
+  bool settleNoteFee(SwapStateMachine& sm);
+  bool claimNotes(SwapStateMachine& sm);
+  bool settleNoteSpend(SwapStateMachine& sm, const std::string& txId, const std::string& txHex, SwapState settled);
+  bool refundNoteEscrow(SwapStateMachine& sm);
+  bool advanceCooperativeNoteRefund(SwapStateMachine& sm);
+  bool processNoteSwap(SwapStateMachine& sm, uint32_t height);
+  bool handleNoteMessage(SwapStateMachine& sm, const PeerMessage& msg);
 
   // Save with conflict-retry. saveSwap() now fails when the on-disk record
   // advanced concurrently (P2P writeback between our load and save). For

@@ -253,6 +253,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/SwapTimelock.cpp
     SwapDaemon/SwapTxBuilder.cpp
     SwapDaemon/NoteSwapSession.cpp
+    SwapDaemon/SwapDaemonNotes.cpp
     SwapDaemon/SwapPeerProtocol.cpp
     SwapDaemon/SwapP2P.cpp
     SwapDaemon/FuegoRpcClient.cpp

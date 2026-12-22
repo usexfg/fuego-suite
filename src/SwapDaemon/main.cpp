@@ -139,6 +139,7 @@ void printUsage() {
     "  accept <swap_id>                                    -- accept incoming swap\n"
     "  status [swap_id]                                    -- show swap(s) status\n"
     "  refund <swap_id>                                    -- force refund (if timeout elapsed)\n"
+    "  clear-payment-intent <swap_id>                      -- after checking that a payment was never sent\n"
     "  list                                                -- list all swaps\n"
     "  check-timeouts                                      -- scan and refund expired swaps\n"
     "\n"
@@ -802,6 +803,16 @@ int main(int argc, char* argv[]) {
       }
       std::string swapId = argv[argIdx++];
       if (!daemon.refund(swapId)) {
+        return 1;
+      }
+
+    } else if (command == "clear-payment-intent") {
+      if (argIdx >= argc) {
+        std::cerr << "Usage: xfg-swapd clear-payment-intent <swap_id>" << std::endl;
+        return 1;
+      }
+      if (!daemon.clearPaymentIntent(argv[argIdx++])) {
+        std::cerr << "That swap has no payment waiting to be cleared" << std::endl;
         return 1;
       }
 

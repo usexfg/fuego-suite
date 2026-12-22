@@ -159,7 +159,8 @@ bool SwapStateMachine::isValidTransition(SwapState newState) const {
              newState == SwapState::AFK_OFFER_LOCKED;
 
     case SwapState::ADAPTOR_KEYS_EXCHANGED:
-      return newState == SwapState::ADAPTOR_ESCROW_FUNDED;
+      return newState == SwapState::ADAPTOR_ESCROW_FUNDED ||
+             (m_params.escrowFormat == EscrowFormat::NOTE_SPLIT && newState == SwapState::ADAPTOR_REFUNDED);
 
     case SwapState::ADAPTOR_ESCROW_FUNDED:
       return newState == SwapState::ADAPTOR_PRESIGS_READY ||
@@ -167,7 +168,9 @@ bool SwapStateMachine::isValidTransition(SwapState newState) const {
 
     case SwapState::ADAPTOR_PRESIGS_READY:
       return newState == SwapState::ADAPTOR_CTR_LOCKED ||
-             newState == SwapState::ADAPTOR_REFUNDED;
+             newState == SwapState::ADAPTOR_REFUNDED ||
+             (m_params.escrowFormat == EscrowFormat::NOTE_SPLIT && !m_params.noteEscrow.ctrLockIntended &&
+              newState == SwapState::ADAPTOR_ESCROW_FUNDED);
 
     case SwapState::ADAPTOR_CTR_LOCKED:
       return newState == SwapState::ADAPTOR_SECRET_REVEALED ||
@@ -224,7 +227,9 @@ bool SwapStateMachine::transition(SwapState newState, uint32_t currentHeight) {
     const bool aliceCtrConfirmed = newState == SwapState::ADAPTOR_REFUNDED &&
         m_params.role == SwapRole::ALICE && m_params.ctrRefundSubmitted &&
         !m_params.ctrRefundTxId.empty();
-    if (!aliceCtrConfirmed && m_params.xfgTimeoutHeight > 0 &&
+    const bool notesReleased = newState == SwapState::ADAPTOR_REFUNDED &&
+        m_params.escrowFormat == EscrowFormat::NOTE_SPLIT && m_params.noteEscrow.cooperativeRefundSettled;
+    if (!aliceCtrConfirmed && !notesReleased && m_params.xfgTimeoutHeight > 0 &&
         currentHeight < m_params.xfgTimeoutHeight) {
       return false;
     }

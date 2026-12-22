@@ -15,6 +15,7 @@
 #include <HTTP/httplib.h>
 #include "Common/Int128.h"
 #include "SwapDaemon.h"
+#include "SwapFee.h"
 #include "AdaptorSwap.h"
 #include "SwapHashLock.h"
 #include "SwapPtlcLock.h"
@@ -988,7 +989,7 @@ bool SwapDaemon::canStartNewSwap(SwapPair pair, SwapRole role, std::string* reas
 bool SwapDaemon::hasConfirmedCounterpartyClaim(const SwapParams& params,
                                                IChainClient* client) {
   if (!client) return false;
-  if (params.role == SwapRole::ALICE && client->hasConfirmedClaim(params))
+  if (params.role == SwapRole::ALICE && client->hasConfirmedClaim(counterChainTerms(params)))
     return true;
   if (params.ctrClaimTxId.empty()) return false;
   ChainClientResult status;
@@ -1018,8 +1019,10 @@ bool SwapDaemon::initiate(SwapParams& params) {
     m_logger(Logging::ERROR) << "Invalid new-swap amount or amount protocol version";
     return false;
   }
+  params.escrowFormat = EscrowFormat::NOTE_SPLIT;
   {
-    const std::string refusal = newSwapRefusalFromNode();
+    std::string refusal = newSwapRefusalFromNode();
+    if (refusal.empty()) refusal = noteSwapAmountRefusal(params);
     if (!refusal.empty()) {
       m_logger(Logging::ERROR) << refusal;
       return false;
@@ -1027,28 +1030,13 @@ bool SwapDaemon::initiate(SwapParams& params) {
   }
 
   // Gate A, exact amount. canStartNewSwap only proves the wallet is non-empty; this
-  // proves it can cover THIS escrow plus its fees. Checked before anything is
-  // persisted or broadcast. Refreshed because the amount is only known here.
-  {
-    // Same fee constant the rest of the daemon uses. Nothing else
-    // in this file selects a testnet variant, so this does not invent one either.
-    const uint64_t bps = CryptoNote::parameters::SWAP_FEE_RATE_BPS;
-    // The multiply needs its own guard. xfgAmount * 100 overflows above ~1.8e17 atomic,
-    // which would understate the fee; guarding only the addition would then validate a
-    // requirement built from a wrapped fee.
-    if (params.xfgAmount > UINT64_MAX / bps) {
-      m_logger(Logging::ERROR) << "Escrow amount is too large to compute a fee; refusing";
+  // proves the funder can cover THIS swap, its protocol fee and both network fees.
+  if (params.role == SwapRole::BOB) {
+    if (params.xfgAmount > UINT64_MAX / 2) {
+      m_logger(Logging::ERROR) << "Swap amount is too large; refusing";
       return false;
     }
-    const uint64_t fee = (params.xfgAmount * bps) /
-                        CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-    if (fee > UINT64_MAX - params.xfgAmount) {
-      m_logger(Logging::ERROR) << "Escrow amount plus fee overflows; refusing";
-      return false;
-    }
-    const uint64_t required = params.xfgAmount + fee + SwapTxBuilder::MIN_FEE;
-
-    const FundingReadiness funding = getFundingReadiness(required, true);
+    const FundingReadiness funding = getFundingReadiness(noteSwapFunderCost(params.xfgAmount), true);
     if (!funding.funded) {
       m_logger(Logging::ERROR) << "Refusing to start swap: " << funding.error;
       return false;
@@ -1057,13 +1045,6 @@ bool SwapDaemon::initiate(SwapParams& params) {
   if (amountDescriptor->family != SwapChainFamily::EVM &&
       params.ctrAmount > (std::numeric_limits<uint64_t>::max)()) {
     m_logger(Logging::ERROR) << "Counterparty amount exceeds native adapter range";
-    return false;
-  }
-  const uint64_t initiation_fee =
-      (params.xfgAmount * CryptoNote::parameters::SWAP_FEE_RATE_BPS) /
-      CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-  if (initiation_fee <= SwapTxBuilder::MIN_FEE) {
-    m_logger(Logging::ERROR) << "XFG amount is too small to cover the network fee and the AuntPoL fee";
     return false;
   }
   if (!canStartNewSwap(params.pair, params.role, nullptr, true)) {
@@ -1288,23 +1269,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
   }
 
   // Deliver our KEY_EXCHANGE so peer can bind us (they should set us as expected).
-  if (!params.peerEndpoint.empty()) {
-    PeerMessage kx;
-    kx.type = PeerMessageType::KEY_EXCHANGE;
-    kx.swapId = params.swapId;
-    kx.keyExchange.swapPubKey = params.ourSwapPubKey;
-    kx.keyExchange.amountProtocolVersion = 2;
-    kx.keyExchange.pair = params.pair;
-    kx.keyExchange.xfgAmount = params.xfgAmount;
-    kx.keyExchange.ctrAmount = params.ctrAmount;
-    if (signPeerMessage(kx, params.ourSwapPubKey, params.ourSwapSecKey)) {
-      if (deliverPeerMessage(kx)) {
-        m_logger(Logging::INFO) << "Delivered KEY_EXCHANGE to peer";
-      } else {
-        m_logger(Logging::WARNING) << "KEY_EXCHANGE delivery failed — peer may connect later";
-      }
-    }
-  }
+  sendKeyExchange(params);
 
   m_logger(Logging::INFO) << "Swap initiated: " << params.swapId;
   m_logger(Logging::INFO) << "  Pair: XFG/" << swapPairToString(params.pair);
@@ -1316,6 +1281,50 @@ bool SwapDaemon::initiate(SwapParams& params) {
     << Common::podToHex(params.ourSwapPubKey);
   m_logger(Logging::INFO) << "  Share this swap ID with your counterparty: " << params.swapId;
 
+  return true;
+}
+
+void SwapDaemon::sendKeyExchange(const SwapParams& params) {
+  if (params.peerEndpoint.empty()) return;
+  PeerMessage kx;
+  kx.type = PeerMessageType::KEY_EXCHANGE;
+  kx.swapId = params.swapId;
+  kx.keyExchange.swapPubKey = params.ourSwapPubKey;
+  kx.keyExchange.amountProtocolVersion = 2;
+  kx.keyExchange.pair = params.pair;
+  kx.keyExchange.xfgAmount = params.xfgAmount;
+  kx.keyExchange.ctrAmount = params.ctrAmount;
+  if (signPeerMessage(kx, params.ourSwapPubKey, params.ourSwapSecKey) && !deliverPeerMessage(kx))
+    m_logger(Logging::WARNING) << "KEY_EXCHANGE delivery failed — peer may connect later";
+}
+
+bool SwapDaemon::sendAdaptorExchange(const SwapParams& params) {
+  if (params.peerEndpoint.empty()) return true;
+  PeerMessage ax;
+  ax.type = PeerMessageType::ADAPTOR_EXCHANGE;
+  ax.swapId = params.swapId;
+  ax.adaptorExchange.adaptorPoint = params.adaptorPoint;
+  ax.adaptorExchange.adaptorDleqQ = params.adaptorDleqQ;
+  ax.adaptorExchange.dleqProof = params.adaptorDleqProof;
+  const bool pointLocked = params.lockType == SwapLockType::PTLC && !isPtlcNativePair(params.pair);
+  ax.adaptorExchange.htlcHashLock = pointLocked ? Crypto::Hash{} : params.hashLock;
+  ax.adaptorExchange.lockType = params.lockType;
+  // ptlcPoint duplicates T for pure PTLC; keep zero for HTLC.
+  std::memset(&ax.adaptorExchange.ptlcPoint, 0, sizeof(ax.adaptorExchange.ptlcPoint));
+  if (params.lockType == SwapLockType::PTLC || params.lockType == SwapLockType::PTLC_HTLC_BRIDGE)
+    ax.adaptorExchange.ptlcPoint = isZeroPubKey(params.ptlcPoint) ? params.adaptorPoint : params.ptlcPoint;
+  ax.adaptorExchange.requirePtlc = params.requirePtlc;
+  // Cross-curve secp point T_secp = t·G_secp for counterparty-chain PTLC
+  ax.adaptorExchange.secpPubHex = params.secpPubHex;
+  if (IChainClient* ctrClient = m_chainRegistry.getClient(params.pair))
+    ax.adaptorExchange.ctrClaimPubKeyHex = ctrClient->getClaimPubKey();
+  if (pointLocked && !adaptor_prove_cross_curve(params, ax.adaptorExchange.crossCurveProof)) {
+    m_logger(Logging::ERROR) << "Cannot prove the cross-curve binding of T; ADAPTOR_EXCHANGE not sent";
+    return false;
+  }
+  signPeerMessage(ax, params.ourSwapPubKey, params.ourSwapSecKey);
+  if (!deliverPeerMessage(ax))
+    m_logger(Logging::WARNING) << "ADAPTOR_EXCHANGE delivery failed — peer may retry later";
   return true;
 }
 
@@ -1335,8 +1344,10 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     return {false, msg};
   }
 
+  sm.params().escrowFormat = EscrowFormat::NOTE_SPLIT;
   {
-    const std::string refusal = newSwapRefusalFromNode();
+    std::string refusal = newSwapRefusalFromNode();
+    if (refusal.empty()) refusal = noteSwapAmountRefusal(sm.params());
     if (!refusal.empty()) {
       m_logger(Logging::ERROR) << refusal;
       return {false, refusal};
@@ -1464,41 +1475,8 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
   }
 
    // Bob delivers T + DLEQ + H(t) (+ PTLC point/lockType) so Alice can lock CTR without learning t.
-  if (params.role == SwapRole::BOB && !params.peerEndpoint.empty()) {
-    PeerMessage ax;
-    ax.type = PeerMessageType::ADAPTOR_EXCHANGE;
-    ax.swapId = params.swapId;
-    ax.adaptorExchange.adaptorPoint = params.adaptorPoint;
-    ax.adaptorExchange.adaptorDleqQ = params.adaptorDleqQ;
-    ax.adaptorExchange.dleqProof = params.adaptorDleqProof;
-    const bool pointLocked = params.lockType == SwapLockType::PTLC && !isPtlcNativePair(params.pair);
-    ax.adaptorExchange.htlcHashLock = pointLocked ? Crypto::Hash{} : params.hashLock;
-    ax.adaptorExchange.lockType = params.lockType;
-    // ptlcPoint duplicates T for pure PTLC; keep zero for HTLC.
-    if (params.lockType == SwapLockType::PTLC || params.lockType == SwapLockType::PTLC_HTLC_BRIDGE) {
-      Crypto::PublicKey pt = params.ptlcPoint;
-      Crypto::PublicKey zero{}; std::memset(&zero, 0, sizeof(zero));
-      if (std::memcmp(&pt, &zero, sizeof(zero)) == 0) pt = params.adaptorPoint;
-      ax.adaptorExchange.ptlcPoint = pt;
-    } else {
-      std::memset(&ax.adaptorExchange.ptlcPoint, 0, sizeof(ax.adaptorExchange.ptlcPoint));
-    }
-    ax.adaptorExchange.requirePtlc = params.requirePtlc;
-    // Cross-curve secp point T_secp = t·G_secp for counterparty-chain PTLC
-    ax.adaptorExchange.secpPubHex = params.secpPubHex;
-    if (IChainClient* ctrClient = m_chainRegistry.getClient(params.pair))
-      ax.adaptorExchange.ctrClaimPubKeyHex = ctrClient->getClaimPubKey();
-    if (pointLocked && !adaptor_prove_cross_curve(params, ax.adaptorExchange.crossCurveProof)) {
-      m_logger(Logging::ERROR) << "Cannot prove the cross-curve binding of T; ADAPTOR_EXCHANGE not sent";
-      return {false, "cross-curve proof failed"};
-    }
-    signPeerMessage(ax, params.ourSwapPubKey, params.ourSwapSecKey);
-    if (deliverPeerMessage(ax)) {
-      m_logger(Logging::INFO) << "Delivered ADAPTOR_EXCHANGE (T + H(t)) to peer";
-    } else {
-      m_logger(Logging::WARNING) << "ADAPTOR_EXCHANGE delivery failed — peer may retry later";
-    }
-  }
+  if (params.role == SwapRole::BOB && !sendAdaptorExchange(params))
+    return {false, "cross-curve proof failed"};
   
   m_logger(Logging::INFO) << "Swap " << swapId << " -> " << swapStateToString(sm.currentState());
   return {true, warning};
@@ -1909,7 +1887,7 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
       m_db.saveSwap(sm);
       m_logger(Logging::INFO) << "  Shared XMR address: " << params.ctrAddress;
     }
-    auto result = client->lock(params);
+    auto result = client->lock(counterChainTerms(params));
     if (result.success) {
       m_logger(Logging::INFO) << "  " << client->chainName()
         << " locked, ref: " << result.txId;
@@ -1925,6 +1903,10 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
     }
     m_logger(Logging::ERROR) << "  " << client->chainName()
       << " lock failed: " << result.error;
+    if (result.nothingSent && params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+      params.noteEscrow.ctrLockIntended = false;
+      m_db.saveSwap(sm);
+    }
     if (result.fatal) {
       sm.transition(SwapState::FAILED);
       m_db.saveSwap(sm);
@@ -1942,7 +1924,7 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
       << " client not configured — cannot verify lock";
     return false;
   }
-  auto result = client->verifyLock(params);
+  auto result = client->verifyLock(counterChainTerms(params));
   if (result.success) {
     m_logger(Logging::INFO) << "  Counterparty lock verified. Transitioning to CTR_LOCKED.";
     sm.transition(SwapState::ADAPTOR_CTR_LOCKED);
@@ -2012,7 +1994,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
         deliverPeerMessage(rev);
       return true;
     }
-    const std::string lateClaim = client->claimDeadlineError(params);
+    const std::string lateClaim = client->claimDeadlineError(counterChainTerms(params));
     if (!lateClaim.empty()) {
       m_logger(Logging::ERROR) << "  Not claiming " << client->chainName() << ": " << lateClaim;
       return false;
@@ -2022,7 +2004,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
       m_logger(Logging::ERROR) << "  Cannot persist CTR claim intent";
       return false;
     }
-    auto result = client->claim(params);
+    auto result = client->claim(counterChainTerms(params));
     if (result.success && !result.txId.empty()) {
       m_logger(Logging::INFO) << "  " << client->chainName()
         << " claimed, txid: " << result.txId;
@@ -2073,7 +2055,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     params.chainState = params.chainState + ":" + params.ctrClaimTxId;
   }
 
-  std::string claimedHex = client->tryExtractClaimedSecret(params);
+  std::string claimedHex = client->tryExtractClaimedSecret(counterChainTerms(params));
   if (claimedHex.empty() || claimedHex.size() != 64) {
     announceCounterpartyLock(params);
     m_logger(Logging::INFO) << "  " << swapPairToString(params.pair)
@@ -2199,7 +2181,7 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
       }
     } else {
       Crypto::SecretKey verifiedSecret{};
-      const std::string observed = vClient->tryExtractClaimedSecret(params);
+      const std::string observed = vClient->tryExtractClaimedSecret(counterChainTerms(params));
       if (!Common::podFromHex(observed, verifiedSecret) ||
           std::memcmp(&verifiedSecret, &params.adaptorSecret,
                       sizeof(verifiedSecret)) != 0) {
@@ -2216,7 +2198,7 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
     }
     if (params.role == SwapRole::ALICE) {
       Crypto::SecretKey observedSecret{};
-      const std::string observed = vClient->tryExtractClaimedSecret(params);
+      const std::string observed = vClient->tryExtractClaimedSecret(counterChainTerms(params));
       if (!Common::podFromHex(observed, observedSecret) ||
           std::memcmp(&observedSecret, &params.adaptorSecret,
                       sizeof(observedSecret)) != 0) {
@@ -2260,7 +2242,7 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
     return;
   }
   if (tip < params.ctrClaimSubmittedHeight + CLAIM_REPLACEMENT_INTERVAL_BLOCKS) return;
-  const ChainClientResult replaced = client->bumpClaim(params);
+  const ChainClientResult replaced = client->bumpClaim(counterChainTerms(params));
   if (!replaced.success || replaced.txId.empty()) {
     if (!replaced.nothingSent)
       m_logger(Logging::WARNING) << "  Raising the claim fee may have reached the network: " << replaced.error;
@@ -2310,7 +2292,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
   // Alice-locks + SPV: Bob claims with t; Alice waits for on-chain preimage.
   if (params.role == SwapRole::BOB && !isZeroSecret(params.adaptorSecret)) {
     if (!params.ctrClaimAttempted) {
-      const std::string lateClaim = client->claimDeadlineError(params);
+      const std::string lateClaim = client->claimDeadlineError(counterChainTerms(params));
       if (!lateClaim.empty()) {
         m_logger(Logging::ERROR) << "  Not claiming " << client->chainName() << ": " << lateClaim;
         return false;
@@ -2319,7 +2301,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
       // prove the claim failed and must not authorize an XFG refund later.
       params.ctrClaimAttempted = true;
       if (!m_db.saveSwap(sm)) return false;
-      auto claimResult = client->claim(params);
+      auto claimResult = client->claim(counterChainTerms(params));
       if (!claimResult.success && claimResult.nothingSent)
         return withdrawUnsentClaimIntent(sm, client->chainName(), claimResult.error);
       if (!claimResult.success || claimResult.txId.empty()) {
@@ -2349,7 +2331,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
   }
 
   if (params.role == SwapRole::ALICE) {
-    std::string claimed = client->tryExtractClaimedSecret(params);
+    std::string claimed = client->tryExtractClaimedSecret(counterChainTerms(params));
     if (claimed.empty() || claimed.size() != 64) {
       m_logger(Logging::INFO) << "  SPV: Alice waiting for Bob's claim preimage";
       return false;
@@ -2450,7 +2432,7 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
 
     // 1. Lock the counterparty HTLC (once).
     if (params.ctrLockTxId.empty()) {
-      auto lockResult = client->lock(params);
+      auto lockResult = client->lock(counterChainTerms(params));
       if (!lockResult.success) {
         m_logger(Logging::INFO) << "  AFK: CTR lock pending — " << lockResult.error;
         return true;  // retry next tick
@@ -2466,7 +2448,7 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
     }
 
     // 2. Wait for the maker's on-chain claim → extract t.
-    std::string claimedHex = client->tryExtractClaimedSecret(params);
+    std::string claimedHex = client->tryExtractClaimedSecret(counterChainTerms(params));
     if (claimedHex.empty() || claimedHex.size() != 64) {
       m_logger(Logging::INFO) << "  AFK: CTR locked — waiting for maker claim (preimage)";
       return true;
@@ -2593,6 +2575,10 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
   // before saving.
   SwapParams& params = sm.params();
   SwapState current = sm.currentState();
+
+  if (params.escrowFormat == EscrowFormat::NOTE_SPLIT && current != SwapState::AFK_OFFER_LOCKED &&
+      current != SwapState::AFK_OFFER_ACCEPTED && !(params.ctrRefundSubmitted && params.role == SwapRole::ALICE))
+    return processNoteSwap(sm, currentHeight);
 
   // A submitted refund races the peer's claim. Until the counterparty chain
   // proves which spend won, neither side may continue the XFG claim path.
@@ -2843,6 +2829,8 @@ bool SwapDaemon::refund(const std::string& swapId) {
     return true;
   }
 
+  if (params.escrowFormat == EscrowFormat::NOTE_SPLIT && !sm.isTerminal()) return refundNoteEscrow(sm);
+
   // XMR leg: no on-chain HTLC — the shared address IS the escrow. Refund =
   // Bob reveals his spend share so Alice can sweep her XMR back; Bob's XFG
   // returns via the direct (C2) escrow refund.
@@ -2887,7 +2875,7 @@ bool SwapDaemon::refund(const std::string& swapId) {
       m_logger(Logging::ERROR) << "  XMR client not configured — cannot refund";
       return false;
     }
-    auto result = client->refund(params);
+    auto result = client->refund(counterChainTerms(params));
     if (!result.success) {
       m_logger(Logging::ERROR) << "  XMR refund sweep failed: " << result.error;
       return false;
@@ -2985,7 +2973,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
   }
   bool claimReconciliationSaveFailed = false;
   auto reconcileConfirmedClaim = [&]() -> bool {
-    const std::string observed = client->tryExtractClaimedSecret(sm.params());
+    const std::string observed = client->tryExtractClaimedSecret(counterChainTerms(sm.params()));
     Crypto::SecretKey secret{};
     Crypto::PublicKey derivedT{};
     if (!Common::podFromHex(observed, secret) ||
@@ -3055,7 +3043,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     m_logger(Logging::ERROR) << "  Could not persist counterparty refund intent";
     return false;
   }
-  auto result = client->refund(params);
+  auto result = client->refund(counterChainTerms(params));
   if (!result.success || result.txId.empty()) {
     m_logger(Logging::ERROR) << "  Counterparty refund failed or outcome unknown: "
       << result.error;
@@ -3533,6 +3521,15 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
     }
 
     switch (msg.type) {
+      case PeerMessageType::NOTE_TERMS:
+      case PeerMessageType::NOTE_KEY_IMAGES:
+      case PeerMessageType::NOTE_RINGS:
+      case PeerMessageType::NOTE_NONCE_COMMIT:
+      case PeerMessageType::NOTE_NONCE_REVEAL:
+      case PeerMessageType::NOTE_PRESIG:
+      case PeerMessageType::FEE_PROOF:
+        return handleNoteMessage(sm, msg);
+
       case PeerMessageType::ADAPTOR_EXCHANGE: {
         // Only Bob legitimately sends the adaptor bundle. First-wins: once
         // the adaptor point is bound, a conflicting replacement is rejected.
@@ -4100,6 +4097,13 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   }
   if (fillAmount == 0) {
     m_logger(Logging::ERROR) << "Offer " << offerId << " has no remaining amount";
+    return false;
+  }
+
+  const std::string amountRefusal =
+      swapAmountRefusal(fillAmount, m_currency.minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_11, MAX_SWAP_NOTES));
+  if (!amountRefusal.empty()) {
+    m_logger(Logging::ERROR) << amountRefusal;
     return false;
   }
 

@@ -13,6 +13,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "OfferManager.h"
+#include "SwapFee.h"
 #include "CryptoNoteCore/SwapOfferRelay.h"
 #include "Common/JsonValue.h"
 #include <fstream>
@@ -79,6 +80,15 @@ bool OfferManager::loadConfigFromJson(const std::string& json) {
       }
       if (mo.xfgAmount == 0) {
         m_logger(Logging::ERROR) << "Managed offer skipped: zero xfgAmount";
+        continue;
+      }
+      if (!isRoundSwapAmount(mo.xfgAmount)) {
+        uint64_t below = 0;
+        uint64_t above = 0;
+        nearestRoundSwapAmounts(mo.xfgAmount, below, above);
+        m_logger(Logging::ERROR) << "Managed offer skipped: xfgAmount " << mo.xfgAmount
+                                 << " has more than two significant digits; nearest allowed are " << below
+                                 << " and " << above;
         continue;
       }
       if (mo.slippagePct > 100) {

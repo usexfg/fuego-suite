@@ -1066,6 +1066,7 @@ html, body {
 .chart-indicators {
   order: -1;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xs);
   padding: var(--space-xs) var(--space-md);
   background: var(--surface-panel);
@@ -1102,12 +1103,10 @@ html, body {
 }
 
 .chart-drawing-tools {
-  position: absolute;
-  left: var(--space-md);
-  bottom: 48px;
   display: flex;
   flex-direction: row;
   gap: var(--space-xs);
+  margin-left: auto;
   z-index: var(--z-hud);
 }
 .draw-btn {
@@ -2146,7 +2145,7 @@ tbody tr:hover td { background: var(--surface-hover); }
 /* Double-bezel: an aluminium tray (outer shell) holding a glass plate (core).
    Radii stay concentric: core = shell − padding. */
 .hearth-fireplace {
-  height: clamp(560px, calc(100dvh - var(--h-nav) - 24px), 1100px);
+  height: auto;
   padding: var(--space-xs);
   background: var(--surface-panel);
   border: var(--hair) solid var(--hairline-soft);
@@ -2156,7 +2155,7 @@ tbody tr:hover td { background: var(--surface-hover); }
 .hearth-core {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: auto;
   min-height: 0;
   overflow: hidden;
   background: var(--surface-base);
@@ -2255,7 +2254,7 @@ tbody tr:hover td { background: var(--surface-hover); }
 /* ── Firebox body ── */
 .hearth-body {
   flex: 1;
-  min-height: 0;
+  min-height: calc(100dvh - var(--h-nav) - 150px);
   display: grid;
   grid-template-columns: minmax(150px, 1fr) minmax(320px, 5fr) minmax(150px, 1fr);
   grid-template-rows: minmax(0, 1fr);
@@ -2442,10 +2441,10 @@ tbody tr:hover td { background: var(--surface-hover); }
   /* A fixed-height firebox clips the ticket once the columns get narrow. */
   .hearth-fireplace { height: auto; }
   .hearth-core { height: auto; }
-  .hearth-body { min-height: 560px; }
-  /* In an auto-height row the ladder would otherwise stretch the flanks; cap
-     them so the list scrolls instead. */
-  .hearth-side { max-height: 44vh; }
+  .hearth-body { min-height: max(320px, calc(100dvh - var(--h-nav) - 150px)); }
+  /* The ladder must not stretch the grid row, so its intrinsic size is
+     contained; the flank takes its height from the chart beside it. */
+  .hearth-side .ladder-list { contain: size; }
   /* Price centred on its own row; the selectors and status share the next. */
   .chart-bench { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-xs); }
   .bench-price { grid-column: 1 / -1; grid-row: 1; }

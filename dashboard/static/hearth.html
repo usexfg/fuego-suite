@@ -135,6 +135,13 @@
               <button class="ind-btn active" data-ind="sma20" title="Simple moving average, 20 periods"><span class="ind-dot" style="background:var(--accent);"></span>MA 20</button>
               <button class="ind-btn" data-ind="ema12" title="Exponential moving average, 12 periods"><span class="ind-dot" style="background:var(--ink-50);"></span>EMA 12</button>
               <button class="ind-btn active" data-ind="vol" title="Volume — coloured by the candle's own direction"><span class="ind-dot ind-dot-dual"></span>VOL</button>
+              <div class="chart-drawing-tools" id="chart-drawing-tools">
+                <button class="draw-btn" data-tool="segment" title="Trendline" aria-label="Trendline">⁄</button>
+                <button class="draw-btn" data-tool="horizontalRay" title="Horizontal ray" aria-label="Horizontal ray">―</button>
+                <button class="draw-btn" data-tool="fibonacci" title="Fibonacci retracement" aria-label="Fibonacci retracement">%</button>
+                <button class="draw-btn" data-tool="rectangle" title="Rectangle zone" aria-label="Rectangle zone">▢</button>
+                <button class="draw-btn" data-tool="clear" title="Clear overlays" aria-label="Clear overlays">✕</button>
+              </div>
             </div>
             <div id="hearth-chart" class="chart-container"></div>
             <div class="chart-crosshair" id="chart-crosshair">
@@ -144,13 +151,6 @@
               <span id="ch-c">C —</span>
               <span id="ch-v">V —</span>
               <span id="ch-time"></span>
-            </div>
-            <div class="chart-drawing-tools" id="chart-drawing-tools">
-              <button class="draw-btn" data-tool="segment" title="Trendline" aria-label="Trendline">⁄</button>
-              <button class="draw-btn" data-tool="horizontalRay" title="Horizontal ray" aria-label="Horizontal ray">―</button>
-              <button class="draw-btn" data-tool="fibonacci" title="Fibonacci retracement" aria-label="Fibonacci retracement">%</button>
-              <button class="draw-btn" data-tool="rectangle" title="Rectangle zone" aria-label="Rectangle zone">▢</button>
-              <button class="draw-btn" data-tool="clear" title="Clear overlays" aria-label="Clear overlays">✕</button>
             </div>
             <div class="chart-caption" id="chart-caption">Live pool · HΞ∆Ŧ per XFG</div>
           </div>

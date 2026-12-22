@@ -91,6 +91,7 @@ bool swapNoteTweak(const SwapNoteTerms& terms, EllipticCurveScalar& tweak) {
   std::vector<uint8_t> preimage;
   appendBytes(preimage, NOTE_TWEAK_DOMAIN, sizeof(NOTE_TWEAK_DOMAIN) - 1);
   appendBytes(preimage, &jointKey, sizeof(jointKey));
+  preimage.push_back(terms.refundScheme);
   appendBytes(preimage, &terms.refundKey, sizeof(terms.refundKey));
   appendLittleEndian(preimage, terms.refundHeight, 8);
   appendBytes(preimage, &terms.binding, sizeof(terms.binding));

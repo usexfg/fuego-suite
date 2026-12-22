@@ -137,7 +137,7 @@ struct TransactionOutputInformationEx : public TransactionOutputInformationIn {
     } else if (type == TransactionTypes::OutputType::Multisignature) {
       s(requiredSignatures, "");
       s(term, "");
-    } else if (type == TransactionTypes::OutputType::Commitment) {
+    } else if (type == TransactionTypes::OutputType::TermNote) {
       s(term, "");
     }
   }
@@ -147,7 +147,7 @@ struct TransactionOutputInformationEx : public TransactionOutputInformationIn {
   // without it every cached HEAT/CD output would be unspendable after a restart.
   void serializeV2(CryptoNote::ISerializer& s) {
     serializeV1(s);
-    if (type == TransactionTypes::OutputType::Commitment) {
+    if (type == TransactionTypes::OutputType::TermNote) {
       s(commitmentKey, "");
     }
   }

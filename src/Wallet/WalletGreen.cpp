@@ -496,7 +496,7 @@ namespace CryptoNote
     // cross-asset withdrawal consensus refuses.
     const uint64_t fee = m_currency.minimumFee();
     const uint8_t version = outputRulesVersion();
-    const bool commitmentDeposit = transfer.type == TransactionTypes::OutputType::Commitment;
+    const bool commitmentDeposit = transfer.type == TransactionTypes::OutputType::TermNote;
     uint64_t settledFee = fee;
     if (commitmentDeposit) {
       uint64_t unpaidHeat = 0;
@@ -519,7 +519,7 @@ namespace CryptoNote
     }
     transaction->setUnlockTime(0);
 
-    if (transfer.type == TransactionTypes::OutputType::Commitment) {
+    if (transfer.type == TransactionTypes::OutputType::TermNote) {
       // --- v10+ ring-signature commitment withdrawal ---
 
       // Re-derive the spend scalar from the transaction. Owner-bound deposits
@@ -820,7 +820,7 @@ namespace CryptoNote
     transaction->appendExtra(CryptoNote::BinaryArray(cdFeeExtra.begin(), cdFeeExtra.end()));
 
     // Add commitment spend input with claimed interest
-    if (transfer.type == TransactionTypes::OutputType::Commitment) {
+    if (transfer.type == TransactionTypes::OutputType::TermNote) {
       // Re-derive the spend scalar from the transaction. Owner-bound CDs need the
       // recipient spend secret; pre-v11 CDs fall back to their original ECDH
       // scalar so existing deposits stay spendable.
@@ -1049,7 +1049,7 @@ namespace CryptoNote
     }
     transaction->appendExtra(CryptoNote::BinaryArray(cdFeeExtra.begin(), cdFeeExtra.end()));
 
-    if (transfer.type == TransactionTypes::OutputType::Commitment) {
+    if (transfer.type == TransactionTypes::OutputType::TermNote) {
       // Same ECDH re-derivation as the other rollover overload.
       KeyPair commitmentKeyPair;
       Crypto::KeyImage keyImage;
@@ -1256,9 +1256,9 @@ namespace CryptoNote
     // Derive commitment keys from the deposit secret
     CryptoNote::DepositCommitmentKeys commitKeys = CryptoNote::deriveCommitmentKeys(depositSecret);
 
-    // Create TransactionOutputCommitment instead of MultisignatureOutput
-    CryptoNote::TransactionOutputCommitment commitOut;
-    commitOut.commitKey = commitKeys.commitKey;
+    // Create TransactionOutputNote instead of MultisignatureOutput
+    CryptoNote::TransactionOutputNote commitOut;
+    commitOut.key = commitKeys.commitKey;
     commitOut.term = static_cast<uint32_t>(term);
 
     // Add the commitment output to the transaction
@@ -1326,7 +1326,7 @@ namespace CryptoNote
         "Use createDeposit() only for term-locked HEAT CDs (term != HEAT_TERM).");
     } else {
       // Term-locked HEAT CD (non-HEAT_TERM)
-      // The TransactionOutputCommitment output with term field is sufficient;
+      // The TransactionOutputNote output with term field is sufficient;
       // no additional commitment extra needed for term-locked CDs.
       m_logger(DEBUGGING, BRIGHT_GREEN) << "Creating term-locked HEAT CD for " << amount << " XFG term=" << term;
     }
@@ -1558,8 +1558,8 @@ namespace CryptoNote
     // Bound to this wallet's primary spend key, so the sender and any view-key
     // holder cannot derive the spend scalar of the output.
     const size_t outputIndex = static_cast<size_t>(transaction.getOutputCount());
-    CryptoNote::TransactionOutputCommitment out;
-    out.commitKey = deriveSelfCommitmentKey(transaction, outputIndex);
+    CryptoNote::TransactionOutputNote out;
+    out.key = deriveSelfCommitmentKey(transaction, outputIndex);
     out.term = term;
     transaction.addOutput(amount, out);
   }
@@ -1651,8 +1651,8 @@ namespace CryptoNote
 
     for (uint64_t billAmount : heatBills) {
       const size_t commitOutputIndex = static_cast<size_t>(transaction->getOutputCount());
-      CryptoNote::TransactionOutputCommitment heatOut;
-      heatOut.commitKey = deriveSelfCommitmentKey(*transaction, commitOutputIndex);
+      CryptoNote::TransactionOutputNote heatOut;
+      heatOut.key = deriveSelfCommitmentKey(*transaction, commitOutputIndex);
       heatOut.term = parameters::HEAT_TERM;
       transaction->addOutput(billAmount, heatOut);
     }
@@ -1725,8 +1725,8 @@ namespace CryptoNote
         throw std::system_error(make_error_code(error::WRONG_AMOUNT), "Insufficient HEAT for limit order");
       }
       std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
-      CryptoNote::TransactionOutputCommitment poolOut;
-      poolOut.commitKey = CryptoNote::computePoolCommitKey();
+      CryptoNote::TransactionOutputNote poolOut;
+      poolOut.key = CryptoNote::computePoolCommitKey();
       poolOut.term = parameters::DEPOSIT_TERM_POOL_HEAT;
       transaction->addOutput(amount, poolOut);
       uint64_t unpaidHeat = 0;
@@ -1765,8 +1765,8 @@ namespace CryptoNote
     uint32_t poolTerm = (side == 1)
       ? parameters::DEPOSIT_TERM_POOL_XFG
       : parameters::DEPOSIT_TERM_POOL_HEAT;
-    CryptoNote::TransactionOutputCommitment poolOut;
-    poolOut.commitKey = poolKey;
+    CryptoNote::TransactionOutputNote poolOut;
+    poolOut.key = poolKey;
     poolOut.term = poolTerm;
     transaction->addOutput(amount, poolOut);
 
@@ -1999,8 +1999,8 @@ namespace CryptoNote
     // Finite-term HEAT CD commitment (epoch-mapped blocks)
     {
       const size_t cdIdx = static_cast<size_t>(transaction->getOutputCount());
-      CryptoNote::TransactionOutputCommitment cdOut;
-      cdOut.commitKey = deriveSelfCommitmentKey(*transaction, cdIdx);
+      CryptoNote::TransactionOutputNote cdOut;
+      cdOut.key = deriveSelfCommitmentKey(*transaction, cdIdx);
       cdOut.term = cdTermBlocks;
       transaction->addOutput(amount, cdOut);
     }
@@ -2064,8 +2064,8 @@ namespace CryptoNote
                                 "Swap quote is below the requested minimum output");
       }
       std::unique_ptr<ITransaction> transaction = createOutgoingTransaction(m_currency, m_node.getLastKnownBlockHeight());
-      CryptoNote::TransactionOutputCommitment poolOut;
-      poolOut.commitKey = CryptoNote::computePoolCommitKey();
+      CryptoNote::TransactionOutputNote poolOut;
+      poolOut.key = CryptoNote::computePoolCommitKey();
       poolOut.term = parameters::DEPOSIT_TERM_POOL_XFG;
       transaction->addOutput(inputAmount, poolOut);
       uint64_t unpaidHeat = 0;
@@ -2124,8 +2124,8 @@ namespace CryptoNote
 
     // Pool receives HEAT
     Crypto::PublicKey poolKey = CryptoNote::computePoolCommitKey();
-    CryptoNote::TransactionOutputCommitment poolOut;
-    poolOut.commitKey = poolKey;
+    CryptoNote::TransactionOutputNote poolOut;
+    poolOut.key = poolKey;
     poolOut.term = parameters::DEPOSIT_TERM_POOL_HEAT;
     transaction->addOutput(inputAmount, poolOut);
 
@@ -2242,8 +2242,8 @@ namespace CryptoNote
         addHeatNotesToSelf(*transaction, {note.amount});
         continue;
       }
-      CryptoNote::TransactionOutputCommitment rcptOut;
-      rcptOut.commitKey = deriveCommitmentKeyFor(*transaction, transaction->getOutputCount(), recipientAddr, recipientIsSubaddress);
+      CryptoNote::TransactionOutputNote rcptOut;
+      rcptOut.key = deriveCommitmentKeyFor(*transaction, transaction->getOutputCount(), recipientAddr, recipientIsSubaddress);
       rcptOut.term = parameters::HEAT_TERM;
       transaction->addOutput(note.amount, rcptOut);
     }
@@ -5674,7 +5674,7 @@ namespace CryptoNote
       uint32_t height,
       const std::vector<uint8_t> &transactionExtra)
   {
-    assert(depositOutput.type == TransactionTypes::OutputType::Commitment ||
+    assert(depositOutput.type == TransactionTypes::OutputType::TermNote ||
            depositOutput.type == TransactionTypes::OutputType::Multisignature);
     assert(depositOutput.term != 0);
 

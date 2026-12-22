@@ -274,7 +274,7 @@ public:
     uint64_t getTransactionFee(const Transaction &tx, uint32_t height) const;
 
     static AssetType classifyOutputAsset(const TransactionOutputTarget& target, uint32_t term);
-    // Asset of a TransactionOutputCommitment by its term. The single mapping
+    // Asset of a term-bearing output (TransactionOutputNote) by its term. The single mapping
     // for both sides of the per-asset balance: an output is minted as this
     // asset, and spending it must present the same asset.
     static AssetType classifyCommitmentTermAsset(uint32_t term);

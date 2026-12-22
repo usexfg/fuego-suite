@@ -16,7 +16,7 @@ namespace CryptoNote {
 enum class ChainScanFindingKind {
   AdditionalPubKeys,   // a parsed 0x06 field
   JanusBase,           // a parsed 0x09 field
-  CommitmentOutput,    // a TransactionOutputCommitment output
+  CommitmentOutput,    // a TransactionOutputCommitment or TransactionOutputNote output
   RejectedByRules,     // validateSubaddressTxExtra refuses the tx at its block
   RefusedBeforeV11,    // a regular tx heatwaveTransactionRefusedBeforeV11 refuses
   CoinbaseNotPlain,    // a coinbase coinbaseIsPlainBeforeV11 rejects

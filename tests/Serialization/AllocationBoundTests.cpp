@@ -365,7 +365,8 @@ CryptoNote::BlockShortInfo blockWithEveryInputAndOutputVariant() {
   multisignature.requiredSignatureCount = 2;
   multisignature.term = 1;
   prefix.outputs = {{1, CryptoNote::KeyOutput{}}, {1, multisignature}, {1, CryptoNote::TransactionOutputCommitment{}},
-                    {1, CryptoNote::TransactionOutputUnified{}}, {1, CryptoNote::TransactionOutputOrder{}}};
+                    {1, CryptoNote::TransactionOutputUnified{}}, {1, CryptoNote::TransactionOutputOrder{}},
+                    {1, CryptoNote::TransactionOutputNote{}}};
   CryptoNote::BlockShortInfo block;
   std::memset(&block.blockId, 0, sizeof(block.blockId));
   block.block = "block";

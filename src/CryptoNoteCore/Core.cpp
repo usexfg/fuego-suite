@@ -58,6 +58,7 @@
 using namespace Logging;
 
 #include "CryptoNoteCore/CoreConfig.h"
+#include "OutputTargets.h"
 
 using namespace  Common;
 
@@ -542,6 +543,12 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
 
   if (extraMajorVersion < BLOCK_MAJOR_VERSION_11 && transactionSpendsSwapNoteRefund(tx)) {
     logger(ERROR) << "Swap note refund input before v11 rejected for tx id= " << getObjectHash(tx);
+    return false;
+  }
+
+  if (!transactionTermKeyOutputsAllowedAt(tx, extraMajorVersion)) {
+    logger(ERROR) << "Output type or scheme refused at block version " << static_cast<int>(extraMajorVersion)
+                  << ", rejected for tx id= " << getObjectHash(tx);
     return false;
   }
 

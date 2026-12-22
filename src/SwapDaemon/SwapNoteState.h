@@ -59,6 +59,7 @@ struct NoteEscrowRecord {
   EscrowFormat format = EscrowFormat::NOTE_SPLIT;
   Crypto::Hash fundingTxHash;
   uint32_t refundHeight = 0;
+  uint8_t refundScheme = Crypto::SIGNATURE_SCHEME_ED25519;
   Crypto::PublicKey refundKey;
   std::string payoutAddress;
   std::vector<uint64_t> claimFeeFloors;

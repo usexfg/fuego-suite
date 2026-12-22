@@ -349,6 +349,7 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       appendPod(buf, msg.xmrShareReveal.spendShare);
       break;
     case PeerMessageType::NOTE_TERMS:
+      buf.push_back(msg.noteTerms.refundScheme);
       appendPod(buf, msg.noteTerms.refundKey);
       appendU32LE(buf, msg.noteTerms.refundHeight);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteTerms.amounts.size()));
@@ -510,6 +511,7 @@ std::string serializePeerMessage(const PeerMessage& msg) {
       break;
 
     case PeerMessageType::NOTE_TERMS:
+      payload.insert("refundScheme", static_cast<int64_t>(msg.noteTerms.refundScheme));
       payload.insert("refundKey", podHex(msg.noteTerms.refundKey));
       payload.insert("refundHeight", static_cast<int64_t>(msg.noteTerms.refundHeight));
       payload.insert("amounts", encodeAmounts(msg.noteTerms.amounts));
@@ -727,13 +729,19 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::NOTE_TERMS: {
-        if (!p.contains("refundKey") || !p("refundKey").isString() || !p.contains("refundHeight") ||
+        if (!p.contains("refundScheme") || !p("refundScheme").isInteger() || !p.contains("refundKey") ||
+            !p("refundKey").isString() || !p.contains("refundHeight") ||
             !p("refundHeight").isInteger() || !p.contains("amounts") || !p("amounts").isString() ||
             !p.contains("noteKeys") || !p("noteKeys").isString())
           return false;
         const int64_t refundHeight = p("refundHeight").getInteger();
         if (refundHeight < 0 || refundHeight > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) return false;
         msg.noteTerms.refundHeight = static_cast<uint32_t>(refundHeight);
+        const int64_t refundScheme = p("refundScheme").getInteger();
+        if (refundScheme < 0 || refundScheme > UINT8_MAX ||
+            !Crypto::isKnownSignatureScheme(static_cast<uint8_t>(refundScheme)))
+          return false;
+        msg.noteTerms.refundScheme = static_cast<uint8_t>(refundScheme);
         if (!hexPod(p("refundKey").getString(), msg.noteTerms.refundKey) ||
             !decodeAmounts(p("amounts").getString(), msg.noteTerms.amounts) ||
             !decodePods(p("noteKeys").getString(), msg.noteTerms.noteKeys) ||

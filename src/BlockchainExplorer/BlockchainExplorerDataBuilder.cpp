@@ -23,6 +23,7 @@
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/Currency.h"
+#include "CryptoNoteCore/OutputTargets.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteConfig.h"
 
@@ -360,12 +361,13 @@ bool BlockchainExplorerDataBuilder::fillTransactionDetails(const Transaction& tr
       }
       txOutMultisigDetails.requiredSignatures = txOutMultisig.requiredSignatureCount;
       txOutDetails.output = txOutMultisigDetails;
-    } else if (txOutput.get<0>().target.type() == typeid(TransactionOutputCommitment)) {
-      TransactionOutputCommitmentDetails txOutCommitDetails;
-      const auto& commitment = boost::get<TransactionOutputCommitment>(txOutput.get<0>().target);
-      txOutCommitDetails.commitKey = commitment.commitKey;
-      txOutCommitDetails.term = commitment.term;
-      txOutDetails.output = txOutCommitDetails;
+    } else if (isTermKeyOutput(txOutput.get<0>().target)) {
+      const TermKeyOutput termKey = *termKeyOutputOf(txOutput.get<0>().target);
+      TransactionOutputNoteDetails noteDetails;
+      noteDetails.scheme = termKey.scheme;
+      noteDetails.key = termKey.key;
+      noteDetails.term = termKey.term;
+      txOutDetails.output = noteDetails;
     } else {
       return false;
     }

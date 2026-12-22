@@ -25,7 +25,7 @@ static Transaction makeHeatMintTx(uint64_t xfgIn, uint64_t heatOut, uint64_t fee
   // HEAT output (commitment with FOREVER term)
   TransactionOutput out;
   out.amount = heatOut;
-  TransactionOutputCommitment co;
+  TransactionOutputNote co;
   co.term = CryptoNote::parameters::HEAT_TERM;
   out.target = co;
   tx.outputs.push_back(out);
@@ -108,7 +108,7 @@ TEST(HeatMintEngine, InsufficientBalance) {
   tx.inputs.push_back(ki);
   TransactionOutput out;
   out.amount = 500;
-  TransactionOutputCommitment co;
+  TransactionOutputNote co;
   co.term = CryptoNote::parameters::HEAT_TERM;
   out.target = co;
   tx.outputs.push_back(out);
@@ -150,7 +150,7 @@ TEST(HeatMintEngine, OutputPlusFeeOverflowRejected) {
 
   TransactionOutput heatOut;
   heatOut.amount = 1;
-  TransactionOutputCommitment co;
+  TransactionOutputNote co;
   co.term = parameters::HEAT_TERM;
   heatOut.target = co;
   tx.outputs.push_back(heatOut);
@@ -171,7 +171,7 @@ TEST(HeatMintEngine, InputSumOverflowRejected) {
 
   TransactionOutput heatOut;
   heatOut.amount = 1;
-  TransactionOutputCommitment co;
+  TransactionOutputNote co;
   co.term = parameters::HEAT_TERM;
   heatOut.target = co;
   tx.outputs.push_back(heatOut);

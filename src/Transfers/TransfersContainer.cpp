@@ -56,7 +56,7 @@ namespace {
   template<typename TTransfers>
   bool holdsCommitmentOutput(const TTransfers& transfers) {
     return std::any_of(transfers.begin(), transfers.end(), [](const TransactionOutputInformation& transfer) {
-      return transfer.type == TransactionTypes::OutputType::Commitment;
+      return transfer.type == TransactionTypes::OutputType::TermNote;
     });
   }
 
@@ -118,7 +118,7 @@ namespace {
 
     uint32_t unlockTime = static_cast<uint32_t>(output.unlockTime == 0 ? output.blockHeight : output.unlockTime);
 
-    if ((output.type == TransactionTypes::OutputType::Multisignature || output.type == TransactionTypes::OutputType::Commitment) && output.term != 0) {
+    if ((output.type == TransactionTypes::OutputType::Multisignature || output.type == TransactionTypes::OutputType::TermNote) && output.term != 0) {
       job.unlockHeight = std::max({ unlockTime, output.blockHeight + output.term, output.blockHeight + transactionSpendableAge + 1 });
     } else {
       job.unlockHeight = std::max(unlockTime, output.blockHeight + transactionSpendableAge + 1);
@@ -152,7 +152,7 @@ SpentOutputDescriptor::SpentOutputDescriptor(const TransactionOutputInformationI
   } else if (m_type == TransactionTypes::OutputType::Multisignature) {
     m_amount = transactionInfo.amount;
     m_globalOutputIndex = transactionInfo.globalOutputIndex;
-  } else if (m_type == TransactionTypes::OutputType::Commitment) {
+  } else if (m_type == TransactionTypes::OutputType::TermNote) {
     // A commitment input names its output by key image, exactly as a key input
     // does, so the output is indexed under the same key-image descriptor.
     // Key images are unique per output, so key and commitment outputs never collide.
@@ -198,7 +198,7 @@ bool SpentOutputDescriptor::operator==(const SpentOutputDescriptor& other) const
     return other.m_type == m_type && *other.m_keyImage == *m_keyImage;
   } else if (m_type == TransactionTypes::OutputType::Multisignature) {
     return other.m_type == m_type && other.m_amount == m_amount && other.m_globalOutputIndex == m_globalOutputIndex;
-  } else if (m_type == TransactionTypes::OutputType::Commitment) {
+  } else if (m_type == TransactionTypes::OutputType::TermNote) {
     return other.m_type == m_type && other.m_amount == m_amount && other.m_globalOutputIndex == m_globalOutputIndex;
   } else {
     assert(false);
@@ -214,7 +214,7 @@ size_t SpentOutputDescriptor::hash() const {
     size_t hashValue = boost::hash_value(m_amount);
     boost::hash_combine(hashValue, m_globalOutputIndex);
     return hashValue;
-  } else if (m_type == TransactionTypes::OutputType::Commitment) {
+  } else if (m_type == TransactionTypes::OutputType::TermNote) {
     size_t hashValue = boost::hash_value(m_amount);
     boost::hash_combine(hashValue, m_globalOutputIndex);
     return hashValue;
@@ -322,7 +322,7 @@ bool TransfersContainer::addTransactionOutputs(const TransactionBlockInfo& block
       assert(result.second);
     } else {
       if (info.type == TransactionTypes::OutputType::Multisignature ||
-          info.type == TransactionTypes::OutputType::Commitment) {
+          info.type == TransactionTypes::OutputType::TermNote) {
         SpentOutputDescriptor descriptor(transfer);
         if (m_availableTransfers.get<SpentOutputDescriptorIndex>().count(descriptor) > 0 ||
             m_spentTransfers.get<SpentOutputDescriptorIndex>().count(descriptor) > 0) {
@@ -1043,7 +1043,7 @@ bool TransfersContainer::isSpendTimeUnlocked(const TransactionOutputInformationE
 
   const bool timeLockedDeposit =
       (info.type == TransactionTypes::OutputType::Multisignature && info.term != 0) ||
-      (info.type == TransactionTypes::OutputType::Commitment && isCdCommitmentTerm(info.term));
+      (info.type == TransactionTypes::OutputType::TermNote && isCdCommitmentTerm(info.term));
   if (isOuputUnlocked && timeLockedDeposit) {
     // Deposit matures when currentHeight >= creationHeight + term.
     // HEAT_TERM (0xFFFFFFFF) outputs are mints/burns, NOT time-locked CDs.
@@ -1075,8 +1075,8 @@ bool TransfersContainer::isIncluded(const TransactionOutputInformationEx& output
     ((flags & IncludeTypeKey) != 0            && output.type == TransactionTypes::OutputType::Key) ||
     ((flags & IncludeTypeMultisignature) != 0 && output.type == TransactionTypes::OutputType::Multisignature && output.term == 0) ||
     ((flags & IncludeTypeDeposit) != 0        && output.type == TransactionTypes::OutputType::Multisignature && output.term > 0) ||
-    ((flags & IncludeTypeDeposit) != 0        && output.type == TransactionTypes::OutputType::Commitment && output.term > 0 && output.term != parameters::HEAT_TERM) ||
-    ((flags & IncludeTypeHeat) != 0           && output.type == TransactionTypes::OutputType::Commitment && output.term == parameters::HEAT_TERM)
+    ((flags & IncludeTypeDeposit) != 0        && output.type == TransactionTypes::OutputType::TermNote && output.term > 0 && output.term != parameters::HEAT_TERM) ||
+    ((flags & IncludeTypeHeat) != 0           && output.type == TransactionTypes::OutputType::TermNote && output.term == parameters::HEAT_TERM)
     )
     &&
     // filter by state

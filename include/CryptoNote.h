@@ -61,10 +61,19 @@ struct MultisignatureOutput {
 //
 // Term remains visible as required for node-enforced timelock
 struct TransactionOutputCommitment {
-  Crypto::PublicKey commitKey;                  // ring-sig spend key
-  uint32_t term;                                // lock term in blocks (visible — enforces timelock)
-  Crypto::EllipticCurvePoint amountCommitment; // C = amount*H + amountMask*G
-  Crypto::MembershipProof    amountProof;       // proves amount ∈ {TIER_0..TIER_3}
+  Crypto::PublicKey commitKey{};                // ring-sig spend key
+  uint32_t term = 0;                            // lock term in blocks (visible — enforces timelock)
+  Crypto::EllipticCurvePoint amountCommitment{}; // C = amount*H + amountMask*G
+  Crypto::MembershipProof    amountProof{};     // proves amount ∈ {TIER_0..TIER_3}
+};
+
+// v11+ output of HEAT notes, CDs, LP shares and pool markers. No amount commitment and no
+// proof: every serialized byte is a field the builder set. `scheme` names the signature
+// scheme that authorizes a spend of `key`.
+struct TransactionOutputNote {
+  uint8_t scheme = Crypto::SIGNATURE_SCHEME_ED25519;
+  Crypto::PublicKey key{};
+  uint32_t term = 0;
 };
 
 // v10+ ring-signature withdrawal input.
@@ -171,6 +180,7 @@ struct TransactionInputSwapNoteRefund {
   uint32_t outputIndex;
   Crypto::PublicKey partyAKey;
   Crypto::PublicKey partyBKey;
+  uint8_t refundScheme = Crypto::SIGNATURE_SCHEME_ED25519;
   Crypto::PublicKey refundKey;
   uint32_t refundHeight;
   uint32_t noteIndex;
@@ -184,7 +194,7 @@ struct TransactionInputSwapNoteRefund {
 
 typedef boost::variant<BaseInput, KeyInput, MultisignatureInput, TransactionInputCommitmentSpend, TransactionInputCommitmentTransfer, TransactionInputUnified, TransactionInputSwapEscrow, TransactionInputSwapNoteRefund> TransactionInput;
 
-typedef boost::variant<KeyOutput, MultisignatureOutput, TransactionOutputCommitment, TransactionOutputUnified, TransactionOutputOrder, TransactionOutputSwapEscrow> TransactionOutputTarget;
+typedef boost::variant<KeyOutput, MultisignatureOutput, TransactionOutputCommitment, TransactionOutputUnified, TransactionOutputOrder, TransactionOutputSwapEscrow, TransactionOutputNote> TransactionOutputTarget;
 
 struct TransactionOutput {
   uint64_t amount;

@@ -148,6 +148,9 @@ static void testTamperingBreaksTheSignature() {
   changed = terms;
   changed.noteTerms.refundKey = randomKey();
   check(!verifyPeerMessage(changed, pub), "changed refund key breaks the signature");
+  changed = terms;
+  changed.noteTerms.refundScheme = 2;
+  check(!verifyPeerMessage(changed, pub), "changed refund scheme breaks the signature");
 
   PeerMessage rings = noteMessage(PeerMessageType::NOTE_RINGS, 2);
   signPeerMessage(rings, pub, sec);
@@ -210,6 +213,21 @@ static void testMalformedMessagesAreRefused() {
     signPeerMessage(none, pub, sec);
     check(!deserializePeerMessage(serializePeerMessage(none), received), "no entries are refused");
   }
+
+  for (uint8_t scheme : {uint8_t(0), uint8_t(2), uint8_t(255)}) {
+    PeerMessage unknownScheme = noteMessage(PeerMessageType::NOTE_TERMS, 2);
+    unknownScheme.noteTerms.refundScheme = scheme;
+    signPeerMessage(unknownScheme, pub, sec);
+    check(!deserializePeerMessage(serializePeerMessage(unknownScheme), received), "terms with an unknown refund scheme are refused");
+  }
+  PeerMessage knownScheme = noteMessage(PeerMessageType::NOTE_TERMS, 2);
+  check(knownScheme.noteTerms.refundScheme == Crypto::SIGNATURE_SCHEME_ED25519, "terms default to the Ed25519 scheme");
+  signPeerMessage(knownScheme, pub, sec);
+  std::string withoutScheme = serializePeerMessage(knownScheme);
+  const size_t schemeAt = withoutScheme.find("\"refundScheme\"");
+  check(schemeAt != std::string::npos, "terms carry the refund scheme on the wire");
+  withoutScheme.replace(schemeAt, 14, "\"refundSchemX\"");
+  check(!deserializePeerMessage(withoutScheme, received), "terms without a refund scheme are refused");
 
   PeerMessage terms = noteMessage(PeerMessageType::NOTE_TERMS, 2);
   terms.noteTerms.noteKeys.pop_back();

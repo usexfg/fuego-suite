@@ -68,6 +68,30 @@ TEST(AssetClassification, OutputSideUsesTheSharedTable) {
   }
 }
 
+TransactionOutputTarget noteTarget(uint32_t term) {
+  TransactionOutputNote out;
+  memset(out.key.data, 0x11, sizeof(out.key.data));
+  out.term = term;
+  return out;
+}
+
+TEST(AssetClassification, NoteOutputsUseTheSharedTable) {
+  const uint32_t terms[] = {
+    0, 1, 720, 5400, 64800,
+    parameters::HEAT_TERM,
+    parameters::DEPOSIT_TERM_LP,
+    parameters::DEPOSIT_TERM_POOL_XFG,
+    parameters::DEPOSIT_TERM_POOL_HEAT,
+    parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG,
+  };
+  for (uint32_t term : terms) {
+    EXPECT_EQ(Currency::classifyCommitmentTermAsset(term), Currency::classifyOutputAsset(noteTarget(term), term))
+      << "term " << term << ": a note output is classified by something other than its term";
+  }
+  EXPECT_EQ(AssetType::HEAT, Currency::classifyOutputAsset(noteTarget(parameters::HEAT_TERM), 0));
+  EXPECT_EQ(AssetType::LP, Currency::classifyOutputAsset(noteTarget(parameters::DEPOSIT_TERM_LP), 0));
+}
+
 TEST(AssetClassification, OrdinaryOutputsAreXfg) {
   KeyOutput key;
   memset(key.key.data, 0x22, sizeof(key.key.data));

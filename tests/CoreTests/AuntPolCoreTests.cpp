@@ -745,7 +745,7 @@ void testCommitmentAssetClassification() {
                             parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG, parameters::DIGM_TERM};
   bool sidesAgree = true;
   for (uint32_t term : terms) {
-    TransactionOutputCommitment out;
+    TransactionOutputNote out;
     out.term = term;
     if (Currency::classifyOutputAsset(out, term) != Currency::classifyCommitmentTermAsset(term))
       sidesAgree = false;
@@ -861,7 +861,7 @@ TransactionOutput keyOut(uint64_t amount) {
 }
 
 TransactionOutput commitmentOut(uint64_t amount, uint32_t term) {
-  TransactionOutputCommitment commitment{};
+  TransactionOutputNote commitment{};
   commitment.term = term;
   TransactionOutput out;
   out.amount = amount;
@@ -2539,8 +2539,8 @@ void testOutputCheckUsesTheNetworkTermRange() {
   Currency testnet = CurrencyBuilder(nullLog).testnet(true).currency();
   Transaction tx{};
   tx.version = TRANSACTION_VERSION_2;
-  TransactionOutputCommitment cd{};
-  cd.commitKey = generateKeyPair().publicKey;
+  TransactionOutputNote cd{};
+  cd.key = generateKeyPair().publicKey;
   cd.term = testnet.depositMinTerm();
   TransactionOutput out;
   out.amount = parameters::COIN;
@@ -4878,9 +4878,9 @@ void testLegacySpendCapCountsOnlyRingSpendableCommitments() {
   const uint64_t amount = 11 * parameters::COIN;
   const uint32_t cdTerm = t.currency.depositMinTerm();
   auto commitmentOut = [&](uint32_t term) {
-    TransactionOutputCommitment target{};
+    TransactionOutputNote target{};
     target.term = term;
-    target.commitKey = generateKeyPair().publicKey;
+    target.key = generateKeyPair().publicKey;
     TransactionOutput out;
     out.amount = amount;
     out.target = target;
@@ -5191,7 +5191,7 @@ void testCoinbaseMintsOnlyKeyOutputsFromV11() {
   auto keyedCommitmentOut = [](uint32_t term) {
     TransactionOutput out = commitmentOut(50 * parameters::COIN, term);
     Crypto::SecretKey unused;
-    Crypto::generate_keys(boost::get<TransactionOutputCommitment>(out.target).commitKey, unused);
+    Crypto::generate_keys(boost::get<TransactionOutputNote>(out.target).key, unused);
     return out;
   };
 
@@ -5859,7 +5859,7 @@ MinedOutput largestCoinbaseOutput(TestChain& t, const AccountBase& miner, uint32
 
 TransactionOutput keyedCommitmentOut(uint64_t amount, uint32_t term) {
   TransactionOutput out = commitmentOut(amount, term);
-  boost::get<TransactionOutputCommitment>(out.target).commitKey = generateKeyPair().publicKey;
+  boost::get<TransactionOutputNote>(out.target).key = generateKeyPair().publicKey;
   return out;
 }
 

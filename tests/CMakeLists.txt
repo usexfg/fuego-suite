@@ -666,6 +666,16 @@ target_include_directories(swap_note_ring_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(swap_note_ring_tests PRIVATE Crypto Common ${Boost_LIBRARIES})
 add_test(NAME swap_note_ring_tests COMMAND swap_note_ring_tests)
 
+# The v11 note output (tag 0x8): exact wire bytes, strict parsing, the version rules in the pool,
+# the block template and a block, and the index restore on pop.
+add_executable(note_output_tests CoreTests/NoteOutputTests.cpp)
+target_include_directories(note_output_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(note_output_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME note_output_tests COMMAND note_output_tests)
+set_tests_properties(note_output_tests PROPERTIES TIMEOUT 600)
+
 # Note planning, fee quote, Alice's term checks and the nonce state machine of the swap escrow.
 add_executable(swap_note_escrow_tests UnitTests/SwapNoteEscrowTest.cpp)
 target_include_directories(swap_note_escrow_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)

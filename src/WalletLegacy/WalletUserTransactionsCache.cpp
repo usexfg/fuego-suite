@@ -694,7 +694,7 @@ bool WalletUserTransactionsCache::isUnspentDepositRecord(const Hash& creatingTra
 DepositId WalletUserTransactionsCache::insertNewDeposit(const TransactionOutputInformation& depositOutput, TransactionId creatingTransactionId,
   const Currency& currency, uint32_t height) {
   assert(depositOutput.type == TransactionTypes::OutputType::Multisignature ||
-         depositOutput.type == TransactionTypes::OutputType::Commitment);
+         depositOutput.type == TransactionTypes::OutputType::TermNote);
   assert(depositOutput.term != 0);
   // Guard against duplicate insertion (can happen when wallet re-syncs after daemon restart).
   // Return the existing deposit id rather than crashing.

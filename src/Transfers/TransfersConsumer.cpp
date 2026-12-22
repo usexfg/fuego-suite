@@ -27,6 +27,7 @@
 #include "Common/BlockingQueue.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/TransactionApi.h"
+#include "CryptoNoteCore/OutputTargets.h"
 #include "CryptoNoteCore/SubaddressTx.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteConfig.h"
@@ -100,14 +101,17 @@ bool matchOutput(
     return matched;
   }
 
-  if (outType == TransactionTypes::OutputType::Commitment) {
-    TransactionOutputCommitment out;
+  if (outType == TransactionTypes::OutputType::TermNote) {
+    TransactionOutputNote out;
     tx.getOutput(idx, out, amount);
+    if (!Crypto::isKnownSignatureScheme(out.scheme)) {
+      return false;
+    }
     // matchOwnerBoundCommitKey finds WHICH spend key re-derives the output key, and
     // reports a recovered key that does not re-derive it as ambiguous.
     Crypto::PublicKey matchedSpendKey;
     bool ambiguous = false;
-    if (CryptoNote::matchOwnerBoundCommitKey(derivation, idx, out.commitKey, spendKeys, matchedSpendKey, ambiguous) &&
+    if (CryptoNote::matchOwnerBoundCommitKey(derivation, idx, out.key, spendKeys, matchedSpendKey, ambiguous) &&
         !ambiguous) {
       outputs[matchedSpendKey].push_back(match);
       return true;
@@ -473,7 +477,7 @@ std::error_code createTransfers(
     if (
       outType != TransactionTypes::OutputType::Key &&
       outType != TransactionTypes::OutputType::Multisignature &&
-      outType != TransactionTypes::OutputType::Commitment) {
+      outType != TransactionTypes::OutputType::TermNote) {
       continue;
     }
 
@@ -547,9 +551,9 @@ std::error_code createTransfers(
       info.requiredSignatures = out.requiredSignatureCount;
       info.term = out.term;
 
-    } else if (outType == TransactionTypes::OutputType::Commitment) {
+    } else if (outType == TransactionTypes::OutputType::TermNote) {
       uint64_t amount;
-      TransactionOutputCommitment out;
+      TransactionOutputNote out;
       tx.getOutput(idx, out, amount);
 
       // keyImage is required for SpentOutputDescriptor tracking. An owner-bound
@@ -562,14 +566,14 @@ std::error_code createTransfers(
         const bool haveSpendSecret = account.spendSecretKey != NULL_SECRET_KEY;
         Crypto::KeyImage recordedKeyImage;
         if (CryptoNote::deriveRecordedCommitmentKeyImage(
-              derivation, idx, out.commitKey,
+              derivation, idx, out.key,
               haveSpendSecret ? &account.spendSecretKey : nullptr, recordedKeyImage)) {
           info.keyImage = recordedKeyImage;
         }
       }
       info.amount = amount;
       info.term = out.term;
-      info.commitmentKey = out.commitKey;
+      info.commitmentKey = out.key;
     }
 
    transfers.push_back(info);

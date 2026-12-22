@@ -88,6 +88,7 @@ bool deriveSwapNotes(const SwapNoteKeys& keys, const std::vector<uint64_t>& amou
     SwapNote note;
     note.terms.partyAKey = keys.partyAKey;
     note.terms.partyBKey = keys.partyBKey;
+    note.terms.refundScheme = keys.refundScheme;
     note.terms.refundKey = keys.refundKey;
     note.terms.refundHeight = keys.refundHeight;
     note.terms.binding = keys.binding;
@@ -107,6 +108,7 @@ std::string swapNoteOfferRefusal(const SwapNoteOffer& offer, const SwapNoteAgree
   if (!sameBytes(&offer.keys.binding, &agreement.binding, sizeof(Crypto::Hash))) return "note terms are not bound to this swap";
   if (!sameBytes(&offer.keys.partyAKey, &agreement.partyAKey, sizeof(Crypto::PublicKey))) return "note terms use a different party A key";
   if (!sameBytes(&offer.keys.partyBKey, &agreement.partyBKey, sizeof(Crypto::PublicKey))) return "note terms use a different party B key";
+  if (!Crypto::isKnownSignatureScheme(offer.keys.refundScheme)) return "note terms use an unknown refund signature scheme";
   if (!Crypto::isPrimeOrderPoint(offer.keys.partyAKey) || !Crypto::isPrimeOrderPoint(offer.keys.partyBKey) ||
       !Crypto::isPrimeOrderPoint(offer.keys.refundKey)) {
     return "note terms carry a key outside the prime-order subgroup";
@@ -449,6 +451,7 @@ bool buildSwapRefund(const std::vector<SwapNote>& notes, const Crypto::SecretKey
     input.outputIndex = note.outputIndex;
     input.partyAKey = note.terms.partyAKey;
     input.partyBKey = note.terms.partyBKey;
+    input.refundScheme = note.terms.refundScheme;
     input.refundKey = note.terms.refundKey;
     input.refundHeight = static_cast<uint32_t>(note.terms.refundHeight);
     input.noteIndex = note.terms.noteIndex;

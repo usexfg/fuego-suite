@@ -35,6 +35,7 @@
 #include "UpgradeDetector.h"
 #include "CommitmentIndex.h"
 #include "NoteDenominations.h"
+#include "OutputTargets.h"
 #include "../crypto/hash.h"
 #include "../crypto/keccak.h"
 #include <algorithm>
@@ -621,7 +622,7 @@ double Currency::getBurnPercentage() const {
     if (target.type() == typeid(MultisignatureOutput)) {
       return AssetType::XFG;
     }
-    if (target.type() == typeid(TransactionOutputCommitment)) {
+    if (isTermKeyOutput(target)) {
       return classifyCommitmentTermAsset(term);
     }
     if (target.type() == typeid(TransactionOutputUnified)) {
@@ -647,9 +648,8 @@ double Currency::getBurnPercentage() const {
     for (const auto& out : tx.outputs) {
       AssetType asset = AssetType::XFG;
       uint32_t term = 0;
-      if (out.target.type() == typeid(TransactionOutputCommitment)) {
-        const auto& co = boost::get<TransactionOutputCommitment>(out.target);
-        term = co.term;
+      if (const auto outputTerm = termOf(out.target)) {
+        term = *outputTerm;
       }
       asset = classifyOutputAsset(out.target, term);
       switch (asset) {

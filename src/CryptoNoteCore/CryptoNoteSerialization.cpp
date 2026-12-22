@@ -36,6 +36,7 @@
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteFormatUtils.h"
 #include "CryptoNoteTools.h"
+#include "OutputTargets.h"
 #include "TransactionExtra.h"
 
 using namespace Common;
@@ -75,6 +76,7 @@ struct BinaryVariantTagGetter: boost::static_visitor<uint8_t> {
   uint8_t operator()(const CryptoNote::TransactionOutputUnified) { return  0x5; }
   uint8_t operator()(const CryptoNote::TransactionOutputOrder) { return  0x6; }
   uint8_t operator()(const CryptoNote::TransactionOutputSwapEscrow) { return  0x7; }
+  uint8_t operator()(const CryptoNote::TransactionOutputNote) { return  0x8; }
   uint8_t operator()(const CryptoNote::Transaction) { return  0xcc; }
   uint8_t operator()(const CryptoNote::Block) { return  0xbb; }
 };
@@ -178,6 +180,12 @@ void getVariantValue(CryptoNote::ISerializer& serializer, uint8_t tag, CryptoNot
   }
   case 0x7: {
     CryptoNote::TransactionOutputSwapEscrow v;
+    serializer(v, "data");
+    out = v;
+    break;
+  }
+  case 0x8: {
+    CryptoNote::TransactionOutputNote v;
     serializer(v, "data");
     out = v;
     break;
@@ -405,6 +413,15 @@ void serialize(TransactionOutputCommitment& out, ISerializer& serializer) {
   serializePod(out.amountProof,      "amount_proof",      serializer);
 }
 
+void serialize(TransactionOutputNote& out, ISerializer& serializer) {
+  serializer.binary(&out.scheme, sizeof(out.scheme), "scheme");
+  if (serializer.type() == ISerializer::INPUT && !Crypto::isKnownSignatureScheme(out.scheme)) {
+    throw std::runtime_error("Unknown output scheme");
+  }
+  serializer(out.key, "key");
+  serializer(out.term, "term");
+}
+
 void serialize(TransactionOutputUnified& out, ISerializer& serializer) {
   serializer(out.key, "key");
   serializer(out.term, "term");
@@ -446,6 +463,10 @@ void serialize(TransactionInputSwapNoteRefund& in, ISerializer& serializer) {
   serializer(in.outputIndex, "output_index");
   serializer(in.partyAKey, "party_a_key");
   serializer(in.partyBKey, "party_b_key");
+  serializer.binary(&in.refundScheme, sizeof(in.refundScheme), "refund_scheme");
+  if (serializer.type() == ISerializer::INPUT && !Crypto::isKnownSignatureScheme(in.refundScheme)) {
+    throw std::runtime_error("Unknown refund scheme");
+  }
   serializer(in.refundKey, "refund_key");
   serializer(in.refundHeight, "refund_height");
   serializer(in.noteIndex, "note_index");

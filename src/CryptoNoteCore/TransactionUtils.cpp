@@ -22,6 +22,7 @@
 #include "crypto/crypto.h"
 #include "CryptoNoteCore/Account.h"
 #include "CryptoNoteFormatUtils.h"
+#include "OutputTargets.h"
 #include "TransactionExtra.h"
 
 using namespace Crypto;
@@ -144,8 +145,8 @@ TransactionTypes::OutputType getTransactionOutputType(const TransactionOutputTar
   if (out.type() == typeid(MultisignatureOutput)) {
     return TransactionTypes::OutputType::Multisignature;
   }
-  if (out.type() == typeid(TransactionOutputCommitment)) {
-    return TransactionTypes::OutputType::Commitment;
+  if (isTermKeyOutput(out)) {
+    return TransactionTypes::OutputType::TermNote;
   }
   if (out.type() == typeid(TransactionOutputOrder)) {
     return TransactionTypes::OutputType::Order;
@@ -195,7 +196,7 @@ bool findOutputsToAccount(const CryptoNote::TransactionPrefix& transaction, cons
 
   for (const TransactionOutput& o : transaction.outputs) {
     assert(o.target.type() == typeid(KeyOutput) || o.target.type() == typeid(MultisignatureOutput) ||
-           o.target.type() == typeid(TransactionOutputCommitment) ||
+           isTermKeyOutput(o.target) ||
            o.target.type() == typeid(TransactionOutputSwapEscrow));
     if (o.target.type() == typeid(KeyOutput)) {
       if (is_out_to_acc(keys, boost::get<KeyOutput>(o.target), derivation, keyIndex)) {

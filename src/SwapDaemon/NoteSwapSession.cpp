@@ -60,6 +60,7 @@ void NoteSwapSession::adoptNotes(const std::vector<SwapNote>& notes, const SwapN
   record = NoteEscrowRecord();
   record.format = EscrowFormat::NOTE_SPLIT;
   record.refundHeight = keys.refundHeight;
+  record.refundScheme = keys.refundScheme;
   record.refundKey = keys.refundKey;
   for (const SwapNote& note : notes) {
     NoteEscrowNote entry;
@@ -89,6 +90,7 @@ bool NoteSwapSession::planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms) {
   if (!derived || !planSwapNotes(m_params.xfgAmount, amounts) || !deriveSwapNotes(keys, amounts, notes)) return false;
   adoptNotes(notes, keys);
   terms = MsgNoteTerms();
+  terms.refundScheme = keys.refundScheme;
   terms.refundKey = keys.refundKey;
   terms.refundHeight = refundHeight;
   terms.amounts = amounts;
@@ -112,6 +114,7 @@ std::string NoteSwapSession::acceptTerms(const MsgNoteTerms& terms, uint64_t ear
   offer.keys.binding = binding();
   offer.keys.partyAKey = m_params.ourSwapPubKey;
   offer.keys.partyBKey = m_params.peerSwapPubKey;
+  offer.keys.refundScheme = terms.refundScheme;
   offer.keys.refundKey = terms.refundKey;
   offer.keys.refundHeight = terms.refundHeight;
   offer.amounts = terms.amounts;

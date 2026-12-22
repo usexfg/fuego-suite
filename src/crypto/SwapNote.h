@@ -16,6 +16,7 @@ enum class SwapNoteRole : uint8_t { PartyA = 0, PartyB = 1 };
 struct SwapNoteTerms {
   PublicKey partyAKey;
   PublicKey partyBKey;
+  uint8_t refundScheme = SIGNATURE_SCHEME_ED25519;
   PublicKey refundKey;
   uint64_t refundHeight;
   Hash binding;

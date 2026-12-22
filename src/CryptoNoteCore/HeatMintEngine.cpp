@@ -9,6 +9,7 @@
 
 #include "HeatMintEngine.h"
 #include "CryptoNoteConfig.h"
+#include "OutputTargets.h"
 #include "Common/Int128.h"
 #include <cstdio>
 #include <limits>
@@ -52,9 +53,8 @@ bool scanMintTx(const Transaction& tx, uint64_t fee,
   }
 
   for (const auto& out : tx.outputs) {
-    if (out.target.type() == typeid(TransactionOutputCommitment)) {
-      const auto& commitment = boost::get<TransactionOutputCommitment>(out.target);
-      if (commitment.term == parameters::HEAT_TERM) {
+    if (const auto term = termOf(out.target)) {
+      if (*term == parameters::HEAT_TERM) {
         if (!addChecked(heatOutputs, out.amount)) return false;
       } else {
         if (!addChecked(xfgOutputs, out.amount)) return false;
@@ -85,11 +85,9 @@ HeatMintEngine::HeatMintEngine() {
 
 bool HeatMintEngine::isHeatMint(const Transaction& tx) const {
   for (const auto& out : tx.outputs) {
-    if (out.target.type() == typeid(TransactionOutputCommitment)) {
-      const auto& commitment = boost::get<TransactionOutputCommitment>(out.target);
-      if (out.amount > 0 && commitment.term == parameters::HEAT_TERM)
-        return true;
-    }
+    const auto term = termOf(out.target);
+    if (term && out.amount > 0 && *term == parameters::HEAT_TERM)
+      return true;
   }
   return false;
 }
@@ -250,8 +248,7 @@ bool scanV10Mint(const Transaction& tx, uint64_t fee, FixedPoint64 poolRate,
   }
 
   for (const auto& out : tx.outputs) {
-    if (out.target.type() == typeid(TransactionOutputCommitment) &&
-        boost::get<TransactionOutputCommitment>(out.target).term == parameters::HEAT_TERM) {
+    if (termOf(out.target) == parameters::HEAT_TERM) {
       heatOutputs += out.amount;
     } else {
       xfgOutputs += out.amount;

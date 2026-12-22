@@ -159,6 +159,7 @@ struct MsgRingRound1 {
 };
 
 struct MsgNoteTerms {
+  uint8_t refundScheme = Crypto::SIGNATURE_SCHEME_ED25519;
   Crypto::PublicKey refundKey;
   uint32_t refundHeight = 0;
   std::vector<uint64_t> amounts;

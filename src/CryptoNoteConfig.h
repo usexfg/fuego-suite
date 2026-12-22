@@ -699,6 +699,16 @@ inline bool multisigOutputsAllowed(uint8_t blockMajorVersion) {
   return blockMajorVersion < BLOCK_MAJOR_VERSION_11;
 }
 
+// From v11 every HEAT note, CD, LP share and pool marker is a TransactionOutputNote (tag
+// 0x8). Release 1.10.13 cannot parse that tag, so it is refused below v11; the legacy
+// commitment output (tag 0x4) is refused from v11.
+inline bool noteOutputsAllowed(uint8_t blockMajorVersion) {
+  return blockMajorVersion >= BLOCK_MAJOR_VERSION_11;
+}
+inline bool legacyCommitmentOutputsAllowed(uint8_t blockMajorVersion) {
+  return blockMajorVersion < BLOCK_MAJOR_VERSION_11;
+}
+
 // Hearth taker-fee split for a block major version. Consensus paths must pass
 // the version of the block they are settling, never a default: a reorg replays
 // the block's own version and must recompute the same split.

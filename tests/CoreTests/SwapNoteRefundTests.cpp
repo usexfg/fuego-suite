@@ -103,6 +103,7 @@ TransactionInputSwapNoteRefund refundInputFor(const EscrowNote& note) {
   input.outputIndex = note.outputIndex;
   input.partyAKey = note.terms.partyAKey;
   input.partyBKey = note.terms.partyBKey;
+  input.refundScheme = note.terms.refundScheme;
   input.refundKey = note.terms.refundKey;
   input.refundHeight = static_cast<uint32_t>(note.terms.refundHeight);
   input.noteIndex = note.terms.noteIndex;
@@ -346,6 +347,13 @@ Transaction mutatedRefund(EscrowScenario& scenario, size_t noteIndex, uint8_t ma
   return refundTransaction(scenario, {input}, major);
 }
 
+size_t occurrences(TestNode& node, const std::string& text) {
+  const std::string log = node.logText.str();
+  size_t count = 0;
+  for (size_t at = log.find(text); at != std::string::npos; at = log.find(text, at + 1)) ++count;
+  return count;
+}
+
 void testNoteKeysAreDistinctAndBound() {
   const SwapSecrets secrets = makeSwapSecrets();
   std::set<std::string> keys;
@@ -366,6 +374,14 @@ void testNoteKeysAreDistinctAndBound() {
   SwapSecrets otherRefund = secrets;
   Crypto::generate_keys(otherRefund.refundPublic, otherRefund.refund);
   TEST(Common::podToHex(makeNote(otherRefund, 3, 1000000, 500).key) != Common::podToHex(base.key));
+  TEST(base.terms.refundScheme == Crypto::SIGNATURE_SCHEME_ED25519);
+  for (uint8_t scheme : {uint8_t(0), uint8_t(2), uint8_t(255)}) {
+    EscrowNote other = makeNote(secrets, 3, 1000000, 500);
+    other.terms.refundScheme = scheme;
+    Crypto::PublicKey otherKey;
+    TEST(Crypto::swapNoteKey(other.terms, otherKey));
+    TEST(Common::podToHex(otherKey) != Common::podToHex(base.key));
+  }
 }
 
 void testPartialKeyImagesSumToTheNoteKeyImage() {
@@ -409,6 +425,7 @@ void testInputSerializationRoundTrip() {
   TEST(original.amount == decoded.amount && original.outputIndex == decoded.outputIndex);
   TEST(original.fundingTxId == decoded.fundingTxId && original.binding == decoded.binding);
   TEST(original.partyAKey == decoded.partyAKey && original.partyBKey == decoded.partyBKey);
+  TEST(original.refundScheme == Crypto::SIGNATURE_SCHEME_ED25519 && decoded.refundScheme == original.refundScheme);
   TEST(original.refundKey == decoded.refundKey && original.refundHeight == decoded.refundHeight);
   TEST(original.noteIndex == decoded.noteIndex && original.keyImage == decoded.keyImage);
   TEST(original.partyAKeyImage == decoded.partyAKeyImage && original.partyBKeyImage == decoded.partyBKeyImage);
@@ -535,6 +552,29 @@ void testForgedRefundInputsAreRefused() {
   TEST(scenario.node.poolAccepts(honest));
   TEST(scenario.node.mineNext());
   TEST(keyImageSpent(scenario.node, scenario.notes[0].keyImage));
+}
+
+void testRefundWithAnUnknownSchemeIsRefusedByName() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  const uint32_t refundHeight = scenarioRefundHeight(scenario.node, BOUNDARY_PADDING);
+  TEST(fundEscrow(scenario, {3000000}, refundHeight));
+  TEST(scenario.node.mineUpTo(refundHeight));
+
+  const char* mark = "Swap note refund carries an unknown signature scheme";
+  for (uint8_t scheme : {uint8_t(0), uint8_t(2), uint8_t(255)}) {
+    const Transaction forged = mutatedRefund(scenario, 0, BLOCK_MAJOR_VERSION_11,
+                                             [scheme](TransactionInputSwapNoteRefund& in) { in.refundScheme = scheme; });
+    const size_t before = occurrences(scenario.node, mark);
+    TEST_NAMED("pool", !scenario.node.poolAccepts(forged));
+    TEST_NAMED("block", !connects(scenario.node, {forged}));
+    TEST_NAMED("block names the scheme", occurrences(scenario.node, mark) == before + 1);
+    Transaction parsed;
+    TEST_NAMED("parsing refuses it", !fromBinaryArray(parsed, toBinaryArray(forged)));
+  }
+  TEST(scenario.node.poolAccepts(refundTransactionOfNotes(scenario, {0}, BLOCK_MAJOR_VERSION_11)));
 }
 
 void testSelfConsistentInputFromForeignSecretsIsRefused() {
@@ -931,13 +971,6 @@ void testReorgAcrossARefundAndAClaim() {
     TEST_NAMED(label, keyImageSpent(scenario.node, image));
     TEST_NAMED(label, !connects(scenario.node, {rivalSpend}));
   }
-}
-
-size_t occurrences(TestNode& node, const std::string& text) {
-  const std::string log = node.logText.str();
-  size_t count = 0;
-  for (size_t at = log.find(text); at != std::string::npos; at = log.find(text, at + 1)) ++count;
-  return count;
 }
 
 constexpr uint32_t ROOMY_V11_HEIGHT = 60;
@@ -1431,6 +1464,7 @@ int main() {
   testInputTagsAgreeWithRelease11013();
   testRefundAtTheTimelockBoundary();
   testForgedRefundInputsAreRefused();
+  testRefundWithAnUnknownSchemeIsRefusedByName();
   testSelfConsistentInputFromForeignSecretsIsRefused();
   testRefundOfAnOutputWorthLessThanItsKeyTermsIsRefused();
   testTorsionShiftedKeyImageWithGroundProofIsRefused();

@@ -47,6 +47,7 @@
 #include "CommitmentIndex.h"
 #include "NoteDenominations.h"
 #include "CryptoNoteConfig.h"
+#include "OutputTargets.h"
 #include "OrderbookIndex.h"
 #include "OrderbookMempool.h"
 #include "OrderbookAuction.h"
@@ -82,7 +83,7 @@ bool operator<(const Crypto::KeyImage& keyImage1, const Crypto::KeyImage& keyIma
 }
 }
 
-#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 30  // v30: the epoch swap-fee counters (current_epoch_swap_fees, total_swap_fees_collected) were fed by an RPC no block carries, so a cache built with a nonzero value replays. v29: the legacy spend cap keeps retired commitments and spends before the heatwave (a v28 cache counts retired burns as ring-spendable). v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
+#define CURRENT_BLOCKCACHE_STORAGE_ARCHIVE_VER 31  // v31: HEAT notes, CDs, LP shares and pool markers are tag 0x8 note outputs and v11 blocks refuse tag 0x4 (a cache built before holds v11 commitment outputs). v30: the epoch swap-fee counters (current_epoch_swap_fees, total_swap_fees_collected) were fed by an RPC no block carries, so a cache built with a nonzero value replays. v29: the legacy spend cap keeps retired commitments and spends before the heatwave (a v28 cache counts retired burns as ring-spendable). v28: Phase 0 note rules: the legacy spend cap keeps spent and ring-spendable counts per index and counts commitment transfers (a cache built before has no counts or undercounts them), and HEAT dust is credited to the AuntPoLHearth HEAT reserve. v27: 0xFF AuntPoL fund carries HEAT only (a cache built before may hold XFG fund credits). v26: AuntPoL fee carry (auntpol_fee_carry_xfg) in state and epoch snapshots. v25: vault UTXOs no longer carry an output key (vault keys removed). v24: alias tags in v11 blocks are not applied (a cache built before keeps them). v23: re-mint burns are a generic tag (remint_burned_xfg, reminted_xfg, remint_by_height). v22: quarterly alias re-mint to the dev fund (reminted_xfg, remint_by_height). v21: alias registration fees burned from v11 (remint_burned_xfg). v20: HEAT supply counts only XFG-valued CD fees as new (cd_fee_heat_from_xfg). v19: limit deposits carry withdrawnHeight; orderbook snapshots carry pruned deposits. v18: v18: orderbook auction state and its rollback records are cached (forces replay: a v17 cache has none, and a node restarted from one re-entered bootstrap and forked)
 #define CURRENT_BLOCKCHAININDICES_STORAGE_ARCHIVE_VER 1
 
 namespace CryptoNote {
@@ -325,8 +326,9 @@ bool followsNoteRule(const CryptoNote::Currency& currency, const CryptoNote::Tra
   const auto& type = out.target.type();
   if (type == typeid(KeyOutput)) return isCanonicalNote(AssetType::XFG, out.amount);
   if (type == typeid(MultisignatureOutput) || type == typeid(TransactionOutputSwapEscrow)) return true;
-  if (type != typeid(TransactionOutputCommitment)) return false;
-  const uint32_t term = boost::get<TransactionOutputCommitment>(out.target).term;
+  const auto termOutput = termOf(out.target);
+  if (!termOutput) return false;
+  const uint32_t term = *termOutput;
   if (term == parameters::HEAT_TERM || term == parameters::TERM_REGULAR) return isCanonicalNote(AssetType::HEAT, out.amount);
   if (term == parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG) return isCanonicalNote(AssetType::XFG, out.amount);
   return term == parameters::DEPOSIT_TERM_LP || term == parameters::DEPOSIT_TERM_POOL_XFG ||
@@ -3817,14 +3819,19 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
     logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " pays two outputs to one key";
     return false;
   }
+  if (!transactionTermKeyOutputsAllowedAt(tx, majorVersion)) {
+    logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " carries an output type or scheme that block version "
+                               << static_cast<int>(majorVersion) << " refuses";
+    return false;
+  }
   for (TransactionOutput out : tx.outputs) {
-    if (out.target.type() == typeid(TransactionOutputCommitment)) {
+    if (isTermKeyOutput(out.target)) {
       // v11+: commitment-output terms must be one of the recognized classes —
       // zero (plain HEAT), a CD term within [min, max], HEAT_TERM (mint), or a
       // protocol marker (LP / pool reserves / DIGM / swap receive / transfer).
       // Arbitrary terms are rejected so asset classification and lock
       // accounting cannot be spoofed.
-      const auto& commitment = ::boost::get<TransactionOutputCommitment>(out.target);
+      const TermKeyOutput commitment = *termKeyOutputOf(out.target);
       // majorVersion, not `height >= upgradeHeight(V11)`: the consensus authority
       // getBlockMajorVersionForHeight uses `height >`, so at exactly the activation
       // height the height comparison applied v11 rules to a block that checkBlockVersion
@@ -5620,10 +5627,9 @@ void CryptoNote::Blockchain::rebuildOrderbookFromUtxoSet(uint32_t height) {
           }
         }
         // Commitment outputs: add to deposit balance (HEAT/FOREVER burns tracked separately)
-        else if (out.target.type() == typeid(TransactionOutputCommitment))
+        else if (const auto term = termOf(out.target))
         {
-          const auto& commitment = boost::get<TransactionOutputCommitment>(out.target);
-          if (commitment.term != parameters::HEAT_TERM)
+          if (*term != parameters::HEAT_TERM)
           {
             deposit += out.amount;
           }
@@ -7172,14 +7178,14 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
       transaction.m_global_output_indexes[output] = static_cast<uint32_t>(amountOutputs.size());
       SwapEscrowOutputUsage outputUsage = { transactionIndex, output, false };
       amountOutputs.push_back(outputUsage);
-    } else if (transaction.tx.outputs[output].target.type() == typeid(TransactionOutputCommitment)) {
-      const auto& commitOut = ::boost::get<TransactionOutputCommitment>(transaction.tx.outputs[output].target);
+    } else if (isTermKeyOutput(transaction.tx.outputs[output].target)) {
+      const TermKeyOutput commitOut = *termKeyOutputOf(transaction.tx.outputs[output].target);
       auto& amountOutputs = m_indexManager.commitmentOutputs()[transaction.tx.outputs[output].amount];
       transaction.m_global_output_indexes[output] = static_cast<uint32_t>(amountOutputs.size());
       CommitmentOutputRef ref;
       ref.transactionIndex    = transactionIndex;
       ref.outputInTransaction = output;
-      ref.commitKey           = commitOut.commitKey;
+      ref.commitKey           = commitOut.key;
       ref.term                = commitOut.term;
       amountOutputs.push_back(ref);
       commitmentsCreated.push_back({ringSpendabilityOf(commitOut.term, block.bl.majorVersion, transactionIndex.transaction == 0),
@@ -7347,14 +7353,11 @@ bool CryptoNote::Blockchain::pushTransaction(BlockEntry& block, const Crypto::Ha
         m_ammPool.reserveHeat += authLpAddHeat;
         m_ammPool.totalLpShares += shares;
         for (uint16_t o = 0; o < transaction.tx.outputs.size(); ++o) {
-          if (transaction.tx.outputs[o].target.type() == typeid(TransactionOutputCommitment)) {
-            const auto& co = boost::get<TransactionOutputCommitment>(transaction.tx.outputs[o].target);
-            if (co.term == parameters::DEPOSIT_TERM_LP) {
-              uint64_t gidx = transaction.m_global_output_indexes[o];
-              m_lpCommitmentShares[gidx] = shares;
-              m_lpCommitTxGidx[transactionHash] = gidx;
-              break;
-            }
+          if (termOf(transaction.tx.outputs[o].target) == parameters::DEPOSIT_TERM_LP) {
+            uint64_t gidx = transaction.m_global_output_indexes[o];
+            m_lpCommitmentShares[gidx] = shares;
+            m_lpCommitTxGidx[transactionHash] = gidx;
+            break;
           }
         }
         logger(INFO) << "LP add settled (auth): +" << m_currency.formatAmount(authLpAddXfg)
@@ -7595,7 +7598,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       if (amountOutputs->second.empty()) {
         m_indexManager.swapEscrowOutputs().erase(amountOutputs);
       }
-    } else if (output.target.type() == typeid(TransactionOutputCommitment)) {
+    } else if (isTermKeyOutput(output.target)) {
       auto amountOutputs = m_indexManager.commitmentOutputs().find(output.amount);
       if (amountOutputs == m_indexManager.commitmentOutputs().end()) {
         logger(ERROR, BRIGHT_RED) <<
@@ -7609,7 +7612,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
         continue;
       }
 
-      const uint32_t poppedTerm = ::boost::get<TransactionOutputCommitment>(output.target).term;
+      const uint32_t poppedTerm = termKeyOutputOf(output.target)->term;
       removeCreatedCommitment(ringSpendabilityOf(poppedTerm, majorVersion, transactionIndex.transaction == 0),
                               classifyCommitmentTermAsset(poppedTerm), output.amount);
       amountOutputs->second.pop_back();
@@ -7622,14 +7625,14 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       }
       // Reverse DIGM supply for DIGM colored coin outputs
       if (m_digmSupply >= output.amount) {
-        const auto& commitOut = ::boost::get<TransactionOutputCommitment>(output.target);
+        const TermKeyOutput commitOut = *termKeyOutputOf(output.target);
         if (commitOut.term == parameters::DIGM_TERM) {
           m_digmSupply -= output.amount;
         }
       }
       // Reverse pool-locked reserves
       {
-        const auto& commitOut = ::boost::get<TransactionOutputCommitment>(output.target);
+        const TermKeyOutput commitOut = *termKeyOutputOf(output.target);
         if (commitOut.term == parameters::DEPOSIT_TERM_POOL_XFG) {
           if (m_poolLockedXfg >= output.amount) m_poolLockedXfg -= output.amount;
         } else if (commitOut.term == parameters::DEPOSIT_TERM_POOL_HEAT) {
@@ -7643,7 +7646,7 @@ void CryptoNote::Blockchain::popTransaction(const Transaction& transaction, cons
       // also undoes that boundary's maturity drop; the schedule itself is
       // never edited by the boundary, so it needs no restore.
       {
-        const auto& commitOut = ::boost::get<TransactionOutputCommitment>(output.target);
+        const TermKeyOutput commitOut = *termKeyOutputOf(output.target);
         if (commitOut.term > 0 && commitOut.term != parameters::HEAT_TERM &&
             commitOut.term != parameters::DEPOSIT_TERM_POOL_XFG &&
             commitOut.term != parameters::DEPOSIT_TERM_POOL_HEAT &&
@@ -8064,6 +8067,10 @@ void CryptoNote::Blockchain::popTransactions(const BlockEntry& block, const Cryp
       std::memcpy(&point, &image, sizeof(point));
       return point;
     };
+    if (!Crypto::isKnownSignatureScheme(input.refundScheme)) {
+      logger(DEBUGGING) << "Swap note refund carries an unknown signature scheme";
+      return false;
+    }
     if (!Crypto::isPrimeOrderPoint(input.partyAKey) || !Crypto::isPrimeOrderPoint(input.partyBKey) ||
         !Crypto::isPrimeOrderPoint(input.refundKey) || !Crypto::isPrimeOrderPoint(asPoint(input.keyImage)) ||
         !Crypto::isPrimeOrderPoint(asPoint(input.partyAKeyImage)) ||
@@ -8100,6 +8107,7 @@ void CryptoNote::Blockchain::popTransactions(const BlockEntry& block, const Cryp
     Crypto::SwapNoteTerms terms;
     terms.partyAKey = input.partyAKey;
     terms.partyBKey = input.partyBKey;
+    terms.refundScheme = input.refundScheme;
     terms.refundKey = input.refundKey;
     terms.refundHeight = input.refundHeight;
     terms.binding = input.binding;
@@ -8643,8 +8651,8 @@ bool CryptoNote::Blockchain::validateSettlement(const Transaction& tx, uint32_t 
       error = "output amount " + std::to_string(out.amount) + " is not a note of its asset, or its type has none";
       return false;
     }
-    const bool commitment = out.target.type() == typeid(TransactionOutputCommitment);
-    const uint32_t term = commitment ? boost::get<TransactionOutputCommitment>(out.target).term : 0;
+    const bool commitment = isTermKeyOutput(out.target);
+    const uint32_t term = commitment ? *termOf(out.target) : 0;
     uint64_t* slot;
     if (commitment && term == parameters::DEPOSIT_TERM_POOL_XFG) {
       slot = &markerXfg;
@@ -9337,8 +9345,9 @@ uint64_t CryptoNote::Blockchain::cdCreationFeeXfgFor(const Transaction& tx, uint
       ? parameters::TESTNET_EPOCH_DURATION_BLOCKS : parameters::EPOCH_DURATION_BLOCKS;
   const uint64_t price = hearthOraclePriceBefore(height);
   for (const auto& out : tx.outputs) {
-    if (out.target.type() != typeid(TransactionOutputCommitment)) continue;
-    const uint32_t term = boost::get<TransactionOutputCommitment>(out.target).term;
+    const auto termOutput = termOf(out.target);
+    if (!termOutput) continue;
+    const uint32_t term = *termOutput;
     if (!isCdOutputTerm(term) || Currency::classifyCommitmentTermAsset(term) != AssetType::HEAT) continue;
     createsCd = true;
     const uint64_t outFee = cdCreationFeeXfg(out.amount, term, epochBlocks, price);

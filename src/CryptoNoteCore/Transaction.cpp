@@ -18,6 +18,7 @@
 #include "ITransaction.h"
 #include "TransactionApiExtra.h"
 #include "TransactionUtils.h"
+#include "OutputTargets.h"
 
 #include "Account.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -84,7 +85,7 @@ namespace CryptoNote {
     virtual TransactionTypes::OutputType getOutputType(size_t index) const override;
     virtual void getOutput(size_t index, KeyOutput& output, uint64_t& amount) const override;
     virtual void getOutput(size_t index, MultisignatureOutput& output, uint64_t& amount) const override;
-    virtual void getOutput(size_t index, TransactionOutputCommitment& output, uint64_t& amount) const override;
+    virtual void getOutput(size_t index, TransactionOutputNote& output, uint64_t& amount) const override;
     virtual void getOutput(size_t index, TransactionOutputOrder& output, uint64_t& amount) const override;
 
     virtual size_t getRequiredSignaturesCount(size_t index) const override;
@@ -116,7 +117,7 @@ namespace CryptoNote {
     virtual size_t addOutput(uint64_t amount, const std::vector<AccountPublicAddress>& to, uint32_t requiredSignatures, uint32_t term = 0) override;
     virtual size_t addOutput(uint64_t amount, const KeyOutput& out) override;
     virtual size_t addOutput(uint64_t amount, const MultisignatureOutput& out) override;
-    virtual size_t addOutput(uint64_t amount, const TransactionOutputCommitment& out) override;
+    virtual size_t addOutput(uint64_t amount, const TransactionOutputNote& out) override;
     virtual size_t addOutput(uint64_t amount, const TransactionOutputOrder& out) override;
     virtual void signInputKey(size_t input, const TransactionTypes::InputKeyInfo& info, const KeyPair& ephKeys) override;
     virtual void signInputMultisignature(size_t input, const PublicKey& sourceTransactionKey, size_t outputIndex, const AccountKeys& accountKeys) override;
@@ -569,7 +570,7 @@ namespace CryptoNote {
     return outputIndex;
   }
 
-  size_t TransactionImpl::addOutput(uint64_t amount, const TransactionOutputCommitment& out) {
+  size_t TransactionImpl::addOutput(uint64_t amount, const TransactionOutputNote& out) {
     checkIfSigning();
     recordUnaddressedOutput();
     size_t outputIndex = transaction.outputs.size();
@@ -814,9 +815,10 @@ namespace CryptoNote {
     amount = out.amount;
   }
 
-  void TransactionImpl::getOutput(size_t index, TransactionOutputCommitment& output, uint64_t& amount) const {
-    const auto& out = getOutputChecked(transaction, index, TransactionTypes::OutputType::Commitment);
-    output = boost::get<TransactionOutputCommitment>(out.target);
+  void TransactionImpl::getOutput(size_t index, TransactionOutputNote& output, uint64_t& amount) const {
+    const auto& out = getOutputChecked(transaction, index, TransactionTypes::OutputType::TermNote);
+    const auto termKey = *termKeyOutputOf(out.target);
+    output = TransactionOutputNote{termKey.scheme, termKey.key, termKey.term};
     amount = out.amount;
   }
 

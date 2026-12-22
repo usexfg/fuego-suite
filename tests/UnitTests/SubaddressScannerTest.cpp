@@ -169,7 +169,7 @@ protected:
     if (!handles[subscriptionIndex]->getContainer().getTransfer(getObjectHash(tx), outputIndex, output, state)) {
       return 0;
     }
-    EXPECT_EQ(output.type, TransactionTypes::OutputType::Commitment);
+    EXPECT_EQ(output.type, TransactionTypes::OutputType::TermNote);
     EXPECT_FALSE(output.janusUnverified);
     return output.amount;
   }

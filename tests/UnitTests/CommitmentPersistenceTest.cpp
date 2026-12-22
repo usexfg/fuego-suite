@@ -71,13 +71,13 @@ protected:
                                                          const Crypto::KeyImage& keyImage,
                                                          uint32_t term = parameters::HEAT_TERM) {
     auto tx = createTransaction();
-    TransactionOutputCommitment out;
-    out.commitKey = commitKey;
+    TransactionOutputNote out;
+    out.key = commitKey;
     out.term = term;
     tx->addOutput(kAmount, out);
 
     TransactionOutputInformationIn info{};
-    info.type = TransactionTypes::OutputType::Commitment;
+    info.type = TransactionTypes::OutputType::TermNote;
     info.amount = kAmount;
     info.globalOutputIndex = 5;
     info.outputInTransaction = 0;
@@ -117,7 +117,7 @@ TEST_F(CommitmentPersistence, CommitKeySurvivesSaveAndLoad) {
   EXPECT_EQ(commitKey, out.commitmentKey) << "the signer needs the published key after a restart";
   EXPECT_EQ(kAmount, out.amount);
   EXPECT_EQ(parameters::HEAT_TERM, out.term);
-  EXPECT_EQ(TransactionTypes::OutputType::Commitment, out.type);
+  EXPECT_EQ(TransactionTypes::OutputType::TermNote, out.type);
 }
 
 // Wallets read HEAT through its own type flag; it never counts as XFG or as a deposit.
@@ -153,18 +153,18 @@ TEST_F(CommitmentPersistence, MarkerTermOutputsBecomeSpendable) {
 TEST_F(CommitmentPersistence, ViewOnlyWalletKeepsEveryUnverifiedCommitment) {
   for (uint8_t seed = 20; seed < 23; ++seed) {
     auto tx = createTransaction();
-    TransactionOutputCommitment out;
-    out.commitKey = patternKey(seed);
+    TransactionOutputNote out;
+    out.key = patternKey(seed);
     out.term = parameters::HEAT_TERM;
     tx->addOutput(kAmount, out);
     TransactionOutputInformationIn info{};
-    info.type = TransactionTypes::OutputType::Commitment;
+    info.type = TransactionTypes::OutputType::TermNote;
     info.amount = kAmount;
     info.globalOutputIndex = seed;
     info.outputInTransaction = 0;
     info.transactionPublicKey = tx->getTransactionPublicKey();
     info.term = parameters::HEAT_TERM;
-    info.commitmentKey = out.commitKey;
+    info.commitmentKey = out.key;
     TransactionBlockInfo block{kHeight, 1000000};
     ASSERT_TRUE(container.addTransaction(block, *tx, {info}, {}, nullptr));
   }
@@ -262,7 +262,7 @@ TEST_F(CommitmentPersistence, CacheWithoutCommitmentsFromVersion3StillLoads) {
 
 TEST(CommitmentPersistenceRecords, SpentOutputKeepsCommitKey) {
   SpentTransactionOutput spent{};
-  spent.type = TransactionTypes::OutputType::Commitment;
+  spent.type = TransactionTypes::OutputType::TermNote;
   spent.amount = kAmount;
   spent.outputInTransaction = 3;
   spent.term = parameters::HEAT_TERM;
@@ -331,18 +331,18 @@ namespace {
 
 void addHeatOutput(TransfersContainer& container, uint8_t seed) {
   auto tx = createTransaction();
-  TransactionOutputCommitment out;
-  out.commitKey = patternKey(seed);
+  TransactionOutputNote out;
+  out.key = patternKey(seed);
   out.term = parameters::HEAT_TERM;
   tx->addOutput(kAmount, out);
   TransactionOutputInformationIn info{};
-  info.type = TransactionTypes::OutputType::Commitment;
+  info.type = TransactionTypes::OutputType::TermNote;
   info.amount = kAmount;
   info.globalOutputIndex = seed;
   info.transactionPublicKey = tx->getTransactionPublicKey();
   info.term = parameters::HEAT_TERM;
   info.keyImage = patternImage(seed);
-  info.commitmentKey = out.commitKey;
+  info.commitmentKey = out.key;
   ASSERT_TRUE(container.addTransaction(TransactionBlockInfo{kHeight, 1000000}, *tx, {info}, {}, nullptr));
 }
 

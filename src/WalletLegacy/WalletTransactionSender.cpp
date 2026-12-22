@@ -504,7 +504,7 @@ namespace CryptoNote
     const uint64_t depositsTotal = selectDepositTransfers(depositIds, depositTransfers);
     size_t commitmentCount = 0;
     for (const auto &transfer : depositTransfers) {
-      commitmentCount += transfer.type == TransactionTypes::OutputType::Commitment ? 1 : 0;
+      commitmentCount += transfer.type == TransactionTypes::OutputType::TermNote ? 1 : 0;
     }
     throwIf(commitmentCount != 0 && commitmentCount != depositTransfers.size(), error::WRONG_PARAMETERS);
 
@@ -976,8 +976,8 @@ namespace CryptoNote
 
       // ── Commitment output ────────────────────────────────────────────
       const size_t commitOutputIndex = static_cast<size_t>(transaction->getOutputCount());
-      CryptoNote::TransactionOutputCommitment commitOut;
-      commitOut.commitKey = deriveSelfCommitmentKey(*transaction, commitOutputIndex);
+      CryptoNote::TransactionOutputNote commitOut;
+      commitOut.key = deriveSelfCommitmentKey(*transaction, commitOutputIndex);
       commitOut.term      = static_cast<uint32_t>(context->depositTerm);
 
       auto bankingIndex = transaction->addOutput(depositAmount, commitOut);
@@ -1882,7 +1882,7 @@ namespace CryptoNote
       Deposit deposit;
       throwIf(!m_transactionsCache.getDeposit(depositIds[k], deposit), error::DEPOSIT_DOESNOT_EXIST);
       const TransactionOutputInformation &transfer = context.commitmentTransfers[firstAttached + k];
-      throwIf(transfer.type != TransactionTypes::OutputType::Commitment || transfer.amount != deposit.amount ||
+      throwIf(transfer.type != TransactionTypes::OutputType::TermNote || transfer.amount != deposit.amount ||
               transfer.term != deposit.term, error::DEPOSIT_DOESNOT_EXIST);
       const CommitmentRing ring{deposit.amount, deposit.term,
                                 capDecoysAtDepositHeight ? static_cast<uint32_t>(deposit.height) : 0};
@@ -2042,8 +2042,8 @@ namespace CryptoNote
         addOwnCommitmentOutput(transaction, note.amount, parameters::HEAT_TERM);
         continue;
       }
-      CryptoNote::TransactionOutputCommitment recipientOutput;
-      recipientOutput.commitKey = deriveCommitmentKeyFor(transaction, transaction.getOutputCount(), recipient, recipientIsSubaddress);
+      CryptoNote::TransactionOutputNote recipientOutput;
+      recipientOutput.key = deriveCommitmentKeyFor(transaction, transaction.getOutputCount(), recipient, recipientIsSubaddress);
       recipientOutput.term = parameters::HEAT_TERM;
       transaction.addOutput(note.amount, recipientOutput);
     }
@@ -2064,8 +2064,8 @@ namespace CryptoNote
 
   void WalletTransactionSender::buildHeatSell(ITransaction &transaction, SendTransactionContext &context)
   {
-    CryptoNote::TransactionOutputCommitment poolOutput;
-    poolOutput.commitKey = computePoolCommitKey();
+    CryptoNote::TransactionOutputNote poolOutput;
+    poolOutput.key = computePoolCommitKey();
     poolOutput.term = parameters::DEPOSIT_TERM_POOL_HEAT;
     transaction.addOutput(context.v10SwapInput, poolOutput);
     const uint64_t unpaidHeat = addOwnHeatOutputs(transaction, commitmentInputTotal(context) - context.v10SwapInput, context.outputVersion);
@@ -2105,8 +2105,8 @@ namespace CryptoNote
   void WalletTransactionSender::buildLimitDeposit(ITransaction &transaction, SendTransactionContext &context)
   {
     const bool escrowsXfg = context.v11DepositSide == 1;
-    CryptoNote::TransactionOutputCommitment poolOutput;
-    poolOutput.commitKey = computePoolCommitKey();
+    CryptoNote::TransactionOutputNote poolOutput;
+    poolOutput.key = computePoolCommitKey();
     poolOutput.term = escrowsXfg ? parameters::DEPOSIT_TERM_POOL_XFG : parameters::DEPOSIT_TERM_POOL_HEAT;
     transaction.addOutput(context.v11DepositAmount, poolOutput);
     uint64_t unpaidHeat = 0;
@@ -2259,8 +2259,8 @@ namespace CryptoNote
 
   void WalletTransactionSender::addOwnCommitmentOutput(ITransaction &transaction, uint64_t amount, uint32_t term)
   {
-    CryptoNote::TransactionOutputCommitment output;
-    output.commitKey = deriveSelfCommitmentKey(transaction, transaction.getOutputCount());
+    CryptoNote::TransactionOutputNote output;
+    output.key = deriveSelfCommitmentKey(transaction, transaction.getOutputCount());
     output.term = term;
     transaction.addOutput(amount, output);
   }
@@ -2394,8 +2394,8 @@ namespace CryptoNote
 
       // Build pool-deposit commitment output
       uint32_t poolTerm = (direction == 0) ? parameters::DEPOSIT_TERM_POOL_XFG : parameters::DEPOSIT_TERM_POOL_HEAT;
-      CryptoNote::TransactionOutputCommitment poolOut;
-      poolOut.commitKey = poolKey;
+      CryptoNote::TransactionOutputNote poolOut;
+      poolOut.key = poolKey;
       poolOut.term = poolTerm;
       transaction->addOutput(inputAmount, poolOut);
 
@@ -2403,8 +2403,8 @@ namespace CryptoNote
       uint32_t receiveTerm = (direction == 0) ? parameters::HEAT_TERM : parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG;
       uint64_t unpaidReceive = 0;
       for (uint64_t receiveAmount : heatPayoutAmounts(outputAmount, context->outputVersion, unpaidReceive)) {
-        CryptoNote::TransactionOutputCommitment receiveOut;
-        receiveOut.commitKey = deriveSelfCommitmentKey(*transaction, transaction->getOutputCount());
+        CryptoNote::TransactionOutputNote receiveOut;
+        receiveOut.key = deriveSelfCommitmentKey(*transaction, transaction->getOutputCount());
         receiveOut.term = receiveTerm;
         transaction->addOutput(receiveAmount, receiveOut);
       }
@@ -2568,8 +2568,8 @@ namespace CryptoNote
         Crypto::cn_fast_hash(preimage, sizeof(preimage), h);
         std::array<uint8_t, 32> secret;
         memcpy(secret.data(), h.data, 32);
-        CryptoNote::TransactionOutputCommitment heatOut;
-        heatOut.commitKey = deriveSelfCommitmentKey(*transaction, outIdx);
+        CryptoNote::TransactionOutputNote heatOut;
+        heatOut.key = deriveSelfCommitmentKey(*transaction, outIdx);
         heatOut.term = parameters::HEAT_TERM;
         transaction->addOutput(heatAmount, heatOut);
       };

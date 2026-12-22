@@ -40,8 +40,9 @@ struct TransactionOutputMultisignatureDetails {
   uint32_t requiredSignatures;
 };
 
-struct TransactionOutputCommitmentDetails {
-  Crypto::PublicKey commitKey;
+struct TransactionOutputNoteDetails {
+  uint8_t scheme;
+  Crypto::PublicKey key;
   uint32_t term;
 };
 
@@ -53,7 +54,7 @@ struct TransactionOutputDetails {
   boost::variant<
     TransactionOutputToKeyDetails,
     TransactionOutputMultisignatureDetails,
-    TransactionOutputCommitmentDetails> output;
+    TransactionOutputNoteDetails> output;
 };
 
 struct TransactionOutputReferenceDetails {

@@ -9,6 +9,7 @@
 
 #include "DigmMintEngine.h"
 #include "CryptoNoteConfig.h"
+#include "OutputTargets.h"
 #include "Common/Int128.h"
 
 namespace CryptoNote {
@@ -17,11 +18,9 @@ DigmMintEngine::DigmMintEngine() = default;
 
 bool DigmMintEngine::isDigmMint(const Transaction& tx) const {
   for (const auto& out : tx.outputs) {
-    if (out.target.type() == typeid(TransactionOutputCommitment)) {
-      const auto& commitment = boost::get<TransactionOutputCommitment>(out.target);
-      if (out.amount > 0 && commitment.term == parameters::DIGM_TERM)
-        return true;
-    }
+    const auto term = termOf(out.target);
+    if (term && out.amount > 0 && *term == parameters::DIGM_TERM)
+      return true;
   }
   return false;
 }
@@ -48,11 +47,8 @@ bool DigmMintEngine::validateMint(const Transaction& tx,
 
   // Sum DIGM outputs (commitments with DIGM_TERM)
   for (const auto& out : tx.outputs) {
-    if (out.target.type() == typeid(TransactionOutputCommitment)) {
-      const auto& commitment = boost::get<TransactionOutputCommitment>(out.target);
-      if (commitment.term == parameters::DIGM_TERM) {
-        digmOutputs += out.amount;
-      }
+    if (termOf(out.target) == parameters::DIGM_TERM) {
+      digmOutputs += out.amount;
     }
   }
 

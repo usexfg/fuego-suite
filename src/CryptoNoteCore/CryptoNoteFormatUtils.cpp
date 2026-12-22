@@ -37,6 +37,7 @@
 #include "Currency.h"
 
 #include "CryptoNoteConfig.h"
+#include "OutputTargets.h"
 #include "SubaddressTx.h"
 #include "WalletOutputs.h"
 
@@ -391,15 +392,21 @@ bool check_outs_valid(const TransactionPrefix& tx, std::string* error, uint32_t 
           return false;
         }
       }
-    } else if (out.target.type() == typeid(TransactionOutputCommitment)) {
+    } else if (isTermKeyOutput(out.target)) {
       if (tx.version < TRANSACTION_VERSION_2) {
         if (error) {
           *error = "Transaction contains commitment output but its version is less than 2";
         }
         return false;
       }
-      const TransactionOutputCommitment& commitment = ::boost::get<TransactionOutputCommitment>(out.target);
-      if (!check_key(commitment.commitKey)) {
+      const TermKeyOutput commitment = *termKeyOutputOf(out.target);
+      if (!Crypto::isKnownSignatureScheme(commitment.scheme)) {
+        if (error) {
+          *error = "Note output with unknown signature scheme";
+        }
+        return false;
+      }
+      if (!check_key(commitment.key)) {
         if (error) {
           *error = "Commitment output with invalid commit key";
         }

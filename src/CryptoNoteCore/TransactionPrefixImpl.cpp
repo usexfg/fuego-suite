@@ -24,6 +24,7 @@
 #include "CryptoNoteCore/CryptoNoteBasic.h"
 #include "CryptoNoteCore/TransactionApiExtra.h"
 #include "TransactionUtils.h"
+#include "OutputTargets.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 
 using namespace Crypto;
@@ -62,7 +63,7 @@ public:
   virtual TransactionTypes::OutputType getOutputType(size_t index) const override;
   virtual void getOutput(size_t index, KeyOutput& output, uint64_t& amount) const override;
   virtual void getOutput(size_t index, MultisignatureOutput& output, uint64_t& amount) const override;
-  virtual void getOutput(size_t index, TransactionOutputCommitment& output, uint64_t& amount) const override;
+  virtual void getOutput(size_t index, TransactionOutputNote& output, uint64_t& amount) const override;
   virtual void getOutput(size_t index, TransactionOutputOrder& output, uint64_t& amount) const override;
 
   // signatures
@@ -198,9 +199,10 @@ void TransactionPrefixImpl::getOutput(size_t index, MultisignatureOutput& output
   amount = out.amount;
 }
 
-void TransactionPrefixImpl::getOutput(size_t index, TransactionOutputCommitment& output, uint64_t& amount) const {
-  const auto& out = getOutputChecked(m_txPrefix, index, TransactionTypes::OutputType::Commitment);
-  output = boost::get<TransactionOutputCommitment>(out.target);
+void TransactionPrefixImpl::getOutput(size_t index, TransactionOutputNote& output, uint64_t& amount) const {
+  const auto& out = getOutputChecked(m_txPrefix, index, TransactionTypes::OutputType::TermNote);
+  const auto termKey = *termKeyOutputOf(out.target);
+  output = TransactionOutputNote{termKey.scheme, termKey.key, termKey.term};
   amount = out.amount;
 }
 

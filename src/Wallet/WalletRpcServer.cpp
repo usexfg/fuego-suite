@@ -1011,7 +1011,7 @@ bool wallet_rpc_server::on_create_cd(const wallet_rpc::COMMAND_RPC_CREATE_CD::re
 
     // deposit_type is accepted but ignored: legacy 0x07 YIELD / 0x08 HEAT
     // commitment extras are retired. Term-locked HEAT CDs are
-    // TransactionOutputCommitment outputs; HEAT burns use mintHeatV10.
+    // TransactionOutputNote outputs; HEAT burns use mintHeatV10.
     (void)req.deposit_type;
 
     std::string txHash;

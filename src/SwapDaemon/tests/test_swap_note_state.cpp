@@ -109,6 +109,8 @@ static void testRoundTrip() {
     const NoteEscrowRecord& after = loaded.params().noteEscrow;
     check(loaded.params().escrowFormat == EscrowFormat::NOTE_SPLIT, "format survives the round trip");
     check(after.notes.size() == count, "note count survives");
+    check(before.refundScheme == Crypto::SIGNATURE_SCHEME_ED25519 && after.refundScheme == before.refundScheme,
+          "refund scheme survives");
     check(same(before.fundingTxHash, after.fundingTxHash) && before.refundHeight == after.refundHeight &&
               same(before.refundKey, after.refundKey),
           "funding hash, refund height and refund key survive");
@@ -320,6 +322,22 @@ static void testCorruptRecordsAreRefused() {
   threw = false;
   try { SwapStateMachine::deserialize(tooMany.serialize()); } catch (const std::exception&) { threw = true; }
   check(threw, "a record of 33 notes is refused");
+
+  for (const char* replacement : {"\"refundScheme\":2", "\"refundScheme\":0", "\"refundScheme\":256"}) {
+    std::string badScheme = wire;
+    const size_t schemeAt = badScheme.find("\"refundScheme\":1");
+    check(schemeAt != std::string::npos, "the record carries the refund scheme");
+    badScheme.replace(schemeAt, 16, replacement);
+    threw = false;
+    try { SwapStateMachine::deserialize(badScheme); } catch (const std::exception&) { threw = true; }
+    check(threw, "an unknown refund scheme in the record is refused");
+  }
+
+  std::string noScheme = wire;
+  noScheme.replace(noScheme.find("\"refundScheme\""), 14, "\"refundSchemX\"");
+  threw = false;
+  try { SwapStateMachine::deserialize(noScheme); } catch (const std::exception&) { threw = true; }
+  check(threw, "a record without a refund scheme is refused");
 
   std::string badAmount = wire;
   const size_t amountAt = badAmount.find("\"amount\":\"1000\"");

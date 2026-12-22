@@ -8957,3 +8957,25 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Tests pass | see the final report |
 | Mutation check | DONE; each fix is killed by a failing check; the digit-only floor check is redundant with the round-trip check (equivalent mutant) |
 | Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-22 |
+
+## v11 note output (tag 0x8) and swap refund scheme byte
+
+**Start date**: 2026-12-22
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `TransactionOutputNote` (output tag 0x8: scheme, key, term) replaces `TransactionOutputCommitment` (tag 0x4) for HEAT notes, CD terms, LP shares, pool markers and SWRX from v11; 287 bytes saved per note; `SIGNATURE_SCHEME_ED25519 = 1` | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
+| 2 | One accessor (`src/CryptoNoteCore/OutputTargets.h`) for every read of a term-and-key output; version rule `transactionTermKeyOutputsAllowedAt`: tag 0x4 refused from v11, tag 0x8 refused below v11, unknown scheme refused | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
+| 3 | Gates: `Core::check_tx_semantic`, `Blockchain::check_tx_outputs` (pool, block template and block connect), `check_outs_valid`; parsing refuses an unknown scheme | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
+| 4 | Block cache archive version 30 to 31; legacy struct value-initialized; explorer type `TransactionOutputNoteDetails`; `OutputType::TermNote` | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
+| 5 | `TransactionInputSwapNoteRefund.refundScheme` ahead of `refundKey`; note-key tweak commits to it; `SwapNote`, `SwapNoteEscrow`, `NoteSwapSession`, `SwapNoteState` (JSON), `SwapPeerProtocol` (NOTE_TERMS) carry it; unknown schemes refused in parsing, `validateSwapNoteRefundInput`, `swapNoteOfferRefusal`, the state loader and the peer parser | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
+| 6 | Tests: `note_output_tests` (wire bytes, strict parsing, 1.10.13 output tags, pool/template/block gates in both directions, pop restores the indexes, outputs 0x5/0x6 and input 0x5 refused at v11), refund scheme tests, E2E poisoned-memory note tests through WalletLegacy and WalletGreen | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
+| 7 | Output 0x7 (swap escrow) and input 0x6 (swap escrow) are still accepted at v11; the rule is left unchanged and reported | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | IN PROGRESS |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | `ninja -j2` completes with no errors |
+| Tests pass | see the final report for suite counts and `ctest` |
+| Mutation check | each new test fails when its change is reverted; results in `of-mutations.md` |
+| Guardian pass | pending, run by the orchestrator before push |
+| Signed | Claude Sonnet 5.5 (Thread OF), 2026-12-22 (tasks 1-6; task 7 open, decision needed) |

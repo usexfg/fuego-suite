@@ -9,10 +9,14 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
+#include <malloc.h>
 #include <cstdio>
 #include <ctime>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <mutex>
 #include <string>
@@ -25,7 +29,9 @@
 
 #include "Common/Int128.h"
 #include "Common/StringTools.h"
+#include "Common/Varint.h"
 #include "CryptoNoteCore/NoteDenominations.h"
+#include "CryptoNoteCore/OutputTargets.h"
 #include "CryptoNoteCore/WalletOutputs.h"
 #include "CryptoNoteCore/Core.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
@@ -62,6 +68,45 @@ bool eventually(Condition condition) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
   }
   return true;
+}
+constexpr int kPoisonPerturb = 0x5A;
+constexpr uint8_t kPoisonByte = 0xA5;
+constexpr size_t kPoisonRun = 8;
+constexpr size_t kPoisonedStackBytes = 1 << 16;
+
+class PoisonedHeap {
+public:
+  PoisonedHeap() { mallopt(M_PERTURB, kPoisonPerturb); }
+  ~PoisonedHeap() { mallopt(M_PERTURB, 0); }
+};
+
+__attribute__((noinline)) void poisonTheStack() {
+  volatile uint8_t scratch[kPoisonedStackBytes];
+  for (size_t i = 0; i < kPoisonedStackBytes; ++i) scratch[i] = kPoisonByte;
+}
+
+bool carriesPoisonRun(const BinaryArray& bytes) {
+  size_t run = 0;
+  for (uint8_t byte : bytes) {
+    run = byte == kPoisonByte ? run + 1 : 0;
+    if (run >= kPoisonRun) return true;
+  }
+  return false;
+}
+
+size_t expectedNoteOutputSize(const TransactionOutput& output) {
+  const TermKeyOutput note = *termKeyOutputOf(output.target);
+  BinaryArray amount;
+  Tools::write_varint(std::back_inserter(amount), output.amount);
+  BinaryArray term;
+  Tools::write_varint(std::back_inserter(term), note.term);
+  return amount.size() + 1 + 1 + sizeof(Crypto::PublicKey) + term.size();
+}
+
+bool isRecognizedNoteTerm(uint32_t term) {
+  return term == 0 || term == parameters::HEAT_TERM || term == parameters::DEPOSIT_TERM_LP ||
+         term == parameters::DEPOSIT_TERM_POOL_XFG || term == parameters::DEPOSIT_TERM_POOL_HEAT ||
+         term == parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG;
 }
 const uint16_t kFirstP2pPort = 27200;
 const uint64_t kMintBurnXfg = 400 * parameters::COIN;
@@ -454,6 +499,40 @@ protected:
     Crypto::Hash hash;
     EXPECT_TRUE(Common::podFromHex(hex, hash));
     return hash;
+  }
+
+  struct NoteScan {
+    size_t notes = 0;
+    std::set<uint32_t> terms;
+  };
+
+  NoteScan scanChainNotes() {
+    NoteScan scan;
+    for (uint32_t height = 1; height < nodeHeight(); ++height) {
+      Block block;
+      EXPECT_TRUE(nodeCore().getBlockByHash(nodeCore().getBlockIdByHeight(height), block));
+      std::vector<Transaction> transactions{block.baseTransaction};
+      for (const Crypto::Hash& hash : block.transactionHashes) transactions.push_back(minedTransaction(hash));
+      for (const Transaction& tx : transactions) {
+        EXPECT_FALSE(carriesPoisonRun(toBinaryArray(tx))) << "height " << height;
+        for (const TransactionOutput& output : tx.outputs) {
+          if (output.target.type() == typeid(TransactionOutputCommitment)) {
+            if (block.majorVersion >= BLOCK_MAJOR_VERSION_11) ADD_FAILURE() << "legacy commitment at height " << height;
+            continue;
+          }
+          if (output.target.type() != typeid(TransactionOutputNote)) continue;
+          const TransactionOutputNote& note = boost::get<TransactionOutputNote>(output.target);
+          ++scan.notes;
+          scan.terms.insert(note.term);
+          EXPECT_EQ(Crypto::SIGNATURE_SCHEME_ED25519, note.scheme);
+          EXPECT_TRUE(Crypto::check_key(note.key));
+          EXPECT_TRUE(isRecognizedNoteTerm(note.term)) << note.term;
+          EXPECT_EQ(expectedNoteOutputSize(output), toBinaryArray(output).size());
+          EXPECT_GE(block.majorVersion, BLOCK_MAJOR_VERSION_11);
+        }
+      }
+    }
+    return scan;
   }
 
   Transaction minedTransaction(const Crypto::Hash& hash) {
@@ -898,6 +977,59 @@ TEST_F(HeatWalletScenario, EveryOutputOfSendMintAndHeatSendIsANoteAtV11) {
   expectNotesAndFloor(sender, sender.wallet.sendHeatV10(addressOf(recipient), payable(heat / 3), currency.minimumFee(), 0));
 }
 
+TEST_F(HeatWalletScenario, EveryNoteOutputHoldsOnlyValuesTheWalletSet) {
+  PoisonedHeap poisonedHeap;
+  poisonTheStack();
+  ScenarioWallet& actor = fundedActor(kActorFunding);
+  ScenarioWallet& recipient = addWallet();
+  enterAliasEra();
+  ASSERT_GE(rules(), BLOCK_MAJOR_VERSION_11);
+
+  poisonTheStack();
+  const uint64_t minted = mintFor(actor, kMintBurnXfg);
+  ASSERT_GT(minted, 0u);
+  Crypto::SecretKey transactionSecret;
+  poisonTheStack();
+  WalletLegacyTransfer payment{recipient.wallet.getAddress(), static_cast<int64_t>(12345000)};
+  expectSent(actor, actor.wallet.sendTransaction(transactionSecret, payment, currency.minimumFee(), "", 0));
+  confirm();
+  poisonTheStack();
+  expectSent(actor, actor.wallet.sendHeatV10(addressOf(recipient), payable(minted / 4), currency.minimumFee(), 0));
+  confirm();
+
+  const uint64_t sold = payable(minted / 4);
+  const uint64_t xfgOut = quoteSwapOutput(*inode, 1, sold);
+  ASSERT_GT(xfgOut, 0u);
+  poisonTheStack();
+  expectSent(actor, actor.wallet.ammSwapV10(1, sold, xfgOut, xfgOut, currency.minimumFee(), 0));
+  confirm();
+
+  const uint64_t bought = payable(quoteSwapOutput(*inode, 0, 20 * parameters::COIN));
+  ASSERT_GT(bought, 0u);
+  poisonTheStack();
+  expectSent(actor, actor.wallet.ammSwapV10(0, 20 * parameters::COIN, bought, bought, currency.minimumFee(), 0));
+  confirm();
+
+  const ICore::AmmPoolInfo poolBefore = pool();
+  const uint64_t heatIn = payable(minted / 8);
+  const uint64_t xfgIn = static_cast<uint64_t>(
+      (static_cast<uint128_t>(heatIn) * poolBefore.reserveXfg) / poolBefore.reserveHeat);
+  const uint64_t shares = quoteLpAddShares(*inode, xfgIn, heatIn);
+  ASSERT_GT(shares, 0u);
+  poisonTheStack();
+  expectSent(actor, actor.wallet.lpAddV10(xfgIn, heatIn, shares, currency.minimumFee(), 0));
+  confirm();
+  const LpRemovePayout payout = quoteLpRemovePayout(*inode, shares);
+  poisonTheStack();
+  expectSent(actor, actor.wallet.lpRemoveV10(shares, payout.xfg, payout.heat, currency.minimumFee(), 0));
+  confirm();
+
+  const NoteScan scan = scanChainNotes();
+  EXPECT_GT(scan.notes, 0u);
+  EXPECT_TRUE(scan.terms.count(parameters::HEAT_TERM)) << "no HEAT note was mined";
+  EXPECT_TRUE(scan.terms.count(parameters::DEPOSIT_TERM_LP)) << "no LP share note was mined";
+}
+
 // walletd (WalletGreen) on the scenario node. It runs on this thread's
 // dispatcher, so waiting for it sleeps on that dispatcher.
 class GreenScenarioWallet {
@@ -1031,6 +1163,38 @@ TEST_F(WalletdScenario, BuysAndSellsHeatAtTheQuote) {
   EXPECT_EQ(heatOut - heatSold, green->heat());
   EXPECT_EQ(xfgAfterBuy + xfgOut - feeOfXfgTransaction(sell, 0, xfgOut), green->xfg());
   EXPECT_EQ(feeOfXfgTransaction(sell, 0, xfgOut), recordedFeeOfLast(*green));
+}
+
+TEST_F(WalletdScenario, WalletdNoteOutputsHoldOnlyValuesTheWalletSet) {
+  PoisonedHeap poisonedHeap;
+  poisonTheStack();
+  auto green = fundedWalletd(300 * parameters::COIN);
+  enterAliasEra();
+  ASSERT_TRUE(mineTo(minerAddress, auctionHeight()));
+  ASSERT_TRUE(green->waitSyncedTo(nodeHeight()));
+  const uint64_t spent = 50 * parameters::COIN;
+  const uint64_t heatOut = payable(quoteSwapOutput(*inode, 0, spent));
+  ASSERT_GT(heatOut, 0u);
+  std::string buy;
+  poisonTheStack();
+  green->wallet.ammSwapV10(0, spent, heatOut, heatOut, currency.minimumFee(), 0, buy);
+  confirmWith(*green);
+  const uint64_t heatSold = payable(heatOut / 2);
+  const uint64_t xfgOut = quoteSwapOutput(*inode, 1, heatSold);
+  ASSERT_GT(xfgOut, 0u);
+  std::string sell;
+  poisonTheStack();
+  green->wallet.ammSwapV10(1, heatSold, xfgOut, xfgOut, currency.minimumFee(), 0, sell);
+  confirmWith(*green);
+  std::string placement;
+  poisonTheStack();
+  green->wallet.placeLimitOrderV13(1, 10 * parameters::COIN, poolPriceTimes(1000), nodeHeight() + 200,
+                                   currency.minimumFee(), 0, placement);
+  confirmWith(*green);
+
+  const NoteScan scan = scanChainNotes();
+  EXPECT_GT(scan.notes, 0u);
+  EXPECT_TRUE(scan.terms.count(parameters::HEAT_TERM)) << "no HEAT note was mined";
 }
 
 // walletd SELL_XFG order priced under the pool fills; withdrawing pays the HEAT

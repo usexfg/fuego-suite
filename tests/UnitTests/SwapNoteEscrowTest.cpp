@@ -95,6 +95,8 @@ void testAliceRefusesBadNoteTerms() {
       {"party B key replaced", "different party B key", [](OfferFixture& f) { f.offer.keys.partyBKey = f.offer.keys.refundKey; }},
       {"refund key equal to party B", "repeats a swap key", [](OfferFixture& f) { f.offer.keys.refundKey = f.offer.keys.partyBKey; }},
       {"refund key equal to party A", "repeats a swap key", [](OfferFixture& f) { f.offer.keys.refundKey = f.offer.keys.partyAKey; }},
+      {"refund scheme unknown", "unknown refund signature scheme", [](OfferFixture& f) { f.offer.keys.refundScheme = 2; }},
+      {"refund scheme zero", "unknown refund signature scheme", [](OfferFixture& f) { f.offer.keys.refundScheme = 0; }},
       {"refund key not in the subgroup", "prime-order subgroup",
        [](OfferFixture& f) {
          const unsigned char ORDER_TWO[32] = {0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -123,6 +125,28 @@ void testAliceRefusesBadNoteTerms() {
     if (refusal.find(item.reason) == std::string::npos) {
       ++checksFailed;
       std::printf("FAIL: [%s] refused as \"%s\", wanted \"%s\"\n", item.label, refusal.c_str(), item.reason);
+    }
+  }
+}
+
+void testNoteKeyCommitsToTheRefundScheme() {
+  OfferFixture fixture;
+  std::vector<SwapNote> honest;
+  CHECK(deriveSwapNotes(fixture.offer.keys, fixture.offer.amounts, honest));
+  CHECK(!honest.empty());
+  for (const SwapNote& note : honest) CHECK(note.terms.refundScheme == Crypto::SIGNATURE_SCHEME_ED25519);
+  for (uint8_t scheme : {uint8_t(0), uint8_t(2), uint8_t(255)}) {
+    SwapNoteKeys other = fixture.offer.keys;
+    other.refundScheme = scheme;
+    std::vector<SwapNote> changed;
+    CHECK(deriveSwapNotes(other, fixture.offer.amounts, changed));
+    CHECK(changed.size() == honest.size());
+    for (size_t i = 0; i < honest.size(); ++i) {
+      CHECK(std::memcmp(&honest[i].key, &changed[i].key, sizeof(Crypto::PublicKey)) != 0);
+      Crypto::EllipticCurveScalar honestTweak;
+      Crypto::EllipticCurveScalar changedTweak;
+      CHECK(Crypto::swapNoteTweak(honest[i].terms, honestTweak) && Crypto::swapNoteTweak(changed[i].terms, changedTweak));
+      CHECK(std::memcmp(&honestTweak, &changedTweak, sizeof(honestTweak)) != 0);
     }
   }
 }
@@ -379,6 +403,7 @@ void testSignerRefusesTorsionNoncesAndSigningBeforeReveal() {
 int main() {
   testNotePlanning();
   testAliceRefusesBadNoteTerms();
+  testNoteKeyCommitsToTheRefundScheme();
   testSignerEnforcesCommitThenRevealThenSingleUse();
   testRingMembersMustCarryTheNoteAndBeSorted();
   testPayoutPlanKeepsTheFeeAndTheOutputFloor();

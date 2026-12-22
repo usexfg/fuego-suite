@@ -9,6 +9,7 @@
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/HeatwaveRefusal.h"
+#include "CryptoNoteCore/OutputTargets.h"
 #include "CryptoNoteCore/SubaddressTx.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 
@@ -33,7 +34,7 @@ void addParsedSubaddressFields(const Transaction& tx, std::vector<ChainScanFindi
 
 void addCommitmentOutputs(const Transaction& tx, std::vector<ChainScanFinding>& findings) {
   for (size_t i = 0; i < tx.outputs.size(); ++i) {
-    if (tx.outputs[i].target.type() == typeid(TransactionOutputCommitment)) {
+    if (isTermKeyOutput(tx.outputs[i].target)) {
       findings.push_back({ChainScanFindingKind::CommitmentOutput, "output " + std::to_string(i)});
     }
   }

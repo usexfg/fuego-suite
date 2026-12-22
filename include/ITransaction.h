@@ -26,7 +26,7 @@ namespace CryptoNote {
 namespace TransactionTypes {
   
   enum class InputType : uint8_t { Invalid, Key, Multisignature, Generating, CommitmentSpend, CommitmentTransfer, SwapEscrow, SwapNoteRefund };
-  enum class OutputType : uint8_t { Invalid, Key, Multisignature, Commitment, Order, SwapEscrow };
+  enum class OutputType : uint8_t { Invalid, Key, Multisignature, TermNote, Order, SwapEscrow };
 
   struct GlobalOutput {
     Crypto::PublicKey targetKey;
@@ -80,7 +80,7 @@ public:
   virtual TransactionTypes::OutputType getOutputType(size_t index) const = 0;
   virtual void getOutput(size_t index, KeyOutput& output, uint64_t& amount) const = 0;
   virtual void getOutput(size_t index, MultisignatureOutput& output, uint64_t& amount) const = 0;
-  virtual void getOutput(size_t index, TransactionOutputCommitment& output, uint64_t& amount) const = 0;
+  virtual void getOutput(size_t index, TransactionOutputNote& output, uint64_t& amount) const = 0;
   virtual void getOutput(size_t index, TransactionOutputOrder& output, uint64_t& amount) const = 0;
 
   // signatures
@@ -124,7 +124,7 @@ public:
   virtual size_t addOutput(uint64_t amount, const std::vector<AccountPublicAddress>& to, uint32_t requiredSignatures, uint32_t term = 0) = 0;
   virtual size_t addOutput(uint64_t amount, const KeyOutput& out) = 0;
   virtual size_t addOutput(uint64_t amount, const MultisignatureOutput& out) = 0;
-  virtual size_t addOutput(uint64_t amount, const TransactionOutputCommitment& out) = 0;
+  virtual size_t addOutput(uint64_t amount, const TransactionOutputNote& out) = 0;
   virtual size_t addOutput(uint64_t amount, const TransactionOutputOrder& out) = 0;
   // transaction info
   virtual void setTransactionSecretKey(const Crypto::SecretKey& key) = 0;

@@ -48,6 +48,14 @@ bool readUint32(const Common::JsonValue& object, const char* name, uint32_t& val
   return true;
 }
 
+bool readSignatureScheme(const Common::JsonValue& object, const char* name, uint8_t& scheme) {
+  uint32_t raw = 0;
+  if (!readUint32(object, name, raw) || raw > UINT8_MAX || !Crypto::isKnownSignatureScheme(static_cast<uint8_t>(raw)))
+    return false;
+  scheme = static_cast<uint8_t>(raw);
+  return true;
+}
+
 int64_t flagOf(bool flag) { return flag ? 1 : 0; }
 
 Common::JsonValue ringToJson(const SwapNoteRingMembers& ring) {
@@ -137,6 +145,7 @@ Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& enc
   const SwapNote& note = entry.note;
   out.insert("partyAKey", hexOf(note.terms.partyAKey));
   out.insert("partyBKey", hexOf(note.terms.partyBKey));
+  out.insert("refundScheme", static_cast<int64_t>(note.terms.refundScheme));
   out.insert("refundKey", hexOf(note.terms.refundKey));
   out.insert("refundHeight", static_cast<int64_t>(note.terms.refundHeight));
   out.insert("binding", hexOf(note.terms.binding));
@@ -173,6 +182,7 @@ bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
   SwapNote& note = entry.note;
   uint32_t refundHeight = 0;
   if (!readPod(in, "partyAKey", note.terms.partyAKey) || !readPod(in, "partyBKey", note.terms.partyBKey) ||
+      !readSignatureScheme(in, "refundScheme", note.terms.refundScheme) ||
       !readPod(in, "refundKey", note.terms.refundKey) || !readUint32(in, "refundHeight", refundHeight) ||
       !readPod(in, "binding", note.terms.binding) || !readUint32(in, "noteIndex", note.terms.noteIndex) ||
       !readPod(in, "key", note.key) || !readPod(in, "fundingTxId", note.fundingTxId) ||
@@ -229,6 +239,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("format", static_cast<int64_t>(static_cast<uint8_t>(record.format)));
   out.insert("fundingTxHash", hexOf(record.fundingTxHash));
   out.insert("refundHeight", static_cast<int64_t>(record.refundHeight));
+  out.insert("refundScheme", static_cast<int64_t>(record.refundScheme));
   out.insert("refundKey", hexOf(record.refundKey));
   out.insert("payoutAddress", record.payoutAddress);
   Common::JsonValue floors(Common::JsonValue::ARRAY);
@@ -254,7 +265,7 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
   if (format < 0 || format > 2) return false;
   record.format = static_cast<EscrowFormat>(static_cast<uint8_t>(format));
   if (!readPod(in, "fundingTxHash", record.fundingTxHash) || !readUint32(in, "refundHeight", record.refundHeight) ||
-      !readPod(in, "refundKey", record.refundKey))
+      !readSignatureScheme(in, "refundScheme", record.refundScheme) || !readPod(in, "refundKey", record.refundKey))
     return false;
   if (!in.contains("payoutAddress") || !in("payoutAddress").isString()) return false;
   record.payoutAddress = in("payoutAddress").getString();

@@ -365,7 +365,7 @@ TEST(WalletCacheExpiry, ConfirmedOwnWithdrawMarksTheDepositSpent) {
   confirmed.blockHeight = 10;
   confirmed.totalAmountIn = 1000;
   TransactionOutputInformation spentDeposit{};
-  spentDeposit.type = TransactionTypes::OutputType::Commitment;
+  spentDeposit.type = TransactionTypes::OutputType::TermNote;
   spentDeposit.amount = 1000;
   spentDeposit.transactionHash = depositTx;
   spentDeposit.outputInTransaction = 0;

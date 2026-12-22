@@ -269,7 +269,7 @@ std::error_code PaymentServiceJsonRpcServer::handleGetStatus(const GetStatus::Re
 }
 
 std::error_code PaymentServiceJsonRpcServer::handleCreateDeposit(const CreateDeposit::Request& request, CreateDeposit::Response& response) {
-  // No commitment extras: term-locked HEAT CDs are TransactionOutputCommitment
+  // No commitment extras: term-locked HEAT CDs are TransactionOutputNote
   // outputs (term field); HEAT burns must use mintHeatV10, not this endpoint
   // with HEAT_TERM (WalletGreen::createDeposit rejects HEAT_TERM).
   if (!request.metadata.empty()) {

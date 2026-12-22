@@ -98,20 +98,20 @@ protected:
     const AccountKeys keys = account.getAccountKeys();
     auto tx = createTransaction();
     Crypto::KeyDerivation derivation = tx->outputDerivation(keys.address, false);
-    TransactionOutputCommitment commitment;
+    TransactionOutputNote commitment;
     commitment.term = term;
-    ASSERT_TRUE(deriveCommitmentOutputKey(derivation, 0, keys.address.spendPublicKey, commitment.commitKey));
+    ASSERT_TRUE(deriveCommitmentOutputKey(derivation, 0, keys.address.spendPublicKey, commitment.key));
     tx->addOutput(amount, commitment);
 
     TransactionOutputInformationIn info{};
-    info.type = TransactionTypes::OutputType::Commitment;
+    info.type = TransactionTypes::OutputType::TermNote;
     info.amount = amount;
     info.globalOutputIndex = 1;
     info.outputInTransaction = 0;
     info.transactionHash = tx->getTransactionHash();
     info.transactionPublicKey = tx->getTransactionPublicKey();
     info.term = term;
-    info.commitmentKey = commitment.commitKey;
+    info.commitmentKey = commitment.key;
 
     TransactionBlockInfo block{kCommitmentHeight, 1000000};
     ASSERT_TRUE(container.addTransaction(block, *tx, {info}, {}, nullptr));

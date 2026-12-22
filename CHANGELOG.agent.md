@@ -8957,3 +8957,21 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Tests pass | see the final report |
 | Mutation check | DONE; each fix is killed by a failing check; the digit-only floor check is redundant with the round-trip check (equivalent mutant) |
 | Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-22 |
+
+## Skill: hearth-notes
+
+**Started**: 2026-12-22
+**Agent**: Claude Opus 5.6
+**Status**: DONE
+**Scope**: `.claude/skills/hearth-notes/SKILL.md`; no source code
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Skill on Hearth Notes from the owner's text: definition, maturity classes, pricing, privacy, design rules, open decisions, wording. Statements of the text that do not match the v12 rules or the position design are corrected in it | Claude Opus 5.6 | 2026-12-22 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Not applicable, no source change | Claude Opus 5.6 2026-12-22 |
+| Tests pass | Skill package validation passed; the skill was not tried on test prompts | Claude Opus 5.6 2026-12-22 |
+| All tasks done | Row 1 DONE | Claude Opus 5.6 2026-12-22 |
+| OKOC gates | Applied | Claude Opus 5.6 2026-12-22 |

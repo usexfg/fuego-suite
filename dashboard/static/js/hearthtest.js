@@ -332,7 +332,7 @@ const HearthTest = (() => {
   let chart;
   let tf = '1h';
   let side = 0;            // 0 = acquire XFG, 1 = release XFG
-  let manner = 'limit';    // limit | immediate
+  let orderType = 'limit';    // limit | immediate
   let indicators = { sma20: true, ema12: false, vol: true };
   let drawTool = null;
   let series = [];
@@ -516,9 +516,9 @@ const HearthTest = (() => {
       document.querySelectorAll('.type-chip').forEach(x => { x.classList.remove('active'); x.setAttribute?.('aria-pressed', 'false'); });
       c.classList.add('active');
       c.setAttribute?.('aria-pressed', 'true');
-      manner = c.dataset.type;
-      document.getElementById('price-group').style.display = manner === 'limit' ? '' : 'none';
-      document.getElementById('expiry-group').style.display = manner === 'limit' ? '' : 'none';
+      orderType = c.dataset.type;
+      document.getElementById('price-group').style.display = orderType === 'limit' ? '' : 'none';
+      document.getElementById('expiry-group').style.display = orderType === 'limit' ? '' : 'none';
       label(); estimate();
     }));
 
@@ -542,7 +542,7 @@ const HearthTest = (() => {
 
   function label() {
     const btn = document.getElementById('order-preview-btn');
-    btn.textContent = `${side === 0 ? 'Buy' : 'Sell'} · ${manner === 'limit' ? 'Limit Order' : 'Market'}`;
+    btn.textContent = `${side === 0 ? 'Buy' : 'Sell'} · ${orderType === 'limit' ? 'Limit Order' : 'Market'}`;
     btn.className = `btn btn-block ${side === 0 ? 'btn-buy' : 'btn-sell'}`;
   }
 
@@ -552,7 +552,7 @@ const HearthTest = (() => {
     if (amt <= 0) { sub.textContent = 'Continuous depth against the pool'; return; }
 
     let p = Demo.state.spot / Bench.COIN;
-    if (manner === 'limit') {
+    if (orderType === 'limit') {
       const c = parseFloat(document.getElementById('order-price').value);
       if (c > 0) p = c;
     }
@@ -571,7 +571,7 @@ const HearthTest = (() => {
 
     let p = (Demo.state.spot / Bench.COIN).toFixed(4);
     let term = 'At the pool mid';
-    if (manner === 'limit') {
+    if (orderType === 'limit') {
       const v = parseFloat(document.getElementById('order-price').value);
       if (!(v > 0)) { Bench.toast('Enter a limit price'); return; }
       p = v.toFixed(4);
@@ -591,7 +591,7 @@ const HearthTest = (() => {
           <span class="badge ${side === 0 ? 'badge-green' : 'badge-red'}">${side === 0 ? 'Buy XFG' : 'Sell XFG'}</span>
         </div>
         <div class="rf-grid">
-          ${field('Order type', manner === 'limit' ? 'Limit order' : 'Market (pool)')}
+          ${field('Order type', orderType === 'limit' ? 'Limit order' : 'Market (pool)')}
           ${field('Amount', amt.toFixed(2) + ' XFG', '--accent-bright')}
           ${field('Price', p + ' HΞ∆Ŧ', '--flame-bright')}
           ${field('You pay', '≈ ' + gross + ' HΞ∆Ŧ')}

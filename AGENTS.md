@@ -7,6 +7,7 @@
 - **Language**: C++17 (daemon), Go (TUI), Rust (adaptor sigs, swap daemon)
 - **Build**: CMake 3.16+, Make, Go 1.24+
 - **Protocol**: CryptoNote (RingCT, ring signatures, subaddresses)
+- **UI design rules**: Before building or changing UI, read `DESIGN.md`.
 
 ## Architecture
 

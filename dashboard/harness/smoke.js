@@ -268,6 +268,44 @@ const THEMES = ['maison', 'fulltrade', 'reference'];
   console.log('typeface CSS: rules scoped to maison, families declared, files present\n');
 })();
 
+// Visible copy must stay plain (DESIGN.md › Copy): no butler vocabulary and
+// no plain "HEAT" in anything a user can read. Attributes (theme ids such as
+// data-theme="maison") are not visible text and are excluded by stripping tags.
+(function checkVisibleCopy() {
+  const banned = /\b(house|salon|atelier|caliber|meridian|manner)\b/i;
+  const plainHeat = /\bHEAT\b/;
+  const visibleText = html => html
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&[a-z]+;/g, ' ');
+  for (const page of ['hearth.html', 'hearthtest.html', 'swapxfg.html']) {
+    const text = visibleText(fs.readFileSync(path.join(ROOT, page), 'utf8'));
+    const hit = text.match(banned) || text.match(plainHeat);
+    if (hit) throw new Error(`visible copy in ${page} uses banned wording: "${hit[0]}"`);
+  }
+  // JS string literals are user-facing (toasts, values, errors). Comments are
+  // stripped first so prose in code does not trip the check.
+  for (const file of fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(ROOT, 'js', file), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/\/\/.*$/gm, ' ');
+    for (const m of src.matchAll(/'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g)) {
+      const literal = m[1] ?? m[2] ?? m[3] ?? '';
+      const hit = literal.match(banned) || literal.match(plainHeat);
+      if (hit) throw new Error(`visible copy in js/${file} uses banned wording: "${hit[0]}" in "${literal.slice(0, 60)}"`);
+    }
+  }
+  // Hearth layout order is a design rule (DESIGN.md): mantel, bench, chart, ticket.
+  const hearth = fs.readFileSync(path.join(ROOT, 'hearth.html'), 'utf8');
+  const order = ['hearth-mantel', 'chart-bench', 'fireplace-chart', 'fireplace-orders'].map(c => hearth.indexOf(c));
+  if (order.some(i => i < 0) || ![...order].sort((a, b) => a - b).every((v, i) => v === order[i])) {
+    throw new Error('hearth layout order changed: expected mantel < bench < chart < ticket (see DESIGN.md)');
+  }
+  console.log('visible copy + layout order: plain terms, HΞ∆Ŧ glyph, mantel/bench/chart/ticket\n');
+})();
+
 let failures = 0;
 (async () => {
 for (const [page, scripts, globalName] of PAGES) {

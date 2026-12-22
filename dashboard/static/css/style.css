@@ -2232,6 +2232,13 @@ tbody tr:hover td { background: var(--surface-hover); }
   transition: background var(--transition);
 }
 .mantel-stat:hover { background: var(--surface-hover); }
+/* Pool reserves are the major stats: raised cells, larger figures. */
+.mantel-stat.major {
+  background: var(--surface-raised);
+  box-shadow: inset 0 2px 0 var(--accent-line);
+}
+.mantel-stat.major .mantel-stat-val { font-size: calc(var(--fs-data) + 8px); }
+#pool-xfg, #pool-heat { font-size: calc(var(--fs-data) + 8px); }
 .mantel-stat-label {
   font-family: var(--font-sans);
   font-size: var(--fs-label);

@@ -695,6 +695,15 @@ target_include_directories(swap_note_ring_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(swap_note_ring_tests PRIVATE Crypto Common ${Boost_LIBRARIES})
 add_test(NAME swap_note_ring_tests COMMAND swap_note_ring_tests)
 
+# SLH-DSA-SHAKE-128s: the NIST ACVP vectors of the parameter set, then the position signature built on it.
+add_executable(position_signature_tests UnitTests/PositionSignatureTest.cpp)
+target_include_directories(position_signature_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(position_signature_tests PRIVATE
+    SLHDSA_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/data/slhdsa_shake_128s_acvp.txt")
+target_link_libraries(position_signature_tests PRIVATE Crypto slhdsa Common ${Boost_LIBRARIES})
+add_test(NAME position_signature_tests COMMAND position_signature_tests)
+set_tests_properties(position_signature_tests PROPERTIES TIMEOUT 900)
+
 # The v11 note output (tag 0x8): exact wire bytes, strict parsing, the version rules in the pool,
 # the block template and a block, and the index restore on pop.
 add_executable(note_output_tests CoreTests/NoteOutputTests.cpp)

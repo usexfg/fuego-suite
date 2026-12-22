@@ -106,6 +106,31 @@ Consensus change: the six `FCI_BASELINE_*` values. The vote's byte format is unc
 | All tasks done | PASS | Claude Opus 5.6, 2026-12-22 |
 
 ---
+## SLH-DSA signatures for positions (spec 2026-12-22, step 1)
+
+**Started**: 2026-12-22
+**Agent**: Claude Opus 5.6
+**Status**: DONE (local commit, not pushed); guardian review outstanding
+**Scope**: `external/slhdsa-c` (new), `external/CMakeLists.txt`, `src/CMakeLists.txt`, `src/crypto/PositionSignature.*` (new), `tests/UnitTests/PositionSignatureTest.cpp`, `tests/data/slhdsa_shake_128s_acvp.txt`
+**Owner decision**: 2026-12-22, SLH-DSA from slhdsa-c for LP deposits and limit orders at v11. No consensus rule uses it yet.
+
+Assumptions:
+- The upstream authors do not recommend the library for production yet. Activation needs their first stable release or an outside review of the pinned commit.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Unmodified copy of the SHAKE files of slhdsa-c at 4d41884a, always built from the tree, hash symbols prefixed | Claude Opus 5.6 | 2026-12-22 | DONE |
+| 2 | `PositionKeyPair` and `verifyPositionSignature`: keys from one position secret, separate domains for claim and order stop, hedged signing, signature checked after signing, secrets wiped | Claude Opus 5.6 | 2026-12-22 | DONE |
+| 3 | 66 NIST ACVP cases of SLH-DSA-SHAKE-128s; key derivation pinned to values computed with the independent Python package `slh-dsa` 0.2.5 | Claude Opus 5.6 | 2026-12-22 | DONE |
+| 4 | Guardian review, full build on all CI platforms | open | | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS for `position_signature_tests` and its libraries on Linux x86-64; full build, MSVC and ARM not run | Claude Opus 5.6, 2026-12-22 |
+| Tests pass | PASS: `position_signature_tests` 83 / 83; address and undefined-behaviour sanitizers report nothing (all key and verification vectors, 2 of 28 signing vectors); 5 of 5 mutations caught | Claude Opus 5.6, 2026-12-22 |
+| All tasks done | Task 4 open | Claude Opus 5.6, 2026-12-22 |
+
+---
 ## Phase 0 moves from v12 to v11: merge of claude/epic-knuth-uki43q into claude/v11-pq-package
 
 **Started**: 2026-12-15

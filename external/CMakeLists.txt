@@ -40,3 +40,14 @@ else()
     INTERFACE_INCLUDE_DIRECTORIES "${SECP256K1_INC}"
   )
 endif()
+
+# SLH-DSA (FIPS 205). Always built from the pinned copy, never from a system library.
+add_library(slhdsa STATIC
+  slhdsa-c/slh_dsa.c slhdsa-c/slh_shake.c slhdsa-c/sha3_api.c slhdsa-c/sha3_f1600.c)
+target_include_directories(slhdsa PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/slhdsa-c)
+target_compile_definitions(slhdsa PRIVATE
+  sha3=slhdsa_sha3 sha3_init=slhdsa_sha3_init sha3_update=slhdsa_sha3_update sha3_final=slhdsa_sha3_final
+  shake=slhdsa_shake shake_out=slhdsa_shake_out
+  keccak_f1600=slhdsa_keccak_f1600 keccak_f1600_xor_bytes=slhdsa_keccak_f1600_xor_bytes
+  keccak_f1600_extract_bytes=slhdsa_keccak_f1600_extract_bytes)
+set_target_properties(slhdsa PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON FOLDER "external")

@@ -921,7 +921,7 @@ TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   ::testing::internal::CaptureStdout();
   bob.daemon->showSwap(swapId);
   const std::string shown = ::testing::internal::GetCapturedStdout();
-  EXPECT_NE(std::string::npos, shown.find("CTR amount:       " + std::to_string(kCounterAmount))) << shown;
+  EXPECT_NE(std::string::npos, shown.find("CTR amount:       " + AtomicAmount(kCounterAmount).str())) << shown;
   EXPECT_NE(std::string::npos,
             shown.find("CTR fee part:     " + counterChainFeePart(AtomicAmount(kCounterAmount)).str())) << shown;
   EXPECT_NE(std::string::npos, shown.find("CTR lock total:   " + total.str())) << shown;

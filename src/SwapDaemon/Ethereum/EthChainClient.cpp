@@ -228,6 +228,13 @@ bool EthChainClient::timeoutFloor(uint64_t blocks, uint64_t& floor, std::string&
   return true;
 }
 
+ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {
+  std::string error;
+  if (!lockOpenUntil(params, params.ctrTimeoutBlock, error))
+    return ChainClientResult::fail(m_chainName + " " + error);
+  return ChainClientResult::ok(params.ctrLockTxId);
+}
+
 ChainClientResult EthChainClient::verifyLock(const SwapParams& params) {
   // ctrLockTxId holds the registry contractId (not a tx hash).
   // The counterparty timeout must leave enough blocks to observe the lock,

@@ -44,6 +44,7 @@ public:
   ChainClientResult lock(const SwapParams& params) override;
   ChainClientResult lockPtlc(const SwapParams& params) override { return lock(params); }
   ChainClientResult verifyLock(const SwapParams& params) override;
+  ChainClientResult matchOwnLock(const SwapParams& params) override;
   ChainClientResult claim(const SwapParams& params) override;
   ChainClientResult refund(const SwapParams& params) override;
   ChainClientResult getTransactionDetails(const std::string& txId,

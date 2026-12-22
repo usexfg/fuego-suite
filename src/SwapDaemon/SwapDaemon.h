@@ -364,6 +364,7 @@ public:
    // Attempt to refund a specific swap (if timeout has elapsed).
    bool refund(const std::string& swapId);
    bool clearPaymentIntent(const std::string& swapId);
+  std::string recordLock(const std::string& swapId, const std::string& reference);
 
   // Access the price oracle for configuration.
   PriceOracle& priceOracle();

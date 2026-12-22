@@ -837,6 +837,25 @@ bool SwapDaemon::handleNoteMessage(SwapStateMachine& sm, const PeerMessage& msg)
   }
 }
 
+std::string SwapDaemon::recordLock(const std::string& swapId, const std::string& reference) {
+  SwapStateMachine sm;
+  if (!m_db.loadSwap(swapId, sm) || sm.params().escrowFormat != EscrowFormat::NOTE_SPLIT)
+    return "no such note-split swap";
+  SwapParams& params = sm.params();
+  if (params.role != SwapRole::ALICE || !params.noteEscrow.ctrLockIntended || !params.ctrLockTxId.empty())
+    return "that swap has no lock waiting for its reference";
+  IChainClient* client = m_chainRegistry.getClient(params.pair);
+  if (!client) return "the counterparty chain is not configured";
+  SwapParams terms = counterChainTerms(params);
+  terms.ctrLockTxId = reference;
+  const ChainClientResult match = client->matchOwnLock(terms);
+  if (!match.success) return "not this swap's lock: " + match.error;
+  params.ctrLockTxId = reference;
+  if (!sm.transition(SwapState::ADAPTOR_CTR_LOCKED) || !m_db.saveSwap(sm)) return "the record could not be saved";
+  announceCounterpartyLock(params);
+  return "";
+}
+
 bool SwapDaemon::clearPaymentIntent(const std::string& swapId) {
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm) || sm.params().escrowFormat != EscrowFormat::NOTE_SPLIT) return false;
@@ -848,6 +867,19 @@ bool SwapDaemon::clearPaymentIntent(const std::string& swapId) {
   } else if (params.role == SwapRole::BOB && record.fundingIntentHeight != 0 && isZero(params.escrowTxHash)) {
     record.fundingIntentHeight = 0;
   } else if (params.role == SwapRole::ALICE && record.ctrLockIntended && params.ctrLockTxId.empty()) {
+    IChainClient* client = m_chainRegistry.getClient(params.pair);
+    std::string reference;
+    const IChainClient::LockSearch search =
+        client ? client->findLock(counterChainTerms(params), reference) : IChainClient::LockSearch::UNKNOWN;
+    if (search == IChainClient::LockSearch::FOUND) {
+      m_logger(ERROR) << "Swap " << swapId << ": the lock was sent. Run record-lock " << swapId << " " << reference;
+      return false;
+    }
+    if (search != IChainClient::LockSearch::ABSENT) {
+      m_logger(ERROR) << "Swap " << swapId << ": the counterparty chain cannot show that no lock was sent; not "
+                      << "clearing. If it was sent, run record-lock with its reference";
+      return false;
+    }
     record.ctrLockIntended = false;
   } else {
     return false;

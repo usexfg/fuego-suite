@@ -140,6 +140,7 @@ void printUsage() {
     "  status [swap_id]                                    -- show swap(s) status\n"
     "  refund <swap_id>                                    -- force refund (if timeout elapsed)\n"
     "  clear-payment-intent <swap_id>                      -- after checking that a payment was never sent\n"
+    "  record-lock <swap_id> <reference>                   -- a counterparty lock that was sent but not saved\n"
     "  list                                                -- list all swaps\n"
     "  check-timeouts                                      -- scan and refund expired swaps\n"
     "\n"
@@ -842,6 +843,18 @@ int main(int argc, char* argv[]) {
       }
       if (!daemon.clearPaymentIntent(argv[argIdx++])) {
         std::cerr << "That swap has no payment waiting to be cleared" << std::endl;
+        return 1;
+      }
+
+    } else if (command == "record-lock") {
+      if (argIdx + 1 >= argc) {
+        std::cerr << "Usage: xfg-swapd record-lock <swap_id> <reference>" << std::endl;
+        return 1;
+      }
+      const std::string swapId = argv[argIdx++];
+      const std::string refusal = daemon.recordLock(swapId, argv[argIdx++]);
+      if (!refusal.empty()) {
+        std::cerr << refusal << std::endl;
         return 1;
       }
 

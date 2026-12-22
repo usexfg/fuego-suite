@@ -170,6 +170,7 @@ struct ScriptedChain {
   struct Lock {
     AtomicAmount amount;
     Crypto::Hash hashLock;
+    uint64_t timeout = 0;
     bool claimed = false;
     bool refunded = false;
     Crypto::SecretKey secret;
@@ -179,6 +180,8 @@ struct ScriptedChain {
   uint32_t lockCalls = 0;
   uint32_t claimCalls = 0;
   uint64_t height = kCounterHeight;
+  bool loseLockAnswer = false;
+  bool unreadable = false;
 };
 
 class ScriptedClient : public IChainClient {
@@ -194,7 +197,9 @@ public:
     ScriptedChain::Lock lock;
     lock.amount = params.ctrAmount;
     lock.hashLock = params.hashLock;
+    lock.timeout = params.ctrTimeoutBlock;
     m_chain.locks[reference(params)] = lock;
+    if (m_chain.loseLockAnswer) return ChainClientResult::fail("the answer was lost");
     return ChainClientResult::ok(reference(params));
   }
   ChainClientResult verifyLock(const SwapParams& params) override {
@@ -204,6 +209,22 @@ public:
         std::memcmp(&found->second.hashLock, &params.hashLock, sizeof(Crypto::Hash)) != 0)
       return ChainClientResult::fail("no matching lock");
     return ChainClientResult::ok(reference(params));
+  }
+  LockSearch findLock(const SwapParams& params, std::string& found) override {
+    std::lock_guard<std::mutex> guard(m_chain.mutex);
+    if (m_chain.unreadable) return LockSearch::UNKNOWN;
+    if (!m_chain.locks.count(reference(params))) return LockSearch::ABSENT;
+    found = reference(params);
+    return LockSearch::FOUND;
+  }
+  ChainClientResult matchOwnLock(const SwapParams& params) override {
+    std::lock_guard<std::mutex> guard(m_chain.mutex);
+    const auto found = m_chain.locks.find(params.ctrLockTxId);
+    if (m_chain.unreadable || params.ctrLockTxId != reference(params) || found == m_chain.locks.end() ||
+        found->second.amount != params.ctrAmount || found->second.timeout != params.ctrTimeoutBlock ||
+        std::memcmp(&found->second.hashLock, &params.hashLock, sizeof(Crypto::Hash)) != 0)
+      return ChainClientResult::fail("no matching lock");
+    return ChainClientResult::ok(params.ctrLockTxId);
   }
   ChainClientResult claim(const SwapParams& params) override {
     std::lock_guard<std::mutex> guard(m_chain.mutex);
@@ -1007,6 +1028,41 @@ TEST_F(SwapNoteScenario, ASwapThatCouldMeetAnUpgradeIsNeitherAcceptedNorFunded) 
   createSwap(early, kSwapAmount, lastRefund - 1);
   EXPECT_TRUE(runUntil(early, [&] { return !(record(bob, early).params().escrowTxHash == Crypto::Hash{}); }))
       << describe(early);
+}
+
+TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId = "5656565656565656565656565656565656565656565656565656565656565656";
+  createSwap(swapId);
+  chain.loseLockAnswer = true;
+  ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 120)) << describe(swapId);
+  restart(alice);
+  for (int i = 0; i < 5; ++i) turn(swapId);
+  EXPECT_EQ(1u, chain.lockCalls);
+  ASSERT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
+
+  EXPECT_FALSE(alice.daemon->clearPaymentIntent(swapId)) << "cleared although the lock is on the chain";
+  chain.unreadable = true;
+  EXPECT_FALSE(alice.daemon->clearPaymentIntent(swapId)) << "cleared without reading the chain";
+  EXPECT_NE("", alice.daemon->recordLock(swapId, ScriptedClient::reference(record(alice, swapId).params())));
+  chain.unreadable = false;
+
+  const std::string reference = ScriptedClient::reference(record(alice, swapId).params());
+  EXPECT_NE("", alice.daemon->recordLock(swapId, "lockofsomeotherswap"));
+  chain.locks.begin()->second.amount -= 1;
+  EXPECT_NE("", alice.daemon->recordLock(swapId, reference)) << "a lock of another amount";
+  chain.locks.begin()->second.amount += 1;
+  chain.locks.begin()->second.timeout -= 1;
+  EXPECT_NE("", alice.daemon->recordLock(swapId, reference)) << "a lock of another timeout";
+  chain.locks.begin()->second.timeout += 1;
+  ASSERT_EQ("", alice.daemon->recordLock(swapId, reference));
+
+  ASSERT_TRUE(runUntil(swapId, [&] {
+    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+  }, 120)) << describe(swapId);
+  EXPECT_EQ(1u, chain.lockCalls);
+  EXPECT_EQ(1u, chain.claimCalls);
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

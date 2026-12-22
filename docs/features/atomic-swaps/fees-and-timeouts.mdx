@@ -57,6 +57,12 @@ For releases: a release that raises the fee floor has to announce its upgrade he
 
 The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. Running it when a payment was sent makes the daemon pay twice.
 
+For a counterparty lock:
+
+- If the lock was sent, run `xfg-swapd record-lock <swap_id> <reference>`. The daemon reads that chain and accepts the reference only for a lock with this swap's hash, amount, recipient and timeout.
+- `clear-payment-intent` searches the chain first, and refuses when it finds the lock or cannot tell. The chain adapters in this release cannot search, so they refuse. If nothing was sent, leave the swap: you have locked nothing, and it ends on its own.
+- `record-lock` works where the adapter can check a lock from its reference alone (EVM chains). Chains whose lock needs a saved redeem script cannot: refund such a lock by hand after its timeout.
+
 ## Counterparty fees
 
 ETH gas, BTC/BCH miner fees, etc. are separate.

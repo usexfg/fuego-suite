@@ -127,6 +127,16 @@ public:
   }
 
   virtual bool getCurrentHeight(uint64_t& height) { (void)height; return false; }
+
+  enum class LockSearch { FOUND, ABSENT, UNKNOWN };
+  virtual LockSearch findLock(const SwapParams& params, std::string& reference) {
+    (void)params;
+    (void)reference;
+    return LockSearch::UNKNOWN;
+  }
+  virtual ChainClientResult matchOwnLock(const SwapParams& params) {
+    return params.lockType == SwapLockType::PTLC ? verifyPtlcLock(params) : verifyLock(params);
+  }
 };
 
 } // namespace XfgSwap

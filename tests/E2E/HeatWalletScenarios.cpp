@@ -710,6 +710,54 @@ TEST_F(HeatWalletScenario, LiquidityAddedThenRemovedReturnsToTheProvider) {
             provider.wallet.actualBalance() + provider.wallet.pendingBalance());
 }
 
+TEST_F(HeatWalletScenario, PoppingPoolTransactionsRestoresTheLockedPoolTotals) {
+  ScenarioWallet& provider = fundedActor(kActorFunding);
+  const uint64_t minted = mintFor(provider, kMintBurnXfg);
+
+  std::map<uint32_t, std::pair<uint64_t, uint64_t>> lockedAtHeight;
+  const auto record = [&] {
+    const Blockchain& chain = nodeCore().get_blockchain_storage();
+    lockedAtHeight[nodeHeight()] = {chain.getPoolLockedXfg(), chain.getPoolLockedHeat()};
+  };
+  const auto mineAndRecordEveryHeight = [&] {
+    for (uint32_t block = 0; block < kConfirmationBlocks; ++block) {
+      ASSERT_TRUE(mineBlocks(minerAddress, 1));
+      record();
+    }
+    ASSERT_TRUE(syncAll());
+  };
+  record();
+
+  const ICore::AmmPoolInfo before = pool();
+  const uint64_t heatIn = payable(minted / 4);
+  const uint64_t xfgIn =
+      static_cast<uint64_t>((static_cast<uint128_t>(heatIn) * before.reserveXfg) / before.reserveHeat);
+  const uint64_t shares = quoteLpAddShares(*inode, xfgIn, heatIn);
+  expectSent(provider, provider.wallet.lpAddV10(xfgIn, heatIn, shares, currency.minimumFee(), 0));
+  mineAndRecordEveryHeight();
+
+  const uint64_t heatSold = payable(minted / 8);
+  const uint64_t xfgOut = quoteSwapOutput(*inode, 1, heatSold);
+  expectSent(provider, provider.wallet.ammSwapV10(1, heatSold, xfgOut, xfgOut, currency.minimumFee(), 0));
+  mineAndRecordEveryHeight();
+
+  const uint64_t heatBought = payable(quoteSwapOutput(*inode, 0, 20 * parameters::COIN));
+  expectSent(provider,
+             provider.wallet.ammSwapV10(0, 20 * parameters::COIN, heatBought, heatBought, currency.minimumFee(), 0));
+  mineAndRecordEveryHeight();
+
+  EXPECT_GT(lockedAtHeight.rbegin()->second.first, 0u);
+  EXPECT_GT(lockedAtHeight.rbegin()->second.second, 0u);
+  wallets.clear();
+  for (auto recorded = std::next(lockedAtHeight.rbegin()); recorded != lockedAtHeight.rend(); ++recorded) {
+    ASSERT_TRUE(nodeCore().rollback_chain_to(recorded->first - 1));
+    ASSERT_EQ(recorded->first, nodeCore().get_current_blockchain_height());
+    const Blockchain& chain = nodeCore().get_blockchain_storage();
+    EXPECT_EQ(recorded->second.first, chain.getPoolLockedXfg()) << "height " << recorded->first;
+    EXPECT_EQ(recorded->second.second, chain.getPoolLockedHeat()) << "height " << recorded->first;
+  }
+}
+
 // A wallet saved and reopened shows the same XFG and HEAT without a rescan.
 TEST_F(HeatWalletScenario, ReopenedWalletKeepsItsHeat) {
   ScenarioWallet& holder = fundedActor(kActorFunding);

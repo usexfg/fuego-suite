@@ -552,7 +552,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     return false;
   }
 
-  if (!transactionTermKeyOutputsAllowedAt(tx, extraMajorVersion)) {
+  if (!transactionOutputsAllowedAt(tx, extraMajorVersion)) {
     logger(ERROR) << "Output type or scheme refused at block version " << static_cast<int>(extraMajorVersion)
                   << ", rejected for tx id= " << getObjectHash(tx);
     return false;

@@ -89,7 +89,7 @@ struct TransactionInputCommitmentSpend {
 // v11+ commitment deposit transfer — transfers CD ownership without redeeming.
 // Ring signature proves spend authority, key image prevents double-transfer.
 // Does NOT require maturity — the CD stays locked with remaining term.
-// Must produce exactly one TransactionOutputCommitment at the same amount.
+// Must produce exactly one TransactionOutputNote at the same amount.
 struct TransactionInputCommitmentTransfer {
   uint64_t amount;                      // must match referenced CD amount
   std::vector<uint32_t> outputIndexes;  // ring: global commitment output indices (relative offsets)

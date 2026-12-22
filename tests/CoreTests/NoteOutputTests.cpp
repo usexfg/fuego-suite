@@ -625,6 +625,85 @@ void testRetiredTypeRuleEndsAtV11() {
   TEST(transactionRetiredTypesAllowedAt(ordinary, BLOCK_MAJOR_VERSION_11));
 }
 
+constexpr uint32_t COINBASE_REFUSAL_HEIGHT = 50;
+constexpr uint32_t COINBASE_PARENT_HEIGHT = 40;
+constexpr const char* COINBASE_GATE_LOG_MARK = "miner transaction carries an output type or scheme";
+
+void retagMergeMining(Block& block) {
+  block.parentBlock.baseTransaction.extra.clear();
+  TransactionExtraMergeMiningTag tag = boost::value_initialized<TransactionExtraMergeMiningTag>();
+  get_aux_block_header_hash(block, tag.merkleRoot);
+  appendMergeMiningTagToExtra(block.parentBlock.baseTransaction.extra, tag);
+}
+
+void offerBlock(TestNode& node, Block& block) {
+  retagMergeMining(block);
+  node.submitBlock(block);
+}
+
+Block withCoinbaseOutput(Block block, const TransactionOutputTarget& target) {
+  block.baseTransaction.version = TRANSACTION_VERSION_2;
+  block.baseTransaction.outputs.back().target = target;
+  return block;
+}
+
+void testCoinbaseFollowsTheOutputRuleOnTheMainAndAlternativePaths() {
+  const TransactionOutputNote note = noteOf(Crypto::SIGNATURE_SCHEME_ED25519, freshKey(), parameters::HEAT_TERM);
+  TransactionOutputSwapEscrow escrow;
+  escrow.claimKey = freshKey();
+  escrow.refundKey = freshKey();
+  escrow.adaptorPoint = freshKey();
+  escrow.refundTimeout = 500;
+  TransactionOutputCommitment legacy;
+  legacy.commitKey = freshKey();
+  legacy.term = parameters::HEAT_TERM;
+  const std::pair<const char*, TransactionOutputTarget> refused[] = {{"coinbase 0x8", note},
+                                                                     {"coinbase 0x7", escrow}};
+  const std::pair<const char*, TransactionOutputTarget> accepted[] = {{"coinbase 0x2", KeyOutput{freshKey()}},
+                                                                      {"coinbase 0x4", legacy}};
+  for (const auto& entry : accepted) {
+    TestNode node(ROOMY_V11_HEIGHT);
+    node.currency.m_v10HeatwaveRefusalHeight = COINBASE_REFUSAL_HEIGHT;
+    TEST_NAMED(entry.first, node.ok && node.mineUpTo(COINBASE_PARENT_HEIGHT));
+    Block block = withCoinbaseOutput(node.nextTemplate(), entry.second);
+    offerBlock(node, block);
+    TEST_NAMED(entry.first, node.chain().getTailId() == get_block_hash(block));
+  }
+  for (const auto& entry : refused) {
+    TestNode node(ROOMY_V11_HEIGHT);
+    node.currency.m_v10HeatwaveRefusalHeight = COINBASE_REFUSAL_HEIGHT;
+    TEST_NAMED(entry.first, node.ok && node.mineUpTo(COINBASE_PARENT_HEIGHT));
+    const Block honest = node.nextTemplate();
+    TEST_NAMED(entry.first, honest.majorVersion == BLOCK_MAJOR_VERSION_10);
+
+    size_t marks = occurrences(node, COINBASE_GATE_LOG_MARK);
+    Block onTip = withCoinbaseOutput(honest, entry.second);
+    offerBlock(node, onTip);
+    TEST_NAMED(entry.first, !node.chain().haveBlock(get_block_hash(onTip)));
+    TEST_NAMED(entry.first, occurrences(node, COINBASE_GATE_LOG_MARK) == marks + 1);
+
+    Block tip = honest;
+    offerBlock(node, tip);
+    Block sibling = honest;
+    sibling.timestamp += 1;
+    offerBlock(node, sibling);
+    TEST_NAMED(entry.first, node.chain().haveBlock(get_block_hash(sibling)));
+
+    marks = occurrences(node, COINBASE_GATE_LOG_MARK);
+    Block alternative = withCoinbaseOutput(honest, entry.second);
+    alternative.timestamp += 2;
+    offerBlock(node, alternative);
+    TEST_NAMED(entry.first, !node.chain().haveBlock(get_block_hash(alternative)));
+    TEST_NAMED(entry.first, occurrences(node, COINBASE_GATE_LOG_MARK) == marks + 1);
+
+    Block child = node.nextTemplate();
+    child.previousBlockHash = get_block_hash(alternative);
+    offerBlock(node, child);
+    TEST_NAMED(entry.first, !node.chain().haveBlock(get_block_hash(child)));
+    TEST_NAMED(entry.first, node.chain().getTailId() == get_block_hash(tip));
+  }
+}
+
 void testPoppingABlockWithNoteOutputsRestoresTheIndexes() {
   TestNode node;
   TEST(node.ok);
@@ -671,6 +750,7 @@ int main() {
   testUnifiedInputIsRefusedAtV11();
   testSwapEscrowOutputAndInputAreRefusedAtV11();
   testRetiredTypeRuleEndsAtV11();
+  testCoinbaseFollowsTheOutputRuleOnTheMainAndAlternativePaths();
   testPoppingABlockWithNoteOutputsRestoresTheIndexes();
   fprintf(stderr, "=== Note output tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

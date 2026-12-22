@@ -2164,6 +2164,12 @@ bool CryptoNote::Blockchain::prevalidate_miner_transaction(const Block& b, uint3
     return false;
   }
 
+  if (!transactionOutputsAllowedAt(b.baseTransaction, b.majorVersion)) {
+    logger(INFO, BRIGHT_RED) << "miner transaction carries an output type or scheme that block version "
+                             << static_cast<int>(b.majorVersion) << " refuses";
+    return false;
+  }
+
   if (!check_outs_overflow(b.baseTransaction)) {
     logger(INFO, BRIGHT_RED) << "miner transaction has money overflow in block " << get_block_hash(b);
     return false;
@@ -3824,7 +3830,7 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
                                << static_cast<int>(majorVersion) << " refuses";
     return false;
   }
-  if (!transactionTermKeyOutputsAllowedAt(tx, majorVersion)) {
+  if (!transactionOutputsAllowedAt(tx, majorVersion)) {
     logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " carries an output type or scheme that block version "
                                << static_cast<int>(majorVersion) << " refuses";
     return false;

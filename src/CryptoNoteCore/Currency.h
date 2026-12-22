@@ -525,7 +525,6 @@ public:
   CurrencyBuilder& minerTxBlobReservedSize(size_t val) { m_currency.m_minerTxBlobReservedSize = val; return *this; }
 
   CurrencyBuilder& minMixin(size_t val) { m_currency.m_minMixin = val; return *this; }
-  // Lets a test chain hold transactions to the mainnet ring size.
   CurrencyBuilder& testnetMinMixin(size_t val) { m_currency.m_testnetMinMixin = val; return *this; }
   CurrencyBuilder& maxMixin(size_t val) { m_currency.m_maxMixin = val; return *this; }
 

@@ -708,8 +708,6 @@ inline bool noteOutputsAllowed(uint8_t blockMajorVersion) {
 inline bool legacyCommitmentOutputsAllowed(uint8_t blockMajorVersion) {
   return blockMajorVersion < BLOCK_MAJOR_VERSION_11;
 }
-// Unified outputs and inputs (tags 0x5), order outputs (0x6) and swap escrow
-// outputs and inputs (0x7, 0x6) end at v11.
 inline bool retiredTransactionTypesAllowed(uint8_t blockMajorVersion) {
   return blockMajorVersion < BLOCK_MAJOR_VERSION_11;
 }

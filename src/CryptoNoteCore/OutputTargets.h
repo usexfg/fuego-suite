@@ -58,8 +58,6 @@ inline bool transactionTermKeyOutputsAllowedAt(const TransactionPrefix& tx, uint
   return true;
 }
 
-// The one output-type rule of regular and coinbase transactions: term-and-key tags
-// by version, and no swap escrow output below v11.
 inline bool transactionOutputsAllowedAt(const TransactionPrefix& tx, uint8_t blockMajorVersion) {
   if (!transactionTermKeyOutputsAllowedAt(tx, blockMajorVersion)) return false;
   if (blockMajorVersion >= BLOCK_MAJOR_VERSION_11) return true;

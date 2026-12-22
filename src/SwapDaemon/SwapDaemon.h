@@ -285,7 +285,6 @@ public:
   // Bob: bind the first lock notice; reject a conflicting one.
   bool acceptCounterpartyLockNotice(SwapStateMachine& sm, const MsgCtrLocked& notice);
 
-  // The wallet that funds swaps, pays their fee and receives their claims and refunds.
   void setWalletRpc(const std::string& host, uint16_t port, const std::string& user, const std::string& password);
 
   void setSwapRelay(CryptoNote::SwapOfferRelay* relay) { m_swapRelay = relay; }
@@ -364,7 +363,6 @@ public:
 
    // Attempt to refund a specific swap (if timeout has elapsed).
    bool refund(const std::string& swapId);
-   // Operator's answer that a payment the daemon could not find was never sent.
    bool clearPaymentIntent(const std::string& swapId);
 
   // Access the price oracle for configuration.
@@ -442,7 +440,6 @@ public:
   bool hasConfirmedCounterpartyClaim(const SwapParams& params,
                                       IChainClient* client);
 
-  // Note-split swaps (SwapDaemonNotes.cpp).
   SwapParams counterChainTerms(const SwapParams& params) const;
   std::string noteSwapAmountRefusal(const SwapParams& params) const;
   uint64_t noteSwapFunderCost(uint64_t xfgAmount) const;

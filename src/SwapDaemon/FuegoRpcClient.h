@@ -62,7 +62,6 @@ struct TxOutputInfo {
   Crypto::PublicKey targetKey;  // KeyOutput target public key
 };
 
-// What the node knows of one swap payment (funding or fee transaction).
 struct SwapPayment {
   struct Output {
     Crypto::PublicKey key;
@@ -178,9 +177,6 @@ public:
   NodeLookup lookupTransactionOutputs(const std::string& txHashHex,
                                       std::vector<TxOutputInfo>& outputs);
 
-  // Exactly one of the three criteria is non-empty. The node is asked in bounded
-  // ranges until it has searched up to its tip. False when it could not be asked;
-  // true with found=false when the payment is neither mined nor in its pool.
   bool findSwapPayment(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
                        const std::string& feeBindingHex, uint32_t fromHeight, SwapPayment& payment);
 

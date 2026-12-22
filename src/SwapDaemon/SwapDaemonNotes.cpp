@@ -37,8 +37,6 @@ namespace XfgSwap {
 namespace {
 
 constexpr uint32_t NOTE_FUNDING_CONFIRMATIONS = 10;
-// Rings are as large as a wallet payment's when the chain has the outputs, and
-// never smaller than the network minimum.
 constexpr size_t NOTE_RING_DECOYS = CryptoNote::parameters::MAX_TX_MIXIN_SIZE;
 constexpr size_t NOTE_RING_MINIMUM = CryptoNote::parameters::MIN_TX_MIXIN_SIZE;
 constexpr uint32_t FEE_BATCH_DUE_CONFIRMATIONS = NOTE_FUNDING_CONFIRMATIONS - (SWAP_FEE_CONFIRMATIONS + 1);
@@ -63,7 +61,6 @@ std::vector<NoteFundingOutput> fundingOutputsOf(const SwapPayment& payment) {
   return outputs;
 }
 
-// The funding outputs that pay the notes, without the wallet's change.
 std::vector<NoteFundingOutput> noteOutputsOf(const NoteEscrowRecord& record, const SwapPayment& payment) {
   std::vector<NoteFundingOutput> matched;
   for (const NoteFundingOutput& output : fundingOutputsOf(payment)) {
@@ -163,7 +160,6 @@ bool SwapDaemon::findNotePayment(const SwapParams& params, SwapPayment& payment)
          payment.found;
 }
 
-// Decoys for one note: distinct outputs of its amount that are none of our notes.
 bool SwapDaemon::noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys) {
   std::vector<RandomOutputEntry> offered;
   if (!m_rpc.getRandomOutputs(amount, NOTE_RING_DECOYS + MAX_SWAP_NOTES, offered)) return false;
@@ -191,7 +187,6 @@ bool SwapDaemon::buildNoteRings(const NoteEscrowRecord& record, std::vector<Swap
     if (!noteDecoys(record, record.notes[i].note.terms.amount, decoys[i])) return false;
     available = std::min(available, decoys[i].size());
   }
-  // A wallet payment's inputs share one of the standard ring sizes.
   size_t size = 0;
   for (size_t target : CryptoNote::DynamicRingSizeCalculator::getTargetRingSizes()) {
     if (size == 0 && target <= available) size = target;
@@ -215,7 +210,6 @@ bool SwapDaemon::buildNoteRings(const NoteEscrowRecord& record, std::vector<Swap
   return true;
 }
 
-// Every ring member is still the output at its index.
 bool SwapDaemon::noteRingsStillOnChain(const NoteEscrowRecord& record) {
   for (const NoteEscrowNote& entry : record.notes) {
     std::vector<uint64_t> indexes(entry.ring.globalIndices.begin(), entry.ring.globalIndices.end());
@@ -241,8 +235,6 @@ bool SwapDaemon::anyNoteSpent(const NoteEscrowRecord& record, bool& known) {
   return false;
 }
 
-// Records the funding once it is mined, and starts signing again when a
-// reorganisation moved it before anything was locked against it.
 bool SwapDaemon::trackNoteFunding(SwapStateMachine& sm, SwapPayment& payment) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
@@ -371,8 +363,6 @@ void SwapDaemon::announceNoteFunding(const SwapParams& params) {
   sendNoteMessage(params, funded);
 }
 
-// Sends everything of one signing round that we have reached. Each message is
-// rebuilt from the saved record, so a restart sends the same bytes again.
 bool SwapDaemon::advanceNoteRound(SwapStateMachine& sm, bool refundRound) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
@@ -440,7 +430,6 @@ bool SwapDaemon::advanceNoteRound(SwapStateMachine& sm, bool refundRound) {
     if (isZero(roundOf(entry).ourResponse)) return true;
     presig.notePresig.responses.push_back(roundOf(entry).ourResponse);
   }
-  // In a refund round only the claimer's responses travel: the funder completes.
   if (!refundRound || signsFirst) sendNoteMessage(params, presig);
   return true;
 }
@@ -462,8 +451,6 @@ std::string SwapDaemon::noteFeeRefusal(const SwapParams& params) {
   return swapFeeProofRefusal(proof, params.swapId, params.xfgAmount, m_currency.genesisBlockHash(), transaction);
 }
 
-// Alice's lock waits for all of it: a confirmed funding, a full presignature
-// over rings that are still on the chain, the fee, and time for every deadline.
 std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   const NoteEscrowRecord& record = params.noteEscrow;
@@ -503,8 +490,6 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
   return handlePreSigsReady(sm);
 }
 
-// Pays one AuntPoL fee for every swap of ours that is ready for it, once one of
-// them is close to the depth its claimer waits for.
 bool SwapDaemon::payNoteSwapFees() {
   struct Due {
     std::string swapId;
@@ -565,8 +550,6 @@ bool SwapDaemon::recordNoteFeeTransaction(const std::string& swapId, const Crypt
   return saveSwapMerged(sm, [encoded](SwapStateMachine& latest) { latest.params().noteEscrow.feeProof = encoded; });
 }
 
-// The funder's side of the fee after the intent is written: find the payment if
-// its hash was never recorded, then hand the claimer its proof.
 bool SwapDaemon::settleNoteFee(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   SwapFeeProof proof;
@@ -609,7 +592,6 @@ bool SwapDaemon::claimNotes(SwapStateMachine& sm) {
   return settleNoteSpend(sm, params.escrowClaimTxId, params.escrowClaimTxHex, SwapState::ADAPTOR_XFG_SPENT);
 }
 
-// Sends the stored transaction until it is deep enough.
 bool SwapDaemon::settleNoteSpend(SwapStateMachine& sm, const std::string& txId, const std::string& txHex,
                                  SwapState settled) {
   uint32_t confirmations = 0;
@@ -781,7 +763,6 @@ bool SwapDaemon::handleNoteMessage(SwapStateMachine& sm, const PeerMessage& msg)
     return false;
   };
 
-  // A refund round is the funder asking the claimer to give the swap up.
   if (refundRound && !funder && !record.abandoned) {
     if (msg.type != PeerMessageType::NOTE_RINGS) return refused("no refund was proposed");
     if (record.ctrLockIntended || !params.ctrLockTxId.empty()) return refused("the counterparty leg is locked");

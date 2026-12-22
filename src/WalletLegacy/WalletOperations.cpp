@@ -154,7 +154,6 @@ WalletSendPlan planAuntPolFee(const Currency& currency, const std::string& ownAd
   std::vector<uint8_t> extra;
   addAuntPolFeeToExtra(extra, amount, binding);
   WalletSendPlan plan;
-  // The network minimum grows with the outputs, whose number is not known here.
   static const size_t MOST_PAYMENT_OUTPUTS = 32;
   plan.fee = currency.minimumFee(BLOCK_MAJOR_VERSION_11, MOST_PAYMENT_OUTPUTS) + amount;
   plan.transfers.push_back(transferTo(ownAddress, currency.minimumFee()));

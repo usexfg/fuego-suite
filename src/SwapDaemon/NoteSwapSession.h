@@ -39,9 +39,6 @@ struct NoteFundingOutput {
 // can lose a message but never repeat a signature.
 class NoteSwapSession {
 public:
-  // Claim: the claimer proposes rings and takes the payout. CooperativeRefund: the
-  // funder proposes rings and takes the payout, and no adaptor is involved. In
-  // both, the claimer signs first.
   enum class Round : uint8_t { Claim = 0, CooperativeRefund = 1 };
 
   NoteSwapSession(SwapParams& params, AddressParser parseAddress, Round round = Round::Claim);

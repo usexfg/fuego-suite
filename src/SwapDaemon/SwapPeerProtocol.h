@@ -272,8 +272,6 @@ struct PeerMessage {
   MsgNoteNonceReveal noteNonceReveal;
   MsgNotePresig notePresig;
 
-  // Which joint signature NOTE_RINGS, NOTE_NONCE_COMMIT, NOTE_NONCE_REVEAL and
-  // NOTE_PRESIG belong to: the claim or the cooperative refund.
   uint8_t noteRound = 0;
   std::string feeProof;  // FEE_PROOF: encodeSwapFeeProof
 

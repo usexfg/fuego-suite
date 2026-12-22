@@ -2535,10 +2535,6 @@ struct COMMAND_RPC_GET_COMMITMENT_LEAVES {
 
 //-----------------------------------------------
 // JSON-friendly random outputs for SwapDaemon decoy selection.
-// Finds the one transaction of a swap payment by hash, by the output keys it
-// pays or by the AuntPoL fee binding it carries, in the pool or in blocks from
-// `from_height`. A search covers a bounded range; `next_height` is where to
-// continue, and equals the chain height once everything has been searched.
 struct COMMAND_RPC_FIND_SWAP_PAYMENT {
   struct request {
     uint32_t from_height = 0;

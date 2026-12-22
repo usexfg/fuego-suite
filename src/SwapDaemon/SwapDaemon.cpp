@@ -1030,7 +1030,6 @@ bool SwapDaemon::initiate(SwapParams& params) {
   }
 
   // Gate A, exact amount. canStartNewSwap only proves the wallet is non-empty; this
-  // proves the funder can cover THIS swap, its protocol fee and both network fees.
   if (params.role == SwapRole::BOB) {
     if (params.xfgAmount > UINT64_MAX / 2) {
       m_logger(Logging::ERROR) << "Swap amount is too large; refusing";
@@ -1671,7 +1670,6 @@ bool SwapDaemon::handleEscrowFunded(SwapStateMachine& sm, uint32_t currentHeight
     << Common::podToHex(params.escrowTxHash) << ").";
   // Do NOT mutate xfgAmount after funding. The on-chain escrow output amount is fixed
   // at fund time; post-hoc surcharge broke amount matching for decoy selection and
-  // verifyEscrowFunding.
 
   static const Crypto::Hash ZERO_HASH{};
   if (std::memcmp(&params.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {

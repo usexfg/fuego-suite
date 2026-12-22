@@ -33,7 +33,6 @@ enum class EscrowFormat : uint8_t {
 // What the format of a record written before the field existed must have been.
 EscrowFormat escrowFormatOfLegacyRecord(uint8_t amountProtocolVersion);
 
-// One ring signature being built jointly over one note.
 struct NoteSigningRound {
   SwapNoteRingMembers ring;
   bool ringAgreed = false;
@@ -46,8 +45,6 @@ struct NoteSigningRound {
   bool peerResponseReceived = false;
 };
 
-// The base round signs the claim; `refundRound` signs the cooperative refund,
-// which never involves the adaptor.
 struct NoteEscrowNote : NoteSigningRound {
   NoteSigningRound refundRound;
   SwapNote note;
@@ -72,27 +69,20 @@ struct NoteEscrowRecord {
   std::vector<uint64_t> refundFeeFloors;
   std::vector<NoteEscrowNote> notes;
 
-  // Set before the wallet is asked to fund; the funding hash follows it.
   uint32_t fundingIntentHeight = 0;
-  // The block the recorded funding was seen in.
   std::string fundingBlockHash;
-  // Set before the counterparty lock is sent.
   bool ctrLockIntended = false;
-  // The claimer gave the swap up and will never lock.
   bool abandoned = false;
   bool cooperativeRefundRequested = false;
   bool cooperativeRefundSettled = false;
-  // encodeSwapFeeProof of this swap's leaf, once the fee is paid.
   std::string feeProof;
 };
 
 using NonceSecretPacker = std::function<bool(const Crypto::SecretKey& secret, std::string& hexOut)>;
 using NonceSecretUnpacker = std::function<bool(const std::vector<uint8_t>& blob, Crypto::SecretKey& secret)>;
 
-// A nonce that was consumed without leaving a response to send again.
 bool signingSessionIsSpent(const NoteSigningRound& round);
 
-// Discards every signing artefact of one note's round so it starts from fresh nonces.
 void restartSigningSession(const SwapNote& note, NoteSigningRound& round);
 
 bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& pack, Common::JsonValue& out);

@@ -162,8 +162,6 @@ private:
   std::map<TransactionId, std::error_code> m_sendResults;
 };
 
-// The counterparty chain: no local node exists for it, so both daemons read and
-// write this record of its locks and claims.
 struct ScriptedChain {
   struct Lock {
     AtomicAmount amount;
@@ -244,7 +242,6 @@ private:
   ScriptedChain& m_chain;
 };
 
-// A server on its own thread and dispatcher, as a separate process would have.
 class Served {
 public:
   using Body = std::function<void(System::Dispatcher&, std::promise<void>&, System::Event&)>;
@@ -400,10 +397,6 @@ protected:
     ASSERT_EQ(WalletLegacyTransactionState::Active, tx.state);
   }
 
-  // Gives the funder coins to fund with, and the chain enough outputs of every
-  // note amount for full rings.
-  // One payment from coinbase outputs gives the funder coins to fund with and
-  // the chain enough outputs of every amount for full rings.
   void fundFunder() {
     mine(200);
     const std::string bobAddress = bob.wallet->wallet.getAddress();
@@ -475,7 +468,6 @@ protected:
     }
   }
 
-  // Both records as initiate() leaves them before the first peer message.
   void createSwap(const std::string& swapId, uint64_t amount = kSwapAmount) {
     Crypto::PublicKey keys[2];
     Crypto::SecretKey secrets[2];
@@ -517,7 +509,6 @@ protected:
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
   }
 
-  // One turn of both daemons, then a block.
   void turn(const std::string& swapId) {
     if (restartEveryTurn) {
       restart(alice);
@@ -575,7 +566,6 @@ protected:
     return shape;
   }
 
-  // What a chain observer can compare without keys.
   void expectShapedLike(const Transaction& payment, const Transaction& tx) {
     EXPECT_EQ(payment.version, tx.version);
     EXPECT_EQ(payment.unlockTime, tx.unlockTime);
@@ -705,8 +695,6 @@ TEST_F(SwapNoteScenario, APaymentWhoseAnswerWasLostIsFoundAndNeverSentAgain) {
   createSwap(swapId);
   const uint64_t before = balance(*bob.wallet);
 
-  // Stopped after writing the intent and before reaching the wallet: nothing is
-  // sent again until the operator says that nothing was sent.
   tick(alice, swapId);
   tick(bob, swapId);
   ASSERT_FALSE(record(bob, swapId).params().noteEscrow.notes.empty());
@@ -724,7 +712,6 @@ TEST_F(SwapNoteScenario, APaymentWhoseAnswerWasLostIsFoundAndNeverSentAgain) {
   edit(bob, swapId, [](SwapParams& params) { params.escrowTxHash = Crypto::Hash{}; });
   restart(bob);
 
-  // Both daemons restart before every turn until the fee is paid.
   ASSERT_TRUE(runUntil(swapId, [&] {
     restart(alice);
     restart(bob);
@@ -739,7 +726,6 @@ TEST_F(SwapNoteScenario, APaymentWhoseAnswerWasLostIsFoundAndNeverSentAgain) {
     params.noteEscrow.feeProof = encodeSwapFeeProof(proof);
   });
 
-  // Alice stopped between writing her lock intent and sending the lock.
   edit(alice, swapId, [](SwapParams& params) { params.noteEscrow.ctrLockIntended = true; });
   for (int i = 0; i < 20; ++i) turn(swapId);
   EXPECT_EQ(0u, chain.lockCalls);
@@ -782,7 +768,6 @@ TEST_F(SwapNoteScenario, TwoSwapsShareABatchAndALateOneJoinsTheNext) {
   EXPECT_NE(feeTransactionOf(record(bob, first)), feeTransactionOf(record(bob, late)));
   mine(3);
 
-  // Alice accepts only her own swap's leaf of a fee that is really paid.
   const SwapParams own = record(alice, late).params();
   EXPECT_EQ("", SwapDaemonTestAccess::feeRefusal(*alice.daemon, own));
   SwapFeeProof other;
@@ -851,7 +836,6 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
 
   ASSERT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_PRESIGS_READY; }))
       << describe(swapId);
-  // Alice takes no more turns, so she answers messages and never locks.
   const auto lockRefusal = [&](const std::function<void(SwapParams&)>& change) {
     SwapStateMachine machine = record(alice, swapId);
     change(machine.params());
@@ -874,7 +858,6 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
             lockRefusal([](SwapParams& p) { p.noteEscrow.notes[0].peerResponseReceived = false; }));
   EXPECT_EQ("not enough time is left for a lock",
             lockRefusal([](SwapParams& p) { p.ctrTimeoutBlock = kCounterHeight + 1000000; }));
-  // The claimer keeps a full claim runway beyond the counterparty timeout.
   EXPECT_EQ("not enough time is left for a lock", lockRefusal([&](SwapParams& p) {
               p.noteEscrow.refundHeight = height() + 25;
               p.xfgTimeoutHeight = p.noteEscrow.refundHeight;
@@ -940,7 +923,6 @@ TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";
-  // No output of 70 XFG exists on this chain.
   createSwap(swapId, 700000000);
   const uint64_t before = balance(*bob.wallet);
   for (int i = 0; i < 10; ++i) turn(swapId);
@@ -968,10 +950,8 @@ TEST_F(SwapNoteScenario, SevenEligibleOutputsAreTooFewAndEightAreEnough) {
   const uint64_t amount = notes.front();
   const std::vector<RandomOutputEntry> onChain = SwapDaemonTestAccess::outputsOf(*bob.daemon, amount);
   ASSERT_GE(onChain.size(), kRingMinimum);
-  // The offer a ring is drawn from holds every output of the amount.
   ASSERT_LE(onChain.size(), 64u);
 
-  // Outputs a record names as its own notes are not eligible decoys.
   const auto withEligible = [&](size_t eligible) {
     NoteEscrowRecord record;
     for (size_t i = eligible; i < onChain.size(); ++i) {

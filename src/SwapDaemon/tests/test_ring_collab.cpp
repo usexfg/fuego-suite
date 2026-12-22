@@ -9,6 +9,7 @@
 #include <cstring>
 #include <iterator>
 #include <iostream>
+#include <set>
 #include <vector>
 
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -243,6 +244,42 @@ static uint64_t escrowAmount() {
 }
 static const uint32_t ESCROW_GLOBAL_INDEX = 500;
 
+static bool test_several_notes_go_to_their_own_keys() {
+  Crypto::PublicKey destination, txPublic;
+  Crypto::SecretKey destinationSecret, txSecret;
+  Crypto::generate_keys(destination, destinationSecret);
+  Crypto::generate_keys(txPublic, txSecret);
+
+  SwapTxBuilder::EscrowSpendOutputs plan;
+  if (!SwapTxBuilder::planEscrowSpendOutputs(340000000 + SwapTxBuilder::MIN_FEE, SwapTxBuilder::MIN_FEE, plan) ||
+      plan.destinationAmounts.size() < 3)
+    return false;
+  CryptoNote::Transaction tx;
+  if (!SwapTxBuilder::appendEscrowSpendOutputs(tx, plan, destination, txSecret) ||
+      tx.outputs.size() != plan.destinationAmounts.size())
+    return false;
+
+  Crypto::KeyDerivation derivation;
+  if (!Crypto::generate_key_derivation(txPublic, destinationSecret, derivation)) return false;
+  std::set<std::string> keys;
+  for (size_t i = 0; i < tx.outputs.size(); ++i) {
+    const Crypto::PublicKey& key = boost::get<CryptoNote::KeyOutput>(tx.outputs[i].target).key;
+    Crypto::SecretKey spendKey;
+    Crypto::PublicKey spendPublic;
+    Crypto::derive_secret_key(derivation, i, destinationSecret, spendKey);
+    if (!Crypto::secret_key_to_public_key(spendKey, spendPublic) || !(spendPublic == key)) return false;
+    keys.insert(std::string(reinterpret_cast<const char*>(&key), sizeof(key)));
+    if (tx.outputs[i].amount != plan.destinationAmounts[i]) return false;
+  }
+  if (keys.size() != tx.outputs.size()) return false;
+
+  SwapTxBuilder::EscrowSpendOutputs single = plan;
+  single.destinationAmounts.resize(1);
+  CryptoNote::Transaction one;
+  return SwapTxBuilder::appendEscrowSpendOutputs(one, single, destination, txSecret) && one.outputs.size() == 1 &&
+         boost::get<CryptoNote::KeyOutput>(one.outputs[0].target).key == destination;
+}
+
 static void agreeOnRing(SwapParams& alice, SwapParams& bob) {
   std::vector<uint32_t> indices;
   std::vector<Crypto::PublicKey> keys;
@@ -421,6 +458,7 @@ int main() {
     test_independent_builds_verify(true),
     test_disagreed_filler_never_verifies(),
     test_tx_key_is_shared_and_private(),
+    test_several_notes_go_to_their_own_keys(),
   };
   const size_t total = sizeof(results) / sizeof(results[0]);
   const size_t passed = static_cast<size_t>(std::count(std::begin(results), std::end(results), true));

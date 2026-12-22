@@ -91,11 +91,9 @@ public:
   // False when the escrow cannot cover the network fee the outputs need.
   static bool planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t networkFee, EscrowSpendOutputs& plan);
 
-  // One destination key carries one note. A plan of several notes is refused:
-  // every note of a transaction needs its own one-time key, and the claim and
-  // refund destinations are single keys until the per-note derivation lands.
   static bool appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
-                                       const Crypto::PublicKey& destinationKey);
+                                       const Crypto::PublicKey& destinationKey,
+                                       const Crypto::SecretKey& txSecret);
 
   // A note-split escrow needs the note refund input, which only a v11 block accepts:
   // "" when the next block is a v11 block, else why not.

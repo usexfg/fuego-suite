@@ -83,15 +83,26 @@ bool SwapTxBuilder::planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t netwo
 }
 
 bool SwapTxBuilder::appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
-                                             const Crypto::PublicKey& destinationKey) {
-  if (plan.destinationAmounts.size() != 1) return false;
-  CryptoNote::KeyOutput target;
-  target.key = destinationKey;
-  CryptoNote::TransactionOutput output;
-  output.amount = plan.destinationAmounts.front();
-  output.target = target;
-  tx.outputs.push_back(output);
-  return true;
+                                             const Crypto::PublicKey& destinationKey,
+                                             const Crypto::SecretKey& txSecret) {
+  if (plan.destinationAmounts.empty()) return false;
+  std::vector<CryptoNote::TransactionOutput> outputs;
+  Crypto::KeyDerivation derivation;
+  bool derived = plan.destinationAmounts.size() == 1 ||
+                 Crypto::generate_key_derivation(destinationKey, txSecret, derivation);
+  for (size_t i = 0; derived && i < plan.destinationAmounts.size(); ++i) {
+    CryptoNote::KeyOutput target;
+    target.key = destinationKey;
+    if (plan.destinationAmounts.size() > 1)
+      derived = Crypto::derive_public_key(derivation, i, destinationKey, target.key);
+    CryptoNote::TransactionOutput output;
+    output.amount = plan.destinationAmounts[i];
+    output.target = target;
+    outputs.push_back(output);
+  }
+  OPENSSL_cleanse(&derivation, sizeof(derivation));
+  if (derived) tx.outputs.insert(tx.outputs.end(), outputs.begin(), outputs.end());
+  return derived;
 }
 
 std::string SwapTxBuilder::noteSplitSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
@@ -326,9 +337,13 @@ bool SwapTxBuilder::buildUnsignedEscrowSpend(
     return false;
   }
   CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-  const bool fillerWritten = !janusFiller || CryptoNote::addJanusFillerWhenMissing(tx.extra, txKey.secretKey);
+  EscrowSpendOutputs outputs;
+  CryptoNote::Transaction paid;
+  const bool written = (!janusFiller || CryptoNote::addJanusFillerWhenMissing(tx.extra, txKey.secretKey)) &&
+                       planEscrowSpendOutputs(params.xfgAmount, fee, outputs) &&
+                       appendEscrowSpendOutputs(paid, outputs, destinationKey, txKey.secretKey);
   OPENSSL_cleanse(&txKey.secretKey, sizeof(txKey.secretKey));
-  if (!fillerWritten) {
+  if (!written) {
     return false;
   }
 
@@ -341,9 +356,7 @@ bool SwapTxBuilder::buildUnsignedEscrowSpend(
   std::memset(&input.keyImage, 0, sizeof(input.keyImage));
   tx.inputs.push_back(input);
 
-  EscrowSpendOutputs outputs;
-  if (!planEscrowSpendOutputs(params.xfgAmount, fee, outputs)) return false;
-  if (!appendEscrowSpendOutputs(tx, outputs, destinationKey)) return false;
+  tx.outputs = paid.outputs;
 
   // Empty signature slot (will be filled by ringRound2Finalize)
   tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));

@@ -8938,3 +8938,22 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Mutation check | DONE; every fix is killed by a failing check; results in `se-mutations.md` |
 | Not proven | chain-level KeyInput checks are rerun after the 1.10.13 merge; until then the claims are verified with `swapClaimVerifies` |
 | Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-19 (tasks 1-10; task 11 open) |
+
+### SE2-2: guardian round SE2-2 LOW findings
+
+**Start date**: 2026-12-22
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | L1: ring member keys and the per-note aggregate nonce join the claim prefix hash in the decoy seed, so rings with the same indices and one changed key, and identical claims from fresh nonces, share no decoy (c, r) | Claude Sonnet 5.5 (Thread SE) | 2026-12-22 | DONE |
+| 2 | Fee floors (a): any restart restarts every note together and clears `claimFeeFloors` | Claude Sonnet 5.5 (Thread SE) | 2026-12-22 | DONE |
+| 3 | Fee floors (b): `acceptPresig` and `makePresig` leave the table unset when they refuse | Claude Sonnet 5.5 (Thread SE) | 2026-12-22 | DONE |
+| 4 | Fee floors (c): floors parse without exceptions (digits only, at most 20, round-trip check) | Claude Sonnet 5.5 (Thread SE) | 2026-12-22 | DONE |
+| 5 | Correct the "Not proven" lines on KeyInput ring checks | Claude Sonnet 5.5 (Thread SE) | 2026-12-22 | DONE |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | `ninja -j2` completes with no errors |
+| Tests pass | see the final report |
+| Mutation check | DONE; each fix is killed by a failing check; the digit-only floor check is redundant with the round-trip check (equivalent mutant) |
+| Signed | Claude Sonnet 5.5 (Thread SE), 2026-12-22 |

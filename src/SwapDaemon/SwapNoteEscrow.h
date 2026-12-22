@@ -150,7 +150,8 @@ bool attachNoteRingSignatures(CryptoNote::Transaction& tx, const std::vector<Swa
 bool swapClaimVerifies(const CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings);
 
 bool makeNoteRingTerms(const Crypto::Hash& prefixHash, const SwapNoteRingMembers& ring, const SwapNote& note,
-                       const Crypto::EllipticCurvePoint& sharedPoint, Crypto::SwapNoteRingTerms& terms);
+                       const Crypto::EllipticCurvePoint& sharedPoint, const Crypto::PublicKey& aggregateNonce,
+                       const Crypto::PublicKey& aggregateHashedNonce, Crypto::SwapNoteRingTerms& terms);
 
 bool buildSwapRefund(const std::vector<SwapNote>& notes, const Crypto::SecretKey& refundSecret,
                      const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx);

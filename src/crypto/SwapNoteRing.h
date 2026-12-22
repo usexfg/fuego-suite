@@ -33,7 +33,8 @@ struct SwapNoteRingChallenge {
 
 bool swapNoteSharedPoint(const SecretKey& ours, const PublicKey& peer, EllipticCurvePoint& shared);
 Hash swapNoteDecoySeed(const EllipticCurvePoint& shared, const Hash& binding, uint32_t noteIndex,
-                       const Hash& claimPrefixHash);
+                       const Hash& claimPrefixHash, const std::vector<PublicKey>& ringKeys,
+                       const PublicKey& aggregateNonce, const PublicKey& aggregateHashedNonce);
 
 Hash swapNoteNonceCommitment(const Hash& binding, uint32_t noteIndex, const PublicKey& noncePoint,
                              const PublicKey& nonceHashedPoint);

@@ -441,9 +441,10 @@ bool NoteSwapSession::noteChallenge(const ClaimContext& context, size_t index,
   Crypto::SwapNoteRingTerms terms;
   Crypto::PublicKey aggregate;
   Crypto::PublicKey aggregateHashed;
-  return makeNoteRingTerms(context.prefixHash, context.rings[index], context.notes[index], context.sharedPoint, terms) &&
-         aggregateNoteNonces(signer.ourPublicNonce(), signer.peerPublicNonce(), m_params.adaptorPoint,
+  return aggregateNoteNonces(signer.ourPublicNonce(), signer.peerPublicNonce(), m_params.adaptorPoint,
                              entry.adaptorHashed, aggregate, aggregateHashed) &&
+         makeNoteRingTerms(context.prefixHash, context.rings[index], context.notes[index], context.sharedPoint, aggregate,
+                           aggregateHashed, terms) &&
          Crypto::swapNoteRingChallenge(terms, aggregate, aggregateHashed, challenge);
 }
 
@@ -451,13 +452,18 @@ bool NoteSwapSession::makePresig(const MinimumFee& minimumFee, MsgNotePresig& me
   NoteEscrowRecord& record = m_params.noteEscrow;
   ClaimContext context;
   if (ourRole() == Crypto::SwapNoteRole::PartyB && !allPeerPresigsAccepted()) return false;
+  const bool tableIsNew = record.claimFeeFloors.empty();
   fixMinimumFee(minimumFee);
-  if (!buildClaimContext(context) || !allNoncesAccepted() || signedOurPresig()) return false;
+  const auto refuse = [&]() {
+    if (tableIsNew) record.claimFeeFloors.clear();
+    return false;
+  };
+  if (!buildClaimContext(context) || !allNoncesAccepted() || signedOurPresig()) return refuse();
   std::vector<Crypto::SwapNoteRingChallenge> challenges(record.notes.size());
   for (size_t i = 0; i < record.notes.size(); ++i) {
     if (!record.notes[i].signer.nonceRevealed || record.notes[i].signer.nonceConsumed ||
         !noteChallenge(context, i, challenges[i]))
-      return false;
+      return refuse();
   }
   message = MsgNotePresig();
   for (size_t i = 0; i < record.notes.size(); ++i) {
@@ -488,22 +494,27 @@ std::string NoteSwapSession::acceptPresig(const MsgNotePresig& message, const Mi
   NoteEscrowRecord& record = m_params.noteEscrow;
   if (message.responses.size() != record.notes.size()) return "responses do not match the notes";
   ClaimContext context;
+  const bool tableIsNew = m_params.noteEscrow.claimFeeFloors.empty();
   fixMinimumFee(minimumFee);
-  if (!buildClaimContext(context)) return "the claim cannot be built yet";
+  const auto refuse = [&](const char* reason) {
+    if (tableIsNew) m_params.noteEscrow.claimFeeFloors.clear();
+    return std::string(reason);
+  };
+  if (!buildClaimContext(context)) return refuse("the claim cannot be built yet");
   const Crypto::SwapNoteRole peerRole =
       ourRole() == Crypto::SwapNoteRole::PartyA ? Crypto::SwapNoteRole::PartyB : Crypto::SwapNoteRole::PartyA;
   for (size_t i = 0; i < record.notes.size(); ++i) {
     Crypto::SwapNoteRingChallenge challenge;
-    if (!noteChallenge(context, i, challenge)) return "the nonces are not agreed yet";
+    if (!noteChallenge(context, i, challenge)) return refuse("the nonces are not agreed yet");
     const NoteEscrowNote& entry = record.notes[i];
     Crypto::PublicKey peerPartialPublic;
-    if (!partialPublicOfNote(entry.note, peerRole, peerPartialPublic)) return "peer key cannot be derived";
+    if (!partialPublicOfNote(entry.note, peerRole, peerPartialPublic)) return refuse("peer key cannot be derived");
     const Crypto::KeyImage& peerImage =
         peerRole == Crypto::SwapNoteRole::PartyA ? entry.note.partyAImage : entry.note.partyBImage;
     const SwapNoteSigner signer(entry.signer);
     if (!Crypto::checkSwapNotePartialResponse(peerPartialPublic, peerImage, entry.note.key, signer.peerPublicNonce(),
                                               challenge.realChallenge, message.responses[i]))
-      return "a partial response does not verify";
+      return refuse("a partial response does not verify");
   }
   for (size_t i = 0; i < record.notes.size(); ++i) {
     record.notes[i].peerResponse = message.responses[i];

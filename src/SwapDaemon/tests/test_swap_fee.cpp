@@ -132,6 +132,52 @@ static void testBatchProofs() {
   check(refused(forged, first, firstAmount, transaction), "a wrong salt");
 }
 
+static void append(std::vector<uint8_t>& out, const Crypto::Hash& hash) { out.insert(out.end(), hash.data, hash.data + 32); }
+
+static void append(std::vector<uint8_t>& out, uint64_t value) {
+  for (int shift = 0; shift < 64; shift += 8) out.push_back(static_cast<uint8_t>(value >> shift));
+}
+
+static std::vector<uint8_t> domain(const char* text) { return std::vector<uint8_t>(text, text + std::strlen(text)); }
+
+static void testHashLayout() {
+  const Crypto::Hash salt = Crypto::rand<Crypto::Hash>();
+  std::vector<uint8_t> id = domain("fuego-swap-fee-id-v1");
+  id.insert(id.end(), {'s', '1'});
+  const Crypto::Hash feeId = Crypto::cn_fast_hash(id.data(), id.size());
+  check(sameHash(feeId, swapFeeId("s1")), "the fee id is the specified hash");
+
+  std::vector<uint8_t> leaf = domain("fuego-swap-fee-leaf-v1");
+  append(leaf, feeId);
+  append(leaf, uint64_t(40));
+  append(leaf, salt);
+  const Crypto::Hash leafHash = Crypto::cn_fast_hash(leaf.data(), leaf.size());
+  check(sameHash(leafHash, swapFeeLeafHash(feeId, 40, salt)), "the leaf binds the swap, the fee and the salt");
+
+  SwapFeeProof proof;
+  proof.salt = salt;
+  proof.position = 1;
+  for (size_t depth = 0; depth < SWAP_FEE_BATCH_DEPTH; ++depth) {
+    proof.siblings[depth] = {Crypto::rand<Crypto::Hash>(), 100 + depth};
+  }
+  Crypto::Hash node = leafHash;
+  uint64_t sum = 40;
+  for (size_t depth = 0; depth < SWAP_FEE_BATCH_DEPTH; ++depth) {
+    const SwapFeeNode& sibling = proof.siblings[depth];
+    const bool nodeIsRight = depth == 0;
+    std::vector<uint8_t> parent = domain("fuego-swap-fee-node-v1");
+    append(parent, nodeIsRight ? sibling.hash : node);
+    append(parent, nodeIsRight ? sibling.sum : sum);
+    append(parent, nodeIsRight ? node : sibling.hash);
+    append(parent, nodeIsRight ? sum : sibling.sum);
+    node = Crypto::cn_fast_hash(parent.data(), parent.size());
+    sum += sibling.sum;
+  }
+  SwapFeeNode root;
+  check(swapFeeRoot(proof, feeId, 40, root) && root.sum == sum && sameHash(root.hash, node),
+        "every node binds both child hashes and sums");
+}
+
 static void testBatchShape() {
   std::vector<SwapFeeMember> members;
   for (size_t i = 0; i < SWAP_FEE_BATCH_CAPACITY; ++i) members.push_back({Crypto::rand<Crypto::Hash>(), 1});
@@ -161,6 +207,7 @@ int main() {
   testAmounts();
   testRoundSizes();
   testBatchProofs();
+  testHashLayout();
   testBatchShape();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

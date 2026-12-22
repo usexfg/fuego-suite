@@ -71,6 +71,26 @@ For a counterparty lock:
 - `clear-payment-intent` searches the chain first, and refuses when it finds the lock or cannot tell. The chain adapters in this release cannot search, so they refuse. If nothing was sent, leave the swap: you have locked nothing, and it ends on its own.
 - `record-lock` works where the adapter can check a lock from its reference alone (EVM chains). Chains whose lock needs a saved redeem script cannot: refund such a lock by hand after its timeout.
 
+## When a swap can end badly
+
+The protocol cannot repair these. Keep your daemon running while a swap is open.
+
+**You buy XFG and your daemon is off after the seller claims.** The seller's claim shows the secret you need. Your XFG notes wait for you, but the seller holds a refund key that the chain accepts from the refund height on. The released daemon never uses it after claiming. A changed one could, and would then have your coins and the XFG. The seller's daemon claims only while more than 30 blocks (about four hours) remain, so you can have that little time, less the confirmations your daemon waits for. Start your daemon and let it claim. If the refund height has passed, start it anyway: the notes are still yours if they are unspent.
+
+**The XFG chain reorganises deeper than the confirmations.** This means more than 10 blocks are replaced.
+
+- Before the buyer has locked: nothing to do. The daemons sign again.
+- After the buyer has locked, before the seller has claimed: the buyer's prepared claim may no longer fit the notes. Buyer: do not count on receiving XFG. Ask the seller not to claim, and refund your counterparty lock after its timeout. Seller: refund your XFG after the refund height.
+- After the seller has claimed: if the buyer's claim no longer fits the notes, the daemon cannot make a new one and there is no command for it. The XFG stays in escrow. The two of you have to settle it between yourselves.
+- After the buyer's claim was confirmed: check your wallet. If the XFG is not there, send the saved claim again. It is the `escrowClaimTxHex` field of the swap record in the daemon's data directory; post it to fuegod's `/sendrawtransaction` before the seller refunds.
+
+**The counterparty chain reorganises deeper than the confirmations.**
+
+- Seller: if your claim disappears, the daemon does not send it again. Claim the lock yourself, before its timeout, with the secret in the swap record. After the timeout the buyer can take the lock back and still claim the XFG.
+- Buyer: if your lock disappears after you received the XFG, you have both. The seller has no way to get either back.
+
+**You sell XFG, your claim never confirms, and the buyer takes the lock back.** The daemon will not refund your XFG once it has tried to claim, because it cannot know that the secret stayed private. This release has no command that releases it. Watch a claim until it confirms. Keep the daemon running, which raises a stalled fee on the chains that allow it.
+
 ## Counterparty fees
 
 ETH gas, BTC/BCH miner fees, etc. are separate.

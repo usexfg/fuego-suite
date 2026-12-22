@@ -35,6 +35,9 @@
 #include "WalletLegacy/WalletLegacy.h"
 #include "crypto/crypto.h"
 #include "ScriptedChain.h"
+#include "SwapDaemon/RpcServer.h"
+#include "Logging/LoggerGroup.h"
+#include <HTTP/httplib.h>
 #include <arpa/inet.h>
 #include <csignal>
 #include <netinet/in.h>
@@ -67,6 +70,15 @@ struct SwapDaemonTestAccess {
     return daemon.noteSwapAmountRefusal(params);
   }
   static FuegoRpcClient& rpc(SwapDaemon& daemon) { return daemon.m_rpc; }
+  static void usePrices(SwapDaemon& daemon, PriceFeed& primary, PriceFeed& secondary) {
+    daemon.m_priceWorker.~PriceWorker();
+    new (&daemon.m_priceWorker) PriceWorker(&primary, &secondary, daemon.m_pricePolicy);
+  }
+  static double xfgUsd(SwapDaemon& daemon) {
+    daemon.refreshHearthPrice();
+    if (daemon.m_oracle.getLiveXfgUsd() <= 0.0) daemon.m_oracle.setLiveXfgUsd(1.0);
+    return daemon.m_oracle.getLiveXfgUsd();
+  }
   static bool deliver(SwapDaemon& daemon, const PeerMessage& message) { return daemon.handlePeerMessage(message); }
   static bool sign(SwapDaemon& daemon, PeerMessage& message, const SwapParams& sender) {
     (void)daemon;
@@ -195,6 +207,28 @@ private:
   std::map<TransactionId, std::error_code> m_sendResults;
 };
 
+class FixedFeed : public PriceFeed {
+public:
+  FixedFeed(const std::string& feed, double ethUsd) : m_feed(feed), m_ethUsd(ethUsd) {}
+  const char* name() const override { return m_feed.c_str(); }
+  std::vector<std::string> assets() const override { return {"ETH"}; }
+  FeedResult fetch(const PricePolicy&) override {
+    FeedResult result;
+    result.feedName = m_feed;
+    result.transportOk = true;
+    AssetPrice& price = result.assets["ETH"];
+    price.ok = true;
+    price.observation.price = m_ethUsd;
+    price.observation.providerTimestamp = std::time(nullptr);
+    price.observation.fetchTimestamp = std::time(nullptr);
+    return result;
+  }
+
+private:
+  std::string m_feed;
+  double m_ethUsd;
+};
+
 class Served {
 public:
   using Body = std::function<void(System::Dispatcher&, std::promise<void>&, System::Event&)>;
@@ -268,7 +302,7 @@ protected:
     nodeRpc.reset(new Served([this](System::Dispatcher& dispatcher, std::promise<void>& started, System::Event& stop) {
       SynchronizedProtocolHandler protocol(currency, dispatcher, core_(), nullptr, logger);
       NodeServer p2p(dispatcher, protocol, logger);
-      RpcServer server(dispatcher, logger, core_(), p2p, protocol);
+      CryptoNote::RpcServer server(dispatcher, logger, core_(), p2p, protocol);
       server.start("127.0.0.1", kRpcPort);
       started.set_value();
       stop.wait();
@@ -1445,6 +1479,73 @@ TEST_F(SwapNoteScenario, ThePaymentSearchAnswersExactlyAndBoundsItsScans) {
     refused += has(post("{\"from_height\":" + from + ",\"output_keys\":[\"" + key + "\"]}"), " 429 ");
   EXPECT_GT(refused, 0) << "scans are not limited";
   for (int i = 0; i < 40; ++i) EXPECT_FALSE(has(post("{\"tx_hash\":\"" + hash + "\"}"), " 429 "));
+}
+
+TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const double ethUsd = SwapDaemonTestAccess::xfgUsd(*bob.daemon) * (static_cast<double>(kSwapAmount) / 1e7) /
+                        (kCounterAmount.convert_to<double>() / 1e18);
+  SwapDaemonTestAccess::xfgUsd(*alice.daemon);
+  FixedFeed primary("primary", ethUsd);
+  FixedFeed secondary("secondary", ethUsd);
+  const std::string token(48, 't');
+  Logging::LoggerGroup quiet;
+  std::unique_ptr<XfgSwap::RpcServer> control[2];
+  Party* parties[2] = {&bob, &alice};
+  const uint16_t ports[2] = {static_cast<uint16_t>(kFirstPort + 30), static_cast<uint16_t>(kFirstPort + 31)};
+  for (int i = 0; i < 2; ++i) {
+    SwapDaemonTestAccess::usePrices(*parties[i]->daemon, primary, secondary);
+    control[i].reset(new XfgSwap::RpcServer(*parties[i]->daemon, daemonLogger, token));
+    ASSERT_TRUE(control[i]->start(ports[i]));
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  const auto call = [&](int side, const std::string& method, const std::string& params) {
+    httplib::Client client("127.0.0.1", ports[side]);
+    client.set_read_timeout(30, 0);
+    const auto answer = client.Post("/", httplib::Headers{{"X-Swap-Token", token}},
+                                    "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}",
+                                    "application/json");
+    return answer ? Common::JsonValue::fromString(answer->body) : Common::JsonValue(Common::JsonValue::OBJECT);
+  };
+  const auto terms = [&](const std::string& role, int peer, uint64_t amount) {
+    return "\"pair\":\"eth\",\"role\":\"" + role + "\",\"xfg_amount\":\"" + std::to_string(amount) +
+           "\",\"ctr_amount\":\"" + atomicAmountToString(kCounterAmount) + "\",\"peer\":\"127.0.0.1:" +
+           std::to_string(parties[peer]->peerPort) + "\"";
+  };
+
+  const Common::JsonValue unfair = call(0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount * 3) + "}");
+  EXPECT_TRUE(unfair.contains("error")) << "a rate three times off the price was accepted: " << unfair.toString();
+
+  const Common::JsonValue overUpgrade =
+      call(0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount) + ",\"xfg_timeout_height\":1200}");
+  EXPECT_TRUE(overUpgrade.contains("error")) << "a swap across an upgrade was started: " << overUpgrade.toString();
+
+  const Common::JsonValue started = call(0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount) + "}");
+  ASSERT_TRUE(started.contains("result")) << started.toString();
+  const std::string swapId = started("result")("swap_id").getString();
+  const std::string makerKey = started("result")("our_swap_pubkey").getString();
+  mine(1);
+
+  const std::string join = "{" + terms("alice", 0, kSwapAmount) + ",\"swap_id\":\"" + swapId +
+                           "\",\"expected_peer_pubkey\":\"" + makerKey + "\"";
+  const Common::JsonValue blind = call(1, "initiate_swap", join + "}");
+  EXPECT_TRUE(blind.contains("error")) << "joined without the seller's timelocks: " << blind.toString();
+  const Common::JsonValue joined = call(
+      1, "initiate_swap",
+      join + ",\"xfg_timeout_height\":" + std::to_string(started("result")("xfg_timeout_height").getInteger()) +
+          ",\"ctr_timeout_block\":" + std::to_string(started("result")("ctr_timeout_block").getInteger()) + "}");
+  ASSERT_TRUE(joined.contains("result")) << joined.toString();
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  for (int side = 0; side < 2; ++side) {
+    const Common::JsonValue accepted = call(side, "accept", "{\"swap_id\":\"" + swapId + "\"}");
+    EXPECT_TRUE(accepted.contains("error")) << "nothing is left to accept: " << accepted.toString();
+  }
+
+  EXPECT_TRUE(runUntil(swapId, [&] {
+    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+  }, 120)) << describe(swapId);
+  for (auto& server : control) server->stop();
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

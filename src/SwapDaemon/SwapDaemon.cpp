@@ -977,6 +977,11 @@ bool SwapDaemon::canStartNewSwap(SwapPair pair, SwapRole role, std::string* reas
   // 30s cache into dead code and put a wallet RPC on the block-processing hot path.
   // Only initiate() forces a fresh read, because that is where the exact amount is known
   // and the read must reflect it.
+  if (role == SwapRole::ALICE) {
+    if (reason) reason->clear();
+    return true;
+  }
+
   const FundingReadiness funding = getFundingReadiness(SwapTxBuilder::MIN_FEE, false);
   if (!funding.funded) {
     if (reason) *reason = funding.error;
@@ -1280,6 +1285,9 @@ bool SwapDaemon::initiate(SwapParams& params) {
   m_logger(Logging::DEBUGGING) << "  XFG amount: " << params.xfgAmount << " atomic";
   m_logger(Logging::DEBUGGING) << "  CTR amount: " << params.ctrAmount << " atomic";
   m_logger(Logging::INFO) << "  Timeout height: " << params.xfgTimeoutHeight;
+  if (params.role == SwapRole::BOB)
+    m_logger(Logging::INFO) << "  Give the buyer this line: " << params.swapId << " " << params.xfgTimeoutHeight
+                            << " " << params.ctrTimeoutBlock;
   m_logger(Logging::INFO) << "  Our swap pubkey (give to peer as expected_peer_pubkey): "
     << Common::podToHex(params.ourSwapPubKey);
   m_logger(Logging::INFO) << "  Share this swap ID with your counterparty: " << params.swapId;

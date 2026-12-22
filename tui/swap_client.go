@@ -45,11 +45,16 @@ type SwapInitiateRequest struct {
 	CounterpartyAmount string `json:"ctr_amount"`
 	Peer               string `json:"peer"`
 	ExpectedPeerKey    string `json:"expected_peer_pubkey"`
+	SwapID             string `json:"swap_id,omitempty"`
+	XFGTimeoutHeight   uint64 `json:"xfg_timeout_height,omitempty"`
+	CTRTimeoutBlock    uint64 `json:"ctr_timeout_block,omitempty"`
 }
 
 type SwapInitiateResult struct {
-	SwapID        string `json:"swap_id"`
-	OurSwapPubKey string `json:"our_swap_pubkey"`
+	SwapID           string `json:"swap_id"`
+	OurSwapPubKey    string `json:"our_swap_pubkey"`
+	XFGTimeoutHeight uint64 `json:"xfg_timeout_height"`
+	CTRTimeoutBlock  uint64 `json:"ctr_timeout_block"`
 }
 
 type SwapActionResult struct {
@@ -225,6 +230,14 @@ func (c *SwapDaemonClient) Initiate(ctx context.Context, request SwapInitiateReq
 	}
 	if request.Role != "alice" && request.Role != "bob" {
 		return SwapInitiateResult{}, errors.New("swap role must be alice or bob")
+	}
+	if request.Role == "alice" {
+		if err := validateSwapID(request.SwapID); err != nil {
+			return SwapInitiateResult{}, fmt.Errorf("the seller's swap ID is required: %w", err)
+		}
+		if request.XFGTimeoutHeight == 0 || request.CTRTimeoutBlock == 0 {
+			return SwapInitiateResult{}, errors.New("the seller's two timeout blocks are required")
+		}
 	}
 	if err := validateAtomicAmount(request.XFGAmount, new(big.Int).SetUint64(^uint64(0))); err != nil {
 		return SwapInitiateResult{}, fmt.Errorf("invalid XFG amount: %w", err)
@@ -427,6 +440,25 @@ func validateExpectedPeerKey(key string) error {
 		return errors.New("expected peer key cannot be zero")
 	}
 	return nil
+}
+
+func parseSellerOffer(value string) (string, uint64, uint64, error) {
+	fields := strings.Fields(value)
+	if len(fields) != 3 {
+		return "", 0, 0, errors.New("enter the swap ID, XFG timeout height and counterparty timeout block")
+	}
+	if err := validateSwapID(fields[0]); err != nil {
+		return "", 0, 0, err
+	}
+	xfgTimeout, err := strconv.ParseUint(fields[1], 10, 32)
+	if err != nil || xfgTimeout == 0 {
+		return "", 0, 0, errors.New("XFG timeout height must be a block height")
+	}
+	ctrTimeout, err := strconv.ParseUint(fields[2], 10, 64)
+	if err != nil || ctrTimeout == 0 {
+		return "", 0, 0, errors.New("counterparty timeout must be a block number")
+	}
+	return fields[0], xfgTimeout, ctrTimeout, nil
 }
 
 func validateSwapID(swapID string) error {

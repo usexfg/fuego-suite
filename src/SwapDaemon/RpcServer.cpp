@@ -526,6 +526,23 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
       if (!afkError.empty()) return rpcError(-32602, afkError);
     }
 
+    if (!afkMode) {
+      uint64_t xfgTimeout = 0;
+      uint64_t ctrTimeout = 0;
+      if (root.contains("xfg_timeout_height") && (!parseUint64Param(root("xfg_timeout_height"), xfgTimeout) ||
+                                                  xfgTimeout > std::numeric_limits<uint32_t>::max())) {
+        return rpcError(-32602, "xfg_timeout_height must be a block height");
+      }
+      if (root.contains("ctr_timeout_block") && !parseUint64Param(root("ctr_timeout_block"), ctrTimeout)) {
+        return rpcError(-32602, "ctr_timeout_block must be a block number");
+      }
+      if (role == SwapRole::ALICE && (xfgTimeout == 0 || ctrTimeout == 0)) {
+        return rpcError(-32602, "alice needs the seller's xfg_timeout_height and ctr_timeout_block");
+      }
+      swapParams.xfgTimeoutHeight = static_cast<uint32_t>(xfgTimeout);
+      swapParams.ctrTimeoutBlock = ctrTimeout;
+    }
+
     if (!m_daemon.initiate(swapParams)) {
       return rpcError(-32000, "Failed to initiate swap");
     }
@@ -546,7 +563,8 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
     std::ostringstream oss;
     oss << R"({"swap_id": ")" << swapParams.swapId
         << R"(", "our_swap_pubkey": ")" << Common::podToHex(swapParams.ourSwapPubKey)
-        << R"("})";
+        << R"(", "xfg_timeout_height": )" << swapParams.xfgTimeoutHeight
+        << R"(, "ctr_timeout_block": )" << swapParams.ctrTimeoutBlock << "}";
     return oss.str();
   } catch (const std::exception& e) {
     return rpcError(-32602, std::string("Parameter error: ") + e.what());

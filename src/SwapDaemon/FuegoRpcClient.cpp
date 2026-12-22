@@ -280,24 +280,6 @@ std::string FuegoRpcClient::walletJsonRpc(const std::string& method, const std::
 // `available` is the unlocked spendable balance. `locked` and `pending` are excluded on
 // purpose: an amount that is already escrowed or still maturing cannot fund a new swap,
 // and treating it as spendable would let the node over-advertise.
-bool FuegoRpcClient::getSpendableBalance(uint64_t& atomic) {
-  try {
-    const std::string body = daemonPost("/getbalance", "{}");
-    const Common::JsonValue json = Common::JsonValue::fromString(body);
-    if (!json.isObject() || !json.contains("available")) {
-      return false;
-    }
-    const int64_t value = json("available").getInteger();
-    if (value <= 0) {
-      atomic = 0;
-      return true;
-    }
-    atomic = static_cast<uint64_t>(value);
-    return true;
-  } catch (const std::exception&) {
-    return false;
-  }
-}
 
 bool FuegoRpcClient::getHeight(uint32_t& height) {
   try {
@@ -496,6 +478,20 @@ bool walletResultObject(const std::string& responseBody, Common::JsonValue& resu
   return true;
 }
 
+}
+
+bool FuegoRpcClient::getSpendableBalance(uint64_t& atomic) {
+  try {
+    Common::JsonValue result;
+    if (!walletResultObject(walletJsonRpc("getbalance", ""), result) || !result.contains("available_balance")) {
+      return false;
+    }
+    const int64_t value = result("available_balance").getInteger();
+    atomic = value > 0 ? static_cast<uint64_t>(value) : 0;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
 }
 
 PaymentResult FuegoRpcClient::fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,

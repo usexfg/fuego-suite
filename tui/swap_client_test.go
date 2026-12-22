@@ -245,6 +245,11 @@ func TestSwapClientInitiateUsesRuntimeReadinessAndStringAmounts(t *testing.T) {
 			if _, ok := call.Params["ctr_amount"].(string); !ok {
 				t.Fatalf("ctr_amount type is %T", call.Params["ctr_amount"])
 			}
+			for _, field := range []string{"swap_id", "xfg_timeout_height", "ctr_timeout_block"} {
+				if _, ok := call.Params[field]; !ok {
+					t.Fatalf("%s was not sent", field)
+				}
+			}
 			return rpcHTTPResponse(`{"jsonrpc":"2.0","result":{"swap_id":"abc123","our_swap_pubkey":"0123"},"id":1}`), nil
 		default:
 			t.Fatalf("unexpected RPC method %q", call.Method)
@@ -259,6 +264,9 @@ func TestSwapClientInitiateUsesRuntimeReadinessAndStringAmounts(t *testing.T) {
 		CounterpartyAmount: "1000000000000000000",
 		Peer:               "maker.example:18901",
 		ExpectedPeerKey:    strings.Repeat("ab", 32),
+		SwapID:             "abc123",
+		XFGTimeoutHeight:   500,
+		CTRTimeoutBlock:    9000,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -299,6 +307,9 @@ func TestSwapClientRejectsAliasAndInvalidInputsBeforeMutation(t *testing.T) {
 		CounterpartyAmount: "1",
 		Peer:               "maker.example:18901",
 		ExpectedPeerKey:    strings.Repeat("ab", 32),
+		SwapID:             "abc123",
+		XFGTimeoutHeight:   500,
+		CTRTimeoutBlock:    9000,
 	}
 	if _, err := client.Initiate(context.Background(), request); err == nil {
 		t.Fatal("uppercase alias should not be accepted without runtime lookup")
@@ -377,5 +388,28 @@ func TestSwapClientDoesNotForwardControlTokenAcrossRedirect(t *testing.T) {
 	case <-redirectTargetCalls:
 		t.Fatal("control request followed redirect")
 	default:
+	}
+}
+
+func TestAliceMustEnterTheSellersLine(t *testing.T) {
+	client := NewSwapDaemonClient(18902, strings.Repeat("a", 64), "mainnet")
+	request := SwapInitiateRequest{Pair: "eth", Role: "alice", XFGAmount: "1", CounterpartyAmount: "1",
+		Peer: "maker.example:18901", ExpectedPeerKey: strings.Repeat("ab", 32), SwapID: "abc123"}
+	if _, err := client.Initiate(context.Background(), request); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("missing timeouts: %v", err)
+	}
+
+	start := model{currentView: viewCrossSwapPeerKey, crossSwapRole: "alice", inputBuf: strings.Repeat("ab", 32)}
+	afterKey, _ := start.handleCrossSwapInput("enter")
+	asked := afterKey.(model)
+	if asked.currentView != viewCrossSwapSellerOffer {
+		t.Fatalf("view after the key = %v", asked.currentView)
+	}
+	asked.inputBuf = "abc123 500 9000"
+	afterLine, _ := asked.handleCrossSwapInput("enter")
+	reviewed := afterLine.(model)
+	if reviewed.currentView != viewCrossSwapConfirm || reviewed.crossSwapOffer.SwapID != "abc123" ||
+		reviewed.crossSwapOffer.XFGTimeoutHeight != 500 || reviewed.crossSwapOffer.CTRTimeoutBlock != 9000 {
+		t.Fatalf("view %v offer %+v", reviewed.currentView, reviewed.crossSwapOffer)
 	}
 }

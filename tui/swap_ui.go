@@ -32,6 +32,7 @@ type swapMutationMsg struct {
 	swapID       string
 	state        string
 	ourPublicKey string
+	sellerOffer  string
 	err          error
 }
 
@@ -78,7 +79,12 @@ func initiateSwapCmd(client *SwapDaemonClient, request SwapInitiateRequest) tea.
 		ctx, cancel := swapCommandContext()
 		defer cancel()
 		result, err := client.Initiate(ctx, request)
+		offer := ""
+		if request.Role == "bob" && result.XFGTimeoutHeight != 0 {
+			offer = fmt.Sprintf("%s %d %d", result.SwapID, result.XFGTimeoutHeight, result.CTRTimeoutBlock)
+		}
 		return swapMutationMsg{
+			sellerOffer:  offer,
 			method:       "initiate_swap",
 			swapID:       result.SwapID,
 			ourPublicKey: result.OurSwapPubKey,
@@ -162,6 +168,9 @@ func (m model) handleSwapMutation(msg swapMutationMsg) (tea.Model, tea.Cmd) {
 	if msg.method == "initiate_swap" {
 		m.appendLog("Swap initiated: " + msg.swapID)
 		m.appendLog("Our swap public key: " + msg.ourPublicKey)
+		if msg.sellerOffer != "" {
+			m.appendLog("Give the buyer this line: " + msg.sellerOffer)
+		}
 		m.statusMsg = "Swap initiated: " + msg.swapID
 	} else {
 		m.appendLog(fmt.Sprintf("Swap %s succeeded: %s %s", msg.method, msg.swapID, msg.state))
@@ -247,14 +256,24 @@ func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.crossSwapKey = value
-			m.inputBuf = ""
-			m.inputPrompt = fmt.Sprintf(
-				"Review: %s XFG / %s %s on %s as %s\nPeer: %s\nType YES to initiate:",
-				formatAtomicAmount(m.crossSwapXFG, xfgDecimals),
-				formatAtomicAmount(m.crossSwapCtr, m.swapChain.Decimals), m.swapChain.AssetTicker,
-				m.swapChain.Key, m.crossSwapRole, m.crossSwapPeer)
-			m.currentView = viewCrossSwapConfirm
-			return m, nil
+			m.crossSwapOffer = SwapInitiateRequest{}
+			if m.crossSwapRole == "alice" {
+				m.inputBuf = ""
+				m.inputPrompt = "Seller's line (swap ID, XFG timeout height, counterparty timeout block):"
+				m.currentView = viewCrossSwapSellerOffer
+				return m, nil
+			}
+			return m.reviewCrossSwap(), nil
+		})
+	case viewCrossSwapSellerOffer:
+		return m.editField(key, func(value string) (tea.Model, tea.Cmd) {
+			swapID, xfgTimeout, ctrTimeout, err := parseSellerOffer(value)
+			if err != nil {
+				m.statusMsg = err.Error()
+				return m, nil
+			}
+			m.crossSwapOffer = SwapInitiateRequest{SwapID: swapID, XFGTimeoutHeight: xfgTimeout, CTRTimeoutBlock: ctrTimeout}
+			return m.reviewCrossSwap(), nil
 		})
 	case viewCrossSwapConfirm:
 		return m.editField(key, func(value string) (tea.Model, tea.Cmd) {
@@ -271,6 +290,9 @@ func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 				CounterpartyAmount: m.crossSwapCtr,
 				Peer:               m.crossSwapPeer,
 				ExpectedPeerKey:    m.crossSwapKey,
+				SwapID:             m.crossSwapOffer.SwapID,
+				XFGTimeoutHeight:   m.crossSwapOffer.XFGTimeoutHeight,
+				CTRTimeoutBlock:    m.crossSwapOffer.CTRTimeoutBlock,
 			}
 			m.currentView = viewMenu
 			m.swapsUpdating = true
@@ -308,6 +330,17 @@ func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 		})
 	}
 	return m, nil
+}
+
+func (m model) reviewCrossSwap() model {
+	m.inputBuf = ""
+	m.inputPrompt = fmt.Sprintf(
+		"Review: %s XFG / %s %s on %s as %s\nPeer: %s\nType YES to initiate:",
+		formatAtomicAmount(m.crossSwapXFG, xfgDecimals),
+		formatAtomicAmount(m.crossSwapCtr, m.swapChain.Decimals), m.swapChain.AssetTicker,
+		m.swapChain.Key, m.crossSwapRole, m.crossSwapPeer)
+	m.currentView = viewCrossSwapConfirm
+	return m
 }
 
 func (m model) handleActiveSwapsKey(key string) (tea.Model, tea.Cmd) {

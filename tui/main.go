@@ -121,6 +121,7 @@ const (
 	viewCrossSwapCounterpartyAmount
 	viewCrossSwapPeer
 	viewCrossSwapPeerKey
+	viewCrossSwapSellerOffer
 	viewCrossSwapConfirm
 	viewCrossSwapActionID
 	viewCrossSwapActionConfirm
@@ -228,6 +229,7 @@ type model struct {
 	crossSwapCtr    string
 	crossSwapPeer   string
 	crossSwapKey    string
+	crossSwapOffer  SwapInitiateRequest
 	crossSwapAction string
 	crossSwapID     string
 	crossSwapDetail map[string]interface{}
@@ -504,7 +506,8 @@ func (m model) handleSubViewKey(k string) (tea.Model, tea.Cmd) {
 		})
 	case viewCrossSwapChain, viewCrossSwapRole, viewCrossSwapXFGAmount,
 		viewCrossSwapCounterpartyAmount, viewCrossSwapPeer, viewCrossSwapPeerKey,
-		viewCrossSwapConfirm, viewCrossSwapActionID, viewCrossSwapActionConfirm:
+		viewCrossSwapConfirm, viewCrossSwapActionID, viewCrossSwapActionConfirm,
+		viewCrossSwapSellerOffer:
 		return m.handleCrossSwapInput(k)
 	case viewCrossSwapDetail:
 		return m.handleCrossSwapDetailKey(k)
@@ -1305,7 +1308,8 @@ func (m model) View() string {
 		viewCancelOrder, viewLookupAlias, viewRegisterAlias,
 		viewCrossSwapChain, viewCrossSwapRole, viewCrossSwapXFGAmount,
 		viewCrossSwapCounterpartyAmount, viewCrossSwapPeer, viewCrossSwapPeerKey,
-		viewCrossSwapConfirm, viewCrossSwapActionID, viewCrossSwapActionConfirm:
+		viewCrossSwapConfirm, viewCrossSwapActionID, viewCrossSwapActionConfirm,
+		viewCrossSwapSellerOffer:
 		return m.viewInput()
 	case viewNodeInfo:
 		return m.viewNodeDetails()

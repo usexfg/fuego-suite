@@ -37,6 +37,12 @@ Swaps start at block major version 11. New swaps are refused from 179 blocks bef
 
 Run `xfg-swapd` with a wallet RPC (`--wallet-rpc-host`, `--wallet-rpc-port`, `--wallet-rpc-user`, password in `XFG_SWAPD_WALLET_RPC_PASSWORD`) and an encryption key. The seller's wallet funds the notes and pays the fee.
 
+## Starting a swap
+
+The seller of XFG starts first. Their daemon prints one line: the swap ID, the XFG refund height and the counterparty timeout block. The seller gives that line and their swap public key to the buyer.
+
+The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TUI, and enters all of it. The buyer's daemon refuses to join without the two timeouts, and refuses values that do not leave the refund window the protocol requires. `accept` has no step in this flow: the two daemons exchange keys on their own.
+
 ## Limits
 
 - Consensus does not enforce swap fees. Two people who run changed software can skip them.

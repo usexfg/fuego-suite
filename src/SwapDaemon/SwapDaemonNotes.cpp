@@ -12,6 +12,8 @@
 // You should have received a copy of the GNU General Public License
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
+#include "DynamicRingSize.h"
+#include "crypto/crypto.h"
 #include "SwapDaemon/SwapDaemon.h"
 
 #include "SwapDaemon/AdaptorSwap.h"
@@ -165,6 +167,7 @@ bool SwapDaemon::findNotePayment(const SwapParams& params, SwapPayment& payment)
 bool SwapDaemon::noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys) {
   std::vector<RandomOutputEntry> offered;
   if (!m_rpc.getRandomOutputs(amount, NOTE_RING_DECOYS + MAX_SWAP_NOTES, offered)) return false;
+  std::shuffle(offered.begin(), offered.end(), Crypto::random_engine<uint64_t>{});
   decoys.clear();
   for (const RandomOutputEntry& candidate : offered) {
     bool usable = decoys.size() < NOTE_RING_DECOYS;
@@ -182,9 +185,21 @@ bool SwapDaemon::noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std
 
 bool SwapDaemon::buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings) {
   rings.clear();
-  for (const NoteEscrowNote& entry : record.notes) {
-    std::vector<RandomOutputEntry> members;
-    if (!noteDecoys(record, entry.note.terms.amount, members)) return false;
+  std::vector<std::vector<RandomOutputEntry>> decoys(record.notes.size());
+  size_t available = NOTE_RING_DECOYS;
+  for (size_t i = 0; i < record.notes.size(); ++i) {
+    if (!noteDecoys(record, record.notes[i].note.terms.amount, decoys[i])) return false;
+    available = std::min(available, decoys[i].size());
+  }
+  // A wallet payment's inputs share one of the standard ring sizes.
+  size_t size = 0;
+  for (size_t target : CryptoNote::DynamicRingSizeCalculator::getTargetRingSizes()) {
+    if (size == 0 && target <= available) size = target;
+  }
+  if (size < NOTE_RING_MINIMUM) return false;
+  for (size_t n = 0; n < record.notes.size(); ++n) {
+    const NoteEscrowNote& entry = record.notes[n];
+    std::vector<RandomOutputEntry> members(decoys[n].begin(), decoys[n].begin() + size);
     members.push_back({entry.note.globalIndex, entry.note.key});
     std::sort(members.begin(), members.end(), [](const RandomOutputEntry& a, const RandomOutputEntry& b) {
       return a.globalIndex < b.globalIndex;

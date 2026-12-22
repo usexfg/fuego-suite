@@ -340,6 +340,7 @@ bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vect
     const uint64_t paid = sumOf(notes);
     const uint64_t floor = minimumFee(notes.size());
     if (!notes.empty() && inputTotal - paid >= floor) {
+      std::sort(notes.begin(), notes.end());
       payoutAmounts = notes;
       return true;
     }

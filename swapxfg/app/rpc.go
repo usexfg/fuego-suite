@@ -332,20 +332,17 @@ func (c *FuegoClient) GetInfo() (*NodeInfo, error) {
 
 // --- Multi-pair parallel fetch ---
 
-// AllPairData holds fetched data for all active pairs + CD market.
+// AllPairData holds fetched data for all active pairs.
 type AllPairData struct {
 	Offers      map[uint8][]SwapOffer
 	Prices      map[uint8]*SwapPriceResponse
 	Trades      map[uint8][]SwapTrade
 	Books       map[uint8]*OrderBookSnapshot // new P2P orderbook (bids/asks depth)
 	Height      uint64
-	CdOffers    []CdOffer
-	CdPrices    map[uint64]*CdPriceStats // keyed by CD amount tier
 	ExtPrices   *ExternalPrices          // reference USD prices from DeFiLlama
 }
 
-// FetchAll fetches offers, prices, and trades for the given pairs in parallel,
-// plus CD market offers and price stats.
+// FetchAll fetches offers, prices, and trades for the given pairs in parallel.
 // It is rate-limited to 10 calls/second to prevent flooding the daemon.
 func (c *FuegoClient) FetchAll(pairs []uint8) (*AllPairData, error) {
 	if !c.fetchLimiter.Allow() {
@@ -356,7 +353,6 @@ func (c *FuegoClient) FetchAll(pairs []uint8) (*AllPairData, error) {
 		Prices:   make(map[uint8]*SwapPriceResponse),
 		Trades:   make(map[uint8][]SwapTrade),
 		Books:    make(map[uint8]*OrderBookSnapshot),
-		CdPrices: make(map[uint64]*CdPriceStats),
 	}
 
 	var mu sync.Mutex
@@ -430,29 +426,6 @@ func (c *FuegoClient) FetchAll(pairs []uint8) (*AllPairData, error) {
 			mu.Unlock()
 		}()
 	}
-
-	// Fetch CD market offers
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		offers, err := c.GetCdOffers(0)
-		mu.Lock()
-		if err == nil {
-			data.CdOffers = offers
-			// Fetch price stats for each distinct CD amount tier
-			seen := make(map[uint64]bool)
-			for _, o := range offers {
-				if seen[o.CdAmount] {
-					continue
-				}
-				seen[o.CdAmount] = true
-				if ps, err2 := c.GetCdPrice(o.CdAmount); err2 == nil {
-					data.CdPrices[o.CdAmount] = ps
-				}
-			}
-		}
-		mu.Unlock()
-	}()
 
 	wg.Wait()
 

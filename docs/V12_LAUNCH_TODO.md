@@ -2,6 +2,10 @@
 
 Items that must be done, or decided, before v12 (CD activation) goes live. Each entry says what has to change and how to verify it. Source changes need a `CHANGELOG.agent.md` entry.
 
+## Decided
+
+- **CDs cannot be moved before maturity** (owner decision 2026-12-22). The commitment transfer input is refused from v11 and the CD market is off. Hearth Notes come in a later version, with no date. A claim at maturity may pay any address.
+
 ## Must do
 
 ### 0. HEAT spends — DONE 2026-11-19 (plan owner-approved 2026-11-18, before v11)

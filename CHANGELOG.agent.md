@@ -171,6 +171,35 @@ Assumptions:
 | All tasks done | Task 3 open | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
 
 ---
+## CDs stay with their owner until maturity (item 2c, owner decision 2026-12-22)
+
+**Started**: 2026-12-22
+**Agent**: Claude Sonnet 5.6 (Thread OF)
+**Status**: DONE (local commit, not pushed); guardian review outstanding
+**Scope**: `OutputTargets.h`, `tests/CoreTests/CdLockTests.cpp` (new), `swapxfg/app` (CD market view and commands off), docs, the MCP server's model text
+
+Assumptions:
+- The commitment transfer input (tag 0x8) joins the input types refused from v11. The wire type and serialization stay.
+- Settlement already refused a transaction with this input at v11; the type rule now refuses it by name in the pool, the template and blocks.
+- fuegod and the testnet daemon did not start the CD offer relay and the protocol handler did not handle its messages; a test now holds that.
+- A claim at maturity to any address stays allowed. Spending an immature CD stays refused by the ring maturity rule.
+- Left in place, now unreachable from v11: the transfer's ring check, its pool and mixin handling, the relay class and the swap TUI's CD market files.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Refuse input tag 0x8 from v11 | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 2 | Swap TUI: no CD market view, sell, buy or cancel; no CD offer fetch | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 3 | Docs, positions spec section 8, V12 launch list | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 4 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+| 5 | Guardian review | open | | TODO |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS: full `ninja -j2`, Linux x86-64; `go build ./...` in `swapxfg`. The MCP server's built files were edited by hand, not rebuilt | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+| Tests pass | PASS: `cd_lock_tests` 32 / 32; `core_tests`, `heat_e2e_tests` 36 / 36, `go test ./app`; other ctest failures only `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` (need network); 6 of 6 mutants caught | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+| All tasks done | Task 5 open | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
+
+---
 ## SLH-DSA signatures for positions (spec 2026-12-22, step 1)
 
 **Started**: 2026-12-22

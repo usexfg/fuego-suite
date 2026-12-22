@@ -74,7 +74,8 @@ inline bool retiredOutputType(const TransactionOutputTarget& target) {
 
 inline bool retiredInputType(const TransactionInput& input) {
   return boost::get<TransactionInputUnified>(&input) != nullptr ||
-         boost::get<TransactionInputSwapEscrow>(&input) != nullptr;
+         boost::get<TransactionInputSwapEscrow>(&input) != nullptr ||
+         boost::get<TransactionInputCommitmentTransfer>(&input) != nullptr;
 }
 
 inline bool transactionRetiredTypesAllowedAt(const TransactionPrefix& tx, uint8_t blockMajorVersion) {

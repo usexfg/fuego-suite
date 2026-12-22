@@ -12,7 +12,6 @@ Unified TUI for atomic swaps using adaptor signatures on the XFG side.
 
 - **Multi-chain support**: SOL, ETH, XMR, BCH
 - **Adaptor signatures**: Privacy-preserving atomic swaps
-- **CD market**: Confidential Deposits trading
 - **Orderbook & charts**: Real-time market data
 - **Browser bridges**: MetaMask (ETH), Phantom (SOL)
 - **Interactive setup**: Wizard prompts for all settings when run without flags
@@ -43,8 +42,7 @@ Unified TUI for atomic swaps using adaptor signatures on the XFG side.
 
 | Command | Description |
 |---------|-------------|
-| `pair <name>` | Switch pair (sol, eth, xmr, bch, cd) |
-| `c` | Jump to CD market |
+| `pair <name>` | Switch pair (sol, eth, xmr, bch) |
 | `connect metamask` | Open ETH bridge |
 | `connect phantom` | Open SOL bridge |
 | `connect bch` | Connect Electron Cash |
@@ -65,7 +63,6 @@ swapxfg/
     ├── wallet.go   # Wallet RPC client
     ├── bridge.go   # MetaMask/Phantom bridge
     ├── pairs.go    # Pair definitions
-    └── cd_*.go     # CD market components
 ```
 
 ## Protocol

@@ -220,9 +220,6 @@ func PairShort(pair uint8) string {
 // PairFromString returns the pair ID for a string name, or 255 if unknown.
 // Catalog keys and symbols win; the legacy table is the fallback.
 func PairFromString(s string) uint8 {
-	if s == "cd" || s == "CD" {
-		return PairCD
-	}
 	for _, p := range CurrentPairs() {
 		e, ok := SwapChainInfo(p)
 		if !ok {
@@ -277,11 +274,8 @@ func TradingViewSymbol(pair uint8) string {
 }
 
 // HotkeyPair maps a digit hotkey to the pair at that position in the active
-// pair list ('0' = first), so hotkeys track the dynamic catalog ('c' stays CD).
+// pair list ('0' = first), so hotkeys track the dynamic catalog.
 func HotkeyPair(r rune) uint8 {
-	if r == 'c' {
-		return PairCD
-	}
 	if r < '0' || r > '9' {
 		return 255
 	}

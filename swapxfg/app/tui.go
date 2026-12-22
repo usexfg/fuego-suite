@@ -21,13 +21,11 @@ type tuiModel struct {
 
 	width, height int
 
-	activeView int   // ViewMarkets, ViewCD, ViewStatus
+	activeView int   // ViewMarkets, ViewStatus
 	activePair uint8 // used in ViewMarkets
 
 	data      *AllPairData
 	connected bool
-
-	cdMarket CdMarketModel
 
 	// Browser bridge
 	bridge  *BridgeServer
@@ -138,12 +136,10 @@ func newTuiModel(cfg Config) tuiModel {
 		daemonStatusAddr: daemonAddr,
 		bridgeAttempted:  make(map[uint8]bool),
 		data: &AllPairData{
-			Offers:   make(map[uint8][]SwapOffer),
-			Prices:   make(map[uint8]*SwapPriceResponse),
-			Trades:   make(map[uint8][]SwapTrade),
-			CdPrices: make(map[uint64]*CdPriceStats),
+			Offers: make(map[uint8][]SwapOffer),
+			Prices: make(map[uint8]*SwapPriceResponse),
+			Trades: make(map[uint8][]SwapTrade),
 		},
-		cdMarket: newCdMarketModel(),
 		cursorOn: true,
 	}
 	if cfg.WalletRPC != "" {
@@ -280,8 +276,6 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.connected = true
 			m.lastErr = ""
 			m.data = msg.data
-			m.cdMarket.offers = msg.data.CdOffers
-			m.cdMarket.prices = msg.data.CdPrices
 		}
 		if msg.balance != nil {
 			m.balance = msg.balance
@@ -390,7 +384,7 @@ func (m tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		return m, m.fetchData()
 	case "?":
-		m.statusMsg = "m:markets  c:CD  s:status  ↑↓:pair  t:chart(ref)  l:candle/line  /:cmd  r:refresh  q:quit"
+		m.statusMsg = "m:markets  s:status  ↑↓:pair  t:chart(ref)  l:candle/line  /:cmd  r:refresh  q:quit"
 	}
 
 	// Sidebar view navigation
@@ -398,8 +392,6 @@ func (m tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "m":
 		m.activeView = ViewMarkets
 		return m, m.autoBridgeCmd(m.activePair)
-	case "c":
-		m.activeView = ViewCD
 	case "s":
 		m.activeView = ViewStatus
 	}
@@ -408,8 +400,6 @@ func (m tuiModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.activeView {
 	case ViewMarkets:
 		return m.handleMarketsKey(k)
-	case ViewCD:
-		return m.handleCDKey(k)
 	case ViewStatus:
 		// no special keys
 	}
@@ -444,20 +434,6 @@ func (m tuiModel) handleMarketsKey(k string) (tea.Model, tea.Cmd) {
 					return m, m.autoBridgeCmd(m.activePair)
 				}
 			}
-		}
-	}
-	return m, nil
-}
-
-func (m tuiModel) handleCDKey(k string) (tea.Model, tea.Cmd) {
-	switch k {
-	case "up":
-		m.cdMarket.moveUp()
-	case "down":
-		m.cdMarket.moveDown()
-	case "enter":
-		if o := m.cdMarket.selectedOffer(); o != nil {
-			m.statusMsg = fmt.Sprintf("accept offer %s (enter: confirm <addr> <amt> <pair>)", o.OfferID[:min(12, len(o.OfferID))])
 		}
 	}
 	return m, nil
@@ -521,9 +497,6 @@ func (m *tuiModel) handleCommand(cmd string) tea.Cmd {
 	case "markets":
 		m.activeView = ViewMarkets
 		m.statusMsg = "Markets"
-	case "cd":
-		m.activeView = ViewCD
-		m.statusMsg = "CD Market"
 	case "status":
 		m.activeView = ViewStatus
 		m.statusMsg = "Status"
@@ -532,11 +505,8 @@ func (m *tuiModel) handleCommand(cmd string) tea.Cmd {
 	case "connect":
 		return m.handleBridgeCmd(parts)
 
-	// ── Sell XFG or CD ──
+	// ── Sell XFG ──
 	case "sell":
-		if len(parts) >= 2 && parts[1] == "cd" {
-			return m.handleSellCDCmd(parts)
-		}
 		return m.handleSwapCmd(parts)
 
 	// ── P2P order entry form ──
@@ -570,16 +540,13 @@ func (m *tuiModel) handleCommand(cmd string) tea.Cmd {
 	case "eth":
 		return m.handleEthCmd(parts)
 
-	case "accept_cd":
-		return m.handleAcceptCDCmd(parts)
-
 	// ── Cancel ──
 	case "cancel":
 		return m.handleCancelCmd(parts)
 
 	// ── Help ──
 	case "help":
-		m.statusMsg = "swap <amt> | order | cancelorder <id> | myorders | tv | pair <name> | m:c:s | legend | connect | q:quit"
+		m.statusMsg = "swap <amt> | order | cancelorder <id> | myorders | tv | pair <name> | m:s | legend | connect | q:quit"
 	case "legend":
 		m.statusMsg = "Ticker: ETH 214,000 ($2140) → rate=on-chain XFG/ETH (TWAP), ($)=DeFiLlama ref USD"
 
@@ -869,50 +836,6 @@ func (m *tuiModel) handleEthCmd(parts []string) tea.Cmd {
 	}
 }
 
-func (m *tuiModel) handleSellCDCmd(parts []string) tea.Cmd {
-	if len(parts) < 4 || parts[1] != "cd" {
-		m.statusMsg = "usage: sell cd <key_image> <ask_price_xfg>"
-		return nil
-	}
-	if m.wallet == nil {
-		m.statusMsg = "no wallet connected"
-		return nil
-	}
-	keyImage := parts[2]
-	askAtomic, err := parseAmountAtomic(parts[3], 1e7)
-	if err != nil {
-		m.statusMsg = "invalid ask price: " + err.Error()
-		return nil
-	}
-	return func() tea.Msg {
-		return statusUpdateMsg{text: fmt.Sprintf("sell cd: key_image=%s ask=%.7f XFG (signing not yet wired)", keyImage, float64(askAtomic)/1e7)}
-	}
-}
-
-func (m *tuiModel) handleAcceptCDCmd(parts []string) tea.Cmd {
-	var offerID string
-	if len(parts) >= 2 {
-		offerID = parts[1]
-	} else if o := m.cdMarket.selectedOffer(); o != nil {
-		offerID = o.OfferID
-	} else {
-		m.statusMsg = "usage: accept_cd <offer_id> (or select in CD tab)"
-		return nil
-	}
-	if m.wallet == nil {
-		m.statusMsg = "no wallet connected"
-		return nil
-	}
-	client := m.client
-	return func() tea.Msg {
-		resp, err := client.AcceptCdOffer(offerID, "")
-		if err != nil {
-			return statusUpdateMsg{text: "accept_cd failed: " + err.Error()}
-		}
-		return statusUpdateMsg{text: fmt.Sprintf("partial tx ready (expires blk %d): %s...", resp.ExpiresAt, resp.PartialTx[:min(20, len(resp.PartialTx))])}
-	}
-}
-
 func (m *tuiModel) handleCancelCmd(parts []string) tea.Cmd {
 	if len(parts) < 2 {
 		m.statusMsg = "usage: cancel <offer_id>"
@@ -973,8 +896,6 @@ func (m tuiModel) View() string {
 		switch m.activeView {
 		case ViewMarkets:
 			mainArea = m.renderMarketsContent(mainW, mainH)
-		case ViewCD:
-			mainArea = RenderCdMarket(&m.cdMarket, mainW, mainH)
 		case ViewStatus:
 			mainArea = RenderDaemonStatus(m.daemonStatus, m.daemonLastErr, mainW, mainH)
 		}

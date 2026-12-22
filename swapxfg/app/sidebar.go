@@ -11,7 +11,6 @@ type SidebarView = int
 
 const (
 	ViewMarkets SidebarView = iota
-	ViewCD
 	ViewStatus
 )
 
@@ -19,8 +18,6 @@ func viewLabel(v SidebarView) string {
 	switch v {
 	case ViewMarkets:
 		return "Markets"
-	case ViewCD:
-		return "CD Market"
 	case ViewStatus:
 		return "Status"
 	default:
@@ -32,8 +29,6 @@ func viewHotkey(v SidebarView) string {
 	switch v {
 	case ViewMarkets:
 		return "M"
-	case ViewCD:
-		return "C"
 	case ViewStatus:
 		return "S"
 	default:
@@ -41,7 +36,7 @@ func viewHotkey(v SidebarView) string {
 	}
 }
 
-var sidebarViews = []SidebarView{ViewMarkets, ViewCD, ViewStatus}
+var sidebarViews = []SidebarView{ViewMarkets, ViewStatus}
 
 func RenderSidebar(
 	activeView SidebarView,

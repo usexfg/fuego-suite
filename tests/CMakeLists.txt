@@ -713,6 +713,15 @@ target_link_libraries(ring_rule_tests PRIVATE
 add_test(NAME ring_rule_tests COMMAND ring_rule_tests)
 set_tests_properties(ring_rule_tests PROPERTIES TIMEOUT 600)
 
+# Commitment transfers are refused from v11.
+add_executable(cd_lock_tests CoreTests/CdLockTests.cpp)
+target_include_directories(cd_lock_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cd_lock_tests PRIVATE
+    Rpc CryptoNoteCore P2P Http Crypto Common Logging System Serialization
+    upnpc-static ${Boost_LIBRARIES})
+add_test(NAME cd_lock_tests COMMAND cd_lock_tests)
+set_tests_properties(cd_lock_tests PROPERTIES TIMEOUT 600)
+
 # Every output key is a prime-order point from v11.
 add_executable(output_key_tests CoreTests/OutputKeyTests.cpp)
 target_include_directories(output_key_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)

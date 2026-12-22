@@ -293,7 +293,6 @@ Uses adaptor signatures for trustless P2P swaps (no intermediary).
 - ETH/XFG — Ethereum ↔ Fuego
 - XMR/XFG — Monero ↔ Fuego
 - BCH/XFG — Bitcoin Cash ↔ Fuego
-- CD/XFG  — Commitment Deposit ↔ Fuego (secondary market for CDs)
 
 ## Swap Flow (Adaptor Signatures)
 1. Maker creates order with adaptor public key
@@ -712,7 +711,7 @@ export const TOKEN_MODEL = `# Fuego Token & Economic Model
 3. Interest accrues from swap fee pool (volume-based yield)
 4. At maturity, spend TransactionInputCommitmentSpend to unlock + claim interest
 5. Early withdrawal not possible (by consensus rule)
-6. CDs can be traded on secondary market via swapxfg CD/XFG orderbook
+6. CDs stay with their owner until maturity and cannot be traded before then
 
 ## HEAT / Burn2Mint Flow
 1. User creates HEAT burn transaction (marks XFG as burned, irreversible)

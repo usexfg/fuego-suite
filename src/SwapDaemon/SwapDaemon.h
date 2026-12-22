@@ -469,6 +469,7 @@ public:
   bool recordNoteFeeTransaction(const std::string& swapId, const Crypto::Hash& txHash);
   bool settleNoteFee(SwapStateMachine& sm);
   bool claimNotes(SwapStateMachine& sm);
+  bool resendNoteClaim(SwapStateMachine& sm, IChainClient* client);
   bool settleNoteSpend(SwapStateMachine& sm, const std::string& txId, const std::string& txHex, SwapState settled);
   bool refundNoteEscrow(SwapStateMachine& sm);
   bool advanceCooperativeNoteRefund(SwapStateMachine& sm);

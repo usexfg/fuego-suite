@@ -55,6 +55,8 @@ For releases: a release that raises the fee floor has to announce its upgrade he
 
 ## When the daemon stops and asks you
 
+A restart needs nothing from you. A claim that was noted and possibly not sent is sent again while there is time left before the refund height, and a saved transaction is broadcast as it stands. If your wallet answers that it sent nothing (not enough funds, for example), the daemon tries again by itself. It asks you only when it cannot tell whether a payment left.
+
 The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. Running it when a payment was sent makes the daemon pay twice.
 
 For a counterparty lock:

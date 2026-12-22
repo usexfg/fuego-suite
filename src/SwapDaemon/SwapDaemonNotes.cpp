@@ -636,6 +636,29 @@ bool SwapDaemon::settleNoteFee(SwapStateMachine& sm) {
   return true;
 }
 
+bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
+  SwapParams& params = sm.params();
+  const SwapParams terms = counterChainTerms(params);
+  if (client->hasConfirmedClaim(terms))
+    return sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) && m_db.saveSwap(sm);
+  uint32_t height = 0;
+  if (!m_rpc.getHeight(height) || params.noteEscrow.refundHeight <= height ||
+      params.noteEscrow.refundHeight - height <= MIN_CLAIM_RUNWAY_BLOCKS)
+    return false;
+  const std::string late = client->claimDeadlineError(terms);
+  if (!late.empty()) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": not claiming again: " << late;
+    return false;
+  }
+  const ChainClientResult result = client->claim(terms);
+  if (!result.success || result.txId.empty()) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": the claim is still unconfirmed: " << result.error;
+    return false;
+  }
+  const std::string claimTxId = result.txId;
+  return saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) { latest.params().ctrClaimTxId = claimTxId; });
+}
+
 bool SwapDaemon::claimNotes(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   if (params.escrowClaimTxHex.empty()) {

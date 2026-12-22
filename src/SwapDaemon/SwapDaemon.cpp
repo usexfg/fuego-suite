@@ -1982,6 +1982,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     }
     if (params.ctrClaimAttempted) {
       if (params.ctrClaimTxId.empty()) {
+        if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) return resendNoteClaim(sm, client);
         m_logger(Logging::ERROR)
           << "  CTR claim outcome unresolved; inspect the counterparty chain before retry";
         return false;
@@ -2332,6 +2333,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
       m_logger(Logging::INFO) << "  SPV path: Bob CTR claim submitted " << claimTxId;
       return true;  // reload the persisted claim before verifying either leg
     } else if (params.ctrClaimTxId.empty()) {
+      if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) return resendNoteClaim(sm, client);
       m_logger(Logging::ERROR)
         << "  SPV claim may have been submitted but no txid was recorded; "
            "manual CTR reconciliation required";

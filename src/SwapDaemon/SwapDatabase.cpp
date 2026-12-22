@@ -17,6 +17,8 @@
 #include <fstream>
 #include <sstream>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/types.h>
 #ifdef _WIN32
 #include <filesystem>
@@ -58,6 +60,19 @@ std::string SwapDatabase::swapFilePath(const std::string& swapId) const {
 
 std::string SwapDatabase::archiveFilePath(const std::string& swapId) const {
   return m_archiveDir + "/" + swapId + ".json";
+}
+
+static bool flushToDisk(const std::string& path) {
+#ifdef _WIN32
+  (void)path;
+  return true;
+#else
+  const int file = open(path.c_str(), O_RDONLY);
+  if (file < 0) return false;
+  const bool flushed = fsync(file) == 0;
+  close(file);
+  return flushed;
+#endif
 }
 
 bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
@@ -125,7 +140,7 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
     ofs << json;
     ofs.close();
 
-    if (ofs.fail()) {
+    if (ofs.fail() || !flushToDisk(tmpPath)) {
       return false;
     }
 
@@ -139,6 +154,8 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
       std::remove(tmpPath.c_str());
       return false;
     }
+
+    if (!flushToDisk(sm.isTerminal() ? m_archiveDir : m_swapsDir)) return false;
 
     if (sm.isTerminal()) {
       // Archive was committed first. A failed unlink is harmless because

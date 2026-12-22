@@ -1246,8 +1246,9 @@ set_property(TARGET PaymentGateService PROPERTY OUTPUT_NAME "unified")
 set_property(TARGET Daemon PROPERTY OUTPUT_NAME "fuegod")
 
 # F1: walks a node's chain and reports subaddress extras the current rules
-# refuse, every 0x06 / 0x09 field and every commitment output.
-add_library(ChainScanFindings STATIC ChainScan/ChainScanFindings.cpp ChainScan/ChainScanner.cpp ChainScan/LocalBlockSource.cpp)
+# refuse, every 0x06 / 0x09 field and every commitment output. With
+# --verify-ring-signatures it re-verifies every KeyInput of a local data directory.
+add_library(ChainScanFindings STATIC ChainScan/ChainScanFindings.cpp ChainScan/ChainScanner.cpp ChainScan/LocalBlockSource.cpp ChainScan/RingSignatureVerifier.cpp)
 target_link_libraries(ChainScanFindings PUBLIC CryptoNoteCore Serialization Common Crypto)
 add_executable(ChainScan ChainScan/main.cpp)
 target_link_libraries(ChainScan PRIVATE

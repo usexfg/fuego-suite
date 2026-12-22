@@ -5,7 +5,9 @@
 // fuego-chainscan: walks a node's chain, from its data directory or over RPC, and prints every transaction a
 // node built from this tree would refuse for its subaddress extra, every parsed
 // 0x06 / 0x09 field, and every commitment output. Exit status: 0 nothing found,
-// 1 findings, 2 the scan could not complete.
+// 1 findings, 2 the scan could not complete. With --verify-ring-signatures: 0 the whole stored chain was
+// checked and nothing failed, 1 a ring failure, 2 the verification could not complete, 3 nothing failed
+// in a run that checked only part of the chain.
 
 #include <cstdint>
 #include <cstdlib>
@@ -28,6 +30,7 @@
 
 #include "ChainScanner.h"
 #include "LocalBlockSource.h"
+#include "RingSignatureVerifier.h"
 
 using namespace CryptoNote;
 
@@ -40,11 +43,14 @@ struct ScanOptions {
   std::string dataDir;
   uint32_t fromHeight = 0;
   uint32_t toHeight = UINT32_MAX;
+  bool verifyRingSignatures = false;
+  unsigned threads = 0;
 };
 
 
 void printUsage() {
-  std::cerr << "usage: fuego-chainscan (--data-dir PATH | [--daemon-address HOST:PORT]) [--testnet] [--from HEIGHT] [--to HEIGHT]\n";
+  std::cerr << "usage: fuego-chainscan (--data-dir PATH | [--daemon-address HOST:PORT]) [--testnet] [--from HEIGHT] [--to HEIGHT]\n"
+            << "       fuego-chainscan --data-dir PATH --verify-ring-signatures [--threads N] [--testnet] [--from HEIGHT] [--to HEIGHT]\n";
 }
 
 uint32_t parseHeight(const std::string& text) {
@@ -86,12 +92,22 @@ ScanOptions parseOptions(int argc, char** argv) {
       options.fromHeight = parseHeight(argv[++i]);
     } else if (arg == "--to" && hasValue) {
       options.toHeight = parseHeight(argv[++i]);
+    } else if (arg == "--verify-ring-signatures") {
+      options.verifyRingSignatures = true;
+    } else if (arg == "--threads" && hasValue) {
+      options.threads = parseHeight(argv[++i]);
     } else {
       throw std::invalid_argument("unknown or incomplete option: " + arg);
     }
   }
   if (!options.dataDir.empty() && addressGiven) {
     throw std::invalid_argument("--data-dir and --daemon-address are alternatives");
+  }
+  if (options.verifyRingSignatures && options.dataDir.empty()) {
+    throw std::invalid_argument("--verify-ring-signatures reads a local data directory: give --data-dir");
+  }
+  if (options.threads != 0 && !options.verifyRingSignatures) {
+    throw std::invalid_argument("--threads applies to --verify-ring-signatures");
   }
   if (options.testnet && !addressGiven) {
     options.port = static_cast<uint16_t>(RPC_DEFAULT_PORT_TESTNET);
@@ -166,6 +182,11 @@ int main(int argc, char** argv) {
   try {
     Logging::ConsoleLogger logger(Logging::ERROR);
     const Currency currency = CurrencyBuilder(logger).testnet(options.testnet).currency();
+    if (options.verifyRingSignatures) {
+      return runRingSignatureVerification(options.dataDir, currency,
+                                          VerifyOptions{options.fromHeight, options.toHeight, options.threads}, std::cout,
+                                          std::cerr);
+    }
     System::Dispatcher dispatcher;
     HttpClient client(dispatcher, options.host, options.port);
     RpcBlockSource rpcSource(client, currency);

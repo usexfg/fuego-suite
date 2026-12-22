@@ -141,3 +141,42 @@ blocks=<chain height> transactions=<count>
 ```
 
 Any `height=... finding=refused-before-v11`, `coinbase-not-plain` or `first-tx-unbalanced` line, or a `<finding>=<count>` entry in the totals line, ends the run with exit status 1. Exit status 2 means the scan could not finish. The older findings (`0x06`, `0x09`, `commitment-output`, `rejected`) use the same output and exit codes; for this refusal only the three above matter.
+
+## Verifying the ring signatures of a data directory
+
+`fuego-chainscan --verify-ring-signatures` is an independent audit of the ring signatures stored in a data directory. It re-verifies every `KeyInput` of a stopped node's `blocks.dat`. It starts no node and opens `blocks.dat` and `blockindexes.dat` for reading only.
+
+```
+fuego-chainscan --data-dir ~/.fuego --verify-ring-signatures [--threads N] [--from HEIGHT] [--to HEIGHT]
+```
+
+The stored chain must hold together before an input is checked. Each of these ends the run with exit status 2 and names the height:
+
+- block 0 is not the genesis block of the network;
+- a block's `previousBlockHash` is not the hash of the stored block before it;
+- a block does not store as many transactions as it lists, or a stored transaction does not hash to its entry in `transactionHashes`;
+- on mainnet, a stored block does not hash to the built-in checkpoint of its height. Testnet has no checkpoints, as in the node.
+
+Per input it checks, in this order:
+
+| Failure | Meaning |
+|---------|---------|
+| `ring-member-unresolved` | A ring member is not an output of an earlier block with the input's amount: no outputs of that amount, an index beyond the stored outputs, or a member created in the spending block or later |
+| `key-image-invalid` | The key image is not in the prime-order group (`l * image` is not the identity), the test `check_tx_input` applies |
+| `ring-signature-invalid` | `Crypto::check_ring_signature` over the transaction prefix hash, the key image and the resolved ring keys returns false |
+| `key-image-reused` | The key image was already spent by an earlier input (any key-image input type), at the height named in the detail |
+
+Each failure prints one line on stdout: `height=H block=<block hash> tx=<txid> input=<index> failure=<name> detail="..."`. The last line is `blocks=... transactions=... key_inputs=...`, one `<failure>=<count>` entry per failure kind found, then `checkpoints_matched=... tip_height=... tip_hash=...`. The tip is the last block that `blockindexes.dat` lists. Compare it with the node's own tip to confirm that the directory holds the chain you expect. A run that checked only part of the chain (`--from` above 0, or `--to` below the tip) adds `partial range_checked=A-B stored_range=0-T`.
+
+| Exit status | Meaning |
+|-------------|---------|
+| 0 | Every block that `blockindexes.dat` lists was checked and nothing failed |
+| 1 | At least one failure, in a full or a partial run |
+| 2 | The verification could not complete: missing, short, unparsable or unlinked data |
+| 3 | Nothing failed, but only part of the chain was checked |
+
+Bytes in `blocks.dat` after the last listed block are not read. The run prints a warning with their count and keeps its exit status, because a node that popped blocks leaves such bytes. A `blockindexes.dat` whose count was lowered looks the same, so check the warning against the tip height.
+
+The scan has two passes. The first reads the chain from height 0 up to `--to` on one thread, checks the linkage and builds the per-amount output table and the key-image table, because a ring member and a key-image reuse depend on every earlier block. The second verifies heights `--from` to `--to` on `--threads` threads (default: the number of cores) in chunks of 128 blocks. Progress goes to stderr about every two seconds and names the lowest height below which every block is done (`resume with --from H`). After an interruption, run again with that `--from`: the resumed run does not check the ring signatures of the earlier blocks, says so, and exits 3 at best. The first pass is repeated on every run. Memory holds one entry per key output (36 bytes) and one per key image.
+
+Not checked: the time-lock of the outputs a ring uses, input types other than `KeyInput` (multisignature, commitment and escrow inputs are not signature-checked; their key images do count toward reuse), and the per-amount output model of chains that carry hidden-amount outputs (v12). The fields `blocks.dat` keeps beside each block (height, sizes, difficulty, coins, output indexes) are not verified. No later block links to the tip and testnet has no checkpoints, so a change to the tip's header shows only in `tip_hash`.

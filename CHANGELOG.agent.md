@@ -8117,3 +8117,33 @@ Started 2026-12-16. Branch `claude/chainscan-heatwave`. Scope: `src/CryptoNoteCo
 | Tests pass | `chain_scan_findings_tests` 32/32; `fuego-chainscan --testnet --data-dir` on a stored 5-block chain: exit 1 with one `first-tx-unbalanced`, `--from 3`: exit 0, missing directory: exit 2 |
 | All tasks done | rows 1-6 |
 | Signed | Claude Sonnet 5.5 (Thread H), 2026-12-16 |
+
+## fuego-chainscan ring signature verification
+
+Started 2026-12-22. Branch `claude/chainscan-heatwave`. Scope: `src/ChainScan/{RingSignatureVerifier.h,RingSignatureVerifier.cpp,LocalBlockSource.h,LocalBlockSource.cpp,main.cpp}`, `src/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/UnitTests/RingSignatureVerifierTest.cpp`, `docs/plans/v10-refusal-set.md`.
+
+Reason: an independent audit of the ring signatures stored in a data directory.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `--verify-ring-signatures` with `--data-dir`, `--threads`, `--from`, `--to`: pass one builds the per-amount key-output table and the key-image table from height 0, pass two re-verifies every `KeyInput` on a thread pool (member resolution per amount and order, key-image group check, `Crypto::check_ring_signature`, key-image reuse), prints height, block hash, txid and input index per failure, exits 1 on any failure, 2 on an incomplete run (exit status 3 is row 10) | Claude Sonnet 5.5 and Claude Sonnet 5.6 (Thread CZ) | 2026-12-22 | DONE |
+| 2 | Progress to stderr with the lowest fully verified height as `resume with --from H`; resume skips verified blocks but keeps their key images in the reuse check. `LocalBlockSource` serializes file reads with a mutex and gains `blockEntryAt` for the workers | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 3 | Tests (`RingSignatureVerifierTest`, 16, in `chain_scan_findings_tests`): chains written in the node's `blocks.dat` format with real ring signatures from `constructTransaction`: honest chain with 1 and 4 threads reports nothing; zeroed signatures, garbage signatures, a spend altered after signing, a second input forged, an index beyond the outputs, a member created after the spend, an amount without outputs, a key image outside the group, a reused key image, `--from`, `--to`, progress text, exit status 0, 1 and 2 | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 4 | Mutation proof, each restored after: signature check disabled (7 tests fail), earlier-output check dropped (1), key-image group check dropped (1), reuse not recorded (2), reuse filter by `--from` dropped (1), `--to` ignored (1) | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 5 | `docs/plans/v10-refusal-set.md`: command, failure kinds, output and exit codes, resume, limits | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 7 | Fix in `LocalBlockSource` (found by running the scan on a data directory a real core wrote): `Blockchain::BlockEntry::transactions[0]` is the coinbase, and `readBlock` handed it out again as a regular transaction, so `--data-dir` scans counted every coinbase twice and balance-checked it as the first regular transaction. It now skips entry 0 and refuses a stored block with no entries. The synthetic chains in `LocalBlockSourceTest` omitted that entry and now include it; new test `TheCoinbaseEntryOfAStoredBlockIsNotHandedOutAsARegularTransaction`; with the fix reverted 30 of the 62 tests fail | Claude Sonnet 5.5 and Claude Sonnet 5.6 (Thread CZ) | 2026-12-22 | DONE |
+| 8 | End to end on real node files: a data directory written by a real core, with one invalid spend, gives the expected line and exit status | Claude Sonnet 5.5 and Claude Sonnet 5.6 (Thread CZ) | 2026-12-22 | DONE |
+| 9 | The stored chain must hold together: block 0 is the network's genesis block, each `previousBlockHash` is the hash of the block before it, stored transactions match `transactionHashes` in number and hash, and mainnet blocks match the built-in `CHECKPOINTS`; any mismatch is exit 2 and names the height | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 10 | Exit 0 is only a full clean scan: `--from` above 0 or `--to` below the tip prints `partial` with the range and exits 3 when nothing failed; a resumed run says the earlier range is not checked; the totals line carries `checkpoints_matched`, `tip_height` and `tip_hash`; bytes in `blocks.dat` after the last listed block are a warning with their count, not an error, because `SwappedVector::pop_back` leaves them | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 11 | A ring member created in the spending block is refused | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 12 | Tests: 13 more in `RingSignatureVerifierTest`, one per rule of rows 9-11, including a block popped with `SwappedVector::pop_back` | Claude Sonnet 5.5 (Thread CZ) | 2026-12-22 | DONE |
+| 13 | Mutation proof for rows 9-11, each restored after: previous-hash link (1 test fails), genesis (1), transaction hash (1), transaction count (test binary crashes in the count test), checkpoint mismatch (2), built-in checkpoints not loaded (1), checkpoint count (1), same-block member (1), tip printed from the range end (1), `--from` ignored by the partial test (2), `--to` ignored by it (1), partial exits 0 (1), unchecked-range notice (1), unindexed bytes not measured (2). The row 4 mutations re-run on the final tree: signature check 8, earlier-output check 2, group check 1, reuse not recorded 2, reuse filter 1, `--to` 2 | Claude Sonnet 5.6 (Thread CZ) | 2026-12-22 | DONE |
+| 14 | `docs/plans/v10-refusal-set.md`: the new checks, exit status 3, the totals line and the limits | Claude Sonnet 5.6 (Thread CZ) | 2026-12-22 | DONE |
+| 6 | Run on the real mainnet data directory | owner/operator | - | TODO |
+
+| Gate | Result |
+|------|--------|
+| Build compiles | `ninja chain_scan_findings_tests fuego-chainscan` in `build`: clean |
+| Tests pass | `chain_scan_findings_tests` 62 of 62 (32 earlier, 30 new); `ctest -R chain_scan` passed |
+| All tasks done | rows 1-5 and 7-14 DONE; row 6 TODO for the owner |
+| Signed | Claude Sonnet 5.5 and Claude Sonnet 5.6 (Thread CZ), 2026-12-22 |

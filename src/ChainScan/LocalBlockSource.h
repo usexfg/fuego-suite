@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,8 @@ public:
   Crypto::Hash hashAt(uint32_t height) override;
 
   uint64_t blockCount() const { return m_itemSizes.size(); }
+  block_complete_entry blockEntryAt(uint64_t height) { return readBlock(height); }
+  uint64_t unindexedBytes() const { return m_unindexedBytes; }
 
 private:
   block_complete_entry readBlock(uint64_t height);
@@ -32,8 +35,11 @@ private:
 
   const Currency& m_currency;
   std::ifstream m_items;
+  std::mutex m_readMutex;
   std::vector<uint32_t> m_itemSizes;
   std::vector<uint64_t> m_itemOffsets;
+  uint64_t m_indexedBytes = 0;
+  uint64_t m_unindexedBytes = 0;
   std::map<std::string, uint64_t> m_heightsByHash;
 };
 

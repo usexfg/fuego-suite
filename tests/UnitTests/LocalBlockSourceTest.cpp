@@ -117,6 +117,10 @@ protected:
       entry.block_cumulative_size = 1;
       entry.cumulative_difficulty = height + 1;
       entry.already_generated_coins = height;
+      Blockchain::TransactionEntry coinbaseEntry;
+      coinbaseEntry.tx = entry.bl.baseTransaction;
+      coinbaseEntry.m_global_output_indexes = {static_cast<uint32_t>(height)};
+      entry.transactions.push_back(coinbaseEntry);
       if (height == 2) {
         Blockchain::TransactionEntry transaction;
         transaction.tx = unbalancedSpend();
@@ -150,6 +154,16 @@ TEST_F(LocalBlockSourceTest, ReadsTheBlocksTheNodeStored) {
   EXPECT_EQ(batch.chainHeight, 5u);
   ASSERT_EQ(batch.blocks.size(), 4u);
   EXPECT_EQ(batch.blocks[1].txs.size(), 1u);
+}
+
+TEST_F(LocalBlockSourceTest, TheCoinbaseEntryOfAStoredBlockIsNotHandedOutAsARegularTransaction) {
+  writeChain(5);
+  LocalBlockSource source(directory.string(), currency);
+  const BlockBatch batch = source.blocksFrom(currency.genesisBlockHash());
+  ASSERT_EQ(batch.blocks.size(), 5u);
+  for (size_t height = 0; height < batch.blocks.size(); ++height) {
+    EXPECT_EQ(batch.blocks[height].txs.size(), height == 2 ? 1u : 0u);
+  }
 }
 
 TEST_F(LocalBlockSourceTest, ScansAStoredChainAndFindsTheUnbalancedFirstTransaction) {

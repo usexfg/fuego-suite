@@ -89,9 +89,12 @@ LocalBlockSource::LocalBlockSource(const std::string& dataDir, const Currency& c
     offset += size;
   }
   m_items.seekg(0, std::ios::end);
-  if (static_cast<uint64_t>(m_items.tellg()) < offset) {
+  const uint64_t fileSize = static_cast<uint64_t>(m_items.tellg());
+  if (fileSize < offset) {
     throw std::runtime_error(itemsPath + " is shorter than blockindexes.dat describes");
   }
+  m_indexedBytes = offset;
+  m_unindexedBytes = fileSize - offset;
   m_items.seekg(0);
 }
 
@@ -100,20 +103,26 @@ block_complete_entry LocalBlockSource::readBlock(uint64_t height) {
     throw std::runtime_error("height " + std::to_string(height) + " is beyond the stored chain");
   }
   BinaryArray raw(m_itemSizes[height]);
-  m_items.clear();
-  m_items.seekg(m_itemOffsets[height]);
-  m_items.read(reinterpret_cast<char*>(raw.data()), raw.size());
-  if (!m_items) {
-    throw std::runtime_error("cannot read block " + std::to_string(height));
+  {
+    std::lock_guard<std::mutex> lock(m_readMutex);
+    m_items.clear();
+    m_items.seekg(m_itemOffsets[height]);
+    m_items.read(reinterpret_cast<char*>(raw.data()), raw.size());
+    if (!m_items) {
+      throw std::runtime_error("cannot read block " + std::to_string(height));
+    }
   }
   StoredBlock stored;
   if (!fromBinaryArray(stored, raw)) {
     throw std::runtime_error("stored block " + std::to_string(height) + " does not parse");
   }
+  if (stored.transactions.empty()) {
+    throw std::runtime_error("stored block " + std::to_string(height) + " holds no coinbase entry");
+  }
   block_complete_entry entry;
   entry.block = Common::asString(toBinaryArray(stored.block));
-  for (const StoredTransaction& transaction : stored.transactions) {
-    entry.txs.push_back(Common::asString(toBinaryArray(transaction.tx)));
+  for (size_t i = 1; i < stored.transactions.size(); ++i) {
+    entry.txs.push_back(Common::asString(toBinaryArray(stored.transactions[i].tx)));
   }
   return entry;
 }

@@ -467,7 +467,7 @@ protected:
   }
 
   // Both records as initiate() leaves them before the first peer message.
-  void createSwap(const std::string& swapId) {
+  void createSwap(const std::string& swapId, uint64_t amount = kSwapAmount) {
     Crypto::PublicKey keys[2];
     Crypto::SecretKey secrets[2];
     for (int i = 0; i < 2; ++i) Crypto::generate_keys(keys[i], secrets[i]);
@@ -477,7 +477,7 @@ protected:
       params.swapId = swapId;
       params.pair = SwapPair::ETH;
       params.role = i == 0 ? SwapRole::ALICE : SwapRole::BOB;
-      params.xfgAmount = kSwapAmount;
+      params.xfgAmount = amount;
       params.ctrAmount = kCounterAmount;
       params.escrowFormat = EscrowFormat::NOTE_SPLIT;
       params.ourSwapPubKey = keys[i];
@@ -901,6 +901,20 @@ TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {
   }
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
   EXPECT_EQ(0u, chain.claimCalls);
+}
+
+TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";
+  // No output of 70 XFG exists on this chain.
+  createSwap(swapId, 700000000);
+  const uint64_t before = balance(*bob.wallet);
+  for (int i = 0; i < 10; ++i) turn(swapId);
+  EXPECT_FALSE(record(bob, swapId).params().noteEscrow.notes.empty());
+  EXPECT_EQ(0u, record(bob, swapId).params().noteEscrow.fundingIntentHeight);
+  EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == Crypto::Hash{});
+  EXPECT_EQ(before, balance(*bob.wallet));
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

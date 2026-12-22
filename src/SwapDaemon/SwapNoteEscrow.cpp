@@ -394,13 +394,15 @@ bool buildSwapClaimSkeleton(const std::vector<SwapNote>& notes, const std::vecto
 }
 
 bool makeNoteRingTerms(const Crypto::Hash& prefixHash, const SwapNoteRingMembers& ring, const SwapNote& note,
-                       const Crypto::EllipticCurvePoint& sharedPoint, Crypto::SwapNoteRingTerms& terms) {
+                       const Crypto::EllipticCurvePoint& sharedPoint, const Crypto::PublicKey& aggregateNonce,
+                       const Crypto::PublicKey& aggregateHashedNonce, Crypto::SwapNoteRingTerms& terms) {
   if (!note.imagesKnown) return false;
   terms.prefixHash = prefixHash;
   terms.ringKeys = ring.keys;
   terms.realIndex = ring.realIndex;
   terms.keyImage = note.keyImage;
-  terms.decoySeed = Crypto::swapNoteDecoySeed(sharedPoint, note.terms.binding, note.terms.noteIndex, prefixHash);
+  terms.decoySeed = Crypto::swapNoteDecoySeed(sharedPoint, note.terms.binding, note.terms.noteIndex, prefixHash, ring.keys,
+                                              aggregateNonce, aggregateHashedNonce);
   return true;
 }
 

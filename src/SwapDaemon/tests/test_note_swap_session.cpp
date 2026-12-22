@@ -799,6 +799,92 @@ static void testProvenButUncommittedNonceIsRefused() {
   check(!swap.bob.session().acceptNonceReveal(reveal).empty(), "a proven nonce that differs from its commitment is refused");
 }
 
+static void testChangedRingKeysShareNoDecoyResponses() {
+  Swap first;
+  setUp(first, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(first, 4, rings) && revealNonces(first), "setup reaches the signing step");
+  Swap second = first;
+  Presigs presigs;
+  check(signBoth(first, presigs) && exchangePresigs(first, presigs), "the first claim is presigned");
+  CryptoNote::Transaction firstClaim;
+  check(first.alice.session().claimTransaction(&first.bob.params.adaptorSecret, firstClaim), "the first claim completes");
+
+  std::vector<SwapNoteRingMembers> rebuilt = rings;
+  for (SwapNoteRingMembers& ring : rebuilt) ring.keys[ring.realIndex == 1 ? 2 : 1] = randomKey();
+  NoteSwapSession alice = second.alice.session();
+  NoteSwapSession bob = second.bob.session();
+  MsgNoteRings message;
+  check(alice.proposeRings(rebuilt, PAYOUT, 4, message) && bob.acceptRings(message, 4).empty(),
+        "rings with one changed decoy key and the same indices are agreed");
+  check(exchangeCommitments(second) && revealNonces(second), "fresh nonces commit and reveal");
+  Presigs again;
+  check(signBoth(second, again) && exchangePresigs(second, again), "the second claim is presigned");
+  CryptoNote::Transaction secondClaim;
+  check(second.alice.session().claimTransaction(&second.bob.params.adaptorSecret, secondClaim), "the second claim completes");
+  for (size_t i = 0; i < rings.size(); ++i) {
+    for (size_t j = 0; j < rings[i].keys.size(); ++j) {
+      if (j == rings[i].realIndex) continue;
+      check(std::memcmp(&firstClaim.signatures[i][j], &secondClaim.signatures[i][j], sizeof(Crypto::Signature)) != 0,
+            "a changed ring key repeats no decoy response");
+    }
+  }
+}
+
+static void testIdenticalClaimsFromFreshNoncesShareNoDecoyResponses() {
+  Swap first;
+  setUp(first, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(first, 4, rings) && revealNonces(first), "setup reaches the signing step");
+  Swap second = first;
+  Presigs presigs;
+  check(signBoth(first, presigs) && exchangePresigs(first, presigs), "the first claim is presigned");
+  CryptoNote::Transaction firstClaim;
+  check(first.alice.session().claimTransaction(&first.bob.params.adaptorSecret, firstClaim), "the first claim completes");
+
+  NoteSwapSession alice = second.alice.session();
+  NoteSwapSession bob = second.bob.session();
+  MsgNoteRings message;
+  check(alice.proposeRings(rings, PAYOUT, 4, message) && bob.acceptRings(message, 4).empty(), "the same rings are re-agreed");
+  check(exchangeCommitments(second) && revealNonces(second), "fresh nonces commit and reveal");
+  Presigs again;
+  check(signBoth(second, again) && exchangePresigs(second, again), "the second claim is presigned");
+  CryptoNote::Transaction secondClaim;
+  check(second.alice.session().claimTransaction(&second.bob.params.adaptorSecret, secondClaim), "the second claim completes");
+  Crypto::Hash firstPrefix;
+  Crypto::Hash secondPrefix;
+  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(firstClaim), firstPrefix);
+  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(secondClaim), secondPrefix);
+  check(sameHash(firstPrefix, secondPrefix), "the two claims have the same prefix");
+  for (size_t i = 0; i < rings.size(); ++i) {
+    for (size_t j = 0; j < rings[i].keys.size(); ++j) {
+      if (j == rings[i].realIndex) continue;
+      check(std::memcmp(&firstClaim.signatures[i][j], &secondClaim.signatures[i][j], sizeof(Crypto::Signature)) != 0,
+            "fresh nonces repeat no decoy response of an identical claim");
+    }
+  }
+}
+
+static void testRefusedPresigDoesNotFixTheFeeTable() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "setup reaches the signing step");
+  NoteSwapSession alice = swap.alice.session();
+  NoteSwapSession bob = swap.bob.session();
+  MsgNotePresig fromAlice;
+  check(alice.makePresig(feeFloor, fromAlice), "the claimer signs");
+  const auto lowFloor = [](size_t) { return uint64_t(1); };
+  MsgNotePresig broken = fromAlice;
+  broken.responses[0].data[0] ^= 1;
+  check(!bob.acceptPresig(broken, lowFloor).empty(), "a broken partial is refused");
+  check(swap.bob.params.noteEscrow.claimFeeFloors.empty(), "a refused partial leaves the fee table unset");
+  check(!bob.acceptPresig(fromAlice, lowFloor).empty(), "a partial signed over other fees is refused");
+  check(swap.bob.params.noteEscrow.claimFeeFloors.empty(), "a partial over other fees leaves the fee table unset");
+  check(bob.acceptPresig(fromAlice, feeFloor).empty(), "the honest partial is accepted");
+  check(swap.bob.params.noteEscrow.claimFeeFloors.size() == CLAIM_FEE_TABLE_SIZE, "an accepted partial fixes the fee table");
+}
+
 int main() {
   testFullFlow(10 * COIN, 1, 1, false);
   testFullFlow(13 * COIN, 2, 3, false);
@@ -818,6 +904,9 @@ int main() {
   testDifferentClaimsShareNoDecoyResponses();
   testFundingMustMatchEveryAmount();
   testClaimFeeIsFixedAtPresig();
+  testChangedRingKeysShareNoDecoyResponses();
+  testIdenticalClaimsFromFreshNoncesShareNoDecoyResponses();
+  testRefusedPresigDoesNotFixTheFeeTable();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

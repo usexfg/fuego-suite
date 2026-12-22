@@ -169,9 +169,60 @@ static void testSpentSessionRestarts() {
   check(after.notes[1].note.globalIndex == sm.params().noteEscrow.notes[1].note.globalIndex &&
             same(after.notes[1].note.key, sm.params().noteEscrow.notes[1].note.key),
         "the restart keeps the note itself");
-  check(after.notes[2].signer.nonceConsumed && after.notes[2].peerResponseReceived,
-        "a consumed nonce with the peer response is kept");
-  check(after.notes[0].signer.prepared && !after.notes[0].signer.nonceConsumed, "an untouched session is kept");
+  check(!after.notes[2].signer.nonceConsumed && !after.notes[2].peerResponseReceived,
+        "a restart takes every note with it, including one that held a peer response");
+  check(!after.notes[0].signer.prepared, "an untouched session restarts with the others");
+}
+
+static void testRestartClearsTheFeeTable() {
+  SwapParams params = paramsWithNotes(3);
+  for (size_t i = 1; i <= CLAIM_FEE_TABLE_SIZE; ++i) params.noteEscrow.claimFeeFloors.push_back(1000 + i);
+  params.noteEscrow.notes[1].signer.nonceConsumed = true;
+  const size_t restarted = restoreNoteEscrowSecrets(params.noteEscrow, [](const std::vector<uint8_t>&, Crypto::SecretKey&) {
+    return true;
+  });
+  check(restarted == 3, "one spent session restarts every note");
+  check(params.noteEscrow.claimFeeFloors.empty(), "a restart clears the fee table");
+  for (const NoteEscrowNote& entry : params.noteEscrow.notes) check(!entry.signer.prepared, "every signer is fresh");
+
+  SwapParams intact = paramsWithNotes(2);
+  for (size_t i = 1; i <= CLAIM_FEE_TABLE_SIZE; ++i) intact.noteEscrow.claimFeeFloors.push_back(i);
+  for (NoteEscrowNote& entry : intact.noteEscrow.notes) {
+    entry.signer.nonceConsumed = true;
+    entry.peerResponseReceived = true;
+  }
+  check(restoreNoteEscrowSecrets(intact.noteEscrow, [](const std::vector<uint8_t>&, Crypto::SecretKey&) { return true; }) == 0 &&
+            intact.noteEscrow.claimFeeFloors.size() == CLAIM_FEE_TABLE_SIZE,
+        "a fully answered session keeps its fee table");
+}
+
+static bool floorsLoad(const std::string& first) {
+  SwapParams params = paramsWithNotes(1);
+  for (size_t i = 0; i < CLAIM_FEE_TABLE_SIZE; ++i) params.noteEscrow.claimFeeFloors.push_back(7);
+  Common::JsonValue json;
+  const NonceSecretPacker pack = [](const Crypto::SecretKey&, std::string& hexOut) {
+    hexOut = "00";
+    return true;
+  };
+  if (!noteEscrowToJson(params.noteEscrow, pack, json)) return false;
+  Common::JsonValue floors(Common::JsonValue::ARRAY);
+  floors.pushBack(first);
+  for (size_t i = 1; i < CLAIM_FEE_TABLE_SIZE; ++i) floors.pushBack(std::string("7"));
+  json.erase("claimFeeFloors");
+  json.insert("claimFeeFloors", floors);
+  NoteEscrowRecord loaded;
+  return noteEscrowFromJson(json, loaded);
+}
+
+static void testFeeFloorsAreParsedStrictly() {
+  check(floorsLoad("18446744073709551615"), "the largest floor loads");
+  check(!floorsLoad("18446744073709551616"), "a floor above 2^64 - 1 is refused without throwing");
+  check(!floorsLoad("99999999999999999999"), "a 20 digit overflow is refused");
+  check(!floorsLoad("012"), "a floor with a leading zero is refused");
+  check(!floorsLoad(""), "an empty floor is refused");
+  check(!floorsLoad("1x"), "a floor with a non-digit is refused");
+  check(!floorsLoad("-5"), "a negative floor is refused");
+  check(!floorsLoad("000000000000000000001"), "a floor of more than 20 characters is refused");
 }
 
 static void testWrongKeyRestartsInsteadOfSigningWithZero() {
@@ -283,6 +334,8 @@ int main() {
   testRoundTrip();
   testNonceSecretIsNotWrittenInTheClear();
   testSpentSessionRestarts();
+  testRestartClearsTheFeeTable();
+  testFeeFloorsAreParsedStrictly();
   testWrongKeyRestartsInsteadOfSigningWithZero();
   testMigrationDefaults();
   testCorruptRecordsAreRefused();

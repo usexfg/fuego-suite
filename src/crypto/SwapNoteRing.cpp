@@ -68,13 +68,18 @@ bool swapNoteSharedPoint(const SecretKey& ours, const PublicKey& peer, EllipticC
 }
 
 Hash swapNoteDecoySeed(const EllipticCurvePoint& shared, const Hash& binding, uint32_t noteIndex,
-                       const Hash& claimPrefixHash) {
+                       const Hash& claimPrefixHash, const std::vector<PublicKey>& ringKeys,
+                       const PublicKey& aggregateNonce, const PublicKey& aggregateHashedNonce) {
   std::vector<uint8_t> preimage;
   append(preimage, DECOY_SEED_DOMAIN, sizeof(DECOY_SEED_DOMAIN) - 1);
   append(preimage, &shared, sizeof(shared));
   append(preimage, &binding, sizeof(binding));
   appendLittleEndian32(preimage, noteIndex);
   append(preimage, &claimPrefixHash, sizeof(claimPrefixHash));
+  appendLittleEndian32(preimage, static_cast<uint32_t>(ringKeys.size()));
+  for (const PublicKey& key : ringKeys) append(preimage, &key, sizeof(key));
+  append(preimage, &aggregateNonce, sizeof(aggregateNonce));
+  append(preimage, &aggregateHashedNonce, sizeof(aggregateHashedNonce));
   return cn_fast_hash(preimage.data(), preimage.size());
 }
 

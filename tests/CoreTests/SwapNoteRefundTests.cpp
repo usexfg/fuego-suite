@@ -1214,12 +1214,6 @@ ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool re
       return outcome;
     }
 
-    Crypto::SwapNoteRingTerms aliceTerms;
-    Crypto::SwapNoteRingTerms bobTerms;
-    if (!XfgSwap::makeNoteRingTerms(alicePrefix, outcome.rings[i], aliceNote, sharedAlice, aliceTerms) ||
-        !XfgSwap::makeNoteRingTerms(bobPrefix, outcome.rings[i], swap.bobNotes[i], sharedBob, bobTerms)) {
-      return outcome;
-    }
     Crypto::PublicKey aggregate;
     Crypto::PublicKey aggregateHashed;
     Crypto::PublicKey bobAggregate;
@@ -1228,6 +1222,14 @@ ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool re
                                       aggregate, aggregateHashed) ||
         !XfgSwap::aggregateNoteNonces(bob.ourPublicNonce(), bob.peerPublicNonce(), swap.adaptorPoint, hashedAdaptor,
                                       bobAggregate, bobAggregateHashed)) {
+      return outcome;
+    }
+    Crypto::SwapNoteRingTerms aliceTerms;
+    Crypto::SwapNoteRingTerms bobTerms;
+    if (!XfgSwap::makeNoteRingTerms(alicePrefix, outcome.rings[i], aliceNote, sharedAlice, aggregate, aggregateHashed,
+                                    aliceTerms) ||
+        !XfgSwap::makeNoteRingTerms(bobPrefix, outcome.rings[i], swap.bobNotes[i], sharedBob, bobAggregate,
+                                    bobAggregateHashed, bobTerms)) {
       return outcome;
     }
     Crypto::SwapNoteRingChallenge aliceChallenge;

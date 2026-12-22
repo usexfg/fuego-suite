@@ -267,7 +267,9 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
     if (!in("claimFeeFloors")[i].isString()) return false;
     const std::string& text = in("claimFeeFloors")[i].getString();
     if (text.empty() || text.size() > 20 || text.find_first_not_of("0123456789") != std::string::npos) return false;
-    record.claimFeeFloors.push_back(std::stoull(text));
+    const uint64_t floor = std::strtoull(text.c_str(), nullptr, 10);
+    if (std::to_string(floor) != text) return false;
+    record.claimFeeFloors.push_back(floor);
   }
   record.notes.clear();
   for (size_t i = 0; i < in("notes").size(); ++i) {
@@ -279,22 +281,23 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
 }
 
 size_t restoreNoteEscrowSecrets(NoteEscrowRecord& record, const NonceSecretUnpacker& unpack) {
-  size_t restarted = 0;
+  bool restartNeeded = false;
   for (NoteEscrowNote& entry : record.notes) {
     if (signingSessionIsSpent(entry)) {
-      restartSigningSession(entry);
-      ++restarted;
+      restartNeeded = true;
       continue;
     }
     if (!entry.signer.prepared || entry.signer.nonceConsumed) continue;
     if (entry.encryptedNonceSecret.empty() || !unpack(entry.encryptedNonceSecret, entry.signer.ourNonce.secret)) {
-      restartSigningSession(entry);
-      ++restarted;
+      restartNeeded = true;
       continue;
     }
     entry.encryptedNonceSecret.clear();
   }
-  return restarted;
+  if (!restartNeeded) return 0;
+  for (NoteEscrowNote& entry : record.notes) restartSigningSession(entry);
+  record.claimFeeFloors.clear();
+  return record.notes.size();
 }
 
 }  // namespace XfgSwap

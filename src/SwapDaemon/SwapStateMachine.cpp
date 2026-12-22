@@ -756,6 +756,8 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     }
   }
 
+  if (params.escrowFormat == EscrowFormat::SWAP_ESCROW_OUTPUT) throw RetiredEscrowRecord(params.swapId);
+
   SwapStateMachine sm(params);
   sm.m_state = static_cast<SwapState>(static_cast<uint8_t>(root("state").getInteger()));
   // Older records did not persist claim attempts. Both the ordinary

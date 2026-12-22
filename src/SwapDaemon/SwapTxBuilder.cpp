@@ -94,42 +94,6 @@ bool SwapTxBuilder::appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const 
   return true;
 }
 
-bool SwapTxBuilder::buildSignedDirectRefundTx(const SwapParams& params, CryptoNote::Transaction& tx) {
-  EscrowSpendOutputs outputs;
-  if (!planEscrowSpendOutputs(params.xfgAmount, MIN_FEE, outputs)) return false;
-
-  tx = CryptoNote::Transaction{};
-  tx.version = CryptoNote::TRANSACTION_VERSION_2;
-  tx.unlockTime = 0;
-  CryptoNote::KeyPair txKey;
-  Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
-  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-
-  CryptoNote::TransactionInputSwapEscrow in;
-  in.amount = params.xfgAmount;
-  in.escrowTxId = params.escrowTxHash;
-  in.escrowOutputIndex = 0;
-  in.mode = 1; // refund
-  in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 1);
-  tx.inputs.push_back(in);
-
-  if (!appendEscrowSpendOutputs(tx, outputs, params.ourSwapPubKey)) return false;
-
-  Crypto::Hash prefixHash;
-  if (!CryptoNote::getObjectHash(static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) return false;
-  Crypto::Signature refundSig;
-  Crypto::generate_signature(prefixHash, params.ourSwapPubKey, params.ourSwapSecKey, refundSig);
-  tx.signatures.push_back(std::vector<Crypto::Signature>{refundSig});
-  return true;
-}
-
-std::string SwapTxBuilder::newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
-  if (CryptoNote::walletRulesVersion(currency, nextBlockHeight) < CryptoNote::BLOCK_MAJOR_VERSION_11) return "";
-  return "New swaps are refused: the escrow funding transaction (one exact input, no fee) is valid only before v11, and a "
-         "transaction built now can still be mined at v11, which starts at block height " +
-         std::to_string(currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1);
-}
-
 std::string SwapTxBuilder::noteSplitSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
   const uint32_t firstV11Block = currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1;
   if (nextBlockHeight >= firstV11Block) return "";
@@ -141,28 +105,6 @@ EscrowFormat SwapTxBuilder::escrowFormatForNewSwap(const CryptoNote::Currency& c
                                                    uint8_t amountProtocolVersion) {
   if (noteSplitSwapRefusal(currency, nextBlockHeight).empty()) return EscrowFormat::NOTE_SPLIT;
   return escrowFormatOfLegacyRecord(amountProtocolVersion);
-}
-
-std::string SwapTxBuilder::newSwapRefusal(uint32_t nextBlockHeight) {
-  return newSwapRefusal(defaultCurrency(), nextBlockHeight);
-}
-
-bool SwapTxBuilder::refundNeedsRebuild(bool persistedMeetsNoteRules, NodeLookup persistedTx, SpentState escrow) {
-  if (persistedMeetsNoteRules) return false;
-  return persistedTx == NodeLookup::Missing && escrow == SpentState::Unspent;
-}
-
-bool SwapTxBuilder::escrowSpendMeetsNoteRules(const CryptoNote::Transaction& tx, uint64_t escrowAmount) {
-  uint64_t paidOut = 0;
-  for (const auto& output : tx.outputs) {
-    if (output.target.type() != typeid(CryptoNote::KeyOutput) ||
-        !CryptoNote::isCanonicalNote(CryptoNote::AssetType::XFG, output.amount) ||
-        output.amount > escrowAmount - paidOut) {
-      return false;
-    }
-    paidOut += output.amount;
-  }
-  return escrowAmount - paidOut >= minimumFeeForOutputCount(tx.outputs.size());
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────
@@ -737,76 +679,6 @@ Crypto::Hash SwapTxBuilder::sharedSeed(const SwapParams& params) {
   Crypto::cn_fast_hash(params.escrowTxHash.data,
                        sizeof(params.escrowTxHash.data), seed);
   return seed;
-}
-
-Crypto::KeyImage SwapTxBuilder::swapEscrowKeyImage(const Crypto::Hash& escrowTxId,
-                                                   uint16_t outputIndex,
-                                                   uint8_t mode) {
-  // The mode byte is part of the key-image seed and is consensus-validated
-  // (mode > 1 is rejected in Blockchain::validateSwapEscrowInput). Enforce
-  // the same bound here so an internal misuse can never seed an invalid
-  // key image (defense in depth).
-  if (mode > 1) {
-    throw std::invalid_argument("swapEscrowKeyImage: mode must be 0 (claim) or 1 (refund)");
-  }
-  unsigned char buf[32 + 2 + 1];
-  std::memcpy(buf, escrowTxId.data, 32);
-  buf[32] = static_cast<unsigned char>(outputIndex & 0xFF);
-  buf[33] = static_cast<unsigned char>((outputIndex >> 8) & 0xFF);
-  buf[34] = mode;
-  Crypto::Hash seed;
-  Crypto::cn_fast_hash(buf, sizeof(buf), seed);
-  Crypto::PublicKey seedKey;
-  std::memcpy(&seedKey, &seed, sizeof(Crypto::PublicKey));
-  ge_p3 p;
-  hashToEc(seedKey, p);
-  Crypto::KeyImage ki;
-  ge_p3_tobytes(reinterpret_cast<unsigned char*>(&ki), &p);
-  return ki;
-}
-
-bool SwapTxBuilder::buildDeterministicClaimTx(const SwapParams& params,
-                                              const Crypto::PublicKey& destinationKey,
-                                              CryptoNote::Transaction& tx,
-                                              Crypto::Hash& prefixHash) {
-  tx = CryptoNote::Transaction{};
-  tx.version = CryptoNote::TRANSACTION_VERSION_2;
-  tx.unlockTime = 0;
-
-  // Deterministic tx-extra key: derived from the escrow tx hash, so both
-  // parties construct identical claim transactions.
-  {
-    std::vector<uint8_t> seedBuf;
-    const char domainSep[] = "fuego-swap-claim-txkey";
-    seedBuf.insert(seedBuf.end(), domainSep, domainSep + sizeof(domainSep) - 1);
-    seedBuf.insert(seedBuf.end(), params.escrowTxHash.data,
-                   params.escrowTxHash.data + sizeof(params.escrowTxHash.data));
-    Crypto::Hash seedHash;
-    Crypto::cn_fast_hash(seedBuf.data(), seedBuf.size(), seedHash);
-    Crypto::SecretKey seed;
-    std::memcpy(&seed, &seedHash, sizeof(Crypto::SecretKey));
-    CryptoNote::KeyPair txKey;
-    Crypto::generate_keys_from_seed(txKey.publicKey, txKey.secretKey, seed);
-    CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-  }
-
-  CryptoNote::TransactionInputSwapEscrow in;
-  in.amount = params.xfgAmount;
-  in.escrowTxId = params.escrowTxHash;
-  in.escrowOutputIndex = 0;
-  in.mode = 0; // claim
-  in.keyImage = swapEscrowKeyImage(params.escrowTxHash, 0, 0);
-  tx.inputs.push_back(in);
-
-  EscrowSpendOutputs outputs;
-  if (!planEscrowSpendOutputs(params.xfgAmount, MIN_FEE, outputs)) return false;
-  if (!appendEscrowSpendOutputs(tx, outputs, destinationKey)) return false;
-
-  if (!CryptoNote::getObjectHash(
-          static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash)) {
-    return false;
-  }
-  return true;
 }
 
 } // namespace XfgSwap

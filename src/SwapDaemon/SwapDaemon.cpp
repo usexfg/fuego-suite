@@ -235,9 +235,16 @@ static std::string loadSolKeypairBase58(const std::string& path) {
 }
 } // anonymous namespace
 
+namespace {
+CryptoNote::Currency makeSwapCurrency(Logging::ILogger& logger, const std::string& network) {
+  return CryptoNote::CurrencyBuilder(logger).testnet(network == "testnet").currency();
+}
+}
+
 SwapDaemon::SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
                         const std::string& dataDir, Logging::ILogger& logger)
-  : m_rpc(fuegodHost, fuegodPort)
+  : m_currency(makeSwapCurrency(logger, "mainnet"))
+  , m_rpc(fuegodHost, fuegodPort)
   , m_db(dataDir)
   , m_priceWorker(&m_defiLlamaFeed, &m_coinGeckoFeed, m_pricePolicy)
   , m_logger(logger, "SwapDaemon") {
@@ -248,7 +255,8 @@ SwapDaemon::SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
                         const std::string& dataDir, Logging::ILogger& logger,
                         const std::string& network,
                         const std::string& profile)
-  : m_rpc(fuegodHost, fuegodPort)
+  : m_currency(makeSwapCurrency(logger, network))
+  , m_rpc(fuegodHost, fuegodPort)
   , m_db(dataDir)
   , m_priceWorker(&m_defiLlamaFeed, &m_coinGeckoFeed, m_pricePolicy)
   , m_logger(logger, "SwapDaemon")
@@ -262,7 +270,8 @@ SwapDaemon::SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
                         const ChainClientConfig& chainCfg,
                         const std::string& network,
                         const std::string& profile)
-  : m_rpc(fuegodHost, fuegodPort)
+  : m_currency(makeSwapCurrency(logger, network))
+  , m_rpc(fuegodHost, fuegodPort)
   , m_db(dataDir)
   , m_priceWorker(&m_defiLlamaFeed, corroboratingFeed(chainCfg), m_pricePolicy)
   , m_logger(logger, "SwapDaemon")
@@ -547,6 +556,8 @@ void SwapDaemon::start(uint16_t p2pPort, const std::string& p2pBind) {
   int autoRefunded = 0;
 
   for (const auto& id : swapIds) {
+    const std::string refusal = m_db.loadRefusal(id);
+    if (!refusal.empty()) m_logger(Logging::ERROR) << refusal;
     SwapStateMachine sm;
     if (m_db.loadSwap(id, sm) && !sm.isTerminal()) {
       SwapState state = sm.currentState();
@@ -1611,7 +1622,8 @@ bool SwapDaemon::checkTimeouts() {
 bool SwapDaemon::processSwap(const std::string& swapId) {
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
-    m_logger(Logging::ERROR) << "Swap not found: " << swapId;
+    const std::string refusal = m_db.loadRefusal(swapId);
+    m_logger(Logging::ERROR) << (refusal.empty() ? "Swap not found: " + swapId : refusal);
     return false;
   }
   return processSwap(sm);
@@ -1619,264 +1631,13 @@ bool SwapDaemon::processSwap(const std::string& swapId) {
 
 // ── Escrow funding ─────────────────────────────────────────────────────────
 
-bool SwapDaemon::fundEscrow(SwapParams& params) {
-  m_logger(Logging::INFO) << "  Funding escrow";
-  m_logger(Logging::DEBUGGING) << "  Escrow amount: " << params.xfgAmount
-    << " atomic -> " << Common::podToHex(params.escrowPubKey);
-
-  if (!m_makerKeysSet) {
-    m_logger(Logging::ERROR) << "  Maker keys not set";
-    return false;
-  }
-
-  // Configure wallet RPC from config
-  if (!m_xfgWalletRpcHost.empty() && m_xfgWalletRpcPort != 0) {
-    m_rpc.setWalletRpc(m_xfgWalletRpcHost, m_xfgWalletRpcPort);
-    if (!m_xfgWalletRpcUser.empty())
-      m_rpc.setWalletAuth(m_xfgWalletRpcUser, m_xfgWalletRpcPass);
-  } else {
-    m_logger(Logging::ERROR) << "  Wallet RPC not configured";
-    return false;
-  }
-
-  // The funding tx spends one exact-amount input and pays no fee. From v11 an
-  // exact input must be a note and every tx pays the per-output floor, so the
-  // chain refuses this shape; stop before the optimize tx is spent on it.
-  {
-    const std::string refusal = newSwapRefusalFromNode();
-    if (!refusal.empty()) {
-      m_logger(Logging::ERROR) << "  Refusing escrow funding: " << refusal;
-      return false;
-    }
-  }
-
-  // 1. Create a known output via optimize RPC
-  TransferResult opt;
-  if (!m_rpc.optimizeWallet(params.xfgAmount, opt)) {
-    m_logger(Logging::ERROR) << "  optimize RPC failed";
-    return false;
-  }
-  m_logger(Logging::INFO) << "  Optimize tx: " << opt.txHash;
-
-  // 2. Derive txPubKey and one-time secret
-  Crypto::SecretKey txSec;
-  if (!Common::podFromHex(opt.txSecretKey, txSec)) return false;
-  Crypto::PublicKey txPubKey;
-  if (!Crypto::secret_key_to_public_key(txSec, txPubKey)) return false;
-
-  Crypto::KeyDerivation derivation;
-  if (!Crypto::generate_key_derivation(txPubKey, m_makerViewSecretKey, derivation))
-    return false;
-
-  // 3. Poll for the optimize output global index.
-  // The optimize tx creates outputs at various amounts. We try all output
-  // indices (0..9) in the derivation and match against on-chain outputs.
-  Crypto::PublicKey derivedKey;
-  Crypto::SecretKey outputSecret;
-  Crypto::KeyImage keyImage;
-  uint32_t realGI = 0;
-  bool found = false;
-  size_t foundOutIdx = 0;
-
-  for (int retry = 0; retry < 200 && !found; ++retry) {
-    std::this_thread::sleep_for(std::chrono::seconds(5));
-    std::vector<TxOutputInfo> optOuts;
-    if (m_rpc.getTransactionOutputs(opt.txHash, optOuts) && !optOuts.empty()) {
-      for (size_t outIdx = 0; outIdx < 10 && !found; ++outIdx) {
-        Crypto::derive_public_key(derivation, outIdx, m_makerPublicKey, derivedKey);
-        for (size_t i = 0; i < optOuts.size(); ++i) {
-          if (std::memcmp(&optOuts[i].targetKey, &derivedKey,
-                          sizeof(Crypto::PublicKey)) == 0) {
-            foundOutIdx = outIdx;
-            uint64_t realAmt = optOuts[i].amount;
-            std::vector<RandomOutputEntry> outs;
-            if (m_rpc.getRandomOutputs(realAmt, 100, outs)) {
-              for (auto& o : outs) {
-                if (std::memcmp(&o.outKey, &derivedKey,
-                                sizeof(Crypto::PublicKey)) == 0) {
-                  realGI = static_cast<uint32_t>(o.globalIndex);
-                  found = true;
-                  m_logger(Logging::INFO) << "  Optimize output at gi=" << realGI
-                    << " amt=" << realAmt << " outIdx=" << outIdx;
-                  // Re-derive secret and key image with the correct index
-                  Crypto::derive_secret_key(derivation, outIdx, m_makerSecretKey, outputSecret);
-                  Crypto::generate_key_image(derivedKey, outputSecret, keyImage);
-                  break;
-                }
-              }
-            }
-            break;
-          }
-        }
-      }
-    }
-    if (!found && retry % 10 == 0)
-      m_logger(Logging::INFO) << "  Waiting for optimize tx confirmation... (" << retry << ")";
-  }
-  if (!found) {
-    m_logger(Logging::ERROR) << "  Optimize output not found after polling";
-    return false;
-  }
-  // realGI is the optimize *input* global index — NOT the escrow output.
-  // escrowOutputIndex is resolved after the escrow funding tx confirms.
-  m_logger(Logging::INFO) << "  Optimize input at gi=" << realGI
-    << " (local outIdx=" << foundOutIdx << ")";
-
-  // 4. Get decoy outputs
-  std::vector<RandomOutputEntry> decoys;
-  if (!m_rpc.getRandomOutputs(params.xfgAmount, 9, decoys) || decoys.size() < 9) {
-    m_logger(Logging::ERROR) << "  Insufficient decoys: " << decoys.size();
-    return false;
-  }
-  decoys.erase(std::remove_if(decoys.begin(), decoys.end(),
-      [realGI](const RandomOutputEntry& e) { return e.globalIndex == realGI; }),
-      decoys.end());
-  if (decoys.size() < 8) {
-    m_logger(Logging::ERROR) << "  Not enough decoys after filtering";
-    return false;
-  }
-  decoys.resize(8);
-
-  // 5. Build ring
-  struct RM { uint32_t gi; Crypto::PublicKey pk; };
-  std::vector<RM> ring;
-  ring.push_back({realGI, derivedKey});
-  for (auto& d : decoys) ring.push_back({(uint32_t)d.globalIndex, d.outKey});
-  std::sort(ring.begin(), ring.end(),
-            [](const RM& a, const RM& b) { return a.gi < b.gi; });
-  size_t realIdx = 0;
-  for (size_t i = 0; i < ring.size(); ++i)
-    if (ring[i].gi == realGI) { realIdx = i; break; }
-
-  std::vector<uint32_t> abs;
-  std::vector<Crypto::PublicKey> ringKeys;
-  for (auto& r : ring) { abs.push_back(r.gi); ringKeys.push_back(r.pk); }
-  auto rel = CryptoNote::absolute_output_offsets_to_relative(abs);
-
-  // 6. Build unsigned escrow funding tx
-  CryptoNote::Transaction tx;
-  tx.version = CryptoNote::TRANSACTION_VERSION_1;
-  tx.unlockTime = 0;
-  CryptoNote::KeyPair txKey;
-  Crypto::generate_keys(txKey.publicKey, txKey.secretKey);
-  CryptoNote::addTransactionPublicKeyToExtra(tx.extra, txKey.publicKey);
-  if (!SwapTxBuilder::addJanusFillerAtChainTip(m_rpc, tx, txKey.secretKey)) {
-    m_logger(Logging::ERROR) << "Cannot add the janus base filler to the escrow funding tx";
-    return false;
-  }
-
-  CryptoNote::KeyInput input;
-  input.amount = params.xfgAmount;
-  input.outputIndexes = rel;
-  input.keyImage = keyImage;
-  tx.inputs.push_back(input);
-
-  // v11+ conditional escrow output: claim before the timeout via the
-  // MuSig2 aggregate, refund after the timeout via the maker's key alone.
-  // The legacy 2-of-2 KeyOutput escrow had no unilateral refund (C2) —
-  // refuse to fund it now that the consensus branch exists.
-  {
-    static const Crypto::PublicKey ZERO_PK{};
-    if (std::memcmp(&params.adaptorPoint, &ZERO_PK, sizeof(ZERO_PK)) == 0) {
-      m_logger(Logging::ERROR) << "  Refusing escrow funding: adaptor point not set";
-      return false;
-    }
-    if (params.xfgTimeoutHeight == 0) {
-      m_logger(Logging::ERROR) << "  Refusing escrow funding: xfgTimeoutHeight not set";
-      return false;
-    }
-    // The escrow output type is rejected by consensus before v11 — fail
-    // fast instead of broadcasting a funding tx the chain will reject.
-    NodeInfo info;
-    if (!m_rpc.getInfo(info)) {
-      m_logger(Logging::ERROR) << "  Refusing escrow funding: cannot query node info";
-      return false;
-    }
-    if (info.blockMajorVersion != 0 && info.blockMajorVersion < CryptoNote::BLOCK_MAJOR_VERSION_11) {
-      m_logger(Logging::ERROR) << "  Refusing escrow funding: network is v"
-        << static_cast<int>(info.blockMajorVersion)
-        << " — escrow outputs activate at v11";
-      return false;
-    }
-    CryptoNote::TransactionOutputSwapEscrow escrowOut;
-    escrowOut.claimKey = params.escrowPubKey;
-    escrowOut.refundKey = (params.role == SwapRole::BOB)
-        ? params.ourSwapPubKey : params.peerSwapPubKey;
-    escrowOut.adaptorPoint = params.adaptorPoint;
-    escrowOut.refundTimeout = params.xfgTimeoutHeight;
-    CryptoNote::TransactionOutput escrowOutput;
-    escrowOutput.amount = params.xfgAmount;
-    escrowOutput.target = escrowOut;
-    tx.outputs.push_back(escrowOutput);
-  }
-  tx.signatures.push_back(std::vector<Crypto::Signature>(ring.size()));
-
-  Crypto::Hash prefixHash;
-  if (!CryptoNote::getObjectHash(
-          static_cast<CryptoNote::TransactionPrefix&>(tx), prefixHash))
-    return false;
-
-  // 7. Ring signature
-  {
-    std::vector<const Crypto::PublicKey*> ptrs;
-    for (auto& k : ringKeys) ptrs.push_back(&k);
-    Crypto::generate_ring_signature(prefixHash, keyImage, ptrs,
-        outputSecret, realIdx,
-        const_cast<Crypto::Signature*>(tx.signatures[0].data()));
-  }
-
-  // 8. Broadcast
-  std::string txHex = SwapTxBuilder::serializeToHex(tx);
-  m_logger(Logging::INFO) << "  Broadcasting escrow tx (" << txHex.size() << " hex)";
-  if (!m_rpc.sendRawTransaction(txHex)) {
-    m_logger(Logging::ERROR) << "  sendRawTransaction failed";
-    return false;
-  }
-
-  Crypto::Hash txHash;
-  CryptoNote::getObjectHash(
-      static_cast<CryptoNote::TransactionPrefix&>(tx), txHash);
-  params.escrowTxHash = txHash;
-  m_logger(Logging::INFO) << "  Escrow funded: " << Common::podToHex(txHash);
-
-  // The escrow output is a TransactionOutputSwapEscrow referenced directly
-  // by (tx hash, output index 0). The legacy key-output global index
-  // resolution does not apply; the direct claim/refund paths use the
-  // funding-tx reference instead of a decoy ring.
-  params.escrowOutputIndex = 0;
-
-  // Verify the escrow output is visible on-chain.
-  bool escrowVisible = false;
-  for (int retry = 0; retry < 200 && !escrowVisible; ++retry) {
-    std::this_thread::sleep_for(std::chrono::seconds(5));
-    std::vector<TxOutputInfo> outs;
-    if (!m_rpc.getTransactionOutputs(Common::podToHex(txHash), outs)) continue;
-    for (const auto& o : outs) {
-      if (o.isSwapEscrow && o.amount == params.xfgAmount &&
-          std::memcmp(&o.escrowClaimKey, &params.escrowPubKey,
-                      sizeof(Crypto::PublicKey)) == 0) {
-        escrowVisible = true;
-        break;
-      }
-    }
-    if (!escrowVisible && retry % 10 == 0)
-      m_logger(Logging::INFO) << "  Waiting for escrow output visibility... (" << retry << ")";
-  }
-  if (!escrowVisible) {
-    m_logger(Logging::ERROR) << "  Escrow output not visible after funding";
-    return false;
-  }
-  m_logger(Logging::INFO) << "  Escrow output confirmed on-chain (direct-reference spend enabled)";
-  return true;
-}
-
 bool SwapDaemon::verifyEscrowFunding(const SwapParams& params) {
   std::vector<TxOutputInfo> outputs;
   if (!m_rpc.getTransactionOutputs(Common::podToHex(params.escrowTxHash), outputs))
     return false;
   for (size_t i = 0; i < outputs.size(); ++i) {
-    if (outputs[i].isSwapEscrow && outputs[i].amount == params.xfgAmount &&
-        std::memcmp(&outputs[i].escrowClaimKey, &params.escrowPubKey,
+    if (outputs[i].amount == params.xfgAmount &&
+        std::memcmp(&outputs[i].targetKey, &params.escrowPubKey,
                     sizeof(Crypto::PublicKey)) == 0) {
       return true;
     }
@@ -1932,7 +1693,7 @@ bool SwapDaemon::handleEscrowFunded(SwapStateMachine& sm, uint32_t currentHeight
     << Common::podToHex(params.escrowTxHash) << ").";
   // Do NOT mutate xfgAmount after funding. The on-chain escrow output amount is fixed
   // at fund time; post-hoc surcharge broke amount matching for decoy selection and
-  // verifyEscrowFunding. Apply any protocol fees before fundEscrow if needed.
+  // verifyEscrowFunding.
 
   static const Crypto::Hash ZERO_HASH{};
   if (std::memcmp(&params.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {
@@ -2201,98 +1962,6 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     return true;
   };
 
-  // XMR has no on-chain HTLC: the shared address IS the escrow. The flow is
-  //   Bob: broadcast the XFG claim (reveals t on-chain) → wait for Alice's
-  //        share reveal → sweep the shared address.
-  //   Alice: watch the fuego chain for the claim → reveal her share (her XFG
-  //        payout is already secured by the claim tx).
-  if (params.pair == SwapPair::XMR) {
-    auto* client = m_chainRegistry.getClient(params.pair);
-    if (!client) {
-      m_logger(Logging::ERROR) << "  XMR client not configured";
-      return false;
-    }
-
-    if (params.role == SwapRole::BOB) {
-      if (isZeroSecret(params.adaptorSecret)) {
-        m_logger(Logging::ERROR) << "  Bob missing adaptor secret — cannot complete XFG claim";
-        return false;
-      }
-      // 1. Broadcast the deterministic XFG claim (pays Alice, reveals t).
-      if (!params.ringTxBroadcast) {
-        if (broadcastEscrowClaimDirect(sm)) {
-          if (!saveSwapMerged(sm, [](SwapStateMachine& latest) {
-                latest.params().ringTxBroadcast = true;
-              })) {
-            m_logger(Logging::ERROR) << "  Failed to persist XFG claim broadcast";
-            return false;
-          }
-          m_logger(Logging::INFO) << "  XMR flow: XFG claim broadcast (t revealed on-chain)";
-        } else {
-          m_logger(Logging::INFO) << "  XMR flow: XFG claim not ready — will retry";
-          return true;
-        }
-      }
-      const auto& saved = sm.params();
-      uint32_t xfgConfirmations = 0;
-      if (saved.escrowClaimTxId.empty() ||
-          !m_rpc.getTransactionConfirmations(saved.escrowClaimTxId, xfgConfirmations) ||
-          xfgConfirmations < 6) {
-        if (!saved.escrowClaimTxHex.empty()) broadcastEscrowClaimDirect(sm);
-        m_logger(Logging::INFO) << "  XMR flow: waiting for confirmed XFG claim";
-        return true;
-      }
-      // 2. Wait for Alice's share reveal, then sweep the shared address.
-      if (!saved.peerXmrShareReceived) {
-        m_logger(Logging::INFO) << "  XMR flow: waiting for Alice's spend-share reveal";
-        return true;
-      }
-      auto result = client->claim(saved);
-      if (!result.success) {
-        m_logger(Logging::ERROR) << "  XMR claim sweep failed: " << result.error;
-        if (result.fatal) { sm.transition(SwapState::FAILED); m_db.saveSwap(sm); }
-        return false;
-      }
-      m_logger(Logging::INFO) << "  XMR claimed, txid: " << result.txId;
-      sm.params().ctrClaimTxId = result.txId;
-      if (!sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) || !m_db.saveSwap(sm)) {
-        m_logger(Logging::ERROR) << "  Failed to advance after XMR claim";
-        return false;
-      }
-      return true;
-    }
-
-    // Alice: watch for the deterministic XFG claim on-chain, then reveal
-    // our spend share so Bob can sweep the XMR.
-    const Crypto::Hash claimHash = deterministicClaimTxHash(params);
-    static const Crypto::Hash ZERO_HASH{};
-    if (std::memcmp(&claimHash, &ZERO_HASH, sizeof(claimHash)) == 0) {
-      m_logger(Logging::ERROR) << "  Cannot derive claim tx hash for XMR flow";
-      return false;
-    }
-    uint32_t xfgConfirmations = 0;
-    if (m_rpc.getTransactionConfirmations(Common::podToHex(claimHash),
-                                          xfgConfirmations) && xfgConfirmations >= 6) {
-      if (!params.xmrShareSent) {
-        if (!revealXmrShare(sm)) {
-          m_logger(Logging::WARNING) << "  Share reveal pending — will retry";
-          return true;
-        }
-      }
-      if (!params.ringTxBroadcast) {
-        // The escrow is spent by the claim we just observed.
-        params.ringTxBroadcast = true;
-        if (!sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) || !m_db.saveSwap(sm)) {
-          m_logger(Logging::ERROR) << "  Failed to advance after observing XFG claim";
-          return false;
-        }
-      }
-      return true;
-    }
-    m_logger(Logging::INFO) << "  XMR flow: waiting for Bob's XFG claim on-chain";
-    return true;
-  }
-
   // Alice-locks model: Bob claims CTR with t (reveals preimage on-chain).
   if (params.role == SwapRole::BOB) {
     if (isZeroSecret(params.adaptorSecret)) {
@@ -2491,8 +2160,7 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
 
   // Broadcast acceptance is not inclusion. Keep the active swap and retry
   // the exact saved transaction until Fuego reports six confirmations.
-  const bool claimAlreadyPrepared =
-      params.ringTxBroadcast || !params.escrowClaimTxHex.empty();
+  const bool claimAlreadyPrepared = params.ringTxBroadcast;
   if (claimAlreadyPrepared) {
     uint32_t confirmations = 0;
     if (!params.escrowClaimTxId.empty() &&
@@ -2558,49 +2226,11 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
     }
   }
 
-  // A signed transaction is saved before the first network send. If the
-  // process stopped at that point, a restart must recheck the counterparty
-  // claim before submitting it for the first time. The same guard applies
-  // to retries after a dropped or reorganized counterparty claim.
   if (claimAlreadyPrepared) {
-    if (!params.escrowClaimTxHex.empty() && broadcastEscrowClaimDirect(sm) &&
-        !sm.params().ringTxBroadcast) {
-      if (!saveSwapMerged(sm, [](SwapStateMachine& latest) {
-            latest.params().ringTxBroadcast = true;
-          })) return false;
-    }
     m_logger(Logging::INFO) << "  Escrow claim pending confirmation";
     return false;
   }
-
-  switch (escrowSpendRoute(params)) {
-    case EscrowRoute::Unresolved:
-      return false;
-    case EscrowRoute::Direct:
-      // v11+ direct claim: spend the escrow output with the completed MuSig2
-      // adaptor aggregate — no peer ring rounds required.
-      if (broadcastEscrowClaimDirect(sm)) {
-        if (!saveSwapMerged(sm, [](SwapStateMachine& latest) {
-              latest.params().ringTxBroadcast = true;
-            })) {
-          m_logger(Logging::ERROR) << "  Failed to persist broadcast claim state";
-          return false;
-        }
-        m_logger(Logging::INFO) << "  Escrow claim submitted; awaiting confirmation for " << swapId;
-        return true;
-      }
-      m_logger(Logging::INFO) << "  Direct escrow claim not ready — will retry next tick.";
-      return true;
-    case EscrowRoute::Cooperative:
-      break;
-  }
-
-  // New swaps fund a v11 escrow output; only amount-protocol-1 records can
-  // hold a legacy 2-of-2 escrow.
-  if (params.amountProtocolVersion == 2) {
-    m_logger(Logging::ERROR) << "Direct XFG escrow transaction is missing";
-    return false;
-  }
+  if (escrowSpendRoute(params) == EscrowRoute::Unresolved) return false;
 
   CooperativeEscrowSpend claim;
   cooperativeClaim(params, claim);
@@ -2985,58 +2615,20 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
       m_logger(Logging::INFO) << "  Waiting for peer pubkey. Use 'accept' after exchanging keys.";
       break;
 
-    case SwapState::ADAPTOR_KEYS_EXCHANGED:
-      if (params.pair == SwapPair::XMR) {
-        // Exchange per-swap XMR key material before escrow funding so the
-        // shared address can be derived by both sides.
-        if (!handleXmrKeyExchange(sm)) {
-          m_logger(Logging::INFO) << "  handleXmrKeyExchange not yet complete";
-          return true;
-        }
+    case SwapState::ADAPTOR_KEYS_EXCHANGED: {
+      static const Crypto::Hash ZERO_HASH{};
+      if (std::memcmp(&params.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {
+        m_logger(Logging::ERROR) << "  Swap " << swapId
+          << " was never funded and its escrow format can no longer be funded; start a new swap";
+        return false;
       }
-      m_logger(Logging::INFO) << "  Keys aggregated. Escrow key: "
-        << Common::podToHex(params.escrowPubKey);
-      {
-        Crypto::Hash zeroHash;
-        std::memset(&zeroHash, 0, sizeof(zeroHash));
-        bool escrowTxKnown = (std::memcmp(&params.escrowTxHash, &zeroHash,
-                                          sizeof(Crypto::Hash)) != 0);
-
-        if (params.role == SwapRole::BOB) {
-          if (!escrowTxKnown) {
-            if (!canStartNewSwap(params.pair, SwapRole::BOB, nullptr, true)) {
-              m_logger(Logging::ERROR) << "Refusing to fund XFG escrow: "
-                << swapPairToString(params.pair) << " is not ready for a new swap";
-              return false;
-            }
-            if (!fundEscrow(params)) {
-              m_logger(Logging::ERROR) << "Failed to fund escrow for swap " << swapId;
-              return false;
-            }
-            // The funding tx is already broadcast (irreversible). Persist with
-            // conflict-retry: a lost update here would make the next tick fund
-            // the escrow a SECOND time.
-            const Crypto::Hash fundTxHash = params.escrowTxHash;
-            const uint32_t fundGi = params.escrowOutputIndex;
-            if (!saveSwapMerged(sm, [fundTxHash, fundGi](SwapStateMachine& latest) {
-                  latest.params().escrowTxHash = fundTxHash;
-                  latest.params().escrowOutputIndex = fundGi;
-                })) {
-              m_logger(Logging::ERROR) << "Failed to persist escrow funding for swap " << swapId;
-              return false;
-            }
-          } else if (verifyEscrowFunding(params)) {
-            sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);
-            m_db.saveSwap(sm);
-            m_logger(Logging::INFO) << "Swap " << swapId << " -> ADAPTOR_ESCROW_FUNDED";
-          }
-        } else if (escrowTxKnown && verifyEscrowFunding(params)) {
-          sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);
-          m_db.saveSwap(sm);
-          m_logger(Logging::INFO) << "Swap " << swapId << " -> ADAPTOR_ESCROW_FUNDED";
-        }
+      if (verifyEscrowFunding(params)) {
+        sm.transition(SwapState::ADAPTOR_ESCROW_FUNDED);
+        m_db.saveSwap(sm);
+        m_logger(Logging::INFO) << "Swap " << swapId << " -> ADAPTOR_ESCROW_FUNDED";
       }
       break;
+    }
 
     case SwapState::ADAPTOR_ESCROW_FUNDED:
       if (!handleEscrowFunded(sm, currentHeight)) {
@@ -3093,7 +2685,7 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
   // started, so a follower answers and either party finishes without a
   // separate claim or refund call.
   const bool cooperativeRoundsStarted = params.ringOurRound1Sent || params.ringPeerRound1Received;
-  if (!sm.isTerminal() && params.amountProtocolVersion != 2 && cooperativeRoundsStarted &&
+  if (!sm.isTerminal() && cooperativeRoundsStarted &&
       !params.ringTxBroadcast) {
     const bool claimState = current == SwapState::ADAPTOR_SECRET_REVEALED ||
                             current == SwapState::ADAPTOR_SECRET_CONFIRMED_SPV;
@@ -3154,7 +2746,8 @@ void SwapDaemon::listSwaps() {
 void SwapDaemon::showSwap(const std::string& swapId) {
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
-    std::cout << "Swap not found: " << swapId << std::endl;
+    const std::string refusal = m_db.loadRefusal(swapId);
+    std::cout << (refusal.empty() ? "Swap not found: " + swapId : refusal) << std::endl;
     return;
   }
 
@@ -3319,21 +2912,7 @@ bool SwapDaemon::refund(const std::string& swapId) {
       return false;
     }
 
-    switch (escrowSpendRoute(params)) {
-      case EscrowRoute::Unresolved:
-        return false;
-      case EscrowRoute::Direct:
-        // v11+ direct refund: the maker alone signs and broadcasts the escrow
-        // refund. No peer cooperation — this closes C2.
-        return refundFundedLeg(sm, currentHeight);
-      case EscrowRoute::Cooperative:
-        break;
-    }
-
-    if (params.amountProtocolVersion == 2) {
-      m_logger(Logging::ERROR) << "Direct XFG escrow transaction is missing";
-      return false;
-    }
+    if (escrowSpendRoute(params) == EscrowRoute::Unresolved) return false;
 
     m_logger(Logging::INFO) << "Timeout elapsed. Running the cooperative refund rounds...";
     CooperativeEscrowSpend refundSpend;
@@ -3379,39 +2958,18 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
         << "  CTR claim attempted or submitted; XFG refund held for reconciliation";
       return false;
     }
-    if (params.escrowRefundBroadcast) {
-      uint32_t confirmations = 0;
-      if (!params.escrowRefundTxId.empty() &&
-          m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) &&
-          confirmations >= 6) {
-        if (!sm.transition(SwapState::ADAPTOR_REFUNDED, currentHeight) ||
-            !m_db.saveSwap(sm)) return false;
-        m_logger(Logging::INFO) << "  XFG escrow refund confirmed; swap refunded";
+    if (escrowSpendRoute(params) == EscrowRoute::Unresolved) return false;
+    CooperativeEscrowSpend refundSpend;
+    cooperativeRefund(params, refundSpend);
+    switch (advanceCooperativeEscrowSpend(sm, refundSpend)) {
+      case CooperativeProgress::Failed:
+        return false;
+      case CooperativeProgress::Waiting:
         return true;
-      }
-      // The same signed transaction is persisted before the first send. Retry
-      // it if it was dropped; never create a conflicting replacement here.
-      broadcastEscrowRefundDirect(sm);
-      m_logger(Logging::INFO) << "  XFG refund pending confirmation";
-      return false;
+      case CooperativeProgress::Broadcast:
+        return recordCooperativeBroadcast(sm, refundSpend, currentHeight);
     }
-    static const Crypto::Hash ZERO_HASH{};
-    if (std::memcmp(&params.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {
-      m_logger(Logging::ERROR) << "  No XFG escrow transaction recorded for direct refund";
-      return false;
-    }
-    if (!broadcastEscrowRefundDirect(sm)) {
-      m_logger(Logging::WARNING) << "  XFG escrow refund pending — will retry";
-      return false;
-    }
-    if (!saveSwapMerged(sm, [](SwapStateMachine& latest) {
-          latest.params().escrowRefundBroadcast = true;
-        })) {
-      m_logger(Logging::ERROR) << "  XFG refund broadcast but persistence failed";
-      return false;
-    }
-    m_logger(Logging::INFO) << "  XFG refund submitted; swap retained for confirmation";
-    return true;
+    return false;
   }
 
   // Alice alone can refund the counterparty lock she funded. Its chain height
@@ -3527,27 +3085,11 @@ bool isZeroSignature(const Crypto::Signature& sig) {
 } // anonymous namespace
 
 Crypto::Hash SwapDaemon::claimSessionMessage(SwapParams& params) {
-  const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
-      ? params.peerSwapPubKey : params.ourSwapPubKey;
-  CryptoNote::Transaction tx;
-  Crypto::Hash prefix;
-  if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                tx, prefix)) {
-    return Crypto::Hash{};
-  }
-  return prefix;
-}
-
-Crypto::Hash SwapDaemon::deterministicClaimTxHash(SwapParams& params) {
-  const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
-      ? params.peerSwapPubKey : params.ourSwapPubKey;
-  CryptoNote::Transaction tx;
-  Crypto::Hash prefix;
-  if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                tx, prefix)) {
-    return Crypto::Hash{};
-  }
-  return prefix;
+  static const char DOMAIN[] = "fuego-swap-legacy-session-v1";
+  std::vector<uint8_t> preimage(DOMAIN, DOMAIN + sizeof(DOMAIN) - 1);
+  preimage.insert(preimage.end(), params.escrowTxHash.data, params.escrowTxHash.data + sizeof(params.escrowTxHash.data));
+  for (int shift = 0; shift < 64; shift += 8) preimage.push_back(static_cast<uint8_t>(params.xfgAmount >> shift));
+  return Crypto::cn_fast_hash(preimage.data(), preimage.size());
 }
 
 bool SwapDaemon::handleXmrKeyExchange(SwapStateMachine& sm) {
@@ -3602,134 +3144,10 @@ bool SwapDaemon::revealXmrShare(SwapStateMachine& sm) {
   return true;
 }
 
-bool SwapDaemon::broadcastEscrowClaimDirect(SwapStateMachine& sm) {
-  // Claim: spend the escrow output before the refund timeout using the
-  // completed MuSig2 adaptor aggregate over the deterministic claim tx.
-  SwapParams& params = sm.params();
-  if (params.escrowClaimTxHex.empty()) {
-    Crypto::Signature claimSig{};
-    if (!params.escrowClaimSigHex.empty()) {
-      if (!Common::podFromHex(params.escrowClaimSigHex, claimSig)) {
-        m_logger(Logging::ERROR) << "  Persisted claim signature is malformed";
-        return false;
-      }
-    } else {
-      claimSig = adaptor_aggregate(params, /*adapted=*/true);
-      if (isZeroSignature(claimSig)) {
-        m_logger(Logging::WARNING) << "  Cannot aggregate claim sig yet (adaptor secret missing)";
-        return false;
-      }
-    }
-
-    const Crypto::PublicKey destinationKey = (params.role == SwapRole::BOB)
-        ? params.peerSwapPubKey : params.ourSwapPubKey;
-    CryptoNote::Transaction tx;
-    Crypto::Hash prefixHash;
-    if (!SwapTxBuilder::buildDeterministicClaimTx(params, destinationKey,
-                                                  tx, prefixHash)) {
-      m_logger(Logging::ERROR) << "  Failed to build deterministic claim tx";
-      return false;
-    }
-    tx.signatures.push_back(std::vector<Crypto::Signature>{claimSig});
-    const std::string txHex = SwapTxBuilder::serializeToHex(tx);
-    Crypto::Hash txHash{};
-    if (txHex.empty() || !CryptoNote::getObjectHash(tx, txHash)) return false;
-    const std::string txId = Common::podToHex(txHash);
-    const std::string sigHex = Common::podToHex(claimSig);
-    if (!saveSwapMerged(sm, [txHex, txId, sigHex](SwapStateMachine& latest) {
-          latest.params().escrowClaimTxHex = txHex;
-          latest.params().escrowClaimTxId = txId;
-          latest.params().escrowClaimSigHex = sigHex;
-        })) {
-      m_logger(Logging::ERROR) << "  Could not persist signed XFG claim before broadcast";
-      return false;
-    }
-  }
-
-  const auto& saved = sm.params();
-  if (saved.escrowClaimTxHex.empty() || saved.escrowClaimTxId.empty()) return false;
-  const bool accepted = m_rpc.sendRawTransaction(saved.escrowClaimTxHex);
-  if (!accepted) {
-    std::vector<TxOutputInfo> outputs;
-    if (!m_rpc.getTransactionOutputs(saved.escrowClaimTxId, outputs)) {
-      m_logger(Logging::WARNING) << "  Escrow claim broadcast unresolved; retrying saved tx";
-      return false;
-    }
-  }
-  m_logger(Logging::INFO) << "  Escrow claim submitted: " << saved.escrowClaimTxId;
-  return true;
-}
-
 std::string SwapDaemon::newSwapRefusalFromNode() {
   uint32_t nextBlockHeight = 0;
   if (!m_rpc.getHeight(nextBlockHeight)) return "New swaps are refused: the node's chain height is unavailable";
-  return SwapTxBuilder::newSwapRefusal(nextBlockHeight);
-}
-
-SpentState SwapDaemon::escrowSpendState(const SwapParams& params) {
-  bool anyUnknown = false;
-  for (uint8_t mode : {uint8_t(0), uint8_t(1)}) {
-    const SpentState state = m_rpc.keyImageSpentState(SwapTxBuilder::swapEscrowKeyImage(params.escrowTxHash, 0, mode));
-    if (state == SpentState::Spent) return SpentState::Spent;
-    anyUnknown = anyUnknown || state == SpentState::Unknown;
-  }
-  return anyUnknown ? SpentState::Unknown : SpentState::Unspent;
-}
-
-bool SwapDaemon::persistedRefundNeedsRebuild(const SwapParams& params) {
-  CryptoNote::Transaction saved;
-  std::vector<uint8_t> blob;
-  const bool parses = Common::fromHex(params.escrowRefundTxHex, blob) && CryptoNote::fromBinaryArray(saved, blob);
-  if (parses && SwapTxBuilder::escrowSpendMeetsNoteRules(saved, params.xfgAmount)) return false;
-  std::vector<TxOutputInfo> knownToNode;
-  const NodeLookup persistedTx = parses ? m_rpc.lookupTransactionOutputs(params.escrowRefundTxId, knownToNode)
-                                        : NodeLookup::Missing;
-  return SwapTxBuilder::refundNeedsRebuild(false, persistedTx, escrowSpendState(params));
-}
-
-bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
-  // Refund: Bob alone spends the escrow output after the refund timeout
-  // with a plain Schnorr signature under his refund key.
-  SwapParams& params = sm.params();
-  if (params.role != SwapRole::BOB) {
-    m_logger(Logging::ERROR) << "  Escrow refund is maker-only";
-    return false;
-  }
-
-  if (!params.escrowRefundTxHex.empty() && persistedRefundNeedsRebuild(params)) {
-    m_logger(Logging::INFO) << "  Persisted refund tx predates the v11 note rule and is unknown to the node; rebuilding";
-    params.escrowRefundTxHex.clear();
-  }
-
-  if (params.escrowRefundTxHex.empty()) {
-    CryptoNote::Transaction tx;
-    if (!SwapTxBuilder::buildSignedDirectRefundTx(params, tx)) return false;
-
-    const std::string txHex = SwapTxBuilder::serializeToHex(tx);
-    Crypto::Hash txHash;
-    if (txHex.empty() || !CryptoNote::getObjectHash(tx, txHash)) return false;
-    const std::string txId = Common::podToHex(txHash);
-    if (!saveSwapMerged(sm, [txHex, txId](SwapStateMachine& latest) {
-          latest.params().escrowRefundTxHex = txHex;
-          latest.params().escrowRefundTxId = txId;
-        })) {
-      m_logger(Logging::ERROR) << "  Could not persist signed XFG refund before broadcast";
-      return false;
-    }
-  }
-
-  const auto& saved = sm.params();
-  if (saved.escrowRefundTxHex.empty() || saved.escrowRefundTxId.empty()) return false;
-  const bool accepted = m_rpc.sendRawTransaction(saved.escrowRefundTxHex);
-  if (!accepted) {
-    std::vector<TxOutputInfo> outputs;
-    if (!m_rpc.getTransactionOutputs(saved.escrowRefundTxId, outputs)) {
-      m_logger(Logging::ERROR) << "  Escrow refund broadcast unresolved; retrying saved tx later";
-      return false;
-    }
-  }
-  m_logger(Logging::INFO) << "  Escrow refund submitted: " << saved.escrowRefundTxId;
-  return true;
+  return SwapTxBuilder::noteSplitSwapRefusal(m_currency, nextBlockHeight);
 }
 
 SwapDaemon::EscrowRoute SwapDaemon::escrowSpendRoute(const SwapParams& params) {
@@ -3741,11 +3159,6 @@ SwapDaemon::EscrowRoute SwapDaemon::escrowSpendRoute(const SwapParams& params) {
   if (!m_rpc.getTransactionOutputs(Common::podToHex(params.escrowTxHash), outputs)) {
     m_logger(Logging::WARNING) << "  Escrow outputs unavailable; retrying next tick";
     return EscrowRoute::Unresolved;
-  }
-  const bool direct = std::any_of(outputs.begin(), outputs.end(),
-      [](const TxOutputInfo& out) { return out.isSwapEscrow; });
-  if (direct) {
-    return EscrowRoute::Direct;
   }
   const bool legacyKeyOutput = std::any_of(outputs.begin(), outputs.end(), [&params](const TxOutputInfo& out) {
     return std::memcmp(&out.targetKey, &params.escrowPubKey, sizeof(Crypto::PublicKey)) == 0;

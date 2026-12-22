@@ -192,6 +192,23 @@ bool SwapDatabase::loadSwap(const std::string& swapId, SwapStateMachine& sm) {
   return loadSwapLocked(swapId, sm);
 }
 
+std::string SwapDatabase::loadRefusal(const std::string& swapId) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  if (!isValidSwapId(swapId)) return "";
+  std::ifstream stored(swapFilePath(swapId), std::ios::binary);
+  if (!stored.is_open()) return "";
+  std::ostringstream json;
+  json << stored.rdbuf();
+  try {
+    SwapStateMachine::deserialize(json.str());
+  } catch (const RetiredEscrowRecord& refusal) {
+    return refusal.what();
+  } catch (const std::exception&) {
+    return "";
+  }
+  return "";
+}
+
 bool SwapDatabase::updateSwap(const std::string& swapId,
                               const std::function<bool(SwapStateMachine&)>& fn) {
   std::lock_guard<std::mutex> lock(m_mutex);

@@ -39,6 +39,9 @@ public:
   // Load swap state from disk by swap ID.
   bool loadSwap(const std::string& swapId, SwapStateMachine& sm);
 
+  // The reason a stored record is refused at load; empty when it is not.
+  std::string loadRefusal(const std::string& swapId);
+
   // List all swap IDs stored on disk.
   std::vector<std::string> listSwaps();
 

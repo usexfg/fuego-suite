@@ -60,11 +60,6 @@ struct TransferResult {
 struct TxOutputInfo {
   uint64_t amount;
   Crypto::PublicKey targetKey;  // KeyOutput target public key
-  bool isSwapEscrow = false;    // TransactionOutputSwapEscrow
-  Crypto::PublicKey escrowClaimKey;
-  Crypto::PublicKey escrowRefundKey;
-  Crypto::PublicKey escrowAdaptorPoint;
-  uint32_t escrowRefundTimeout = 0;
 };
 
 // Decoy output for ring signature construction.

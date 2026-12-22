@@ -12,11 +12,14 @@
 // You should have received a copy of the GNU General Public License
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
+#include "SwapDaemon/SwapDatabase.h"
 #include "SwapDaemon/SwapStateMachine.h"
 #include "SwapDaemon/SwapTypes.h"
 #include "Common/JsonValue.h"
 #include "crypto/crypto.h"
 
+#include <fstream>
+#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -236,24 +239,54 @@ static void testWrongKeyRestartsInsteadOfSigningWithZero() {
   }
 }
 
-static void testMigrationDefaults() {
-  for (uint8_t version : {uint8_t(1), uint8_t(2)}) {
-    SwapParams params = paramsWithNotes(1, version);
-    params.noteEscrow = NoteEscrowRecord();
-    params.escrowFormat = escrowFormatOfLegacyRecord(version);
-    SwapStateMachine sm(params);
-    sm.setEncryptionKey(ENCRYPTION_KEY);
-    Common::JsonValue root = Common::JsonValue::fromString(sm.serialize());
-    Common::JsonValue older = root;
-    older.erase("escrowFormat");
-    older.erase("noteEscrow");
-    older.erase("serVersion");
-    older.insert("serVersion", static_cast<int64_t>(6));
-    SwapStateMachine loaded = SwapStateMachine::deserialize(older.toString());
-    check(loaded.params().escrowFormat == (version >= 2 ? EscrowFormat::SWAP_ESCROW_OUTPUT : EscrowFormat::LEGACY_KEYOUTPUT),
-          "a record without an escrow format takes the one its amount protocol implies");
-    check(loaded.params().noteEscrow.notes.empty(), "a migrated record carries no notes");
+static std::string recordWithoutEscrowFormat(uint8_t amountProtocolVersion) {
+  SwapParams params = paramsWithNotes(1, amountProtocolVersion);
+  params.noteEscrow = NoteEscrowRecord();
+  params.escrowFormat = EscrowFormat::LEGACY_KEYOUTPUT;
+  SwapStateMachine sm(params);
+  sm.setEncryptionKey(ENCRYPTION_KEY);
+  Common::JsonValue older = Common::JsonValue::fromString(sm.serialize());
+  older.erase("escrowFormat");
+  older.erase("serVersion");
+  older.insert("serVersion", static_cast<int64_t>(6));
+  return older.toString();
+}
+
+static std::string loadRefusalOf(const std::string& json) {
+  try {
+    SwapStateMachine::deserialize(json);
+  } catch (const RetiredEscrowRecord& refusal) {
+    return refusal.what();
   }
+  return "";
+}
+
+static void testMigrationDefaults() {
+  const SwapStateMachine legacy = SwapStateMachine::deserialize(recordWithoutEscrowFormat(1));
+  check(legacy.params().escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "a version 1 record loads as a legacy escrow");
+  const std::string swapId = legacy.params().swapId;
+  check(!swapId.empty(), "the record names its swap");
+  check(loadRefusalOf(recordWithoutEscrowFormat(2)).find(swapId) != std::string::npos,
+        "a direct escrow record without a format is refused by name");
+
+  Common::JsonValue explicitDirect = Common::JsonValue::fromString(recordWithoutEscrowFormat(1));
+  explicitDirect.erase("serVersion");
+  explicitDirect.insert("serVersion", static_cast<int64_t>(7));
+  explicitDirect.insert("escrowFormat", static_cast<int64_t>(1));
+  check(loadRefusalOf(explicitDirect.toString()).find(swapId) != std::string::npos,
+        "a stored direct escrow record is refused by name");
+
+  const std::string directory = "swap_note_state_refusal_" + std::to_string(::getpid());
+  SwapDatabase database(directory);
+  check(database.saveSwap(legacy), "the legacy record is stored");
+  check(database.loadRefusal(swapId).empty(), "a legacy record is not refused");
+  {
+    std::ofstream stored(directory + "/swaps/" + swapId + ".json", std::ios::binary | std::ios::trunc);
+    stored << explicitDirect.toString();
+  }
+  SwapStateMachine loaded;
+  check(!database.loadSwap(swapId, loaded), "the database does not load a direct escrow record");
+  check(database.loadRefusal(swapId).find(swapId) != std::string::npos, "the database says why, naming the swap");
   check(SwapParams{}.escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "a swap is not note-split until it adopts notes");
 }
 

@@ -8980,3 +8980,12 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Mutation check | each new test fails when its change is reverted; results in `of-mutations.md` |
 | Guardian pass | pending, run by the orchestrator before push |
 | Signed | Claude Sonnet 5.5 (Thread OF), 2026-12-22 (tasks 1-6); Claude Sonnet 5.6 (Thread OF), 2026-12-22 (task 8, mutation and suite runs); task 7 open |
+
+## Swap daemon on note-split escrow, batched swap fee, escrow types end at v11
+
+**Start date**: 2026-12-22
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| A1 | Outputs 0x5, 0x6, 0x7 and inputs 0x5, 0x6 refused from v11 by one rule (`transactionRetiredTypesAllowedAt`) in the pool, a kept-by-block add, the block template and a block; blocks below v11 keep their verdicts; closes task 7 of the note output section | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| A2 | swapd's direct escrow route removed (funding, claim, refund, their builders and tests, and the XMR flow that depended on it); a stored record of that format is refused at load with a message naming the swap; new swaps wait for the first v11 block | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |

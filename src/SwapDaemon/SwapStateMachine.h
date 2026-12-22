@@ -15,10 +15,19 @@
 #pragma once
 
 #include "SwapTypes.h"
+#include <stdexcept>
 #include <string>
 #include <ctime>
 
 namespace XfgSwap {
+
+class RetiredEscrowRecord : public std::runtime_error {
+public:
+  explicit RetiredEscrowRecord(const std::string& swapId)
+      : std::runtime_error("Swap " + swapId +
+                           " uses the retired direct XFG escrow format and is refused; consensus no longer accepts "
+                           "that escrow") {}
+};
 
 class SwapStateMachine {
 public:

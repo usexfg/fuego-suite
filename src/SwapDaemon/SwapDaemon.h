@@ -31,6 +31,7 @@
 #include "PythFeed.h"
 #include "../Logging/ILogger.h"
 #include "../Logging/LoggerRef.h"
+#include "CryptoNoteCore/Currency.h"
 #include "ChainRegistry.h"
 
 namespace CryptoNote {
@@ -394,12 +395,6 @@ public:
   // Generate a unique swap ID from the current time and random data.
   std::string generateSwapId();
 
-  // Fund the XFG escrow by sending to the Musig2 joint key address.
-  // Computes escrow address from params.escrowPubKey, sends XFG via
-  // wallet RPC, and stores the resulting tx hash in params.
-  // Returns true on success.
-  bool fundEscrow(SwapParams& params);
-
   // Per-state handlers extracted from processSwap for readability
   bool handlePreSigsReady(SwapStateMachine& sm);
   bool handleSecretRevealed(SwapStateMachine& sm);
@@ -424,29 +419,11 @@ public:
   bool verifyEscrowFunding(const SwapParams& params);
   bool resolveEscrowGlobalIndex(SwapParams& params);
 
-  // v11+ direct escrow spends (TransactionInputSwapEscrow). The claim is
-  // the completed MuSig2 adaptor aggregate over the deterministic claim tx
-  // prefix; the refund is the maker's plain Schnorr signature. Neither
-  // requires peer cooperation after funding.
-  bool broadcastEscrowClaimDirect(SwapStateMachine& sm);
-  bool broadcastEscrowRefundDirect(SwapStateMachine& sm);
-  // A persisted refund that breaks the v11 rules, that the node answered it
-  // does not have, with the escrow confirmed unspent, can be rebuilt; any other
-  // persisted refund is kept (SwapTxBuilder::refundNeedsRebuild).
-  bool persistedRefundNeedsRebuild(const SwapParams& params);
-  SpentState escrowSpendState(const SwapParams& params);
   // Why new swaps are refused at the node's next block height; empty when allowed.
   std::string newSwapRefusalFromNode();
   bool refundFundedLeg(SwapStateMachine& sm, uint32_t currentHeight);
 
-  // The deterministic claim tx prefix hash — the presig session message
-  // for v11+ escrow swaps (identical on both sides).
   Crypto::Hash claimSessionMessage(SwapParams& params);
-
-  // The deterministic claim transaction's hash — used by Alice to watch
-  // the fuego chain for Bob's XFG claim (XMR pairs reveal their share only
-  // after the claim confirms).
-  Crypto::Hash deterministicClaimTxHash(SwapParams& params);
 
   // XMR leg: generate the per-swap XMR keypair once and exchange key
   // material with the peer (XMR_KEYS). Runs from ADAPTOR_KEYS_EXCHANGED.
@@ -496,7 +473,7 @@ public:
   // Legacy 2-of-2 KeyOutput escrows (funded before v11 escrow outputs) are
   // spent only by the collaborative ring signature. The owner of the
   // destination leads: it picks the ring and the 0x09 decision.
-  enum class EscrowRoute { Direct, Cooperative, Unresolved };
+  enum class EscrowRoute { Cooperative, Unresolved };
   enum class CooperativeProgress { Failed, Waiting, Broadcast };
   struct CooperativeEscrowSpend {
     std::string txType;  // "spend" (claim to Alice) or "refund" (to Bob)
@@ -535,6 +512,7 @@ public:
 
   static constexpr int TICK_INTERVAL_SECS = 30;
 
+   CryptoNote::Currency m_currency;
    FuegoRpcClient m_rpc;
    SwapDatabase m_db;
    PriceOracle m_oracle;

@@ -611,16 +611,6 @@ NodeLookup FuegoRpcClient::lookupTransactionOutputs(const std::string& txHashHex
         info.amount = out.amount;
         info.targetKey = boost::get<CryptoNote::KeyOutput>(out.target).key;
         outputs.push_back(info);
-      } else if (out.target.type() == typeid(CryptoNote::TransactionOutputSwapEscrow)) {
-        const auto& escrow = boost::get<CryptoNote::TransactionOutputSwapEscrow>(out.target);
-        TxOutputInfo info;
-        info.amount = out.amount;
-        info.isSwapEscrow = true;
-        info.escrowClaimKey = escrow.claimKey;
-        info.escrowRefundKey = escrow.refundKey;
-        info.escrowAdaptorPoint = escrow.adaptorPoint;
-        info.escrowRefundTimeout = escrow.refundTimeout;
-        outputs.push_back(info);
       }
     }
     return NodeLookup::Found;

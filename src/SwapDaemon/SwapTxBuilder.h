@@ -97,17 +97,6 @@ public:
   static bool appendEscrowSpendOutputs(CryptoNote::Transaction& tx, const EscrowSpendOutputs& plan,
                                        const Crypto::PublicKey& destinationKey);
 
-  // The maker's unilateral refund after the timeout: pays the escrow minus the
-  // network fee back to our swap key, signed with a plain Schnorr signature.
-  static bool buildSignedDirectRefundTx(const SwapParams& params, CryptoNote::Transaction& tx);
-
-  // Empty when new swaps may start with the next block at `nextBlockHeight`;
-  // otherwise the reason, naming the first v11 height. Funding is valid only
-  // before v11, and a transaction built now can be mined up to two pool
-  // lifetimes later, so the refusal starts that early (walletRulesVersion).
-  static std::string newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
-  static std::string newSwapRefusal(uint32_t nextBlockHeight);
-
   // A note-split escrow needs the note refund input, which only a v11 block accepts:
   // "" when the next block is a v11 block, else why not.
   static std::string noteSplitSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
@@ -116,15 +105,6 @@ public:
   // next block is v11, else the format its amount protocol version implies.
   static EscrowFormat escrowFormatForNewSwap(const CryptoNote::Currency& currency, uint32_t nextBlockHeight,
                                              uint8_t amountProtocolVersion);
-
-  // A persisted refund is replaced only when it breaks the v11 note rules, the
-  // node answered that it does not have it, and the escrow is confirmed unspent.
-  // An RPC failure or a spent escrow keeps the persisted refund and its txid.
-  static bool refundNeedsRebuild(bool persistedMeetsNoteRules, NodeLookup persistedTx, SpentState escrow);
-
-  // True when every key output of the escrow spend is a note and its fee (the
-  // escrow amount less its outputs) meets the v11 floor for that output count.
-  static bool escrowSpendMeetsNoteRules(const CryptoNote::Transaction& tx, uint64_t escrowAmount);
 
   // F8: once the daemon's tip block is v11, a key-input tx carries the filler
   // 0x09 janus base of its tx secret. Fails if the daemon cannot be asked.
@@ -255,22 +235,6 @@ public:
 
   // Serialize a transaction to hex for sendRawTransaction.
   static std::string serializeToHex(const CryptoNote::Transaction& tx);
-
-  // Deterministic per-(escrow, mode) key image for pool double-spend
-  // tracking: H(H(escrowTxId || outputIndex || mode)) mapped to the curve.
-  // Both parties compute the same value without any shared secret.
-  static Crypto::KeyImage swapEscrowKeyImage(const Crypto::Hash& escrowTxId,
-                                             uint16_t outputIndex,
-                                             uint8_t mode);
-
-  // Build the deterministic claim transaction for a v11+ escrow. Every
-  // field (including the tx-extra public key) is derived from the escrow
-  // tx hash, so both parties construct byte-identical transactions and the
-  // MuSig2 presig session can commit to this exact prefix at presig time.
-  static bool buildDeterministicClaimTx(const SwapParams& params,
-                                        const Crypto::PublicKey& destinationKey,
-                                        CryptoNote::Transaction& tx,
-                                        Crypto::Hash& prefixHash);
 
   // Generate a deterministic shared seed from the escrow tx hash.
   // Both parties derive identical decoy ring sig values from this.

@@ -63,7 +63,7 @@ A **position** is value the chain holds for one owner: an LP deposit or a limit 
 
 ## 8. v12: CDs and aliases
 
-- **CDs:** blocks enforce four amounts (8, 80, 800, 8,000 HEAT) and four terms (6, 18, 36, 72 epochs). Today blocks accept any term in that range, and only one wallet checks amounts. All CDs opened in one epoch start at the next epoch boundary, so equal CDs also earn and mature equally. Consensus computes the interest; no wallet declares it. Claims follow section 3.
+- **CDs:** blocks enforce four amounts (8, 80, 800, 8,000 HEAT) and four terms (6, 18, 36, 72 epochs). Today blocks accept any term in that range, and only one wallet checks amounts. A CD starts only at an epoch number that is a multiple of 6 (every 30 days). All CDs opened between two starts begin together at the next one, earn nothing while they wait, and count their term from it, so equal CDs also earn and mature equally. Consensus computes the interest; no wallet declares it. Claims follow section 3.
 - **Aliases:** a registration publishes the owner's full subaddress. A quantum computer can compute the view key from it, then the subaddress spend key, then the wallet's main spend key. Alias addresses therefore use a separate key pair derived from the seed by hashing, with no arithmetic link to the main keys. Transfer and release are signed with SLH-DSA. The record has room for a post-quantum encryption key.
 
 ## 9. Swaps

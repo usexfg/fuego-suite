@@ -106,6 +106,18 @@ Consensus change: the six `FCI_BASELINE_*` values. The vote's byte format is unc
 | All tasks done | PASS | Claude Opus 5.6, 2026-12-22 |
 
 ---
+## Spec: v12 CD start epochs (owner decision 2026-12-22)
+
+**Started**: 2026-12-22
+**Agent**: Claude Sonnet 5.6 (Thread OF)
+**Status**: DONE (local commit, not pushed)
+**Scope**: `docs/plans/2026-12-22-positions-and-pq-signatures.md` section 8
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | A CD starts only at an epoch number that is a multiple of 6 | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
+
+---
 ## v11 ring minimum (spec 2026-12-22 positions, item 2, rule A)
 
 **Started**: 2026-12-22

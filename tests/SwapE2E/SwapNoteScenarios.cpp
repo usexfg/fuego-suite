@@ -54,6 +54,15 @@ struct SwapDaemonTestAccess {
     daemon.m_p2p.reset();
   }
   static std::string feeRefusal(SwapDaemon& daemon, const SwapParams& params) { return daemon.noteFeeRefusal(params); }
+  static std::vector<RandomOutputEntry> outputsOf(SwapDaemon& daemon, uint64_t amount) {
+    std::vector<RandomOutputEntry> outputs;
+    EXPECT_TRUE(daemon.m_rpc.getRandomOutputs(amount, 1000, outputs));
+    return outputs;
+  }
+  static bool hasDecoys(SwapDaemon& daemon, const NoteEscrowRecord& record, uint64_t amount) {
+    std::vector<RandomOutputEntry> decoys;
+    return daemon.noteDecoys(record, amount, decoys);
+  }
   static std::string lockRefusal(SwapDaemon& daemon, SwapStateMachine& machine) {
     return daemon.noteLockRefusal(machine);
   }
@@ -949,6 +958,31 @@ TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   EXPECT_NE(std::string::npos,
             shown.find("CTR fee part:     " + counterChainFeePart(AtomicAmount(kCounterAmount)).str())) << shown;
   EXPECT_NE(std::string::npos, shown.find("CTR lock total:   " + total.str())) << shown;
+}
+
+TEST_F(SwapNoteScenario, SevenEligibleOutputsAreTooFewAndEightAreEnough) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  std::vector<uint64_t> notes;
+  ASSERT_TRUE(planSwapNotes(kSwapAmount, notes));
+  const uint64_t amount = notes.front();
+  const std::vector<RandomOutputEntry> onChain = SwapDaemonTestAccess::outputsOf(*bob.daemon, amount);
+  ASSERT_GE(onChain.size(), kRingMinimum);
+  // The offer a ring is drawn from holds every output of the amount.
+  ASSERT_LE(onChain.size(), 64u);
+
+  // Outputs a record names as its own notes are not eligible decoys.
+  const auto withEligible = [&](size_t eligible) {
+    NoteEscrowRecord record;
+    for (size_t i = eligible; i < onChain.size(); ++i) {
+      NoteEscrowNote own;
+      own.note.key = onChain[i].outKey;
+      record.notes.push_back(own);
+    }
+    return SwapDaemonTestAccess::hasDecoys(*bob.daemon, record, amount);
+  };
+  EXPECT_FALSE(withEligible(kRingMinimum - 1));
+  EXPECT_TRUE(withEligible(kRingMinimum));
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

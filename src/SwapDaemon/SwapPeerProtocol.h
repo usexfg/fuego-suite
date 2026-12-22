@@ -270,6 +270,10 @@ struct PeerMessage {
   MsgNoteNonceReveal noteNonceReveal;
   MsgNotePresig notePresig;
 
+  // Which joint signature NOTE_RINGS, NOTE_NONCE_COMMIT, NOTE_NONCE_REVEAL and
+  // NOTE_PRESIG belong to: the claim or the cooperative refund.
+  uint8_t noteRound = 0;
+
   // Ed25519 signature over peerMessageDigest(msg) by the sender's swap pubkey.
   // For KEY_EXCHANGE: signed by the keyExchange.swapPubKey carried in the body
   //   (the sender attests to owning that key).

@@ -191,6 +191,14 @@ static bool decodeRingTable(const std::string& text, std::vector<std::vector<uin
   return true;
 }
 
+static bool decodeRound(const Common::JsonValue& payload, uint8_t& round) {
+  if (!payload.contains("round") || !payload("round").isInteger()) return false;
+  const int64_t value = payload("round").getInteger();
+  if (value < 0 || value > 1) return false;
+  round = static_cast<uint8_t>(value);
+  return true;
+}
+
 // ── digest / sign / verify ───────────────────────────────────────────
 //
 // Canonical layout (length-prefix-free; types are fixed-size or have a
@@ -368,6 +376,7 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       for (const auto& proof : msg.noteKeyImages.adaptorProofs) appendPod(buf, proof);
       break;
     case PeerMessageType::NOTE_RINGS:
+      buf.push_back(msg.noteRound);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteRings.globalIndices.size()));
       for (size_t i = 0; i < msg.noteRings.globalIndices.size(); ++i) {
         appendU32LE(buf, i < msg.noteRings.realIndices.size() ? msg.noteRings.realIndices[i] : 0);
@@ -381,10 +390,12 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       buf.insert(buf.end(), msg.noteRings.payoutAddress.begin(), msg.noteRings.payoutAddress.end());
       break;
     case PeerMessageType::NOTE_NONCE_COMMIT:
+      buf.push_back(msg.noteRound);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceCommit.commitments.size()));
       for (const auto& commitment : msg.noteNonceCommit.commitments) appendPod(buf, commitment);
       break;
     case PeerMessageType::NOTE_NONCE_REVEAL:
+      buf.push_back(msg.noteRound);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.points.size()));
       for (const auto& point : msg.noteNonceReveal.points) appendPod(buf, point);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.hashedPoints.size()));
@@ -393,6 +404,7 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       for (const auto& proof : msg.noteNonceReveal.proofs) appendPod(buf, proof);
       break;
     case PeerMessageType::NOTE_PRESIG:
+      buf.push_back(msg.noteRound);
       appendU32LE(buf, static_cast<uint32_t>(msg.notePresig.responses.size()));
       for (const auto& response : msg.notePresig.responses) appendPod(buf, response);
       break;
@@ -526,21 +538,25 @@ std::string serializePeerMessage(const PeerMessage& msg) {
       break;
 
     case PeerMessageType::NOTE_RINGS:
+      payload.insert("round", static_cast<int64_t>(msg.noteRound));
       payload.insert("rings", encodeRingTable(msg.noteRings.globalIndices, msg.noteRings.ringKeys, msg.noteRings.realIndices));
       payload.insert("payoutAddress", msg.noteRings.payoutAddress);
       break;
 
     case PeerMessageType::NOTE_NONCE_COMMIT:
+      payload.insert("round", static_cast<int64_t>(msg.noteRound));
       payload.insert("commitments", encodePods(msg.noteNonceCommit.commitments));
       break;
 
     case PeerMessageType::NOTE_NONCE_REVEAL:
+      payload.insert("round", static_cast<int64_t>(msg.noteRound));
       payload.insert("points", encodePods(msg.noteNonceReveal.points));
       payload.insert("hashedPoints", encodePods(msg.noteNonceReveal.hashedPoints));
       payload.insert("proofs", encodePods(msg.noteNonceReveal.proofs));
       break;
 
     case PeerMessageType::NOTE_PRESIG:
+      payload.insert("round", static_cast<int64_t>(msg.noteRound));
       payload.insert("responses", encodePods(msg.notePresig.responses));
       break;
 
@@ -770,6 +786,7 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::NOTE_RINGS:
+        if (!decodeRound(p, msg.noteRound)) return false;
         if (!p.contains("rings") || !p("rings").isString() ||
             !decodeRingTable(p("rings").getString(), msg.noteRings.globalIndices, msg.noteRings.ringKeys,
                              msg.noteRings.realIndices) ||
@@ -782,6 +799,7 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::NOTE_NONCE_COMMIT:
+        if (!decodeRound(p, msg.noteRound)) return false;
         if (!p.contains("commitments") || !p("commitments").isString() ||
             !decodePods(p("commitments").getString(), msg.noteNonceCommit.commitments) ||
             msg.noteNonceCommit.commitments.empty())
@@ -789,6 +807,7 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::NOTE_NONCE_REVEAL:
+        if (!decodeRound(p, msg.noteRound)) return false;
         if (!p.contains("points") || !p("points").isString() || !p.contains("hashedPoints") ||
             !p("hashedPoints").isString() || !p.contains("proofs") || !p("proofs").isString() ||
             !decodePods(p("points").getString(), msg.noteNonceReveal.points) ||
@@ -801,6 +820,7 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::NOTE_PRESIG:
+        if (!decodeRound(p, msg.noteRound)) return false;
         if (!p.contains("responses") || !p("responses").isString() ||
             !decodePods(p("responses").getString(), msg.notePresig.responses) || msg.notePresig.responses.empty())
           return false;

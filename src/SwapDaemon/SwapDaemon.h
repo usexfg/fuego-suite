@@ -39,6 +39,7 @@ namespace CryptoNote {
 }
 
 #include "NoteSwapSession.h"
+#include "SwapFee.h"
 
 #include <string>
 #include <memory>
@@ -461,6 +462,7 @@ public:
   bool setUpNoteSwap(SwapStateMachine& sm);
   bool advanceNoteRound(SwapStateMachine& sm, bool refundRound);
   std::string noteFeeRefusal(const SwapParams& params);
+  std::string noteFeePaymentRefusal(const SwapParams& params, SwapFeeProof proof, const SwapPayment& payment);
   std::string noteLockRefusal(SwapStateMachine& sm);
   bool lockNoteCounterChain(SwapStateMachine& sm);
   bool payNoteSwapFees();

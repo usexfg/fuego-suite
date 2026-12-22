@@ -529,9 +529,11 @@ bool FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& bindingHe
 
 // ── Daemon RPC: transaction inspection ───────────────────────────────
 
-bool FuegoRpcClient::findSwapPayment(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
-                                     const std::string& feeBindingHex, uint32_t fromHeight, SwapPayment& payment) {
+bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
+                                      const std::string& feeBindingHex, uint32_t fromHeight,
+                                      std::vector<SwapPayment>& payments) {
   try {
+    payments.clear();
     uint32_t from = fromHeight;
     for (;;) {
       Common::JsonValue request(Common::JsonValue::OBJECT);
@@ -543,42 +545,46 @@ bool FuegoRpcClient::findSwapPayment(const std::string& txHashHex, const std::ve
       request.insert("output_keys", keys);
       const Common::JsonValue response = Common::JsonValue::fromString(daemonPost("/find_swap_payment", request.toString()));
       if (!response.isObject() || !response.contains("status") || response("status").getString() != "OK") return false;
-      const auto number = [&](const char* name) {
-        return static_cast<uint64_t>(response.contains(name) ? response(name).getInteger() : 0);
-      };
-      const auto flag = [&](const char* name) { return response.contains(name) && response(name).getBool(); };
 
-      payment = SwapPayment();
-      payment.found = flag("found");
-      if (!payment.found) {
-        const uint32_t next = static_cast<uint32_t>(number("next_height"));
-        if (next <= from) return true;
-        from = next;
-        continue;
-      }
-      payment.inPool = flag("in_pool");
-      if (!Common::podFromHex(response("tx_hash").getString(), payment.txHash)) return false;
-      payment.blockHeight = static_cast<uint32_t>(number("block_height"));
-      payment.blockHash = response.contains("block_hash") ? response("block_hash").getString() : "";
-      payment.confirmations = payment.inPool ? 0 : static_cast<uint32_t>(number("confirmations"));
-      payment.blockMajorVersion = static_cast<uint8_t>(number("block_major_version"));
-      if (response.contains("outputs")) {
-        const Common::JsonValue& outputs = response("outputs");
-        for (size_t i = 0; i < outputs.size(); ++i) {
-          SwapPayment::Output output;
-          if (!Common::podFromHex(outputs[i]("key").getString(), output.key)) return false;
-          output.amount = static_cast<uint64_t>(outputs[i]("amount").getInteger());
-          output.outputIndex = static_cast<uint32_t>(outputs[i]("output_index").getInteger());
-          output.globalIndex = static_cast<uint32_t>(outputs[i]("global_index").getInteger());
-          payment.outputs.push_back(output);
+      const size_t count = response.contains("payments") ? response("payments").size() : 0;
+      for (size_t p = 0; p < count; ++p) {
+        const Common::JsonValue& entry = response("payments")[p];
+        const auto number = [&](const char* name) {
+          return static_cast<uint64_t>(entry.contains(name) ? entry(name).getInteger() : 0);
+        };
+        const auto flag = [&](const char* name) { return entry.contains(name) && entry(name).getBool(); };
+        SwapPayment payment;
+        payment.inPool = flag("in_pool");
+        if (!Common::podFromHex(entry("tx_hash").getString(), payment.txHash)) return false;
+        payment.blockHeight = static_cast<uint32_t>(number("block_height"));
+        payment.blockHash = entry.contains("block_hash") ? entry("block_hash").getString() : "";
+        payment.confirmations = payment.inPool ? 0 : static_cast<uint32_t>(number("confirmations"));
+        payment.blockMajorVersion = static_cast<uint8_t>(number("block_major_version"));
+        if (entry.contains("outputs")) {
+          const Common::JsonValue& outputs = entry("outputs");
+          for (size_t i = 0; i < outputs.size(); ++i) {
+            SwapPayment::Output output;
+            if (!Common::podFromHex(outputs[i]("key").getString(), output.key)) return false;
+            output.amount = static_cast<uint64_t>(outputs[i]("amount").getInteger());
+            output.outputIndex = static_cast<uint32_t>(outputs[i]("output_index").getInteger());
+            output.globalIndex = static_cast<uint32_t>(outputs[i]("global_index").getInteger());
+            payment.outputs.push_back(output);
+          }
         }
+        payment.hasFee = flag("has_fee");
+        if (payment.hasFee) {
+          payment.feeAmount = number("fee_amount");
+          if (!Common::podFromHex(entry("fee_binding").getString(), payment.feeBinding)) return false;
+        }
+        payments.push_back(payment);
       }
-      payment.hasFee = flag("has_fee");
-      if (payment.hasFee) {
-        payment.feeAmount = number("fee_amount");
-        if (!Common::podFromHex(response("fee_binding").getString(), payment.feeBinding)) return false;
-      }
-      return true;
+      const uint32_t next = response.contains("next_height")
+                                ? static_cast<uint32_t>(response("next_height").getInteger()) : 0;
+      if (!txHashHex.empty() || next <= from) return true;
+      uint32_t height = 0;
+      if (!getHeight(height)) return false;
+      if (next >= height) return true;
+      from = next;
     }
   } catch (const std::exception&) {
     return false;

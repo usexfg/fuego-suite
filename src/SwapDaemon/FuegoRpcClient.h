@@ -70,7 +70,6 @@ struct SwapPayment {
     uint32_t globalIndex = 0;
   };
 
-  bool found = false;
   bool inPool = false;
   Crypto::Hash txHash{};
   uint32_t blockHeight = 0;
@@ -178,8 +177,8 @@ public:
   NodeLookup lookupTransactionOutputs(const std::string& txHashHex,
                                       std::vector<TxOutputInfo>& outputs);
 
-  bool findSwapPayment(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
-                       const std::string& feeBindingHex, uint32_t fromHeight, SwapPayment& payment);
+  bool findSwapPayments(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
+                        const std::string& feeBindingHex, uint32_t fromHeight, std::vector<SwapPayment>& payments);
 
   SpentState keyImageSpentState(const Crypto::KeyImage& keyImage);
 

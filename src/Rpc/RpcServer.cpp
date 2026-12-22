@@ -909,6 +909,7 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
                                      COMMAND_RPC_FIND_SWAP_PAYMENT::response& res) {
   static const uint32_t MAX_BLOCKS_PER_SEARCH = 1000;
   static const size_t MAX_SEARCH_KEYS = 64;
+  static const size_t MATCHES_PER_PAGE = 100;
   Crypto::Hash wantedHash;
   Crypto::Hash wantedBinding;
   std::vector<Crypto::PublicKey> wantedKeys(req.output_keys.size());
@@ -938,11 +939,11 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
     }
     return false;
   };
+  COMMAND_RPC_FIND_SWAP_PAYMENT::payment_entry found;
   const auto describe = [&](const Transaction& tx) {
-    res.found = true;
-    res.tx_hash = Common::podToHex(getObjectHash(tx));
+    found.tx_hash = Common::podToHex(getObjectHash(tx));
     std::vector<uint32_t> globalIndexes;
-    if (!res.in_pool && !m_core.get_tx_outputs_gindexs(getObjectHash(tx), globalIndexes)) globalIndexes.clear();
+    if (!found.in_pool && !m_core.get_tx_outputs_gindexs(getObjectHash(tx), globalIndexes)) globalIndexes.clear();
     for (size_t i = 0; i < tx.outputs.size(); ++i) {
       const KeyOutput* key = boost::get<KeyOutput>(&tx.outputs[i].target);
       if (key == nullptr) continue;
@@ -951,24 +952,26 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
       entry.amount = tx.outputs[i].amount;
       entry.output_index = static_cast<uint32_t>(i);
       entry.global_index = i < globalIndexes.size() ? globalIndexes[i] : 0;
-      res.outputs.push_back(entry);
+      found.outputs.push_back(entry);
     }
     CryptoNote::TransactionExtraAuntPolFee fee;
     if (feeOf(tx, fee)) {
-      res.has_fee = true;
-      res.fee_amount = fee.amount;
-      res.fee_binding = Common::podToHex(fee.binding);
+      found.has_fee = true;
+      found.fee_amount = fee.amount;
+      found.fee_binding = Common::podToHex(fee.binding);
     }
+    res.payments.push_back(found);
+    found = COMMAND_RPC_FIND_SWAP_PAYMENT::payment_entry();
   };
 
   uint32_t topHeight = 0;
   Crypto::Hash topId;
   m_core.get_blockchain_top(topHeight, topId);
   const auto describeMined = [&](const Transaction& tx, uint32_t height, const Block& block) {
-    res.block_height = height;
-    res.block_hash = Common::podToHex(m_core.getBlockIdByHeight(height));
-    res.confirmations = topHeight - height + 1;
-    res.block_major_version = block.majorVersion;
+    found.block_height = height;
+    found.block_hash = Common::podToHex(m_core.getBlockIdByHeight(height));
+    found.confirmations = topHeight - height + 1;
+    found.block_major_version = block.majorVersion;
     describe(tx);
   };
   res.status = CORE_RPC_STATUS_OK;
@@ -1002,21 +1005,22 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
         return true;
       }
       for (const Transaction& tx : transactions) {
-        if (!matches(tx)) continue;
-        describeMined(tx, height, block);
+        if (matches(tx)) describeMined(tx, height, block);
+      }
+      if (res.payments.size() >= MATCHES_PER_PAGE) {
+        res.next_height = height + 1;
         return true;
       }
     }
     res.next_height = end;
+    if (end <= topHeight) return true;
   }
 
-  res.in_pool = true;
   for (const Transaction& tx : m_core.getPoolTransactions()) {
     if (!matches(tx)) continue;
+    found.in_pool = true;
     describe(tx);
-    return true;
   }
-  res.in_pool = false;
   return true;
 }
 

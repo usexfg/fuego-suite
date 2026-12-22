@@ -57,6 +57,7 @@ struct SwapDaemonTestAccess {
   static std::string amountRefusal(SwapDaemon& daemon, const SwapParams& params) {
     return daemon.noteSwapAmountRefusal(params);
   }
+  static FuegoRpcClient& rpc(SwapDaemon& daemon) { return daemon.m_rpc; }
   static std::string feeRefusal(SwapDaemon& daemon, const SwapParams& params) { return daemon.noteFeeRefusal(params); }
   static std::vector<RandomOutputEntry> outputsOf(SwapDaemon& daemon, uint64_t amount) {
     std::vector<RandomOutputEntry> outputs;
@@ -1063,6 +1064,59 @@ TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) 
   }, 120)) << describe(swapId);
   EXPECT_EQ(1u, chain.lockCalls);
   EXPECT_EQ(1u, chain.claimCalls);
+}
+
+TEST_F(SwapNoteScenario, ACheapCopyOfALostPaymentIsNeverTakenForIt) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId = "7878787878787878787878787878787878787878787878787878787878787878";
+  createSwap(swapId);
+  tick(alice, swapId);
+  tick(bob, swapId);
+  std::vector<std::pair<std::string, uint64_t>> destinations;
+  for (const NoteEscrowNote& entry : record(bob, swapId).params().noteEscrow.notes)
+    destinations.push_back({Common::podToHex(entry.note.key), entry.note.terms.amount});
+  ASSERT_FALSE(destinations.empty());
+  FuegoRpcClient& wallet = SwapDaemonTestAccess::rpc(*bob.daemon);
+  const auto lost = [&](uint32_t intent) {
+    edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.fundingIntentHeight = intent; });
+  };
+
+  // The funding was asked for and its answer lost. Someone else pays dust to one of its keys first.
+  lost(height() - 1);
+  TransferResult cheap;
+  ASSERT_TRUE(wallet.fundSwapNotes({{destinations.front().first, 1000}}, kRingMinimum, cheap));
+  mine(2);
+  for (int i = 0; i < 8; ++i) turn(swapId);
+  EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == Crypto::Hash{});
+  TransferResult funding;
+  ASSERT_TRUE(wallet.fundSwapNotes(destinations, kRingMinimum, funding));
+  ASSERT_TRUE(runUntil(swapId, [&] {
+    return Common::podToHex(record(bob, swapId).params().escrowTxHash) == funding.txHash;
+  })) << describe(swapId);
+
+  ASSERT_TRUE(runUntil(swapId, [&] { return state(bob, swapId) == SwapState::ADAPTOR_PRESIGS_READY; }))
+      << describe(swapId);
+  ASSERT_TRUE(record(bob, swapId).params().noteEscrow.feeProof.empty());
+  SwapFeeBatch batch;
+  ASSERT_TRUE(buildSwapFeeBatch({{swapFeeId(swapId), swapProtocolFee(kSwapAmount)}}, batch));
+  const std::string binding =
+      Common::podToHex(swapFeeBinding(currency.genesisBlockHash(), batch.rootHash, batch.total));
+  batch.proofs[0].feeTxHash = Crypto::Hash{};
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeProof = encodeSwapFeeProof(batch.proofs[0]); });
+  std::string copy;
+  ASSERT_TRUE(wallet.payAuntPolFee(1000, binding, copy));
+  mine(3);
+  for (int i = 0; i < 6; ++i) turn(swapId);
+  EXPECT_FALSE(paid(record(bob, swapId))) << "took a payment of the wrong amount";
+
+  std::string real;
+  ASSERT_TRUE(wallet.payAuntPolFee(batch.total, binding, real));
+  ASSERT_TRUE(runUntil(swapId, [&] { return paid(record(bob, swapId)); })) << describe(swapId);
+  EXPECT_EQ(real, feeTransactionOf(record(bob, swapId)));
+  ASSERT_TRUE(runUntil(swapId, [&] {
+    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+  }, 120)) << describe(swapId);
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

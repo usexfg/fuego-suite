@@ -102,7 +102,7 @@ public:
   size_t minMixin(uint8_t blockMajorVersion) const {
     if (blockMajorVersion >= BLOCK_MAJOR_VERSION_10) {
       // Testnet allows mixin=0 so fresh chains can bootstrap before the decoy pool fills up
-      return m_testnet ? 0 : parameters::MIN_TX_MIXIN_SIZE_V10;
+      return m_testnet ? m_testnetMinMixin : parameters::MIN_TX_MIXIN_SIZE_V10;
     } else if (blockMajorVersion >= BLOCK_MAJOR_VERSION_7) {
       return parameters::MIN_TX_MIXIN_SIZE_V2;  // Legacy mixin: 2 for BMV7-BMV9
     } else {
@@ -402,6 +402,7 @@ private:
   size_t m_numberOfDecimalPlaces;
   uint64_t m_coin;
   size_t m_minMixin;
+  size_t m_testnetMinMixin = 0;
   size_t m_maxMixin;
   uint64_t m_minimumFee;
   uint64_t m_minimumFeeV1;
@@ -524,6 +525,8 @@ public:
   CurrencyBuilder& minerTxBlobReservedSize(size_t val) { m_currency.m_minerTxBlobReservedSize = val; return *this; }
 
   CurrencyBuilder& minMixin(size_t val) { m_currency.m_minMixin = val; return *this; }
+  // Lets a test chain hold transactions to the mainnet ring size.
+  CurrencyBuilder& testnetMinMixin(size_t val) { m_currency.m_testnetMinMixin = val; return *this; }
   CurrencyBuilder& maxMixin(size_t val) { m_currency.m_maxMixin = val; return *this; }
 
   CurrencyBuilder& numberOfDecimalPlaces(size_t val);

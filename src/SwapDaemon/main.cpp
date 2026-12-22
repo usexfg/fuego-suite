@@ -147,6 +147,9 @@ void printUsage() {
     "  --fuegod-host <host>    Fuegod RPC host (default: 127.0.0.1)\n"
     "  --fuegod-port <port>    Fuegod RPC port (default: 18180)\n"
     "  --data-dir <dir>        Data directory (default: ~/.xfg-swapd)\n"
+    "  --wallet-rpc-host <host>  Wallet RPC host (default: 127.0.0.1)\n"
+    "  --wallet-rpc-port <port>  Wallet RPC port; swaps need it\n"
+    "  --wallet-rpc-user <user>  Wallet RPC user; its password is read from XFG_SWAPD_WALLET_RPC_PASSWORD\n"
     "  --swap-config <file>    JSON config with chain RPC + signer keys\n"
     "  --offer-config <file>   JSON config for managed auto-pricing offers\n"
     "  --service               Run as background service (no interactive commands)\n"
@@ -411,6 +414,9 @@ int main(int argc, char* argv[]) {
 
   // Parse options (before the command)
   int argIdx = 1;
+  std::string walletHost = "127.0.0.1";
+  uint16_t walletPort = 0;
+  std::string walletUser;
   while (argIdx < argc && argv[argIdx][0] == '-') {
     std::string opt = argv[argIdx];
 
@@ -423,6 +429,24 @@ int main(int argc, char* argv[]) {
         return 1;
       }
       host = argv[argIdx];
+    } else if (opt == "--wallet-rpc-host") {
+      if (++argIdx >= argc) {
+        std::cerr << "Error: --wallet-rpc-host requires an argument" << std::endl;
+        return 1;
+      }
+      walletHost = argv[argIdx];
+    } else if (opt == "--wallet-rpc-port") {
+      if (++argIdx >= argc) {
+        std::cerr << "Error: --wallet-rpc-port requires an argument" << std::endl;
+        return 1;
+      }
+      walletPort = static_cast<uint16_t>(std::atoi(argv[argIdx]));
+    } else if (opt == "--wallet-rpc-user") {
+      if (++argIdx >= argc) {
+        std::cerr << "Error: --wallet-rpc-user requires an argument" << std::endl;
+        return 1;
+      }
+      walletUser = argv[argIdx];
     } else if (opt == "--fuegod-port") {
       if (++argIdx >= argc) {
         std::cerr << "Error: --fuegod-port requires an argument" << std::endl;
@@ -624,6 +648,11 @@ int main(int argc, char* argv[]) {
         }
       }
     }
+  }
+
+  if (walletPort != 0) {
+    const char* walletPassword = std::getenv("XFG_SWAPD_WALLET_RPC_PASSWORD");
+    daemon.setWalletRpc(walletHost, walletPort, walletUser, walletPassword ? walletPassword : "");
   }
 
   // Load offer config for auto-pricing

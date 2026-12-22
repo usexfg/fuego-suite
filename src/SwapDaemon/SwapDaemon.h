@@ -285,9 +285,8 @@ public:
   // Bob: bind the first lock notice; reject a conflicting one.
   bool acceptCounterpartyLockNotice(SwapStateMachine& sm, const MsgCtrLocked& notice);
 
-  // Configure wallet RPC endpoint for escrow funding.
-  // Must be called before processSwap() can fund escrow.
-  void setWalletRpc(const std::string& host, uint16_t port);
+  // The wallet that funds swaps, pays their fee and receives their claims and refunds.
+  void setWalletRpc(const std::string& host, uint16_t port, const std::string& user, const std::string& password);
 
   void setSwapRelay(CryptoNote::SwapOfferRelay* relay) { m_swapRelay = relay; }
 

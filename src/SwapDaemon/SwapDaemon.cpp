@@ -4278,6 +4278,12 @@ void SwapDaemon::pruneTakerHistory() {
   }
 }
 
+void SwapDaemon::setWalletRpc(const std::string& host, uint16_t port, const std::string& user,
+                              const std::string& password) {
+  m_rpc.setWalletRpc(host, port);
+  m_rpc.setWalletAuth(user, password);
+}
+
 void SwapDaemon::setSocks5Proxy(const std::string& proxy) {
   if (m_p2p) {
     m_p2p->setSocks5Proxy(proxy);

@@ -888,7 +888,7 @@ bool FuegoRpcClient::getWalletAddress(std::string& address) {
   if (m_walletHost.empty() || m_walletPort == 0) {
     return false;
   }
-  std::string respBody = walletJsonRpc("getAddress", "{}");
+  std::string respBody = walletJsonRpc("get_address", "{}");
   if (respBody.empty()) {
     return false;
   }

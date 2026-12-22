@@ -731,7 +731,7 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     case SwapState::ADAPTOR_CTR_LOCKED:
     case SwapState::ADAPTOR_WAITING_SPV: {
       if (funder && !params.ctrClaimAttempted &&
-          (record.refundHeight <= height || record.refundHeight - height <= claimRunwayBlocks(params.pair))) {
+          (record.refundHeight <= height || record.refundHeight - height <= MIN_CLAIM_RUNWAY_BLOCKS)) {
         m_logger(ERROR) << "Swap " << params.swapId
                         << ": too close to the refund height to claim the counterparty leg";
         return true;

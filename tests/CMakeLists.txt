@@ -573,6 +573,12 @@ else()
   add_executable(heat_e2e_tests ${HeatE2ESources})
   # Wallet, Transfers, P2P and CryptoNoteCore reference each other; link them as one group.
   target_link_libraries(heat_e2e_tests PRIVATE IntegrationTestLib gtest_main "$<LINK_GROUP:RESCAN,Wallet,Transfers,P2P,CryptoNoteCore>")
+  # Two swap daemons against a real node and real wallet RPC servers.
+  add_executable(swap_note_e2e_tests SwapE2E/SwapNoteScenarios.cpp)
+  target_link_libraries(swap_note_e2e_tests PRIVATE SwapDaemonLib IntegrationTestLib gtest_main
+    Rpc Wallet Transfers P2P CryptoNoteCore Rpc Wallet Transfers P2P CryptoNoteCore Rpc ${OPENSSL_LIBRARIES})
+  add_test(NAME swap_note_e2e_tests COMMAND swap_note_e2e_tests)
+  set_tests_properties(swap_note_e2e_tests PROPERTIES TIMEOUT 1800)
   add_test(NAME heat_e2e_tests COMMAND heat_e2e_tests)
   set_tests_properties(heat_e2e_tests PROPERTIES TIMEOUT 1800)
 endif()

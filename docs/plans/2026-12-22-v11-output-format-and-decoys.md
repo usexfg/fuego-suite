@@ -1,6 +1,6 @@
 # v11 output format, ring decoys at launch, and post-quantum readiness
 
-**Status:** spec, 2026-12-22. Section 7 lists what still needs an owner decision. Read [`v11-release-charter.md`](v11-release-charter.md) first. Background: [`2026-12-08-pq-public-amount-binned-notes.md`](2026-12-08-pq-public-amount-binned-notes.md).
+**Status:** spec, 2026-12-22. Section 7 lists the owner decisions. Read [`v11-release-charter.md`](v11-release-charter.md) first. Background: [`2026-12-08-pq-public-amount-binned-notes.md`](2026-12-08-pq-public-amount-binned-notes.md).
 
 ## 1. What v11 can and cannot promise
 
@@ -34,13 +34,7 @@ Mainnet has never held a commitment output, so F1, F2 and F6 can be fixed with n
 - Saves 287 bytes per note.
 
 ### 3.2 Positions: LP shares and limit orders now, CDs at v12
-A position is public state with an exact amount. A ring adds no privacy when the amount is unique. It is owned by a key and leaves the ring system.
-- Create: the record stores `scheme` and `ownerHash = H(domain | scheme | ownerPublicKey)`.
-- Claim: `positionId | scheme | ownerPublicKey | signature`, with public key and signature length-prefixed, so a larger post-quantum key and signature fit the same record.
-- The signature covers the domain, network id, position id, amount taken and the hash of all outputs.
-- A partial LP withdrawal leaves the rest under a fresh `ownerHash`.
-- One shared type serves LP and limit orders. Pushing and popping a block restores every record exactly.
-- Owner keys derive from the 26-word seed when the wallet has one, else from the spend key (F7).
+See [`2026-12-22-positions-and-pq-signatures.md`](2026-12-22-positions-and-pq-signatures.md).
 
 ### 3.3 Swap refund input
 Input `0x9` gains a scheme byte ahead of `refundKey`. The note tweak commits to it.
@@ -90,8 +84,5 @@ From v11 a block may include a ring only if its size is at least the smaller of 
 
 Each step: Sonnet thread, mutation-proven tests, signed changelog row, guardian pass before push.
 
-## 7. Owner decisions needed
-1. Positions leave the ring system (3.2). Without it, LP deposits are stuck on mainnet.
-2. The 26-word seed becomes the default (section 5).
-3. The ring minimum rule (4.4).
-4. Who the 16 or more seed minters are.
+## 7. Owner decisions
+Decided on 2026-12-22: positions leave the ring system, the 26-word seed becomes the default, and the ring minimum is a block rule. Open: who the 16 or more seed minters are.

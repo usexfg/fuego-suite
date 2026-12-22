@@ -442,6 +442,7 @@ struct COMMAND_RPC_GET_INFO {
     uint64_t last_block_timestamp;
     uint64_t last_block_difficulty;
     std::vector<std::string> connections;
+    std::vector<uint32_t> upgrade_heights;
 
     void serialize(ISerializer &s) {
       KV_MEMBER(status)
@@ -467,6 +468,7 @@ struct COMMAND_RPC_GET_INFO {
       KV_MEMBER(last_block_timestamp)
       KV_MEMBER(last_block_difficulty)
       KV_MEMBER(connections)
+      KV_MEMBER(upgrade_heights)
     }
   };
 };

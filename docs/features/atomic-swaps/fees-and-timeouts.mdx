@@ -47,6 +47,12 @@ Run `xfg-swapd` with a wallet RPC (`--wallet-rpc-host`, `--wallet-rpc-port`, `--
 - The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 30 Fuego blocks (about 4 hours) or less before the refund height.
 - Keep both daemons running until the swap ends.
 
+## Network upgrades
+
+Claim and refund transactions are signed with a fixed fee, and the lowest accepted fee can change only at an upgrade height. The daemon refuses to start, accept, fund or lock a swap when an upgrade height your node knows comes before the XFG refund height plus 30 blocks. Keep your node up to date.
+
+For releases: a release that raises the fee floor has to announce its upgrade height at least one maximum swap duration ahead, so that no open swap can cross it.
+
 ## When the daemon stops and asks you
 
 The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. Running it when a payment was sent makes the daemon pay twice.

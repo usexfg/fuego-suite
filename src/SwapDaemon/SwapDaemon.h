@@ -422,6 +422,7 @@ public:
 
   // Why new swaps are refused at the node's next block height; empty when allowed.
   std::string newSwapRefusalFromNode();
+  std::string upgradeRefusal(uint32_t refundHeight);
   bool refundFundedLeg(SwapStateMachine& sm, uint32_t currentHeight);
 
   Crypto::Hash claimSessionMessage(SwapParams& params);

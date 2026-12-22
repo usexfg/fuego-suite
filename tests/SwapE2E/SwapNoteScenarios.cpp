@@ -24,6 +24,7 @@
 #include "Logging/ConsoleLogger.h"
 #include "P2p/NetNode.h"
 #include "Rpc/RpcServer.h"
+#include "SwapDaemon/SwapTimelock.h"
 #include "SwapDaemon/ChainRegistry.h"
 #include "SwapDaemon/SwapDaemon.h"
 #include "SwapDaemon/SwapFee.h"
@@ -471,7 +472,7 @@ protected:
     }
   }
 
-  void createSwap(const std::string& swapId, uint64_t amount = kSwapAmount) {
+  void createSwap(const std::string& swapId, uint64_t amount = kSwapAmount, uint32_t refundHeight = 0) {
     Crypto::PublicKey keys[2];
     Crypto::SecretKey secrets[2];
     for (int i = 0; i < 2; ++i) Crypto::generate_keys(keys[i], secrets[i]);
@@ -487,7 +488,7 @@ protected:
       params.ourSwapPubKey = keys[i];
       params.ourSwapSecKey = secrets[i];
       params.expectedPeerSwapPubKey = keys[1 - i];
-      params.xfgTimeoutHeight = height() + kRefundAfterBlocks;
+      params.xfgTimeoutHeight = refundHeight ? refundHeight : height() + kRefundAfterBlocks;
       params.ctrTimeoutBlock = kCounterHeight + 100;
       params.peerEndpoint = "127.0.0.1:" + std::to_string(i == 0 ? bob.peerPort : alice.peerPort);
       Party& party = i == 0 ? alice : bob;
@@ -852,6 +853,12 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
   }
   ASSERT_EQ("", lockRefusal(unchanged));
   EXPECT_EQ("this swap was given up", lockRefusal([](SwapParams& p) { p.noteEscrow.abandoned = true; }));
+  // Testnet's next upgrade is at 1000; a claim must be minable before it.
+  const uint32_t lastRefund = parameters::TESTNET_UPGRADE_HEIGHT_V12 - MIN_CLAIM_RUNWAY_BLOCKS;
+  EXPECT_EQ("a network upgrade at height 1000 comes before this swap could end",
+            lockRefusal([&](SwapParams& p) { p.noteEscrow.refundHeight = lastRefund; }));
+  EXPECT_NE("a network upgrade at height 1000 comes before this swap could end",
+            lockRefusal([&](SwapParams& p) { p.noteEscrow.refundHeight = lastRefund - 1; }));
   EXPECT_EQ("no fee proof has arrived", lockRefusal([](SwapParams& p) { p.noteEscrow.feeProof.clear(); }));
   EXPECT_EQ("a ring member is no longer on the chain", lockRefusal([](SwapParams& p) {
     SwapNoteRingMembers& ring = p.noteEscrow.notes[0].ring;
@@ -977,6 +984,29 @@ TEST_F(SwapNoteScenario, MoneroSwapsAreRefusedAndSaidToBeDropped) {
   params.ctrAmount = kCounterAmount;
   EXPECT_EQ("Direct XFG-XMR swaps are not offered: they were dropped for now",
             SwapDaemonTestAccess::amountRefusal(*bob.daemon, params));
+}
+
+TEST_F(SwapNoteScenario, ASwapThatCouldMeetAnUpgradeIsNeitherAcceptedNorFunded) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const uint32_t lastRefund = parameters::TESTNET_UPGRADE_HEIGHT_V12 - MIN_CLAIM_RUNWAY_BLOCKS;
+  const std::string late = "1212121212121212121212121212121212121212121212121212121212121212";
+  createSwap(late, kSwapAmount, lastRefund);
+  for (Party* party : {&alice, &bob}) {
+    const auto accepted = party->daemon->accept(late);
+    EXPECT_FALSE(accepted.success);
+    EXPECT_EQ("a network upgrade at height 1000 comes before this swap could end", accepted.warning);
+  }
+  const uint64_t before = balance(*bob.wallet);
+  for (int i = 0; i < 10; ++i) turn(late);
+  ASSERT_FALSE(record(bob, late).params().noteEscrow.notes.empty());
+  EXPECT_EQ(0u, record(bob, late).params().noteEscrow.fundingIntentHeight);
+  EXPECT_EQ(before, balance(*bob.wallet));
+
+  const std::string early = "3434343434343434343434343434343434343434343434343434343434343434";
+  createSwap(early, kSwapAmount, lastRefund - 1);
+  EXPECT_TRUE(runUntil(early, [&] { return !(record(bob, early).params().escrowTxHash == Crypto::Hash{}); }))
+      << describe(early);
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

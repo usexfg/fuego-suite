@@ -314,6 +314,19 @@ bool FuegoRpcClient::getHeight(uint32_t& height) {
   }
 }
 
+bool FuegoRpcClient::getUpgradeHeights(std::vector<uint32_t>& heights) {
+  try {
+    const Common::JsonValue json = Common::JsonValue::fromString(daemonPost("/getinfo", "{}"));
+    if (!json.isObject() || !json.contains("upgrade_heights")) return false;
+    const Common::JsonValue& list = json("upgrade_heights");
+    heights.clear();
+    for (size_t i = 0; i < list.size(); ++i) heights.push_back(static_cast<uint32_t>(list[i].getInteger()));
+    return !heights.empty();
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 bool FuegoRpcClient::sendRawTransaction(const std::string& txHex) {
   try {
     Common::JsonValue reqJson(Common::JsonValue::OBJECT);

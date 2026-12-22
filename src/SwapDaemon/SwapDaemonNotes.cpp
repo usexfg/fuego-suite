@@ -118,6 +118,18 @@ SwapParams SwapDaemon::counterChainTerms(const SwapParams& params) const {
   return terms;
 }
 
+std::string SwapDaemon::upgradeRefusal(uint32_t refundHeight) {
+  uint32_t height = 0;
+  std::vector<uint32_t> upgrades;
+  if (!m_rpc.getHeight(height) || !m_rpc.getUpgradeHeights(upgrades))
+    return "the node's upgrade heights are unavailable";
+  for (uint32_t upgrade : upgrades) {
+    if (upgrade >= height && upgrade <= static_cast<uint64_t>(refundHeight) + MIN_CLAIM_RUNWAY_BLOCKS)
+      return "a network upgrade at height " + std::to_string(upgrade) + " comes before this swap could end";
+  }
+  return "";
+}
+
 std::string SwapDaemon::noteSwapAmountRefusal(const SwapParams& params) const {
   if (params.pair == SwapPair::XMR) return "Direct XFG-XMR swaps are not offered: they were dropped for now";
   if (!m_makerKeysSet) return "Note-split swaps need the daemon's key to encrypt their signing secrets";
@@ -280,6 +292,11 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
     return m_db.saveSwap(sm);
   }
 
+  const std::string upgrade = upgradeRefusal(record.refundHeight);
+  if (!upgrade.empty()) {
+    m_logger(ERROR) << "Swap " << swapId << ": not funding: " << upgrade;
+    return false;
+  }
   uint32_t height = 0;
   uint64_t ctrHeight = 0;
   IChainClient* client = m_chainRegistry.getClient(params.pair);
@@ -455,6 +472,8 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   const NoteEscrowRecord& record = params.noteEscrow;
   if (record.abandoned) return "this swap was given up";
+  const std::string upgrade = upgradeRefusal(record.refundHeight);
+  if (!upgrade.empty()) return upgrade;
   SwapPayment payment;
   if (!trackNoteFunding(sm, payment) || sm.currentState() != SwapState::ADAPTOR_PRESIGS_READY)
     return "the funding is not in a block";

@@ -1023,6 +1023,9 @@ bool SwapDaemon::initiate(SwapParams& params) {
   {
     std::string refusal = newSwapRefusalFromNode();
     if (refusal.empty()) refusal = noteSwapAmountRefusal(params);
+    uint32_t height = 0;
+    if (refusal.empty() && m_rpc.getHeight(height))
+      refusal = upgradeRefusal(params.xfgTimeoutHeight ? params.xfgTimeoutHeight : height + 180);
     if (!refusal.empty()) {
       m_logger(Logging::ERROR) << refusal;
       return false;
@@ -1347,6 +1350,7 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
   {
     std::string refusal = newSwapRefusalFromNode();
     if (refusal.empty()) refusal = noteSwapAmountRefusal(sm.params());
+    if (refusal.empty()) refusal = upgradeRefusal(sm.params().xfgTimeoutHeight);
     if (!refusal.empty()) {
       m_logger(Logging::ERROR) << refusal;
       return {false, refusal};

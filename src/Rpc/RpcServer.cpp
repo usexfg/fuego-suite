@@ -1140,6 +1140,9 @@ bool RpcServer::on_get_info(const COMMAND_RPC_GET_INFO::request& req, COMMAND_RP
   res.last_known_block_index = std::max(static_cast<uint32_t>(1), m_protocolQuery.getObservedHeight()) - 1;
   res.full_deposit_amount = m_core.fullDepositAmount();
   res.ethereal_xfg = m_core.getBurnedXfgAtHeight(m_core.get_current_blockchain_height() - 1);
+  for (uint8_t version = BLOCK_MAJOR_VERSION_2;
+       m_core.currency().upgradeHeight(version) != std::numeric_limits<uint32_t>::max(); ++version)
+    res.upgrade_heights.push_back(m_core.currency().upgradeHeight(version));
   res.status = CORE_RPC_STATUS_OK;
   Crypto::Hash last_block_hash = m_core.getBlockIdByHeight(m_core.get_current_blockchain_height() - 1);
   res.top_block_hash = Common::podToHex(last_block_hash);

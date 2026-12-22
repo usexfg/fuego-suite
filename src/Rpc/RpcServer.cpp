@@ -161,6 +161,7 @@ std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction
   { "/get_o_indexes.bin", { binMethod<COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES>(&RpcServer::on_get_indexes), false } },
   { "/getrandom_outs.bin", { binMethod<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS>(&RpcServer::on_get_random_outs), false } },
   { "/getrandom_commitment_outs.bin", { binMethod<COMMAND_RPC_GET_RANDOM_COMMITMENT_OUTPUTS>(&RpcServer::on_get_random_commitment_outs), false } },
+  { "/find_swap_payment", { jsonMethod<COMMAND_RPC_FIND_SWAP_PAYMENT>(&RpcServer::on_find_swap_payment), false } },
   { "/getrandom_outs_json", { jsonMethod<COMMAND_RPC_GET_RANDOM_OUTPUTS_JSON>(&RpcServer::on_get_random_outs_json), true } },
   { "/get_outs_json", { jsonMethod<COMMAND_RPC_GET_OUTPUTS_JSON>(&RpcServer::on_get_outputs_json), true } },
   { "/get_pool_changes.bin", { binMethod<COMMAND_RPC_GET_POOL_CHANGES>(&RpcServer::onGetPoolChanges), false } },
@@ -901,6 +902,121 @@ bool RpcServer::on_get_random_commitment_outs(const COMMAND_RPC_GET_RANDOM_COMMI
   logger(TRACE) << "COMMAND_RPC_GET_RANDOM_COMMITMENT_OUTPUTS: amount=" << req.amount
                 << " requested=" << req.outs_count << " returned=" << res.outs.size()
                 << " max_height=" << req.max_height << " ring_term=" << req.ring_term;
+  return true;
+}
+
+bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::request& req,
+                                     COMMAND_RPC_FIND_SWAP_PAYMENT::response& res) {
+  static const uint32_t MAX_BLOCKS_PER_SEARCH = 1000;
+  static const size_t MAX_SEARCH_KEYS = 64;
+  Crypto::Hash wantedHash;
+  Crypto::Hash wantedBinding;
+  std::vector<Crypto::PublicKey> wantedKeys(req.output_keys.size());
+  const int criteria = (req.tx_hash.empty() ? 0 : 1) + (req.output_keys.empty() ? 0 : 1) + (req.fee_binding.empty() ? 0 : 1);
+  bool parsed = criteria == 1 && req.output_keys.size() <= MAX_SEARCH_KEYS &&
+                (req.tx_hash.empty() || Common::podFromHex(req.tx_hash, wantedHash)) &&
+                (req.fee_binding.empty() || Common::podFromHex(req.fee_binding, wantedBinding));
+  for (size_t i = 0; parsed && i < wantedKeys.size(); ++i) parsed = Common::podFromHex(req.output_keys[i], wantedKeys[i]);
+  if (!parsed) {
+    res.status = "Failed: exactly one of tx_hash, output_keys or fee_binding";
+    return true;
+  }
+
+  const auto feeOf = [](const Transaction& tx, CryptoNote::TransactionExtraAuntPolFee& fee) {
+    std::vector<CryptoNote::TransactionExtraField> fields;
+    return CryptoNote::parseTransactionExtra(tx.extra, fields) && CryptoNote::findTransactionExtraFieldByType(fields, fee);
+  };
+  const auto matches = [&](const Transaction& tx) {
+    if (!req.tx_hash.empty()) return getObjectHash(tx) == wantedHash;
+    if (!req.fee_binding.empty()) {
+      CryptoNote::TransactionExtraAuntPolFee fee;
+      return feeOf(tx, fee) && fee.binding == wantedBinding;
+    }
+    for (const auto& output : tx.outputs) {
+      const KeyOutput* key = boost::get<KeyOutput>(&output.target);
+      if (key != nullptr && std::find(wantedKeys.begin(), wantedKeys.end(), key->key) != wantedKeys.end()) return true;
+    }
+    return false;
+  };
+  const auto describe = [&](const Transaction& tx) {
+    res.found = true;
+    res.tx_hash = Common::podToHex(getObjectHash(tx));
+    std::vector<uint32_t> globalIndexes;
+    if (!res.in_pool && !m_core.get_tx_outputs_gindexs(getObjectHash(tx), globalIndexes)) globalIndexes.clear();
+    for (size_t i = 0; i < tx.outputs.size(); ++i) {
+      const KeyOutput* key = boost::get<KeyOutput>(&tx.outputs[i].target);
+      if (key == nullptr) continue;
+      COMMAND_RPC_FIND_SWAP_PAYMENT::output_entry entry;
+      entry.key = Common::podToHex(key->key);
+      entry.amount = tx.outputs[i].amount;
+      entry.output_index = static_cast<uint32_t>(i);
+      entry.global_index = i < globalIndexes.size() ? globalIndexes[i] : 0;
+      res.outputs.push_back(entry);
+    }
+    CryptoNote::TransactionExtraAuntPolFee fee;
+    if (feeOf(tx, fee)) {
+      res.has_fee = true;
+      res.fee_amount = fee.amount;
+      res.fee_binding = Common::podToHex(fee.binding);
+    }
+  };
+
+  uint32_t topHeight = 0;
+  Crypto::Hash topId;
+  m_core.get_blockchain_top(topHeight, topId);
+  const auto describeMined = [&](const Transaction& tx, uint32_t height, const Block& block) {
+    res.block_height = height;
+    res.block_hash = Common::podToHex(m_core.getBlockIdByHeight(height));
+    res.confirmations = topHeight - height + 1;
+    res.block_major_version = block.majorVersion;
+    describe(tx);
+  };
+  res.status = CORE_RPC_STATUS_OK;
+  res.next_height = topHeight + 1;
+
+  if (!req.tx_hash.empty()) {
+    Transaction tx;
+    Crypto::Hash blockId;
+    uint32_t height = 0;
+    Block block;
+    if (m_core.getBlockContainingTx(wantedHash, blockId, height) && height <= topHeight &&
+        m_core.getBlockByHash(blockId, block) && m_core.getBlockIdByHeight(height) == blockId &&
+        m_core.getTransaction(wantedHash, tx, false)) {
+      describeMined(tx, height, block);
+      return true;
+    }
+  } else {
+    const uint32_t from = std::min(req.from_height, topHeight + 1);
+    const uint32_t end = topHeight + 1 - from > MAX_BLOCKS_PER_SEARCH ? from + MAX_BLOCKS_PER_SEARCH : topHeight + 1;
+    for (uint32_t height = from; height < end; ++height) {
+      Block block;
+      if (!m_core.getBlockByHash(m_core.getBlockIdByHeight(height), block)) {
+        res.status = "Failed: a block could not be read";
+        return true;
+      }
+      std::list<Transaction> transactions;
+      std::list<Crypto::Hash> missed;
+      m_core.getTransactions(block.transactionHashes, transactions, missed);
+      if (!missed.empty()) {
+        res.status = "Failed: a transaction could not be read";
+        return true;
+      }
+      for (const Transaction& tx : transactions) {
+        if (!matches(tx)) continue;
+        describeMined(tx, height, block);
+        return true;
+      }
+    }
+    res.next_height = end;
+  }
+
+  res.in_pool = true;
+  for (const Transaction& tx : m_core.getPoolTransactions()) {
+    if (!matches(tx)) continue;
+    describe(tx);
+    return true;
+  }
+  res.in_pool = false;
   return true;
 }
 

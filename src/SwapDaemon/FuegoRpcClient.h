@@ -62,6 +62,28 @@ struct TxOutputInfo {
   Crypto::PublicKey targetKey;  // KeyOutput target public key
 };
 
+// What the node knows of one swap payment (funding or fee transaction).
+struct SwapPayment {
+  struct Output {
+    Crypto::PublicKey key;
+    uint64_t amount = 0;
+    uint32_t outputIndex = 0;
+    uint32_t globalIndex = 0;
+  };
+
+  bool found = false;
+  bool inPool = false;
+  Crypto::Hash txHash{};
+  uint32_t blockHeight = 0;
+  std::string blockHash;
+  uint32_t confirmations = 0;
+  uint8_t blockMajorVersion = 0;
+  std::vector<Output> outputs;
+  bool hasFee = false;
+  uint64_t feeAmount = 0;
+  Crypto::Hash feeBinding{};
+};
+
 // Decoy output for ring signature construction.
 struct RandomOutputEntry {
   uint64_t globalIndex;
@@ -155,6 +177,12 @@ public:
   // ask" (Error).
   NodeLookup lookupTransactionOutputs(const std::string& txHashHex,
                                       std::vector<TxOutputInfo>& outputs);
+
+  // Exactly one of the three criteria is non-empty. The node is asked in bounded
+  // ranges until it has searched up to its tip. False when it could not be asked;
+  // true with found=false when the payment is neither mined nor in its pool.
+  bool findSwapPayment(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
+                       const std::string& feeBindingHex, uint32_t fromHeight, SwapPayment& payment);
 
   SpentState keyImageSpentState(const Crypto::KeyImage& keyImage);
 

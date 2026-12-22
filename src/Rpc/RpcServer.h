@@ -88,6 +88,7 @@ private:
   bool on_get_indexes(const COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES::request& req, COMMAND_RPC_GET_TX_GLOBAL_OUTPUTS_INDEXES::response& res);
   bool on_get_random_outs(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response& res);
   bool on_get_random_commitment_outs(const COMMAND_RPC_GET_RANDOM_COMMITMENT_OUTPUTS::request& req, COMMAND_RPC_GET_RANDOM_COMMITMENT_OUTPUTS::response& res);
+  bool on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::request& req, COMMAND_RPC_FIND_SWAP_PAYMENT::response& res);
   bool on_get_random_outs_json(const COMMAND_RPC_GET_RANDOM_OUTPUTS_JSON::request& req, COMMAND_RPC_GET_RANDOM_OUTPUTS_JSON::response& res);
   bool on_get_outputs_json(const COMMAND_RPC_GET_OUTPUTS_JSON::request& req, COMMAND_RPC_GET_OUTPUTS_JSON::response& res);
 

@@ -71,6 +71,19 @@ struct NoteEscrowRecord {
   std::string refundPayoutAddress;
   std::vector<uint64_t> refundFeeFloors;
   std::vector<NoteEscrowNote> notes;
+
+  // Set before the wallet is asked to fund; the funding hash follows it.
+  uint32_t fundingIntentHeight = 0;
+  // The block the recorded funding was seen in.
+  std::string fundingBlockHash;
+  // Set before the counterparty lock is sent.
+  bool ctrLockIntended = false;
+  // The claimer gave the swap up and will never lock.
+  bool abandoned = false;
+  bool cooperativeRefundRequested = false;
+  bool cooperativeRefundSettled = false;
+  // encodeSwapFeeProof of this swap's leaf, once the fee is paid.
+  std::string feeProof;
 };
 
 using NonceSecretPacker = std::function<bool(const Crypto::SecretKey& secret, std::string& hexOut)>;

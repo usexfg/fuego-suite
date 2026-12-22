@@ -18,6 +18,7 @@
 #include <limits>
 #include <numeric>
 
+#include "Common/StringTools.h"
 #include "CryptoNoteConfig.h"
 #include "SwapDaemon/SwapNoteEscrow.h"
 #include "crypto/crypto.h"
@@ -177,6 +178,40 @@ bool buildSwapFeeBatch(const std::vector<SwapFeeMember>& members, SwapFeeBatch& 
     size_t at = positions[i];
     for (size_t depth = 0; depth < SWAP_FEE_BATCH_DEPTH; ++depth, at /= 2) proof.siblings[depth] = levels[depth][at ^ 1];
     batch.proofs.push_back(proof);
+  }
+  return true;
+}
+
+std::string encodeSwapFeeProof(const SwapFeeProof& proof) {
+  std::vector<uint8_t> bytes(proof.feeTxHash.data, proof.feeTxHash.data + 32);
+  for (int shift = 0; shift < 32; shift += 8) bytes.push_back(static_cast<uint8_t>(proof.position >> shift));
+  bytes.insert(bytes.end(), proof.salt.data, proof.salt.data + 32);
+  for (const SwapFeeNode& sibling : proof.siblings) {
+    bytes.insert(bytes.end(), sibling.hash.data, sibling.hash.data + 32);
+    for (int shift = 0; shift < 64; shift += 8) bytes.push_back(static_cast<uint8_t>(sibling.sum >> shift));
+  }
+  return Common::toHex(bytes.data(), bytes.size());
+}
+
+bool decodeSwapFeeProof(const std::string& hex, SwapFeeProof& proof) {
+  std::vector<uint8_t> bytes;
+  if (hex.size() != SWAP_FEE_PROOF_HEX || !Common::fromHex(hex, bytes)) return false;
+  const uint8_t* at = bytes.data();
+  const auto take = [&at](void* out, size_t size) {
+    std::memcpy(out, at, size);
+    at += size;
+  };
+  const auto integer = [&at](int width) {
+    uint64_t value = 0;
+    for (int i = 0; i < width; ++i) value |= static_cast<uint64_t>(*at++) << (8 * i);
+    return value;
+  };
+  take(proof.feeTxHash.data, 32);
+  proof.position = static_cast<uint32_t>(integer(4));
+  take(proof.salt.data, 32);
+  for (SwapFeeNode& sibling : proof.siblings) {
+    take(sibling.hash.data, 32);
+    sibling.sum = integer(8);
   }
   return true;
 }

@@ -310,6 +310,13 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("claimFeeFloors", amountsToJson(record.claimFeeFloors));
   out.insert("refundPayoutAddress", record.refundPayoutAddress);
   out.insert("refundFeeFloors", amountsToJson(record.refundFeeFloors));
+  out.insert("fundingIntentHeight", static_cast<int64_t>(record.fundingIntentHeight));
+  out.insert("fundingBlockHash", record.fundingBlockHash);
+  out.insert("ctrLockIntended", flagOf(record.ctrLockIntended));
+  out.insert("abandoned", flagOf(record.abandoned));
+  out.insert("cooperativeRefundRequested", flagOf(record.cooperativeRefundRequested));
+  out.insert("cooperativeRefundSettled", flagOf(record.cooperativeRefundSettled));
+  out.insert("feeProof", record.feeProof);
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
     std::string encryptedHex;
@@ -339,6 +346,15 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
       !in("refundPayoutAddress").isString())
     return false;
   record.refundPayoutAddress = in("refundPayoutAddress").getString();
+  if (!readUint32(in, "fundingIntentHeight", record.fundingIntentHeight) ||
+      !in.contains("fundingBlockHash") || !in("fundingBlockHash").isString() || !in.contains("feeProof") ||
+      !in("feeProof").isString() || !readFlag(in, "ctrLockIntended", record.ctrLockIntended) ||
+      !readFlag(in, "abandoned", record.abandoned) ||
+      !readFlag(in, "cooperativeRefundRequested", record.cooperativeRefundRequested) ||
+      !readFlag(in, "cooperativeRefundSettled", record.cooperativeRefundSettled))
+    return false;
+  record.fundingBlockHash = in("fundingBlockHash").getString();
+  record.feeProof = in("feeProof").getString();
   record.notes.clear();
   for (size_t i = 0; i < in("notes").size(); ++i) {
     NoteEscrowNote entry;

@@ -2535,6 +2535,72 @@ struct COMMAND_RPC_GET_COMMITMENT_LEAVES {
 
 //-----------------------------------------------
 // JSON-friendly random outputs for SwapDaemon decoy selection.
+// Finds the one transaction of a swap payment by hash, by the output keys it
+// pays or by the AuntPoL fee binding it carries, in the pool or in blocks from
+// `from_height`. A search covers a bounded range; `next_height` is where to
+// continue, and equals the chain height once everything has been searched.
+struct COMMAND_RPC_FIND_SWAP_PAYMENT {
+  struct request {
+    uint32_t from_height = 0;
+    std::string tx_hash;
+    std::vector<std::string> output_keys;
+    std::string fee_binding;
+
+    void serialize(ISerializer& s) {
+      KV_MEMBER(from_height)
+      KV_MEMBER(tx_hash)
+      KV_MEMBER(output_keys)
+      KV_MEMBER(fee_binding)
+    }
+  };
+
+  struct output_entry {
+    std::string key;
+    uint64_t amount = 0;
+    uint32_t output_index = 0;
+    uint32_t global_index = 0;
+
+    void serialize(ISerializer& s) {
+      KV_MEMBER(key)
+      KV_MEMBER(amount)
+      KV_MEMBER(output_index)
+      KV_MEMBER(global_index)
+    }
+  };
+
+  struct response {
+    bool found = false;
+    bool in_pool = false;
+    std::string tx_hash;
+    uint32_t block_height = 0;
+    std::string block_hash;
+    uint32_t confirmations = 0;
+    uint32_t block_major_version = 0;
+    uint32_t next_height = 0;
+    std::vector<output_entry> outputs;
+    bool has_fee = false;
+    uint64_t fee_amount = 0;
+    std::string fee_binding;
+    std::string status;
+
+    void serialize(ISerializer& s) {
+      KV_MEMBER(found)
+      KV_MEMBER(in_pool)
+      KV_MEMBER(tx_hash)
+      KV_MEMBER(block_height)
+      KV_MEMBER(block_hash)
+      KV_MEMBER(confirmations)
+      KV_MEMBER(block_major_version)
+      KV_MEMBER(next_height)
+      KV_MEMBER(outputs)
+      KV_MEMBER(has_fee)
+      KV_MEMBER(fee_amount)
+      KV_MEMBER(fee_binding)
+      KV_MEMBER(status)
+    }
+  };
+};
+
 // Wraps the same core logic as /getrandom_outs.bin but uses per-field
 // JSON serialization instead of packed binary blobs.
 struct COMMAND_RPC_GET_RANDOM_OUTPUTS_JSON {

@@ -78,6 +78,11 @@ Crypto::Hash swapFeeBinding(const Crypto::Hash& networkId, const Crypto::Hash& r
 // a position outside the tree or a sum that overflows.
 bool swapFeeRoot(const SwapFeeProof& proof, const Crypto::Hash& feeId, uint64_t fee, SwapFeeNode& root);
 
+// The wire and storage form of a proof: fixed-width hex.
+std::string encodeSwapFeeProof(const SwapFeeProof& proof);
+bool decodeSwapFeeProof(const std::string& hex, SwapFeeProof& proof);
+constexpr size_t SWAP_FEE_PROOF_HEX = 2 * (32 + 4 + 32 + SWAP_FEE_BATCH_DEPTH * (32 + 8));
+
 // What the node reports of the transaction a proof names.
 struct SwapFeeTransaction {
   uint32_t confirmations = 0;

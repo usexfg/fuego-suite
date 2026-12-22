@@ -178,6 +178,22 @@ static void testHashLayout() {
         "every node binds both child hashes and sums");
 }
 
+static void testProofEncoding() {
+  SwapFeeBatch batch;
+  check(buildSwapFeeBatch({{swapFeeId("a"), 7}, {swapFeeId("b"), 9}}, batch), "a batch to encode");
+  SwapFeeProof proof = batch.proofs[1];
+  proof.feeTxHash = Crypto::rand<Crypto::Hash>();
+  const std::string wire = encodeSwapFeeProof(proof);
+  SwapFeeProof read;
+  check(wire.size() == SWAP_FEE_PROOF_HEX && decodeSwapFeeProof(wire, read) && encodeSwapFeeProof(read) == wire &&
+            read.position == proof.position && sameHash(read.feeTxHash, proof.feeTxHash) &&
+            sameHash(read.salt, proof.salt) && read.siblings[5].sum == proof.siblings[5].sum,
+        "a proof survives its wire form");
+  check(!decodeSwapFeeProof(wire.substr(2), read) && !decodeSwapFeeProof(wire + "00", read) &&
+            !decodeSwapFeeProof(std::string(SWAP_FEE_PROOF_HEX, 'g'), read),
+        "a short, long or non-hex proof is refused");
+}
+
 static void testBatchShape() {
   std::vector<SwapFeeMember> members;
   for (size_t i = 0; i < SWAP_FEE_BATCH_CAPACITY; ++i) members.push_back({Crypto::rand<Crypto::Hash>(), 1});
@@ -208,6 +224,7 @@ int main() {
   testRoundSizes();
   testBatchProofs();
   testHashLayout();
+  testProofEncoding();
   testBatchShape();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

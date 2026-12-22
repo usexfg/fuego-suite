@@ -516,6 +516,62 @@ bool FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& bindingHe
 
 // ── Daemon RPC: transaction inspection ───────────────────────────────
 
+bool FuegoRpcClient::findSwapPayment(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
+                                     const std::string& feeBindingHex, uint32_t fromHeight, SwapPayment& payment) {
+  try {
+    uint32_t from = fromHeight;
+    for (;;) {
+      Common::JsonValue request(Common::JsonValue::OBJECT);
+      request.insert("from_height", static_cast<int64_t>(from));
+      request.insert("tx_hash", txHashHex);
+      request.insert("fee_binding", feeBindingHex);
+      Common::JsonValue keys(Common::JsonValue::ARRAY);
+      for (const std::string& key : outputKeys) keys.pushBack(key);
+      request.insert("output_keys", keys);
+      const Common::JsonValue response = Common::JsonValue::fromString(daemonPost("/find_swap_payment", request.toString()));
+      if (!response.isObject() || !response.contains("status") || response("status").getString() != "OK") return false;
+      const auto number = [&](const char* name) {
+        return static_cast<uint64_t>(response.contains(name) ? response(name).getInteger() : 0);
+      };
+      const auto flag = [&](const char* name) { return response.contains(name) && response(name).getBool(); };
+
+      payment = SwapPayment();
+      payment.found = flag("found");
+      if (!payment.found) {
+        const uint32_t next = static_cast<uint32_t>(number("next_height"));
+        if (next <= from) return true;
+        from = next;
+        continue;
+      }
+      payment.inPool = flag("in_pool");
+      if (!Common::podFromHex(response("tx_hash").getString(), payment.txHash)) return false;
+      payment.blockHeight = static_cast<uint32_t>(number("block_height"));
+      payment.blockHash = response.contains("block_hash") ? response("block_hash").getString() : "";
+      payment.confirmations = payment.inPool ? 0 : static_cast<uint32_t>(number("confirmations"));
+      payment.blockMajorVersion = static_cast<uint8_t>(number("block_major_version"));
+      if (response.contains("outputs")) {
+        const Common::JsonValue& outputs = response("outputs");
+        for (size_t i = 0; i < outputs.size(); ++i) {
+          SwapPayment::Output output;
+          if (!Common::podFromHex(outputs[i]("key").getString(), output.key)) return false;
+          output.amount = static_cast<uint64_t>(outputs[i]("amount").getInteger());
+          output.outputIndex = static_cast<uint32_t>(outputs[i]("output_index").getInteger());
+          output.globalIndex = static_cast<uint32_t>(outputs[i]("global_index").getInteger());
+          payment.outputs.push_back(output);
+        }
+      }
+      payment.hasFee = flag("has_fee");
+      if (payment.hasFee) {
+        payment.feeAmount = number("fee_amount");
+        if (!Common::podFromHex(response("fee_binding").getString(), payment.feeBinding)) return false;
+      }
+      return true;
+    }
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,
                                                   uint32_t& confirmations) {
   confirmations = 0;

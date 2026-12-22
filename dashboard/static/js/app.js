@@ -26,6 +26,12 @@ const App = (() => {
     if (!THEMES.includes(name)) return;
     theme = name;
     document.documentElement.setAttribute('data-theme', name);
+    // Keep the browser chrome matched to the register the user picked.
+    try {
+      const meta = document.querySelector('meta[name="theme-color"]');
+      const bg = tokens(['--surface-base'])['--surface-base'];
+      if (meta && bg) meta.setAttribute('content', bg);
+    } catch (e) { /* headless or ancient browser: cosmetic only */ }
     if (persist !== false) { try { localStorage.setItem(THEME_KEY, name); } catch (e) { /* private mode */ } }
     syncThemeSwitcher();
     emit('theme', name);

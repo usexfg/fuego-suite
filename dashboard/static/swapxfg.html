@@ -3,7 +3,10 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#14151c">
   <title>DeXFG — Read-only Swap Monitor</title>
   <link rel="stylesheet" href="/css/style.css">
   <script src="/js/theme-boot.js"></script>
@@ -94,18 +97,18 @@
       <!-- Exploration Toolbar -->
       <div class="astrolabe-toolbar">
         <div class="filter-chips" id="category-filter-chips">
-          <span class="filter-chip active" data-cat="all">All Chains (loading)</span>
-          <span class="filter-chip" data-cat="privacy">Privacy</span>
-          <span class="filter-chip" data-cat="calibers">Major UTXO</span>
-          <span class="filter-chip" data-cat="evm">EVM &amp; L2</span>
-          <span class="filter-chip" data-cat="alt">Alt Chains</span>
+          <button type="button" class="filter-chip active" data-cat="all" aria-pressed="true">All Chains (loading)</button>
+          <button type="button" class="filter-chip" data-cat="privacy" aria-pressed="false">Privacy</button>
+          <button type="button" class="filter-chip" data-cat="calibers" aria-pressed="false">Major UTXO</button>
+          <button type="button" class="filter-chip" data-cat="evm" aria-pressed="false">EVM &amp; L2</button>
+          <button type="button" class="filter-chip" data-cat="alt" aria-pressed="false">Alt Chains</button>
         </div>
 
         <div class="row gap-md">
           <div class="filter-chips" id="side-filter-chips">
-            <span class="filter-chip active" data-side="all">All Sides</span>
-            <span class="filter-chip" data-side="sell">Sell XFG</span>
-            <span class="filter-chip" data-side="buy">Buy XFG</span>
+            <button type="button" class="filter-chip active" data-side="all" aria-pressed="true">All Sides</button>
+            <button type="button" class="filter-chip" data-side="sell" aria-pressed="false">Sell XFG</button>
+            <button type="button" class="filter-chip" data-side="buy" aria-pressed="false">Buy XFG</button>
           </div>
 
           <div class="search-box-wrap">

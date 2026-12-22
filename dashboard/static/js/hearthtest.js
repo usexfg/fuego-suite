@@ -308,8 +308,9 @@ const Archive = (() => {
   function init() {
     initChart();
     document.querySelectorAll('.archive-tf').forEach(b => b.addEventListener('click', () => {
-      document.querySelectorAll('.archive-tf').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('.archive-tf').forEach(x => { x.classList.remove('active'); x.setAttribute?.('aria-pressed', 'false'); });
       b.classList.add('active');
+      b.setAttribute?.('aria-pressed', 'true');
       tf = b.dataset.atf;
       apply();
     }));
@@ -367,6 +368,7 @@ const HearthTest = (() => {
       const k = b.dataset.ind;
       indicators[k] = !indicators[k];
       b.classList.toggle('active', indicators[k]);
+      b.setAttribute?.('aria-pressed', String(indicators[k]));
       rebuildIndicators();
     }));
 
@@ -503,14 +505,17 @@ const HearthTest = (() => {
       side = s;
       buy.classList.toggle('active', s === 0);
       sell.classList.toggle('active', s === 1);
+      buy.setAttribute?.('aria-pressed', String(s === 0));
+      sell.setAttribute?.('aria-pressed', String(s === 1));
       label(); estimate();
     };
     buy.addEventListener('click', () => choose(0));
     sell.addEventListener('click', () => choose(1));
 
     document.querySelectorAll('.type-chip').forEach(c => c.addEventListener('click', () => {
-      document.querySelectorAll('.type-chip').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('.type-chip').forEach(x => { x.classList.remove('active'); x.setAttribute?.('aria-pressed', 'false'); });
       c.classList.add('active');
+      c.setAttribute?.('aria-pressed', 'true');
       manner = c.dataset.type;
       document.getElementById('price-group').style.display = manner === 'limit' ? '' : 'none';
       document.getElementById('expiry-group').style.display = manner === 'limit' ? '' : 'none';
@@ -647,8 +652,9 @@ const HearthTest = (() => {
     renderRegister();
 
     document.querySelectorAll('.ohlcv-tf').forEach(b => b.addEventListener('click', () => {
-      document.querySelectorAll('.ohlcv-tf').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('.ohlcv-tf').forEach(x => { x.classList.remove('active'); x.setAttribute?.('aria-pressed', 'false'); });
       b.classList.add('active');
+      b.setAttribute?.('aria-pressed', 'true');
       tf = b.dataset.tf;
       loadSeries();
     }));

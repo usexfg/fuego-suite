@@ -233,8 +233,9 @@ const SwapXFG = (() => {
   function initFilterHandlers() {
     document.querySelectorAll('#category-filter-chips .filter-chip').forEach(chip => {
       chip.addEventListener('click', () => {
-        document.querySelectorAll('#category-filter-chips .filter-chip').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('#category-filter-chips .filter-chip').forEach(c => { c.classList.remove('active'); c.setAttribute?.('aria-pressed', 'false'); });
         chip.classList.add('active');
+        chip.setAttribute?.('aria-pressed', 'true');
         activeCategory = chip.dataset.cat || 'all';
         renderOrdergraph();
         renderOrderbook();
@@ -243,8 +244,9 @@ const SwapXFG = (() => {
 
     document.querySelectorAll('#side-filter-chips .filter-chip').forEach(chip => {
       chip.addEventListener('click', () => {
-        document.querySelectorAll('#side-filter-chips .filter-chip').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('#side-filter-chips .filter-chip').forEach(c => { c.classList.remove('active'); c.setAttribute?.('aria-pressed', 'false'); });
         chip.classList.add('active');
+        chip.setAttribute?.('aria-pressed', 'true');
         activeSide = chip.dataset.side || 'all';
         renderOrdergraph();
         renderOrderbook();
@@ -780,9 +782,15 @@ const SwapXFG = (() => {
     bindImageFallbacks(list);
 
     list.querySelectorAll('.ob-row').forEach(row => {
+      row.setAttribute?.('role', 'button');
+      row.setAttribute?.('aria-label', 'Select offer');
+      if ('tabIndex' in row) row.tabIndex = 0;
       row.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
         selectOffer(row.dataset.offerId, false);
+      });
+      row.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); row.click?.(); }
       });
     });
 

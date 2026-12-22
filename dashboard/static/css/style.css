@@ -141,7 +141,7 @@
   --h-input: 26px;
   --h-cta: 32px;
   --h-row: 21px;
-  --fs-label: 9px;
+  --fs-label: 11px;
   --fs-data: 11px;
   --fs-ctl: 9px;
   --fs-input: 12px;
@@ -406,7 +406,7 @@
   --h-input: 24px;
   --h-cta: 26px;
   --h-row: 20px;
-  --fs-label: 10px;
+  --fs-label: 11px;
   --fs-data: 11px;
   --fs-ctl: 10px;
   --fs-input: 12px;
@@ -429,11 +429,17 @@
 html, body {
   min-height: 100%;
   background: var(--surface-base);
+  background-image:
+    radial-gradient(52rem 30rem at 12% -10%, var(--accent-ghost), transparent 62%),
+    radial-gradient(46rem 32rem at 92% 112%, var(--dir-down-ghost), transparent 62%);
   color: var(--ink-100);
   font-family: var(--font-mono);
   font-size: var(--fs-data);
   line-height: 1.4;
+  /* `clip`, not `hidden`: a scroll container on the root breaks the sticky
+     nav. Browsers without clip keep the hidden fallback above. */
   overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background var(--transition), color var(--transition);
@@ -486,7 +492,7 @@ html, body {
 .nav {
   display: flex;
   align-items: stretch;
-  height: var(--h-nav);
+  height: calc(var(--h-nav) + env(safe-area-inset-top, 0px));
   padding: 0 var(--space-md);
   background: var(--surface-panel);
   background: var(--surface-veil, var(--surface-panel));
@@ -968,6 +974,7 @@ html, body {
 .ladder-bids .row-bar { background: var(--dir-up-ghost); }
 .ladder-asks .row-bar { background: var(--dir-down-ghost); }
 .ladder-row > span { position: relative; z-index: 1; }
+.ladder-row > span.row-bar { position: absolute; z-index: 0; }
 
 .hearth-center { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; }
 
@@ -1334,6 +1341,8 @@ select.form-input { cursor: pointer; }
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   z-index: var(--z-modal);
   align-items: center;
   justify-content: center;
@@ -2119,7 +2128,7 @@ tbody tr:hover td { background: var(--surface-hover); }
 }
 /* Translucency is a preference, not a constant. */
 @media (prefers-reduced-transparency: reduce) {
-  .nav {
+  .nav, .modal-overlay {
     background: var(--surface-panel);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -2193,58 +2202,55 @@ tbody tr:hover td { background: var(--surface-hover); }
   opacity: 0.55;
   pointer-events: none;
 }
-.mantel-title { text-align: center; padding: var(--space-xs) 0 2px; }
+.mantel-title { text-align: left; padding: var(--space-xs) var(--space-lg) 2px; }
 .mantel-label {
   font-family: var(--font-sans);
   font-size: var(--fs-data);
   font-weight: 700;
   letter-spacing: 0.24em;
+  line-height: 1.1;
   text-transform: uppercase;
   color: var(--accent-bright);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
   text-wrap: balance;
 }
+/* The register as a blueprint compartment grid: hairline gaps do the drawing. */
 .mantel-stats {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-sm) var(--space-xl);
-  padding: 2px var(--space-lg) var(--space-sm);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--hairline-soft);
+  border-top: var(--hair) solid var(--hairline-soft);
 }
 .mantel-stat {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-sm);
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  padding: 2px;
-  background: var(--accent-ghost);
-  border: var(--hair) solid var(--hairline-soft);
-  border-radius: calc(var(--radius-ctl) + 2px);
-  transition: background var(--transition), border-color var(--transition);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--surface-panel);
+  transition: background var(--transition);
 }
-.mantel-stat:hover {
-  background: var(--accent-tint);
-  border-color: var(--accent-line);
-}
+.mantel-stat:hover { background: var(--surface-hover); }
 .mantel-stat-label {
-  padding-left: var(--space-xs);
   font-family: var(--font-sans);
   font-size: var(--fs-label);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ink-30);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mantel-stat-val {
-  padding: 1px var(--space-sm);
   font-family: var(--font-mono);
-  font-size: var(--fs-data);
+  font-size: calc(var(--fs-data) + 3px);
   font-weight: 700;
+  line-height: 1.15;
   color: var(--ink-100);
-  background: var(--surface-inset);
-  border-radius: var(--radius-ctl);
-  box-shadow: inset 0 1px 1px var(--hairline-lit);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-numeric: tabular-nums lining-nums;
 }
 .mantel-stat-val.up { color: var(--dir-up-bright); }
@@ -2344,7 +2350,12 @@ tbody tr:hover td { background: var(--surface-hover); }
   align-items: center;
   gap: 1px;
   min-width: 0;
+  padding: var(--space-xs) var(--space-lg);
   text-align: center;
+  background: var(--surface-panel);
+  border: var(--hair) solid var(--hairline);
+  border-radius: calc(var(--radius-ctl) + 2px);
+  box-shadow: inset 0 1px 1px var(--hairline-lit);
 }
 .bench-status {
   justify-self: end;
@@ -2363,19 +2374,27 @@ tbody tr:hover td { background: var(--surface-hover); }
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--accent-bright);
   text-shadow: 0 0 14px var(--accent-tint);
 }
 .price-usd { font-size: var(--fs-data); color: var(--ink-50); }
 
-/* ── Ticket in the firebox ── */
+/* ── Ticket under the firebox: tray shell outside, console core inside ── */
 .fireplace-orders {
   flex-shrink: 0;
   margin: var(--space-sm) var(--space-md) var(--space-md);
+  padding: var(--space-xs);
   background: var(--surface-panel);
-  border: var(--hair) solid var(--hairline);
-  border-radius: calc(var(--radius-card) + 2px);
+  border: var(--hair) solid var(--hairline-soft);
+  border-radius: calc(var(--radius-card) + 4px);
+  box-shadow: inset 0 1px 1px var(--hairline-lit);
+}
+.ticket-core {
   overflow: hidden;
+  background: var(--surface-base);
+  border: var(--hair) solid var(--hairline);
+  border-radius: var(--radius-card);
   box-shadow: inset 0 1px 1px var(--hairline-lit);
 }
 .fireplace-orders .order-ticket-top { border-bottom: var(--hair) solid var(--hairline); }
@@ -2420,12 +2439,13 @@ tbody tr:hover td { background: var(--surface-hover); }
   transition: transform var(--transition), background var(--transition);
 }
 .btn:hover .btn-trail { transform: translate(2px, -1px) scale(1.08); }
+button.pct-chip, button.filter-chip { font-family: inherit; }
 
 /* The three-part firebox holds as long as it can: the flanks narrow before
    they ever leave the sides. Only a phone stacks it. */
 @media (max-width: 1200px) {
   .hearth-body { grid-template-columns: minmax(96px, 1fr) minmax(0, 5fr) minmax(96px, 1fr); }
-  .mantel-stats { gap: var(--space-xs) var(--space-lg); }
+  .mantel-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 520px) {
   .hearth-fireplace { height: auto; }
@@ -2450,7 +2470,7 @@ tbody tr:hover td { background: var(--surface-hover); }
   .bench-price { grid-column: 1 / -1; grid-row: 1; }
   .chart-bench .timeframe-pushers { grid-row: 2; }
   .bench-status { grid-row: 2; }
-  .mantel-stat-label { font-size: 9px; }
+  .mantel-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .price-main { font-size: 22px; }
   .hearth-side-label { font-size: 9px; letter-spacing: 0.08em; }
 }
@@ -2461,6 +2481,32 @@ tbody tr:hover td { background: var(--surface-hover); }
   .tf-pusher, .type-chip, .side-btn, .theme-opt, .btn { min-height: 44px; }
   .draw-btn, .modal-close { width: 44px; height: 44px; }
   .ladder-row, .ob-row { min-height: 44px; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   MOBILE-NATIVE BASELINE
+   Platform chrome should behave like an installed app: no gray tap flash,
+   no 300ms tap lag, no pull-to-refresh hijack, no content under the notch,
+   and no text selection or callout from long-pressing a control (content
+   stays selectable). Capability queries only — never user-agent sniffing.
+   ═══════════════════════════════════════════════════════════════════════════ */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+body { overscroll-behavior: none; }
+button, a, [role="button"] { touch-action: manipulation; }
+button, [role="button"], .pct-chip, .filter-chip {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.nav { padding-top: env(safe-area-inset-top, 0px); }
+#app-toast { margin-bottom: env(safe-area-inset-bottom, 0px); }
+.modal-overlay { padding-bottom: calc(var(--space-xl) + env(safe-area-inset-bottom, 0px)); }
+@media (pointer: coarse) {
+  input, textarea, select { font-size: 16px; }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

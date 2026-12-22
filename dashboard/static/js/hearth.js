@@ -115,9 +115,9 @@ const HearthOrder = (() => {
 
   function limit(side, amountText, priceText, expiryText) {
     const amount = atomic(amountText, side === 0 ? 'HΞ∆Ŧ budget' : 'XFG amount');
-    const targetPrice = atomic(priceText, 'HEAT/XFG price');
+    const targetPrice = atomic(priceText, 'HΞ∆Ŧ/XFG price');
     if (targetPrice % 100000 !== 0) {
-      throw new Error('Limit price must be a multiple of 0.01 HEAT/XFG');
+      throw new Error('Limit price must be a multiple of 0.01 HΞ∆Ŧ/XFG');
     }
     const rawExpiry = String(expiryText || '0').trim();
     if (!/^\d+$/.test(rawExpiry)) throw new Error('Expiry must be an absolute block height or 0');
@@ -218,6 +218,7 @@ const Hearth = (() => {
         const ind = btn.dataset.ind;
         indicators[ind] = !indicators[ind];
         btn.classList.toggle('active', indicators[ind]);
+        btn.setAttribute?.('aria-pressed', String(indicators[ind]));
         rebuildIndicators();
       });
     });
@@ -330,14 +331,19 @@ const Hearth = (() => {
     const asks = valid.filter(o => o.side === 1)
       .sort((a, b) => Number(a.target_price) - Number(b.target_price)).slice(0, 18);
 
-    const renderRows = (sideOrders, asset) => sideOrders.map(order => {
-      const price = HearthOrder.formatAtomic(order.target_price);
-      const amount = HearthOrder.formatAtomic(order.amount);
-      return `<div class="ladder-row" data-price="${price}" data-amount="${amount}" data-side="${order.side}" title="Prefill ${amount} ${asset} at ${price} HEAT/XFG">
-        <span class="price-val">${price}</span>
-        <span class="amt-val">${amount} ${asset}</span>
-      </div>`;
-    }).join('');
+    const renderRows = (sideOrders, asset) => {
+      const maxAmount = Math.max(0, ...sideOrders.map(o => Number(o.amount) || 0));
+      return sideOrders.map(order => {
+        const price = HearthOrder.formatAtomic(order.target_price);
+        const amount = HearthOrder.formatAtomic(order.amount);
+        const depth = maxAmount > 0 ? Math.round((Number(order.amount) || 0) / maxAmount * 100) : 0;
+        return `<div class="ladder-row" data-price="${price}" data-amount="${amount}" data-side="${order.side}" title="Prefill ${amount} ${asset} at ${price} HΞ∆Ŧ/XFG">
+          <span class="row-bar" style="width:${depth}%"></span>
+          <span class="price-val">${price}</span>
+          <span class="amt-val">${amount} ${asset}</span>
+        </div>`;
+      }).join('');
+    };
     bidsContainer.innerHTML = renderRows(bids, 'HΞ∆Ŧ') ||
       '<div class="hearth-empty-state">No live bids</div>';
     asksContainer.innerHTML = renderRows(asks, 'XFG') ||
@@ -345,6 +351,9 @@ const Hearth = (() => {
 
     [bidsContainer, asksContainer].forEach(container => {
       container.querySelectorAll('.ladder-row').forEach(row => {
+        row.setAttribute?.('role', 'button');
+        row.setAttribute?.('aria-label', `Prefill ${row.dataset.amount} ${row.dataset.side === '0' ? 'HΞ∆Ŧ' : 'XFG'} at ${row.dataset.price} HΞ∆Ŧ/XFG`);
+        if ('tabIndex' in row) row.tabIndex = 0;
         row.addEventListener('click', () => {
           const side = Number(row.dataset.side);
           document.getElementById(side === 0 ? 'tab-buy' : 'tab-sell')?.click();
@@ -352,7 +361,10 @@ const Hearth = (() => {
           document.getElementById('order-price').value = row.dataset.price;
           document.getElementById('order-amount').value = row.dataset.amount;
           updateOrderEstimate();
-          App.showToast(`Prefilled ${row.dataset.amount} ${side === 0 ? 'HEAT' : 'XFG'} at ${row.dataset.price} HEAT/XFG`);
+          App.showToast(`Prefilled ${row.dataset.amount} ${side === 0 ? 'HΞ∆Ŧ' : 'XFG'} at ${row.dataset.price} HΞ∆Ŧ/XFG`);
+        });
+        row.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); row.click?.(); }
         });
       });
     });
@@ -371,7 +383,7 @@ const Hearth = (() => {
       Number(data.spot_price) > 0;
     currentSpotPrice = valid ? Number(data.spot_price) : null;
     setMetricText('pool-xfg', valid ? App.fmtXfg(data.reserve_xfg) + ' XFG' : '—');
-    setMetricText('pool-heat', valid ? App.fmtHeat(data.reserve_heat) + ' HEAT' : '—');
+    setMetricText('pool-heat', valid ? App.fmtHeat(data.reserve_heat) + ' HΞ∆Ŧ' : '—');
     setMetricText('price-xfg-heat', valid
       ? App.fmtPrice(data.spot_price) + ' HΞ∆Ŧ / XFG' : '—');
     setMetricText('price-spread', valid && Number.isSafeInteger(Number(data.height))
@@ -381,7 +393,7 @@ const Hearth = (() => {
 
   function updateHeatMetrics(data) {
     const valid = data && data.status === 'OK';
-    setMetricText('heat-supply', valid ? App.fmtHeat(data.heat_supply) + ' HEAT' : '—');
+    setMetricText('heat-supply', valid ? App.fmtHeat(data.heat_supply) + ' HΞ∆Ŧ' : '—');
     setMetricText('heat-burned', valid ? App.fmtXfg(data.total_burned_xfg) + ' XFG' : '—');
     const numerator = valid ? Number(data.redemption_price_num) : 0;
     const denominator = valid ? Number(data.redemption_price_denom) : 0;
@@ -422,6 +434,8 @@ const Hearth = (() => {
         orderSide = 0;
         tabBuy.classList.add('active');
         tabSell.classList.remove('active');
+        tabBuy.setAttribute?.('aria-pressed', 'true');
+        tabSell.setAttribute?.('aria-pressed', 'false');
         updateOrderButton();
         updateOrderEstimate();
       });
@@ -429,6 +443,8 @@ const Hearth = (() => {
         orderSide = 1;
         tabSell.classList.add('active');
         tabBuy.classList.remove('active');
+        tabSell.setAttribute?.('aria-pressed', 'true');
+        tabBuy.setAttribute?.('aria-pressed', 'false');
         updateOrderButton();
         updateOrderEstimate();
       });
@@ -436,8 +452,9 @@ const Hearth = (() => {
 
     document.querySelectorAll('.type-chip').forEach(chip => {
       chip.addEventListener('click', () => {
-        document.querySelectorAll('.type-chip').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('.type-chip').forEach(c => { c.classList.remove('active'); c.setAttribute?.('aria-pressed', 'false'); });
         chip.classList.add('active');
+        chip.setAttribute?.('aria-pressed', 'true');
         orderType = chip.dataset.type;
         updateOrderFields();
         updateOrderButton();
@@ -564,7 +581,7 @@ const Hearth = (() => {
       html += field('Order type', plan.type === 'limit' ? 'Limit order' : 'Market order (pool)');
       html += field('Input', `${HearthOrder.formatAtomic(plan.amount)} ${plan.inputAsset}`);
       if (plan.type === 'limit') {
-        html += field('Limit', `${HearthOrder.formatAtomic(plan.params.target_price)} HEAT/XFG`);
+        html += field('Limit', `${HearthOrder.formatAtomic(plan.params.target_price)} HΞ∆Ŧ/XFG`);
         html += field('Expiry height', plan.params.expiration || 'None');
       } else {
         html += field('Fixed output', `${HearthOrder.formatAtomic(plan.expected)} ${plan.outputAsset}`);
@@ -609,8 +626,9 @@ const Hearth = (() => {
 
     document.querySelectorAll('.ohlcv-tf').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.ohlcv-tf').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.ohlcv-tf').forEach(b => { b.classList.remove('active'); b.setAttribute?.('aria-pressed', 'false'); });
         btn.classList.add('active');
+        btn.setAttribute?.('aria-pressed', 'true');
         loadOHLCV(btn.dataset.tf);
       });
     });

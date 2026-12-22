@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#14151c">
   <title>Hearth Exchange · Fuego</title>
   <link rel="stylesheet" href="/css/style.css">
   <script src="/js/theme-boot.js"></script>
@@ -113,13 +116,13 @@
         </aside>
 
         <div class="fireplace">
-          <!-- Bench above the chart: time selectors left, HEAT price centred. -->
+          <!-- Bench above the chart: time selectors left, HΞ∆Ŧ price centred. -->
           <div class="chart-bench">
             <div class="timeframe-pushers">
-              <button class="tf-pusher active ohlcv-tf" data-tf="1h">1H</button>
-              <button class="tf-pusher ohlcv-tf" data-tf="4h">4H</button>
-              <button class="tf-pusher ohlcv-tf" data-tf="1d">1D</button>
-              <button class="tf-pusher ohlcv-tf" data-tf="1w">1W</button>
+              <button class="tf-pusher active ohlcv-tf" data-tf="1h" aria-pressed="true">1H</button>
+              <button class="tf-pusher ohlcv-tf" data-tf="4h" aria-pressed="false">4H</button>
+              <button class="tf-pusher ohlcv-tf" data-tf="1d" aria-pressed="false">1D</button>
+              <button class="tf-pusher ohlcv-tf" data-tf="1w" aria-pressed="false">1W</button>
             </div>
             <div class="bench-price">
               <span class="price-main" id="price-xfg-heat">— HΞ∆Ŧ</span>
@@ -132,9 +135,9 @@
 
           <div class="fireplace-chart">
             <div class="chart-indicators" id="chart-indicators">
-              <button class="ind-btn active" data-ind="sma20" title="Simple moving average, 20 periods"><span class="ind-dot" style="background:var(--accent);"></span>MA 20</button>
-              <button class="ind-btn" data-ind="ema12" title="Exponential moving average, 12 periods"><span class="ind-dot" style="background:var(--ink-50);"></span>EMA 12</button>
-              <button class="ind-btn active" data-ind="vol" title="Volume — coloured by the candle's own direction"><span class="ind-dot ind-dot-dual"></span>VOL</button>
+              <button class="ind-btn active" data-ind="sma20" aria-pressed="true" title="Simple moving average, 20 periods"><span class="ind-dot" style="background:var(--accent);"></span>MA 20</button>
+              <button class="ind-btn" data-ind="ema12" aria-pressed="false" title="Exponential moving average, 12 periods"><span class="ind-dot" style="background:var(--ink-50);"></span>EMA 12</button>
+              <button class="ind-btn active" data-ind="vol" aria-pressed="true" title="Volume — coloured by the candle's own direction"><span class="ind-dot ind-dot-dual"></span>VOL</button>
               <div class="chart-drawing-tools" id="chart-drawing-tools">
                 <button class="draw-btn" data-tool="segment" title="Trendline" aria-label="Trendline">⁄</button>
                 <button class="draw-btn" data-tool="horizontalRay" title="Horizontal ray" aria-label="Horizontal ray">―</button>
@@ -167,14 +170,15 @@
 
       <!-- Order ticket, under the firebox -->
       <div class="fireplace-orders">
+        <div class="ticket-core">
         <div class="order-ticket-top">
           <div class="side-switch">
-            <button type="button" class="side-btn buy-side active" id="tab-buy" data-side="buy">Buy XFG</button>
-            <button type="button" class="side-btn sell-side" id="tab-sell" data-side="sell">Sell XFG</button>
+            <button type="button" class="side-btn buy-side active" id="tab-buy" data-side="buy" aria-pressed="true">Buy XFG</button>
+            <button type="button" class="side-btn sell-side" id="tab-sell" data-side="sell" aria-pressed="false">Sell XFG</button>
           </div>
           <div class="type-switch">
-            <button type="button" class="type-chip active" data-type="limit">Limit Order</button>
-            <button type="button" class="type-chip" data-type="market">Market (Pool)</button>
+            <button type="button" class="type-chip active" data-type="limit" aria-pressed="true">Limit Order</button>
+            <button type="button" class="type-chip" data-type="market" aria-pressed="false">Market (Pool)</button>
           </div>
         </div>
 
@@ -183,10 +187,10 @@
             <label class="form-label" for="order-amount" id="order-amount-label">Amount (HΞ∆Ŧ)</label>
             <input type="text" class="form-input" id="order-amount" placeholder="0.00" inputmode="decimal" autocomplete="off">
             <div class="pct-chips">
-              <span class="pct-chip" data-pct="0.25">25%</span>
-              <span class="pct-chip" data-pct="0.50">50%</span>
-              <span class="pct-chip" data-pct="0.75">75%</span>
-              <span class="pct-chip" data-pct="1.00">Max</span>
+              <button type="button" class="pct-chip" data-pct="0.25">25%</button>
+              <button type="button" class="pct-chip" data-pct="0.50">50%</button>
+              <button type="button" class="pct-chip" data-pct="0.75">75%</button>
+              <button type="button" class="pct-chip" data-pct="1.00">Max</button>
             </div>
           </div>
 
@@ -208,6 +212,7 @@
         <div class="order-fee-notice">
           <span>Fee 1% · 70% to CD yield · 30% to makers</span>
           <span id="order-estimate-sub">Read-only preview. Trade in DeXFG Wallet or the terminal.</span>
+        </div>
         </div>
       </div>
 

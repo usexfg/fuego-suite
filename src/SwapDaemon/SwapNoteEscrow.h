@@ -23,10 +23,6 @@ constexpr uint64_t SWAP_NOTE_UNIT = 1000;
 
 bool planSwapNotes(uint64_t xfgAmount, std::vector<uint64_t>& amounts);
 
-// The single place where swapd decides the protocol fee is settled before Alice locks her side.
-// Until the fee design is final it reproduces today's behaviour: no fee transaction is required.
-bool swapFeeSatisfied(const Crypto::Hash& swapId, uint64_t xfgAmount);
-
 Crypto::Hash swapNoteBinding(const Crypto::Hash& swapId);
 bool deriveSwapRefundKey(const Crypto::SecretKey& funderSwapSecret, const Crypto::Hash& swapId,
                          Crypto::SecretKey& refundSecret, Crypto::PublicKey& refundPublic);

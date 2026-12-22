@@ -238,7 +238,7 @@ add_library(NodeRpcProxy STATIC ${NodeRpcProxy})
 
 # Swap core library: shared by libRpc and the xfg-swapd binary
 # Active sources: adaptor-signature atomic swaps (v1)
-add_library(SwapNoteEscrowLib STATIC SwapDaemon/SwapNoteEscrow.cpp SwapDaemon/SwapNoteState.cpp)
+add_library(SwapNoteEscrowLib STATIC SwapDaemon/SwapNoteEscrow.cpp SwapDaemon/SwapNoteState.cpp SwapDaemon/SwapFee.cpp)
 target_include_directories(SwapNoteEscrowLib PUBLIC ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(SwapNoteEscrowLib PUBLIC Crypto CryptoNoteCore Common Serialization OpenSSL::Crypto)
 
@@ -419,6 +419,12 @@ target_link_libraries(test_note_peer_messages PRIVATE
 add_executable(test_swap_note_state
     SwapDaemon/tests/test_swap_note_state.cpp)
 target_link_libraries(test_swap_note_state PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
+# Round swap sizes, the counter-chain fee part and the batched fee proof.
+add_executable(test_swap_fee
+    SwapDaemon/tests/test_swap_fee.cpp)
+target_link_libraries(test_swap_fee PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
 # Two parties drive a note-split escrow through the peer messages, with reloads and attacks.
@@ -1297,6 +1303,7 @@ set(_TEST_DAEMON_TARGETS
     test_note_peer_messages
     test_swap_note_state
     test_note_swap_session
+    test_swap_fee
     test_htlc_registry_pin
     test_swap_keystore
     test_spv_chain_rules

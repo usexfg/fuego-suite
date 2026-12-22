@@ -915,6 +915,16 @@ TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   EXPECT_EQ(0u, record(bob, swapId).params().noteEscrow.fundingIntentHeight);
   EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == Crypto::Hash{});
   EXPECT_EQ(before, balance(*bob.wallet));
+
+  AtomicAmount total;
+  ASSERT_TRUE(counterChainLockAmount(AtomicAmount(kCounterAmount), total));
+  ::testing::internal::CaptureStdout();
+  bob.daemon->showSwap(swapId);
+  const std::string shown = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(std::string::npos, shown.find("CTR amount:       " + std::to_string(kCounterAmount))) << shown;
+  EXPECT_NE(std::string::npos,
+            shown.find("CTR fee part:     " + counterChainFeePart(AtomicAmount(kCounterAmount)).str())) << shown;
+  EXPECT_NE(std::string::npos, shown.find("CTR lock total:   " + total.str())) << shown;
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

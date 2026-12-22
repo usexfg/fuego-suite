@@ -2755,6 +2755,11 @@ void SwapDaemon::showSwap(const std::string& swapId) {
   std::cout << "  XFG amount:       " << p.xfgAmount << " atomic ("
             << (static_cast<double>(p.xfgAmount) / 10000000.0) << " XFG)" << std::endl;
   std::cout << "  CTR amount:       " << p.ctrAmount << " atomic" << std::endl;
+  AtomicAmount ctrLockAmount;
+  if (p.escrowFormat == EscrowFormat::NOTE_SPLIT && counterChainLockAmount(p.ctrAmount, ctrLockAmount)) {
+    std::cout << "  CTR fee part:     " << counterChainFeePart(p.ctrAmount) << " atomic (1%)" << std::endl;
+    std::cout << "  CTR lock total:   " << ctrLockAmount << " atomic" << std::endl;
+  }
 
   // Adaptor sig fields
   std::cout << "  Our swap pubkey:  " << Common::podToHex(p.ourSwapPubKey) << std::endl;

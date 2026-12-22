@@ -6,7 +6,7 @@ keywords: ["swaps", "swapXFG", "atomic", "API", "fuego"]
 
 ## Fee reminder
 
-Completed XFG-side swaps: **1%**, split **80% CD / 20% Bonus Vault** from v11 (pre-v11 blocks replay 69/11/20).
+Each swap pays **2%** of its XFG amount (see [fees and timeouts](/features/atomic-swaps/fees-and-timeouts)), split **80% CD / 20% Bonus Vault** from v11 (pre-v11 blocks replay 69/11/20).
 
 ## Common endpoints (shapes)
 
@@ -26,5 +26,7 @@ curl -X POST http://127.0.0.1:28080/getswapstatus \
   -H 'Content-Type: application/json' \
   -d '{"swap_id": "YOUR_SWAP_ID"}'
 ```
+
+Swap records report `ctrAmount` (the quoted amount), `ctrFeePart` and `ctrLockAmount` (what the buyer locks).
 
 See [How swaps work](/features/atomic-swaps/how-swaps-work) for state machine context.

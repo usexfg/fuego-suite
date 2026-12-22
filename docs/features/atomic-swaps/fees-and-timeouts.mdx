@@ -6,7 +6,12 @@ keywords: ["swap fees", "timeout", "refund", "swapXFG", "fuego"]
 
 ## Protocol swap fee (1% + 1% = 2% per swap)
 
-Every completed atomic swap charges the protocol fee **twice**: **1% on initiation** and **1% on claim** (`SWAP_FEE_RATE_BPS = 100` each side) — a total of **2%** per cross-chain swap. Initiated from the SwapXFG TUI or the DeXFG tab in the Fuego-Wallet GUI.
+The protocol fee is 2% of the XFG amount. The two sides share it, but only one of them pays the chain:
+
+- The XFG seller pays the whole 2% in XFG, in a fee payment that can cover several swaps at once.
+- The XFG buyer repays half on the counterparty chain: the lock there is the quoted amount `C` plus 1% of `C`, rounded up. It reads as one ordinary amount.
+
+A quote shows `C`, the fee part and the total to lock. The buyer locks only after checking that the seller's fee payment is on the Fuego chain.
 
 | Destination | v11+ share |
 |-------------|------------|
@@ -21,6 +26,30 @@ Blocks before v11 settled 69/11/20 and keep that split on replay.
 Not paid to the counterparty. Not the Hearth 1% fee (that is a separate protocol stream).
 
 > **Protocol earnings are exactly two streams:** Hearth swap fees (1% per trade) and atomic swap fees (2% per swap). The v11 mint premium (1% of each mint's burn) funds both AuntPoL legs — the withheld XFG is the XFG leg and the HEAT it buys is the HEAT leg — and is not revenue; the CD creation fee (0.25%–1% by term, from v12) is paid in XFG to the AuntPoLHearth XFG leg — also not protocol revenue.
+
+## Swap amounts
+
+The XFG side of a swap is held in ordinary notes, so its amount must be round: a multiple of 0.0001 XFG with at most two significant digits (for example 1.5 XFG or 230 XFG), no more than 32 notes, and larger than the network fee of claiming them. The daemon names the nearest amounts when it refuses one. XMR swaps are not offered yet.
+
+Swaps start at block major version 11. New swaps are refused from 179 blocks before it.
+
+## What you need
+
+Run `xfg-swapd` with a wallet RPC (`--wallet-rpc-host`, `--wallet-rpc-port`, `--wallet-rpc-user`, password in `XFG_SWAPD_WALLET_RPC_PASSWORD`) and an encryption key. The seller's wallet funds the notes and pays the fee.
+
+## Limits
+
+- Consensus does not enforce swap fees. Two people who run changed software can skip them.
+- If the buyer stops after the fee is paid, the seller loses the 2%.
+- A fee payment that covers one swap still shows that swap's size. Round amounts make the size common, not secret.
+- Each buyer sees partial sums of the other swaps in the same fee payment, without which swaps they belong to.
+- Before the lock, the seller can have the notes back early only if the buyer gives the swap up (`refund`) and both daemons are online to co-sign. Otherwise the seller waits for the refund height. A refund made alone is visible on chain as a refund.
+- The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 30 Fuego blocks (about 4 hours) or less before the refund height.
+- Keep both daemons running until the swap ends.
+
+## When the daemon stops and asks you
+
+The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. Running it when a payment was sent makes the daemon pay twice.
 
 ## Counterparty fees
 
@@ -37,7 +66,7 @@ Warnings do not auto-refund.
 
 ## Refund
 
-After timelock expiry:
+After timelock expiry (the daemon also does this by itself for the XFG notes):
 
 ```bash
 curl -X POST http://127.0.0.1:28080/refund_swap \
@@ -45,7 +74,7 @@ curl -X POST http://127.0.0.1:28080/refund_swap \
   -d '{"swap_id": "YOUR_SWAP_ID"}'
 ```
 
-Refund before expiry fails. Check status with `getswapstatus` / `listswaps`.
+Before expiry, a refund of XFG notes works only if the buyer has given the swap up and co-signs; other refunds fail. Check status with `getswapstatus` / `listswaps`.
 
 ## Persistence
 

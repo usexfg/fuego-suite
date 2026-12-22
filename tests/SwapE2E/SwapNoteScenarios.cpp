@@ -449,6 +449,8 @@ protected:
     return true;
   }
 
+  // The wallet gives every input the ring size of its scarcest one, so a payment that happens to
+  // pick a rare coinbase note is refused; another pick goes through.
   void send(ScenarioWallet& from, std::vector<WalletLegacyTransfer> transfers) {
     WalletLegacyTransaction tx;
     for (int attempt = 0; attempt < 5 && !HasFatalFailure(); ++attempt) {
@@ -490,24 +492,6 @@ protected:
     send(*miner, transfers);
     mine(20);
     ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.actualBalance() >= kSwapAmount * 64; }));
-  }
-
-  // The wallet gives every input the ring size of its scarcest one, so a payment that happens to
-  // pick a rare coinbase note is refused; another pick goes through.
-  bool sendUntilAccepted(ScenarioWallet& from, const WalletLegacyTransfer& transfer) {
-    for (int attempt = 0; attempt < 30; ++attempt) {
-      Crypto::SecretKey secret;
-      std::vector<WalletLegacyTransfer> transfers{transfer};
-      const TransactionId id = from.wallet.sendTransaction(secret, transfers, currency.minimumFee(), "", kRingMinimum);
-      WalletLegacyTransaction tx;
-      if (!waitFor([&] {
-            return from.wallet.getTransaction(id, tx) && tx.state != WalletLegacyTransactionState::Sending;
-          })) {
-        return false;
-      }
-      if (tx.state == WalletLegacyTransactionState::Active) return true;
-    }
-    return false;
   }
 
   void startWalletRpc(Party& party) {
@@ -2026,7 +2010,7 @@ TEST_F(SwapNoteScenario, AWalletSpendsANoteWhoseAmountHasFewOutputs) {
   // Above the block reward, so no coinbase pays this note.
   const uint64_t amount = 100000000;
   ASSERT_TRUE(waitFor([&] { return miner->wallet.actualBalance() >= amount * 2; }));
-  ASSERT_TRUE(sendUntilAccepted(*miner, {alice.wallet->wallet.getAddress(), static_cast<int64_t>(amount)}));
+  send(*miner, {{alice.wallet->wallet.getAddress(), static_cast<int64_t>(amount)}});
   mine(20);
   ASSERT_TRUE(waitFor([&] { return alice.wallet->wallet.actualBalance() == amount; }));
   const std::vector<RandomOutputEntry> onChain = SwapDaemonTestAccess::outputsOf(*bob.daemon, amount);

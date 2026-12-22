@@ -138,6 +138,7 @@ Assumptions:
 | 3 | The pool's fixed minimum ring size stops at v11 | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 4 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 5 | Guardian review | open | | TODO |
+| 6 | Swap e2e fixture: every setup payment retries, because the wallet's single ring size makes a payment that picks a rare coinbase note fail at random | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|

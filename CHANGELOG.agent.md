@@ -8992,3 +8992,21 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | A3 | One output-type rule (`transactionOutputsAllowedAt`) for regular and coinbase transactions: a coinbase below v11 refuses outputs 0x8 and 0x7; test of the locked pool totals across a rollback; comment on the commitment transfer input corrected | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
 | B1 | Note signing: a signed response and its spent nonce persist in one write and a restart resends the stored bytes; the stored nonce proof makes the reveal resendable; a nonce secret that was never decrypted signs nothing; a ring holds distinct keys; a separate cooperative-refund signing round without the adaptor | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
 | C1 | Fee rules as a library: round swap sizes with the nearest allowed amounts, the claimer's 1% on the counter chain rounded up, the depth-6 Merkle-sum batch, its root binding and the proof check; the always-true fee check deleted | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| B2 | Offers and accepts take only round note-split amounts; XMR swaps are not offered on note escrow | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| B3 | Node RPC `/find_swap_payment` (by transaction hash, output keys or fee binding) and the daemon's payment record | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| B4 | Daemon driver for note escrow (`SwapDaemonNotes.cpp`): messages 20 to 26, funding through `fund_swap_notes`, rings of 9 or more, pay-once intents with `clear-payment-intent`, lock gate, claim, cooperative and unilateral refund, confirmation depth, reorg of the funding | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| C2 | Batched fee paid by the funder, proof in message 26, checked by the claimer before locking; the claimer locks the quoted amount plus 1% | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| B5 | Fixes found by running two daemons: swapd can be given a wallet RPC; payout address is read with `get_address`; a record keeps `hashLock`; the AuntPoL fee payment offers the v11 per-output minimum; the claim runway is counted in Fuego blocks; the lock intent is written only when the lock is about to be sent; a soft order cannot lock against note escrow | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| D1 | A legacy swap's multi-note payout pays each note to its own key derived from the recipient's swap key; a single note pays that key as before | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| E1 | Swap record and `status` show the fee part and the lock total; user documentation of fees, amounts, limits and recovery | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| T1 | `swap_note_e2e_tests`: two daemons, node, two wallet RPC servers, scripted counter chain, testnet with a minimum ring of 8 (`CurrencyBuilder::testnetMinMixin`, default unchanged) | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| B6 | A swap spend has the shape of a wallet payment: one of the wallet's ring sizes for all inputs, decoys drawn from a shuffled offer, payout notes ascending | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+| T2 | End to end: both daemons restart before every turn in the complete, cooperative refund and unilateral refund flows; a refunded funder loses only network fees; boundary test at seven and eight eligible outputs | Claude Sonnet 5.6 (Thread SE) | 2026-12-22 | DONE |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | PASS: `ninja -j2` with no errors |
+| Tests pass | PASS: `ctest -j2 -E "test_price_status\|test_sol_e2e\|test_xmr_live_e2e\|swap_note_e2e_tests"` 104 / 104; `swap_note_e2e_tests` 11 / 11. The three live-service tests were not run |
+| Mutation check | each gate and pay-once rule fails its test when removed, except the return to funded state after a reorg, which the presignature gate also covers |
+| Guardian pass | pending, run by the orchestrator before push |
+| Signed | Claude Sonnet 5.6 (Thread SE), 2026-12-22 |

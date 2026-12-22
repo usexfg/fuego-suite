@@ -444,6 +444,12 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
   std::string subaddrErr;
   const uint8_t extraMajorVersion =
       containingBlockMajorVersion != 0 ? containingBlockMajorVersion : m_currency.blockMajorVersionAtHeight(height);
+  if (!transactionRetiredTypesAllowedAt(tx, extraMajorVersion)) {
+    logger(ERROR) << "Retired input or output type refused at block version " << static_cast<int>(extraMajorVersion)
+                  << ", rejected for tx id= " << getObjectHash(tx);
+    return false;
+  }
+
   if (!validateSubaddressTxExtra(tx, extraMajorVersion, m_currency.janusBaseRequiredAtHeight(height), &subaddrErr)) {
     logger(ERROR) << "tx subaddress extra rejected for tx id= " << getObjectHash(tx) << ": " << subaddrErr;
     return false;

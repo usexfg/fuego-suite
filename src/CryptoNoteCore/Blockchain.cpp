@@ -3819,6 +3819,11 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
     logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " pays two outputs to one key";
     return false;
   }
+  if (!transactionRetiredTypesAllowedAt(tx, majorVersion)) {
+    logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " carries a retired input or output type that block version "
+                               << static_cast<int>(majorVersion) << " refuses";
+    return false;
+  }
   if (!transactionTermKeyOutputsAllowedAt(tx, majorVersion)) {
     logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " carries an output type or scheme that block version "
                                << static_cast<int>(majorVersion) << " refuses";

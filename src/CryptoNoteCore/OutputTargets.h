@@ -58,4 +58,25 @@ inline bool transactionTermKeyOutputsAllowedAt(const TransactionPrefix& tx, uint
   return true;
 }
 
+inline bool retiredOutputType(const TransactionOutputTarget& target) {
+  return boost::get<TransactionOutputUnified>(&target) != nullptr || boost::get<TransactionOutputOrder>(&target) != nullptr ||
+         boost::get<TransactionOutputSwapEscrow>(&target) != nullptr;
+}
+
+inline bool retiredInputType(const TransactionInput& input) {
+  return boost::get<TransactionInputUnified>(&input) != nullptr ||
+         boost::get<TransactionInputSwapEscrow>(&input) != nullptr;
+}
+
+inline bool transactionRetiredTypesAllowedAt(const TransactionPrefix& tx, uint8_t blockMajorVersion) {
+  if (retiredTransactionTypesAllowed(blockMajorVersion)) return true;
+  for (const TransactionInput& input : tx.inputs) {
+    if (retiredInputType(input)) return false;
+  }
+  for (const TransactionOutput& output : tx.outputs) {
+    if (retiredOutputType(output.target)) return false;
+  }
+  return true;
+}
+
 }  // namespace CryptoNote

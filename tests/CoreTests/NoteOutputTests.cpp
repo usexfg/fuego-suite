@@ -542,6 +542,89 @@ void popTip(TestNode& node) {
   node.chain().popBlock(tip);
 }
 
+constexpr const char* RETIRED_SEMANTIC_LOG_MARK = "Retired input or output type refused at block version";
+constexpr const char* RETIRED_CHAIN_LOG_MARK = "carries a retired input or output type";
+
+void expectRetiredTypeRefusedOnEveryPath(TestNode& node, const char* label, const Transaction& tx) {
+  const size_t semantic = occurrences(node, RETIRED_SEMANTIC_LOG_MARK);
+  tx_verification_context poolVerdict = boost::value_initialized<tx_verification_context>();
+  TEST_NAMED(label, !node.daemonCore->handle_incoming_tx(toBinaryArray(tx), poolVerdict, false, 0));
+  TEST_NAMED(label, poolVerdict.m_verification_failed && !poolVerdict.m_added_to_pool);
+  TEST_NAMED(label, occurrences(node, RETIRED_SEMANTIC_LOG_MARK) == semantic + 1);
+  TEST_NAMED(label, !keptByBlockAccepts(node, tx, BLOCK_MAJOR_VERSION_11));
+  TEST_NAMED(label, occurrences(node, RETIRED_SEMANTIC_LOG_MARK) == semantic + 2);
+  TEST_NAMED(label, node.daemonCore->m_mempool.get_transactions_count() == 0);
+
+  TEST_NAMED(label, !templateIncludes(node, tx, BLOCK_MAJOR_VERSION_11));
+  const size_t chainMarks = occurrences(node, RETIRED_CHAIN_LOG_MARK);
+  TEST_NAMED(label, !node.chain().outputsValidForBlock(tx, node.height(), BLOCK_MAJOR_VERSION_11));
+  TEST_NAMED(label, occurrences(node, RETIRED_CHAIN_LOG_MARK) == chainMarks + 1);
+  const uint32_t heightBefore = node.height();
+  Block rejected;
+  TEST_NAMED(label, !blockCarrying(node, {tx}, rejected));
+  TEST_NAMED(label, node.height() == heightBefore);
+}
+
+void testSwapEscrowOutputAndInputAreRefusedAtV11() {
+  TestNode node;
+  TEST(node.ok);
+  TEST(node.mineUpTo(node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 2));
+  const SpendableOutput source = node.largestCoinbaseOutputOfBlock(1);
+
+  Transaction escrowOutput = node.signedNoteSpend(source, BLOCK_MAJOR_VERSION_11);
+  escrowOutput.version = TRANSACTION_VERSION_2;
+  TransactionOutputSwapEscrow escrow;
+  escrow.claimKey = freshKey();
+  escrow.refundKey = freshKey();
+  escrow.adaptorPoint = freshKey();
+  escrow.refundTimeout = node.height() + 100;
+  escrowOutput.outputs[0].target = escrow;
+  node.signAgain(escrowOutput, source);
+  expectRetiredTypeRefusedOnEveryPath(node, "output tag 0x7", escrowOutput);
+
+  Transaction escrowInput = node.signedNoteSpend(source, BLOCK_MAJOR_VERSION_11);
+  escrowInput.version = TRANSACTION_VERSION_2;
+  TransactionInputSwapEscrow spend;
+  spend.amount = boost::get<KeyInput>(escrowInput.inputs[0]).amount;
+  spend.escrowTxId = Crypto::Hash{};
+  spend.escrowOutputIndex = 0;
+  spend.mode = 0;
+  spend.keyImage = boost::get<KeyInput>(escrowInput.inputs[0]).keyImage;
+  escrowInput.inputs[0] = spend;
+  escrowInput.signatures[0].assign(1, Crypto::Signature{});
+  expectRetiredTypeRefusedOnEveryPath(node, "input tag 0x6", escrowInput);
+}
+
+void testRetiredTypeRuleEndsAtV11() {
+  Transaction withOutput = boost::value_initialized<Transaction>();
+  TransactionOutput output;
+  output.amount = 1;
+  Transaction withInput = boost::value_initialized<Transaction>();
+  const TransactionOutputTarget retiredOutputs[] = {TransactionOutputUnified{}, TransactionOutputOrder{},
+                                                    TransactionOutputSwapEscrow{}};
+  const TransactionInput retiredInputs[] = {TransactionInputUnified{}, TransactionInputSwapEscrow{}};
+  for (const TransactionOutputTarget& target : retiredOutputs) {
+    output.target = target;
+    withOutput.outputs = {output};
+    for (uint8_t version = BLOCK_MAJOR_VERSION_1; version < BLOCK_MAJOR_VERSION_11; ++version) {
+      TEST_NAMED("retired output below v11", transactionRetiredTypesAllowedAt(withOutput, version));
+    }
+    for (uint8_t version = BLOCK_MAJOR_VERSION_11; version <= BLOCK_MAJOR_VERSION_13; ++version) {
+      TEST_NAMED("retired output from v11", !transactionRetiredTypesAllowedAt(withOutput, version));
+    }
+  }
+  for (const TransactionInput& input : retiredInputs) {
+    withInput.inputs = {input};
+    TEST(transactionRetiredTypesAllowedAt(withInput, BLOCK_MAJOR_VERSION_10));
+    TEST(!transactionRetiredTypesAllowedAt(withInput, BLOCK_MAJOR_VERSION_11));
+  }
+  Transaction ordinary = boost::value_initialized<Transaction>();
+  ordinary.inputs = {KeyInput{}};
+  output.target = KeyOutput{};
+  ordinary.outputs = {output};
+  TEST(transactionRetiredTypesAllowedAt(ordinary, BLOCK_MAJOR_VERSION_11));
+}
+
 void testPoppingABlockWithNoteOutputsRestoresTheIndexes() {
   TestNode node;
   TEST(node.ok);
@@ -586,6 +669,8 @@ int main() {
   testUnknownSchemeIsRefusedAtV11ByTheLayersBelowParsing();
   testUnifiedAndOrderOutputsAreRefusedAtV11();
   testUnifiedInputIsRefusedAtV11();
+  testSwapEscrowOutputAndInputAreRefusedAtV11();
+  testRetiredTypeRuleEndsAtV11();
   testPoppingABlockWithNoteOutputsRestoresTheIndexes();
   fprintf(stderr, "=== Note output tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

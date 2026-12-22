@@ -35,7 +35,10 @@
 #include "WalletLegacy/WalletLegacy.h"
 #include "crypto/crypto.h"
 #include "ScriptedChain.h"
+#include <arpa/inet.h>
 #include <csignal>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <random>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -1373,6 +1376,75 @@ TEST_F(SwapNoteScenario, ASwapCompletesWhileMessagesKeepArriving) {
   flooding = false;
   flood.join();
   EXPECT_TRUE(finished) << describe(swapId);
+}
+
+TEST_F(SwapNoteScenario, ThePaymentSearchAnswersExactlyAndBoundsItsScans) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const auto post = [](const std::string& body) {
+    const int sock = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(kRpcPort);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    std::string answer;
+    if (::connect(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
+      const std::string request = "POST /find_swap_payment HTTP/1.1\r\nHost: node\r\nContent-Length: " +
+                                  std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+      ::send(sock, request.data(), request.size(), MSG_NOSIGNAL);
+      const timeval wait{2, 0};
+      ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+      char chunk[4096];
+      for (;;) {
+        const ssize_t got = ::recv(sock, chunk, sizeof(chunk), 0);
+        if (got <= 0) break;
+        answer.append(chunk, static_cast<size_t>(got));
+        const size_t header = answer.find("\r\n\r\n");
+        const size_t length = answer.find("Content-Length: ");
+        if (header != std::string::npos && length != std::string::npos &&
+            answer.size() >= header + 4 + std::stoul(answer.substr(length + 16)))
+          break;
+      }
+    }
+    ::close(sock);
+    return answer;
+  };
+  const auto has = [](const std::string& answer, const std::string& part) {
+    return answer.find(part) != std::string::npos;
+  };
+
+  const std::string destination = bob.wallet->wallet.getAddress();
+  const uint32_t before = height();
+  std::vector<WalletLegacyTransfer> transfers{{destination, static_cast<int64_t>(kSwapAmount)}};
+  send(*miner, transfers);
+  mine(2);
+  WalletLegacyTransaction sent;
+  ASSERT_TRUE(miner->wallet.getTransaction(miner->wallet.getTransactionCount() - 1, sent));
+  const std::string hash = Common::podToHex(sent.hash);
+  const Transaction tx = transactionOf(hash);
+  ASSERT_FALSE(tx.outputs.empty());
+  const std::string key = Common::podToHex(boost::get<KeyOutput>(tx.outputs[0].target).key);
+  const std::string from = std::to_string(before);
+
+  const std::string byHash = post("{\"tx_hash\":\"" + hash + "\"}");
+  EXPECT_TRUE(has(byHash, "\"status\":\"OK\"") && has(byHash, hash)) << byHash;
+  const std::string byKey = post("{\"from_height\":" + from + ",\"output_keys\":[\"" + key + "\"]}");
+  EXPECT_TRUE(has(byKey, hash)) << byKey;
+  const std::string later = post("{\"from_height\":" + std::to_string(height()) + ",\"output_keys\":[\"" + key + "\"]}");
+  EXPECT_TRUE(has(later, "\"status\":\"OK\"") && !has(later, hash)) << later;
+  const std::string two = post("{\"tx_hash\":\"" + hash + "\",\"output_keys\":[\"" + key + "\"]}");
+  EXPECT_FALSE(has(two, "\"status\":\"OK\"")) << two;
+  std::string many;
+  for (int i = 0; i < 65; ++i) many += std::string(i ? "," : "") + "\"" + key + "\"";
+  const std::string tooMany = post("{\"output_keys\":[" + many + "]}");
+  EXPECT_FALSE(has(tooMany, "\"status\":\"OK\"")) << tooMany;
+
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+  int refused = 0;
+  for (int i = 0; i < 40; ++i)
+    refused += has(post("{\"from_height\":" + from + ",\"output_keys\":[\"" + key + "\"]}"), " 429 ");
+  EXPECT_GT(refused, 0) << "scans are not limited";
+  for (int i = 0; i < 40; ++i) EXPECT_FALSE(has(post("{\"tx_hash\":\"" + hash + "\"}"), " 429 "));
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

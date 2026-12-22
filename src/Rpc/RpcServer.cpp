@@ -117,6 +117,7 @@ RpcServer::HandlerFunction jsonMethodSwapAuth(bool (RpcServer::*handler)(typenam
 
 static constexpr uint32_t MAX_TX_SUBMITS_PER_SEC    = 20;
 static constexpr uint32_t MAX_ORDER_SUBMITS_PER_SEC = 20;
+static constexpr uint32_t MAX_SWAP_SCANS_PER_SEC    = 10;
 
 // ── Rate limiting helper ───────────────────────────────────────────────────
 // Per-IP 1-second window token bucket keyed on the TCP-layer peer address
@@ -151,6 +152,11 @@ bool RpcServer::rateLimitByIp(
   return true;
 }
 
+
+static bool isSwapScan(const std::string& body) {
+  COMMAND_RPC_FIND_SWAP_PAYMENT::request search;
+  return !loadFromJson(search, body) || search.tx_hash.empty();
+}
 
 std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction>> RpcServer::s_handlers = {
 
@@ -296,6 +302,8 @@ void RpcServer::processRequest(const HttpRequest& request, HttpResponse& respons
       throttled = !rateLimitByIp(m_txRateBuckets, ip, MAX_TX_SUBMITS_PER_SEC);
     } else if (url == "/placeorder") {
       throttled = !rateLimitByIp(m_orderRateBuckets, ip, MAX_ORDER_SUBMITS_PER_SEC);
+    } else if (url == "/find_swap_payment" && isSwapScan(request.getBody())) {
+      throttled = !rateLimitByIp(m_scanRateBuckets, ip, MAX_SWAP_SCANS_PER_SEC);
     }
     if (throttled) {
       response.setStatus(HttpResponse::STATUS_429);

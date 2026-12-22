@@ -226,6 +226,7 @@ private:
   std::mutex m_rateMutex;
   std::unordered_map<std::string, IpBucket> m_txRateBuckets;
   std::unordered_map<std::string, IpBucket> m_orderRateBuckets;
+  std::unordered_map<std::string, IpBucket> m_scanRateBuckets;
 
   bool rateLimitByIp(std::unordered_map<std::string, IpBucket>& buckets,
                      const std::string& ip,

@@ -1,3 +1,23 @@
+## v12 CD start schedule recorded: every 6 epochs
+
+**Started**: 2026-12-22
+**Agent**: Claude Opus 5.6
+**Status**: DONE (documents only, no source change)
+**Scope**: `docs/V12_LAUNCH_TODO.md`, `.claude/skills/hearth-notes/SKILL.md`
+**Owner decision**: 2026-12-22, a CD starts every 6 epochs (30 days). CDs open at v12.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | V12 to-do item 3b: start schedule, amounts, terms, computed interest, no change of owner | Claude Opus 5.6 | 2026-12-22 | DONE |
+| 2 | hearth-notes skill: schedule moved from open to decided | Claude Opus 5.6 | 2026-12-22 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Not applicable, no source change | Claude Opus 5.6, 2026-12-22 |
+| Tests pass | Not applicable, no source change | Claude Opus 5.6, 2026-12-22 |
+| All tasks done | PASS | Claude Opus 5.6, 2026-12-22 |
+
+---
 ## Phase 0 moves from v12 to v11: merge of claude/epic-knuth-uki43q into claude/v11-pq-package
 
 **Started**: 2026-12-15

@@ -13,7 +13,7 @@ Nothing of this is built. State that whenever you describe Hearth Notes, because
 
 | Item | State |
 |------|-------|
-| CDs | Open at v12. Blocks enforce four amounts (8, 80, 800, 8,000 HEAT) and four terms (6, 18, 36, 72 epochs: about 30, 90, 180, 360 days) |
+| CDs | Open at v12. Blocks enforce four amounts (8, 80, 800, 8,000 HEAT) and four terms (6, 18, 36, 72 epochs: about 30, 90, 180, 360 days). A CD starts only at every 6th epoch boundary, so once every 30 days (owner decision of 2026-12-22). Check that both rules are in the code |
 | Moving a CD | Not allowed. Owner decision of 2026-12-22: CDs stay with their owner until Hearth Notes ship. The consensus rule is in progress; check that it is in the code |
 | Hearth Notes | Planned for a later version. No date, no spec, no code |
 | Kiln Credit (notes as collateral) | An idea. Nothing in the repository |
@@ -57,10 +57,10 @@ Point 3 is easy to miss. Two notes that mature together but started apart have e
 
 The number of live classes decides liquidity and privacy. With terms of 6, 18, 36 and 72 epochs:
 
-| Start allowed | Start and term pairs live at once | Times 4 amounts |
+| Start schedule | Start and term pairs live at once | Times 4 amounts |
 |---------------|-----------------------------------|-----------------|
-| Every epoch (5 days) | up to 132 | 528 |
-| Every 6 epochs (30 days) | up to 22 | 88 |
+| Every epoch (5 days), not chosen | up to 132 | 528 |
+| **Every 6 epochs (30 days), chosen 2026-12-22** | up to 22 | 88 |
 
 Fewer classes give deeper markets and larger crowds. The cost is a wait of up to 30 days before a CD starts to earn.
 
@@ -100,7 +100,6 @@ Each one closes a way to lose or create money.
 
 Bring these to the owner. Do not settle them silently.
 
-- **Start schedule.** Every epoch or every 6 epochs? Decide it before the v12 CD rules are final, because CDs opened before then keep their class for up to 72 epochs. Recommended: every 6.
 - **Conversion.** Do CDs opened at v12 become transferable when Hearth Notes ship? Recommended: yes, same commitment format, no action by the holder.
 - **Market.** Hearth call auction per class, or direct sales? 88 thin books are worse than one good one.
 - **Transfer fee**, and where it goes. A fee someone paid can fund yield.

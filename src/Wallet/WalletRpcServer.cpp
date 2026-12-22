@@ -477,11 +477,16 @@ bool wallet_rpc_server::on_claim_afk_swap(const wallet_rpc::COMMAND_RPC_CLAIM_AF
 }
 
 //------------------------------------------------------------------------------------------------------------------------------
+static int failureCode(bool mayHaveBeenRelayed) {
+  return mayHaveBeenRelayed ? WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR : WALLET_RPC_ERROR_CODE_NOTHING_SENT;
+}
+
 bool wallet_rpc_server::on_auntpol_fee(const wallet_rpc::COMMAND_RPC_AUNTPOL_FEE::request& req, wallet_rpc::COMMAND_RPC_AUNTPOL_FEE::response& res) {
   Crypto::Hash binding;
   if (!Common::podFromHex(req.binding, binding)) {
-    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_WRONG_ADDRESS, "binding must be 64 hex characters");
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_NOTHING_SENT, "binding must be 64 hex characters");
   }
+  bool mayHaveBeenRelayed = false;
   try {
     const CryptoNote::WalletSendPlan payment = CryptoNote::planAuntPolFee(m_currency, m_wallet.getAddress(), req.amount, binding);
     CryptoNote::WalletHelper::SendCompleteResultObserver sent;
@@ -495,19 +500,22 @@ bool wallet_rpc_server::on_auntpol_fee(const wallet_rpc::COMMAND_RPC_AUNTPOL_FEE
     if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
       throw std::runtime_error("Couldn't send transaction");
     }
+    mayHaveBeenRelayed = true;
     const std::error_code sendError = sent.wait(tx);
     removeGuard.removeObserver();
     if (sendError) {
+      CryptoNote::WalletLegacyTransaction failed;
+      mayHaveBeenRelayed = !m_wallet.getTransaction(tx, failed) || failed.hash != CryptoNote::NULL_HASH;
       throw std::system_error(sendError);
     }
     CryptoNote::WalletLegacyTransaction txInfo;
     m_wallet.getTransaction(tx, txInfo);
     res.tx_hash = Common::podToHex(txInfo.hash);
   } catch (const std::invalid_argument& e) {
-    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, e.what());
+    throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), e.what());
   } catch (const std::exception& e) {
     logger(WARNING) << "Wallet RPC auntpol_fee failed: " << e.what();
-    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, "AuntPoL fee transaction failed");
+    throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), "AuntPoL fee transaction failed");
   }
   return true;
 }
@@ -517,11 +525,12 @@ bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SW
   for (const auto& entry : req.notes) {
     CryptoNote::SwapNoteDestination note;
     if (!Common::podFromHex(entry.key, note.key)) {
-      throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_WRONG_ADDRESS, "note key is not 64 hex characters");
+      throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_NOTHING_SENT, "note key is not 64 hex characters");
     }
     note.amount = entry.amount;
     notes.push_back(note);
   }
+  bool mayHaveBeenRelayed = false;
   try {
     CryptoNote::WalletHelper::SendCompleteResultObserver sent;
     WalletHelper::IWalletRemoveObserverGuard removeGuard(m_wallet, sent);
@@ -531,9 +540,12 @@ bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SW
     if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
       throw std::runtime_error("Couldn't send transaction");
     }
+    mayHaveBeenRelayed = true;
     const std::error_code sendError = sent.wait(tx);
     removeGuard.removeObserver();
     if (sendError) {
+      CryptoNote::WalletLegacyTransaction failed;
+      mayHaveBeenRelayed = !m_wallet.getTransaction(tx, failed) || failed.hash != CryptoNote::NULL_HASH;
       throw std::system_error(sendError);
     }
     CryptoNote::WalletLegacyTransaction txInfo;
@@ -542,10 +554,10 @@ bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SW
     res.tx_secret_key = Common::podToHex(transactionSK);
   } catch (const std::system_error& e) {
     logger(WARNING) << "Wallet RPC fund_swap_notes refused: " << e.what();
-    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, e.what());
+    throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), e.what());
   } catch (const std::exception& e) {
     logger(WARNING) << "Wallet RPC handler error: " << e.what();
-    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, "Internal wallet error");
+    throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), "Internal wallet error");
   }
   return true;
 }

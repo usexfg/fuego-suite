@@ -335,8 +335,13 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
   if (!m_db.saveSwap(sm)) return false;
   TransferResult sent;
   Crypto::Hash fundingHash;
-  if (!m_rpc.fundSwapNotes(destinations, CryptoNote::parameters::MIN_TX_MIXIN_SIZE, sent) ||
-      !Common::podFromHex(sent.txHash, fundingHash)) {
+  const PaymentResult result = m_rpc.fundSwapNotes(destinations, CryptoNote::parameters::MIN_TX_MIXIN_SIZE, sent);
+  if (result == PaymentResult::NOTHING_SENT) {
+    m_logger(ERROR) << "Swap " << swapId << ": the wallet sent no funding; trying again";
+    saveSwapMerged(sm, [](SwapStateMachine& latest) { latest.params().noteEscrow.fundingIntentHeight = 0; });
+    return false;
+  }
+  if (result != PaymentResult::SENT || !Common::podFromHex(sent.txHash, fundingHash)) {
     m_logger(ERROR) << "Swap " << swapId << ": the wallet did not confirm the funding; it will be looked for";
     return false;
   }
@@ -574,8 +579,17 @@ bool SwapDaemon::payNoteSwapFees() {
   }
   std::string txHashHex;
   Crypto::Hash txHash;
-  if (!m_rpc.payAuntPolFee(batch.total, Common::podToHex(binding), txHashHex) ||
-      !Common::podFromHex(txHashHex, txHash)) {
+  const PaymentResult result = m_rpc.payAuntPolFee(batch.total, Common::podToHex(binding), txHashHex);
+  if (result == PaymentResult::NOTHING_SENT) {
+    m_logger(ERROR) << "The wallet sent no swap fee payment; trying again";
+    for (const Due& entry : due) {
+      SwapStateMachine sm;
+      if (!m_db.loadSwap(entry.swapId, sm)) continue;
+      saveSwapMerged(sm, [](SwapStateMachine& latest) { latest.params().noteEscrow.feeProof.clear(); });
+    }
+    return false;
+  }
+  if (result != PaymentResult::SENT || !Common::podFromHex(txHashHex, txHash)) {
     m_logger(ERROR) << "The wallet did not confirm the swap fee payment; it will be looked for";
     return false;
   }

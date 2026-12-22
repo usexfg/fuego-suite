@@ -1085,12 +1085,12 @@ TEST_F(SwapNoteScenario, ACheapCopyOfALostPaymentIsNeverTakenForIt) {
   // The funding was asked for and its answer lost. Someone else pays dust to one of its keys first.
   lost(height() - 1);
   TransferResult cheap;
-  ASSERT_TRUE(wallet.fundSwapNotes({{destinations.front().first, 1000}}, kRingMinimum, cheap));
+  ASSERT_EQ(PaymentResult::SENT, wallet.fundSwapNotes({{destinations.front().first, 1000}}, kRingMinimum, cheap));
   mine(2);
   for (int i = 0; i < 8; ++i) turn(swapId);
   EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == Crypto::Hash{});
   TransferResult funding;
-  ASSERT_TRUE(wallet.fundSwapNotes(destinations, kRingMinimum, funding));
+  ASSERT_EQ(PaymentResult::SENT, wallet.fundSwapNotes(destinations, kRingMinimum, funding));
   ASSERT_TRUE(runUntil(swapId, [&] {
     return Common::podToHex(record(bob, swapId).params().escrowTxHash) == funding.txHash;
   })) << describe(swapId);
@@ -1105,15 +1105,61 @@ TEST_F(SwapNoteScenario, ACheapCopyOfALostPaymentIsNeverTakenForIt) {
   batch.proofs[0].feeTxHash = Crypto::Hash{};
   edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeProof = encodeSwapFeeProof(batch.proofs[0]); });
   std::string copy;
-  ASSERT_TRUE(wallet.payAuntPolFee(1000, binding, copy));
+  ASSERT_EQ(PaymentResult::SENT, wallet.payAuntPolFee(1000, binding, copy));
   mine(3);
   for (int i = 0; i < 6; ++i) turn(swapId);
   EXPECT_FALSE(paid(record(bob, swapId))) << "took a payment of the wrong amount";
 
   std::string real;
-  ASSERT_TRUE(wallet.payAuntPolFee(batch.total, binding, real));
+  ASSERT_EQ(PaymentResult::SENT, wallet.payAuntPolFee(batch.total, binding, real));
   ASSERT_TRUE(runUntil(swapId, [&] { return paid(record(bob, swapId)); })) << describe(swapId);
   EXPECT_EQ(real, feeTransactionOf(record(bob, swapId)));
+  ASSERT_TRUE(runUntil(swapId, [&] {
+    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+  }, 120)) << describe(swapId);
+}
+
+TEST_F(SwapNoteScenario, APaymentTheWalletRefusedIsTriedAgainWithoutAskingAnyone) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId = "9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a";
+  createSwap(swapId);
+  const auto drain = [&] {
+    mine(15);
+    ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.pendingBalance() == 0; }));
+    const uint64_t held = bob.wallet->wallet.actualBalance();
+    for (uint64_t keep = currency.minimumFee(); keep < held; keep += 1000) {
+      try {
+        send(*bob.wallet, {{minerAddress, static_cast<int64_t>(held - keep)}});
+        break;
+      } catch (const std::system_error&) {
+      }
+    }
+    mine(1);
+    ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.pendingBalance() == 0; }));
+    ASSERT_LT(balance(*bob.wallet), swapProtocolFee(kSwapAmount));
+  };
+  const auto refill = [&] {
+    const WalletLegacyTransfer part{bob.wallet->wallet.getAddress(), static_cast<int64_t>(kSwapAmount * 4)};
+    send(*miner, {part, part});
+    mine(15);
+    ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.actualBalance() >= kSwapAmount * 8; }));
+  };
+
+  drain();
+  ASSERT_FALSE(HasFatalFailure());
+  for (int i = 0; i < 4; ++i) turn(swapId);
+  EXPECT_EQ(0u, record(bob, swapId).params().noteEscrow.fundingIntentHeight) << "waits for an operator";
+  refill();
+  ASSERT_TRUE(runUntil(swapId, [&] { return state(bob, swapId) == SwapState::ADAPTOR_PRESIGS_READY; }))
+      << describe(swapId);
+  ASSERT_TRUE(record(bob, swapId).params().noteEscrow.feeProof.empty());
+
+  drain();
+  ASSERT_FALSE(HasFatalFailure());
+  for (int i = 0; i < 4; ++i) turn(swapId);
+  EXPECT_TRUE(record(bob, swapId).params().noteEscrow.feeProof.empty()) << "waits for an operator";
+  refill();
   ASSERT_TRUE(runUntil(swapId, [&] {
     return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
   }, 120)) << describe(swapId);

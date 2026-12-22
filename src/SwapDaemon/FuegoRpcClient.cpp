@@ -13,6 +13,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "FuegoRpcClient.h"
+#include "Wallet/WalletRpcServerErrorCodes.h"
 #include "Common/JsonValue.h"
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
@@ -480,6 +481,12 @@ bool FuegoRpcClient::sendTransfer(const std::string& address, uint64_t amount,
 
 namespace {
 
+bool walletSentNothing(const std::string& responseBody) {
+  Common::JsonValue json = Common::JsonValue::fromString(responseBody);
+  return json.isObject() && json.contains("error") && json("error").isObject() && json("error").contains("code") &&
+         json("error")("code").getInteger() == WALLET_RPC_ERROR_CODE_NOTHING_SENT;
+}
+
 bool walletResultObject(const std::string& responseBody, Common::JsonValue& result) {
   Common::JsonValue json = Common::JsonValue::fromString(responseBody);
   if (!json.isObject() || json.contains("error") || !json.contains("result") || !json("result").isObject()) {
@@ -491,7 +498,7 @@ bool walletResultObject(const std::string& responseBody, Common::JsonValue& resu
 
 }
 
-bool FuegoRpcClient::fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,
+PaymentResult FuegoRpcClient::fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,
                                    TransferResult& result) {
   try {
     std::ostringstream params;
@@ -501,29 +508,29 @@ bool FuegoRpcClient::fundSwapNotes(const std::vector<std::pair<std::string, uint
     }
     params << "],\"mixin\":" << mixin << "}";
     Common::JsonValue res;
-    if (!walletResultObject(walletJsonRpc("fund_swap_notes", params.str()), res) || !res.contains("tx_hash")) {
-      return false;
-    }
+    const std::string response = walletJsonRpc("fund_swap_notes", params.str());
+    if (walletSentNothing(response)) return PaymentResult::NOTHING_SENT;
+    if (!walletResultObject(response, res) || !res.contains("tx_hash")) return PaymentResult::UNKNOWN;
     result.txHash = res("tx_hash").getString();
     result.txSecretKey = res.contains("tx_secret_key") ? res("tx_secret_key").getString() : "";
-    return true;
+    return PaymentResult::SENT;
   } catch (const std::exception&) {
-    return false;
+    return PaymentResult::UNKNOWN;
   }
 }
 
-bool FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& bindingHex, std::string& txHash) {
+PaymentResult FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& bindingHex, std::string& txHash) {
   try {
     std::ostringstream params;
     params << "{\"amount\":" << amount << ",\"binding\":\"" << bindingHex << "\"}";
     Common::JsonValue res;
-    if (!walletResultObject(walletJsonRpc("auntpol_fee", params.str()), res) || !res.contains("tx_hash")) {
-      return false;
-    }
+    const std::string response = walletJsonRpc("auntpol_fee", params.str());
+    if (walletSentNothing(response)) return PaymentResult::NOTHING_SENT;
+    if (!walletResultObject(response, res) || !res.contains("tx_hash")) return PaymentResult::UNKNOWN;
     txHash = res("tx_hash").getString();
-    return true;
+    return PaymentResult::SENT;
   } catch (const std::exception&) {
-    return false;
+    return PaymentResult::UNKNOWN;
   }
 }
 

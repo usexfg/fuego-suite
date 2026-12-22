@@ -278,7 +278,7 @@ const Hearth = (() => {
 
   function setCaption(text) {
     const el = document.getElementById('chart-caption');
-    if (el) el.textContent = text;
+    if (el) { el.textContent = text; el.title = text; }
   }
 
   // Real daily XFG/USD history onto the main chart. The source is daily, so 1H

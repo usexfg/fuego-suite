@@ -2402,8 +2402,13 @@ tbody tr:hover td { background: var(--surface-hover); }
 }
 .btn:hover .btn-trail { transform: translate(2px, -1px) scale(1.08); }
 
-/* Small screens: the firebox leads, the flanks become shelves below it. */
-@media (max-width: 1000px) {
+/* The three-part firebox holds as long as it can: the flanks narrow before
+   they ever leave the sides. Only a phone stacks it. */
+@media (max-width: 1200px) {
+  .hearth-body { grid-template-columns: minmax(96px, 1fr) minmax(0, 5fr) minmax(96px, 1fr); }
+  .mantel-stats { gap: var(--space-xs) var(--space-lg); }
+}
+@media (max-width: 520px) {
   .hearth-fireplace { height: auto; }
   .hearth-core { height: auto; }
   .hearth-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
@@ -2411,12 +2416,16 @@ tbody tr:hover td { background: var(--surface-hover); }
   .fireplace-chart { min-height: 340px; }
   .hearth-side-bids { order: 2; border-right: 0; border-top: 2px solid var(--surface-active); min-height: 180px; }
   .hearth-side-asks { order: 3; border-left: 0; border-top: 2px solid var(--surface-active); min-height: 180px; }
-  .mantel-stats { gap: var(--space-xs) var(--space-lg); }
 }
 @media (max-width: 720px) {
   .hearth-page { padding: var(--space-sm); }
+  /* A fixed-height firebox clips the ticket once the columns get narrow. */
+  .hearth-fireplace { height: auto; }
+  .hearth-core { height: auto; }
+  .hearth-body { min-height: 560px; }
   .mantel-stat-label { font-size: 9px; }
   .price-main { font-size: 22px; }
+  .hearth-side-label { font-size: 9px; letter-spacing: 0.08em; }
 }
 
 /* Touch: the visual scale stays dense, the hit area does not. */

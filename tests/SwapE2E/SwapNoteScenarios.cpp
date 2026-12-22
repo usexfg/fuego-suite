@@ -53,6 +53,9 @@ struct SwapDaemonTestAccess {
     if (daemon.m_p2p) daemon.m_p2p->stop();
     daemon.m_p2p.reset();
   }
+  static std::string amountRefusal(SwapDaemon& daemon, const SwapParams& params) {
+    return daemon.noteSwapAmountRefusal(params);
+  }
   static std::string feeRefusal(SwapDaemon& daemon, const SwapParams& params) { return daemon.noteFeeRefusal(params); }
   static std::vector<RandomOutputEntry> outputsOf(SwapDaemon& daemon, uint64_t amount) {
     std::vector<RandomOutputEntry> outputs;
@@ -963,6 +966,17 @@ TEST_F(SwapNoteScenario, SevenEligibleOutputsAreTooFewAndEightAreEnough) {
   };
   EXPECT_FALSE(withEligible(kRingMinimum - 1));
   EXPECT_TRUE(withEligible(kRingMinimum));
+}
+
+TEST_F(SwapNoteScenario, MoneroSwapsAreRefusedAndSaidToBeDropped) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  SwapParams params;
+  params.pair = SwapPair::XMR;
+  params.xfgAmount = kSwapAmount;
+  params.ctrAmount = kCounterAmount;
+  EXPECT_EQ("Direct XFG-XMR swaps are not offered: they were dropped for now",
+            SwapDaemonTestAccess::amountRefusal(*bob.daemon, params));
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

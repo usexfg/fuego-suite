@@ -119,7 +119,7 @@ SwapParams SwapDaemon::counterChainTerms(const SwapParams& params) const {
 }
 
 std::string SwapDaemon::noteSwapAmountRefusal(const SwapParams& params) const {
-  if (params.pair == SwapPair::XMR) return "XMR swaps are not available on the note-split escrow";
+  if (params.pair == SwapPair::XMR) return "Direct XFG-XMR swaps are not offered: they were dropped for now";
   if (!m_makerKeysSet) return "Note-split swaps need the daemon's key to encrypt their signing secrets";
   AtomicAmount total;
   if (!counterChainLockAmount(params.ctrAmount, total)) return "Counterparty amount is too large";

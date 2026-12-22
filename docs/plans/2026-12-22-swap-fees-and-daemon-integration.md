@@ -74,7 +74,8 @@ The daemon's direct escrow route goes with them. Stored records of that format a
 
 - From the first v11 block, new swaps use note-split escrow only.
 - From 179 blocks before v11 until v11, new swaps are refused, as now.
-- A legacy swap still open at v11 pays out in notes, each to its own key (defect D3).
+- A legacy swap still open at v11 pays out in notes, each to its own key (defect D3). Decided: mainnet has never had a swap, so no legacy payout can exist there; no sweep command is built.
+- Decided (owner, 2026-12-09): direct XFG-XMR swaps are dropped for now and refused.
 
 ## 8. Limits to state in the user documentation
 

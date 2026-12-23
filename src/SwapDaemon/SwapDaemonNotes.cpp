@@ -188,6 +188,12 @@ bool SwapDaemon::findNotePayment(const SwapParams& params, SwapPayment& payment)
   return true;
 }
 
+std::string fundingLockTimeRefusal(const SwapPayment& payment) {
+  if (!payment.hasUnlockTime) return "the node does not report the funding's unlock time";
+  if (payment.unlockTime != 0) return "the funding is time-locked";
+  return "";
+}
+
 bool drawNoteDecoys(const DecoyDraw& draw, const std::vector<Crypto::PublicKey>& excluded,
                     std::vector<RandomOutputEntry>& decoys) {
   const uint64_t asked = CryptoNote::parameters::MAX_TX_MIXIN_SIZE + 1;
@@ -286,6 +292,13 @@ bool SwapDaemon::trackNoteFunding(SwapStateMachine& sm, SwapPayment& payment) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
   if (record.notes.empty() || !findNotePayment(params, payment) || payment.inPool) return false;
+  if (params.role == SwapRole::ALICE) {
+    const std::string locked = fundingLockTimeRefusal(payment);
+    if (!locked.empty()) {
+      m_logger(ERROR) << "Swap " << params.swapId << ": " << locked;
+      return false;
+    }
+  }
   if (record.fundingBlockHash == payment.blockHash) return true;
   const bool lockedAgainst = record.ctrLockIntended || record.abandoned;
   if (fundingRecorded(record) && lockedAgainst) {
@@ -522,6 +535,10 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   const std::string upgrade = upgradeRefusal(record.refundHeight);
   if (!upgrade.empty()) return upgrade;
   SwapPayment payment;
+  if (findNotePayment(params, payment)) {
+    const std::string locked = fundingLockTimeRefusal(payment);
+    if (!locked.empty()) return locked;
+  }
   if (!trackNoteFunding(sm, payment) || sm.currentState() != SwapState::ADAPTOR_PRESIGS_READY)
     return "the funding is not in a block";
   if (payment.confirmations < NOTE_FUNDING_CONFIRMATIONS) return "the funding is not confirmed deeply enough";

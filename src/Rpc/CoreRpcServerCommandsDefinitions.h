@@ -2573,6 +2573,7 @@ struct COMMAND_RPC_FIND_SWAP_PAYMENT {
     std::string block_hash;
     uint32_t confirmations = 0;
     uint32_t block_major_version = 0;
+    uint64_t unlock_time = 0;
     std::vector<output_entry> outputs;
     bool has_fee = false;
     uint64_t fee_amount = 0;
@@ -2585,6 +2586,7 @@ struct COMMAND_RPC_FIND_SWAP_PAYMENT {
       KV_MEMBER(block_hash)
       KV_MEMBER(confirmations)
       KV_MEMBER(block_major_version)
+      KV_MEMBER(unlock_time)
       KV_MEMBER(outputs)
       KV_MEMBER(has_fee)
       KV_MEMBER(fee_amount)

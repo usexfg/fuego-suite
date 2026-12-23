@@ -18,6 +18,7 @@
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/Currency.h"
+#include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteProtocol/CryptoNoteProtocolHandler.h"
 #include "IWalletLegacy.h"
 #include "IntegrationTestLib/InProcTestNode.h"
@@ -1577,6 +1578,130 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
     return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
   }, 120)) << describe(swapId);
   for (auto& server : control) server->stop();
+}
+
+class HostileFunder : public SwapNoteScenario {
+protected:
+  Transaction fundingTransaction(const SwapParams& funder, uint64_t unlockTime) {
+    AccountKeys keys;
+    miner->wallet.getAccountKeys(keys);
+    uint64_t needed = 0;
+    std::vector<TransactionDestinationEntry> destinations;
+    for (const NoteEscrowNote& entry : funder.noteEscrow.notes) {
+      TransactionDestinationEntry destination(entry.note.terms.amount, keys.address);
+      destination.hasFixedOutputKey = true;
+      destination.fixedOutputKey = entry.note.key;
+      destinations.push_back(destination);
+      needed += entry.note.terms.amount;
+    }
+    for (uint32_t from = height() - currency.minedMoneyUnlockWindow() - 1; from > 1; --from) {
+      Block block;
+      EXPECT_TRUE(core_().getBlockByHash(core_().getBlockIdByHeight(from), block));
+      std::vector<uint32_t> indexes;
+      EXPECT_TRUE(core_().get_tx_outputs_gindexs(getObjectHash(block.baseTransaction), indexes));
+      for (size_t i = 0; i < block.baseTransaction.outputs.size(); ++i) {
+        const uint64_t amount = block.baseTransaction.outputs[i].amount;
+        std::vector<RandomOutputEntry> decoys;
+        if (!SwapDaemonTestAccess::rpc(*bob.daemon).getRandomOutputs(amount, kRingMinimum + 4, decoys)) continue;
+        TransactionSourceEntry source;
+        source.amount = amount;
+        source.realTransactionPublicKey = getTransactionPublicKeyFromExtra(block.baseTransaction.extra);
+        source.realOutputIndexInTransaction = i;
+        std::map<uint32_t, Crypto::PublicKey> ring;
+        for (const RandomOutputEntry& decoy : decoys) {
+          if (ring.size() < kRingMinimum && decoy.globalIndex != indexes[i])
+            ring[static_cast<uint32_t>(decoy.globalIndex)] = decoy.outKey;
+        }
+        if (ring.size() < kRingMinimum) continue;
+        ring[indexes[i]] = boost::get<KeyOutput>(block.baseTransaction.outputs[i].target).key;
+        source.outputs.assign(ring.begin(), ring.end());
+        source.realOutput = std::distance(ring.begin(), ring.find(indexes[i]));
+        const uint64_t fee = currency.minimumFee(BLOCK_MAJOR_VERSION_11, destinations.size() + 12) * 4;
+        std::vector<TransactionSourceEntry> sources{source};
+        std::vector<TransactionDestinationEntry> paid = destinations;
+        if (amount < needed + fee) continue;
+        std::vector<uint64_t> change;
+        splitIntoNotes(AssetType::XFG, amount - needed - fee, change);
+        for (uint64_t note : change) paid.emplace_back(note, keys.address);
+        Transaction tx;
+        Crypto::SecretKey secret;
+        EXPECT_TRUE(constructTransaction(keys, sources, paid, {}, tx, unlockTime, logger, secret));
+        if (SwapDaemonTestAccess::rpc(*bob.daemon).sendRawTransaction(Common::toHex(toBinaryArray(tx)))) return tx;
+      }
+    }
+    ADD_FAILURE() << "no coinbase output could pay for the funding";
+    return Transaction{};
+  }
+
+  Transaction fundWith(const std::string& swapId, uint64_t unlockTime) {
+    for (int i = 0; i < 20 && record(bob, swapId).params().noteEscrow.notes.empty(); ++i) {
+      tick(alice, swapId);
+      tick(bob, swapId);
+    }
+    edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.fundingIntentHeight = height() - 1; });
+    for (int i = 0; i < 20; ++i) {
+      tick(alice, swapId);
+      tick(bob, swapId);
+      if (record(bob, swapId).params().noteEscrow.notes.back().peerImagesAccepted) break;
+    }
+    const SwapParams funder = record(bob, swapId).params();
+    EXPECT_TRUE(funder.escrowTxHash == Crypto::Hash{}) << "the wallet funded before the hand-built funding";
+    const Transaction tx = fundingTransaction(funder, unlockTime);
+    mine(1);
+    return tx;
+  }
+};
+
+TEST_F(HostileFunder, AHandBuiltFundingWithNoLockTimeCompletesTheSwap) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'a');
+  createSwap(swapId);
+  const Transaction funding = fundWith(swapId, 0);
+  ASSERT_FALSE(HasFailure());
+  EXPECT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 80)) << describe(swapId);
+  EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == getObjectHash(funding));
+}
+
+TEST_F(HostileFunder, ATimeLockedFundingIsNeverLockedAgainst) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'c');
+  const uint32_t refundHeight = height() + 100;
+  createSwap(swapId, kSwapAmount, refundHeight);
+  const Transaction funding = fundWith(swapId, refundHeight);
+  ASSERT_FALSE(HasFailure());
+  ASSERT_EQ(refundHeight, funding.unlockTime);
+  EXPECT_FALSE(runUntil(swapId, [&] { return chain.lockCalls != 0; }, 60)) << describe(swapId);
+  SwapStateMachine machine = record(alice, swapId);
+  EXPECT_EQ("the funding is time-locked", SwapDaemonTestAccess::lockRefusal(*alice.daemon, machine));
+  EXPECT_TRUE(record(alice, swapId).params().noteEscrow.fundingBlockHash.empty()) << "the claimer recorded it";
+}
+
+TEST(SwapPayments, ANodeThatDoesNotReportTheUnlockTimeIsRefused) {
+  httplib::Server node;
+  std::string unlockField;
+  node.Post("/find_swap_payment", [&](const httplib::Request&, httplib::Response& response) {
+    response.set_content("{\"status\":\"OK\",\"next_height\":10,\"payments\":[{\"tx_hash\":\"" +
+                             std::string(64, '1') + "\",\"block_height\":5" + unlockField + "}]}",
+                         "application/json");
+  });
+  const uint16_t port = kFirstPort + 33;
+  std::thread server([&] { node.listen("127.0.0.1", port); });
+  while (!node.is_running()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  FuegoRpcClient rpc("127.0.0.1", port);
+  const auto refusalFor = [&](const std::string& field) {
+    unlockField = field;
+    std::vector<SwapPayment> found;
+    EXPECT_TRUE(rpc.findSwapPayments(std::string(64, '1'), {}, "", 1, found));
+    return found.empty() ? std::string("nothing found") : fundingLockTimeRefusal(found.front());
+  };
+  EXPECT_EQ("the node does not report the funding's unlock time", refusalFor(""));
+  EXPECT_EQ("the funding is time-locked", refusalFor(",\"unlock_time\":7"));
+  EXPECT_EQ("the funding is time-locked", refusalFor(",\"unlock_time\":-1"));
+  EXPECT_EQ("", refusalFor(",\"unlock_time\":0"));
+  node.stop();
+  server.join();
 }
 
 TEST_F(SwapNoteScenario, ACooperativeRefundReturnsTheNotesBeforeTheTimeout) {

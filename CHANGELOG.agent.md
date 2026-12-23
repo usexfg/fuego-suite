@@ -9036,3 +9036,11 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | Mutation check | each behaviour change fails its test when reverted, except the flush of record files to disk, which no test can show without a power cut |
 | Guardian pass | pending, run by the orchestrator before push |
 | Signed | Claude Sonnet 5.6 (Thread SE), 2026-12-22 |
+
+## Swap daemon: guardian findings
+
+**Start date**: 2026-12-23
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| G1 | `/find_swap_payment` returns `unlock_time`; the buyer neither records nor locks against a funding whose unlock time is nonzero or not reported | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |

@@ -950,6 +950,7 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
   COMMAND_RPC_FIND_SWAP_PAYMENT::payment_entry found;
   const auto describe = [&](const Transaction& tx) {
     found.tx_hash = Common::podToHex(getObjectHash(tx));
+    found.unlock_time = tx.unlockTime;
     std::vector<uint32_t> globalIndexes;
     if (!found.in_pool && !m_core.get_tx_outputs_gindexs(getObjectHash(tx), globalIndexes)) globalIndexes.clear();
     for (size_t i = 0; i < tx.outputs.size(); ++i) {

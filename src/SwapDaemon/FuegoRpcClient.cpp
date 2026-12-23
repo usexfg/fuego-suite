@@ -563,6 +563,8 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
         payment.blockHash = entry.contains("block_hash") ? entry("block_hash").getString() : "";
         payment.confirmations = payment.inPool ? 0 : static_cast<uint32_t>(number("confirmations"));
         payment.blockMajorVersion = static_cast<uint8_t>(number("block_major_version"));
+        payment.hasUnlockTime = entry.contains("unlock_time");
+        payment.unlockTime = number("unlock_time");
         if (entry.contains("outputs")) {
           const Common::JsonValue& outputs = entry("outputs");
           for (size_t i = 0; i < outputs.size(); ++i) {

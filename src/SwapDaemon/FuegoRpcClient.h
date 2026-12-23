@@ -79,6 +79,8 @@ struct SwapPayment {
   std::string blockHash;
   uint32_t confirmations = 0;
   uint8_t blockMajorVersion = 0;
+  bool hasUnlockTime = false;
+  uint64_t unlockTime = 0;
   std::vector<Output> outputs;
   bool hasFee = false;
   uint64_t feeAmount = 0;
@@ -94,6 +96,8 @@ struct RandomOutputEntry {
 using DecoyDraw = std::function<bool(uint64_t count, std::vector<RandomOutputEntry>& offered)>;
 bool drawNoteDecoys(const DecoyDraw& draw, const std::vector<Crypto::PublicKey>& excluded,
                     std::vector<RandomOutputEntry>& decoys);
+
+std::string fundingLockTimeRefusal(const SwapPayment& payment);
 
 class FuegoRpcClient {
 public:

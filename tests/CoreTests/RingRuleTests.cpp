@@ -723,6 +723,62 @@ void testDefaultTestnetMinimum() {
   TEST_NAMED("an explicit minimum replaces it", ring.node.currency.minMixin(V11) == 0);
 }
 
+// Two locked outputs that open at one height, then an unlocked one: popped one block at a time,
+// reloaded and reset, and a second input below the minimum in a transaction whose first is not.
+void testDelayedCountsAndSecondInput() {
+  std::filesystem::path dir;
+  UsableRingOutputs saved;
+  constexpr uint32_t OPENS = V11_HEIGHT;
+  constexpr uint64_t LOCKED = 123456789, FIRST = 234567891, SECOND = 345678912;
+  {
+    RingNode ring;
+    TEST(ring.node.ok);
+    TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+    const std::vector<Note> first = ring.fund(FIRST, 8);
+    const std::vector<Note> second = ring.fund(SECOND, 8);
+    TEST(ring.fund(LOCKED, 1, OPENS).size() == 1);
+    TEST(ring.fund(LOCKED, 1, OPENS).size() == 1);
+    TEST(ring.fund(LOCKED, 1).size() == 1);
+    TEST(first.size() == 8 && second.size() == 8);
+    if (first.size() != 8 || second.size() != 8) return;
+    const uint32_t after = ring.node.height();
+    TEST_NAMED("a locked output does not hide a later one", ring.usable(LOCKED, after) == 1);
+    TEST_NAMED("all three once open", ring.usable(LOCKED, OPENS) == 3);
+
+    TEST(ring.node.mineUpTo(V11_HEIGHT + 1));
+    const auto two = [&](size_t firstRing, size_t secondRing) {
+      Transaction tx = boost::value_initialized<Transaction>();
+      tx.version = TRANSACTION_VERSION_2;
+      for (const auto& input : {std::make_pair(&first, firstRing), std::make_pair(&second, secondRing)}) {
+        const Transaction one = ring.ring(*input.first, input.second);
+        tx.inputs.push_back(one.inputs.front());
+      }
+      return tx;
+    };
+    TEST_NAMED("both rings full", ring.meets(two(8, 8)));
+    TEST_NAMED("the second ring small", !ring.meets(two(8, 7)));
+    TEST_NAMED("the first ring small", !ring.meets(two(7, 8)));
+    while (ring.node.height() > after) popTip(ring.node);
+    saved = ring.chain().m_usableRingOutputs;
+    ring.node.keepDirectory = true;
+    dir = ring.node.dir;
+  }
+  TestNode reloaded(V11_HEIGHT, dir, true);
+  TEST(reloaded.ok);
+  TEST_NAMED("loaded from the cache", !reloaded.logHolds("Rebuilding cache"));
+  TEST_NAMED("with the delayed counts", reloaded.chain().m_usableRingOutputs == saved);
+  SpendIndex locked;
+  locked.amount = LOCKED;
+  const auto count = [&] { return reloaded.chain().m_usableRingOutputs.count(locked, OPENS, 100); };
+  TEST(count() == 3);
+  popTip(reloaded);
+  TEST(count() == 2);
+  popTip(reloaded);
+  TEST_NAMED("one of the two that opened together", count() == 1);
+  TEST(reloaded.chain().resetAndSetGenesisBlock(reloaded.currency.genesisBlock()));
+  TEST_NAMED("nothing left after a reset", count() == 0);
+}
+
 int main() {
   testWhichOutputsCount();
   testSevenAndEightAtTheFork();
@@ -736,6 +792,7 @@ int main() {
   testNoNewTermZeroOutputs();
   testPoolMinimumAroundTheFork();
   testDefaultTestnetMinimum();
+  testDelayedCountsAndSecondInput();
   testCostWithManyOutputsThatDoNotCount();
   printf("%d/%d passed\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

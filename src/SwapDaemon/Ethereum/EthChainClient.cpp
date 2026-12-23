@@ -465,6 +465,19 @@ std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {
   return m_rpc->getClaimedPreimage(params.ctrLockTxId, block_tag.str());
 }
 
+LockRefund EthChainClient::lockRefunded(const SwapParams& params) {
+  const uint32_t required = params.requiredConfirmations ? params.requiredConfirmations : 6;
+  const bool point = ptlcNegotiated(params);
+  uint64_t tip = 0;
+  if (!m_rpc || (point && !supportsPurePtlc()) || !m_rpc->getBlockNumber(tip) || tip < required)
+    return LockRefund::UNKNOWN;
+  std::ostringstream block_tag;
+  block_tag << "0x" << std::hex << (tip - required + 1);
+  bool refunded = false;
+  if (!m_rpc->getLockRefunded(params.ctrLockTxId, point, block_tag.str(), refunded)) return LockRefund::UNKNOWN;
+  return refunded ? LockRefund::REFUNDED : LockRefund::NOT_REFUNDED;
+}
+
 bool EthChainClient::hasConfirmedClaim(const SwapParams& params) {
   return !tryExtractClaimedSecret(params).empty();
 }

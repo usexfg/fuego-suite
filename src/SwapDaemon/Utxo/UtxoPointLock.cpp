@@ -341,6 +341,13 @@ bool pointLockClaimSignature(const std::vector<uint8_t>& rawTx, const UtxoOutpoi
   return true;
 }
 
+bool isPointLockRefundSpend(const std::vector<uint8_t>& rawTx, const UtxoOutpoint& lock, const PointLockTerms& terms) {
+  TaprootOutput output;
+  std::vector<std::vector<uint8_t>> witness;
+  return taprootOutput(terms, output) && spendWitness(rawTx, lock, witness) && witness.size() == 3 &&
+         witness[1] == pointLockRefundScript(terms) && witness[2] == controlBlock(output, output.claimLeaf);
+}
+
 bool isPointLockState(const std::string& chainState) { return chainState.rfind(STATE_PREFIX, 0) == 0; }
 
 std::vector<uint64_t> claimFeeLadder(uint64_t baseFee, uint64_t ceiling) {

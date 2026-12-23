@@ -639,4 +639,13 @@ bool extractHtlcPreimage(UtxoHtlcEncoding encoding, const std::vector<uint8_t>& 
   return false;
 }
 
+bool isHtlcRefundSpend(UtxoHtlcEncoding encoding, const std::vector<uint8_t>& rawTx, const UtxoOutpoint& lock,
+                       const std::vector<uint8_t>& htlcScript) {
+  std::vector<std::vector<uint8_t>> items;
+  const bool read = encoding == UtxoHtlcEncoding::P2WSH ? spendWitness(rawTx, lock, items)
+                                                        : spendScriptSig(rawTx, lock, items);
+  return read && items.size() == 3 && items[2] == htlcScript &&
+         (items[1].empty() || (items[1].size() == 1 && items[1][0] == 0));
+}
+
 }  // namespace XfgSwap

@@ -126,6 +126,11 @@ public:
     return false;
   }
 
+  virtual LockRefund lockRefunded(const SwapParams& params) {
+    (void)params;
+    return LockRefund::UNKNOWN;
+  }
+
   virtual bool getCurrentHeight(uint64_t& height) { (void)height; return false; }
 
   enum class LockSearch { FOUND, ABSENT, UNKNOWN };

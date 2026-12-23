@@ -116,6 +116,10 @@ bool isRingSpend(const std::string& txHex) {
          tx.inputs.front().type() == typeid(CryptoNote::KeyInput);
 }
 
+bool claimWasStarted(const SwapParams& params) {
+  return params.ctrClaimAttempted || !params.ctrClaimTxId.empty() || params.adaptorSecretRevealedToPeer;
+}
+
 bool ringsMatch(const NoteEscrowRecord& record, const MsgNoteRings& message, bool refundRound) {
   const std::string& payout = refundRound ? record.refundPayoutAddress : record.payoutAddress;
   if (payout != message.payoutAddress || message.globalIndices.size() != record.notes.size() ||
@@ -792,6 +796,24 @@ bool SwapDaemon::settleNoteSpend(SwapStateMachine& sm, const std::string& txId, 
   return true;
 }
 
+bool SwapDaemon::counterLockWentBack(const SwapParams& params) {
+  IChainClient* client = m_chainRegistry.getClient(params.pair);
+  if (!client) return false;
+  const SwapParams terms = counterChainTerms(params);
+  return !client->hasConfirmedClaim(terms) && !hasConfirmedCounterpartyClaim(params, client) &&
+         client->lockRefunded(terms) == LockRefund::REFUNDED;
+}
+
+bool SwapDaemon::noteRefundOpenAfterClaim(const SwapParams& params, uint32_t height) {
+  uint32_t confirmations = 0;
+  if (!params.escrowRefundTxHex.empty() &&
+      m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) && confirmations > 0)
+    return true;
+  bool known = false;
+  if (height < params.noteEscrow.refundHeight || anyNoteSpent(params.noteEscrow, known) || !known) return false;
+  return counterLockWentBack(params);
+}
+
 bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
@@ -804,9 +826,13 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
     record.abandoned = true;
     return m_db.saveSwap(sm);
   }
-  if (params.ctrClaimAttempted) {
-    m_logger(ERROR) << "Swap " << params.swapId << ": the counterparty leg was claimed; the notes are the claimer's";
-    return false;
+  if (claimWasStarted(params)) {
+    uint32_t tip = 0;
+    if (!m_rpc.getHeight(tip) || !noteRefundOpenAfterClaim(params, tip)) {
+      m_logger(ERROR) << "Swap " << params.swapId << ": the counterparty leg was claimed; the notes are the claimer's "
+                      << "unless that lock is shown to have gone back to the buyer";
+      return false;
+    }
   }
   if (record.notes.empty() || (isZero(params.escrowTxHash) && record.fundingIntentHeight == 0)) return false;
   SwapPayment funding;
@@ -884,10 +910,11 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
   const bool beforeLock = state == SwapState::ADAPTOR_ESCROW_FUNDED || state == SwapState::ADAPTOR_PRESIGS_READY ||
                           state == SwapState::ADAPTOR_CTR_LOCKED;
 
-  if (funder && !params.ctrClaimAttempted && funding && !record.notes.empty() &&
-      height >= record.refundHeight && state != SwapState::ADAPTOR_SECRET_REVEALED &&
-      state != SwapState::ADAPTOR_SECRET_CONFIRMED_SPV)
-    return refundNoteEscrow(sm);
+  if (funder && funding && !record.notes.empty() && height >= record.refundHeight) {
+    const bool revealed = state == SwapState::ADAPTOR_SECRET_REVEALED ||
+                          state == SwapState::ADAPTOR_SECRET_CONFIRMED_SPV;
+    if (claimWasStarted(params) ? noteRefundOpenAfterClaim(params, height) : !revealed) return refundNoteEscrow(sm);
+  }
   if (funder && funding && record.cooperativeRefundRequested) {
     announceNoteFunding(params);
     return advanceCooperativeNoteRefund(sm);

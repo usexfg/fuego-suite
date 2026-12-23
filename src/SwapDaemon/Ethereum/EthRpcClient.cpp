@@ -1061,6 +1061,28 @@ std::string EthRpcClient::getClaimedPreimage(const std::string& contractIdHex,
   return bytesToHex(reinterpret_cast<const uint8_t*>(&info.preimage), 32, /*prefix=*/false);
 }
 
+bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, bool pointLock, const std::string& block_tag,
+                                   bool& refunded) {
+  const std::string& registry = pointLock ? m_ptlcRegistry : m_htlcRegistry;
+  std::string result;
+  if (registry.empty() || contractIdHex.empty() ||
+      !callContract(registry, EthAbi::encodeGetContract(contractIdHex), result, block_tag))
+    return false;
+  AtomicAmount amount;
+  if (pointLock) {
+    EthAbi::PointContractInfo info;
+    if (!EthAbi::decodeGetContractPoint(result, info)) return false;
+    amount = info.amount;
+    refunded = info.refunded && !info.claimed;
+  } else {
+    EthAbi::ContractInfo info;
+    if (!EthAbi::decodeGetContract(result, info)) return false;
+    amount = info.amount;
+    refunded = info.refunded && !info.claimed;
+  }
+  return amount != 0;
+}
+
 bool EthRpcClient::sendClaim(const std::string& registry, const std::string& contractIdHex,
                              const std::string& secretHex32, std::string& claimTxHash) {
   if (registry.empty()) return false;

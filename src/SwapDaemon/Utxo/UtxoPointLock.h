@@ -88,4 +88,7 @@ bool isPointLockState(const std::string& chainState);
 std::string encodePointLockState(const PointLockState& state);
 bool decodePointLockState(const std::string& chainState, PointLockState& state);
 
+// True when the input spending `lock` took the locker's refund leaf.
+bool isPointLockRefundSpend(const std::vector<uint8_t>& rawTx, const UtxoOutpoint& lock, const PointLockTerms& terms);
+
 }  // namespace XfgSwap

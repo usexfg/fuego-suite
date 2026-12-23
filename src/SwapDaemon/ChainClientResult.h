@@ -4,6 +4,10 @@
 
 namespace XfgSwap {
 
+// Chain-state proof that a lock went back to the locker, at the pair's required
+// depth. UNKNOWN whenever the client cannot tell.
+enum class LockRefund { REFUNDED, NOT_REFUNDED, UNKNOWN };
+
 struct ChainClientResult {
   bool success = false;
   bool fatal = false;    // if true, swap should transition to FAILED (unrecoverable)

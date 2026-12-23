@@ -179,7 +179,9 @@ bool SwapStateMachine::isValidTransition(SwapState newState) const {
 
     case SwapState::ADAPTOR_SECRET_REVEALED:
       return newState == SwapState::ADAPTOR_XFG_SPENT ||
-             newState == SwapState::ADAPTOR_WAITING_SPV;
+             newState == SwapState::ADAPTOR_WAITING_SPV ||
+             (newState == SwapState::ADAPTOR_REFUNDED && m_params.role == SwapRole::BOB &&
+              m_params.escrowFormat == EscrowFormat::NOTE_SPLIT);
 
     case SwapState::ADAPTOR_WAITING_SPV:
       return newState == SwapState::ADAPTOR_SECRET_CONFIRMED_SPV ||

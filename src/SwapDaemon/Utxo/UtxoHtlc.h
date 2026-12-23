@@ -93,6 +93,10 @@ bool readTransactionOutput(const std::vector<uint8_t>& rawTx, uint32_t vout, uin
                            std::vector<uint8_t>& scriptPubKey);
 
 // The witness of the input of `rawTx` that spends `lock`; false when no input spends it.
+// True when the input spending `lock` took the script's refund branch.
+bool isHtlcRefundSpend(UtxoHtlcEncoding encoding, const std::vector<uint8_t>& rawTx, const UtxoOutpoint& lock,
+                       const std::vector<uint8_t>& htlcScript);
+
 bool spendWitness(const std::vector<uint8_t>& rawTx, const UtxoOutpoint& lock,
                   std::vector<std::vector<uint8_t>>& witness);
 

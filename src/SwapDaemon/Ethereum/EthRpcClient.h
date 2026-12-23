@@ -209,6 +209,11 @@ public:
   std::string getClaimedPointSecret(const std::string& contractIdHex,
                                     const std::string& block_tag = "latest");
 
+  // Reads whether the registry holds `contractId` as refunded at `block_tag`.
+  // False when that cannot be read or the registry holds no such lock.
+  bool getLockRefunded(const std::string& contractIdHex, bool pointLock, const std::string& block_tag,
+                       bool& refunded);
+
   // Claim ETH: claim(contractId, preimage) on the HashedTimelock registry.
   bool claimHtlc(const std::string& fromAddress,
                  const std::string& contractIdHex,

@@ -48,6 +48,7 @@ public:
   ChainClientResult transactionDetails(const std::string& txid);
   std::string tryExtractClaimedSecret(const SwapParams& params);
   bool hasConfirmedClaim(const SwapParams& params);
+  LockRefund lockRefunded(const SwapParams& params);
   // Raises an unconfirmed point-lock claim's fee the way the chain's nodes
   // allow (UtxoFeeBump): the next pre-signed rung, or a child paying for it.
   ChainClientResult bumpClaim(const SwapParams& params);

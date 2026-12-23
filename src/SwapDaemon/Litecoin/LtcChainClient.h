@@ -28,6 +28,7 @@ public:
   std::string claimDeadlineError(const SwapParams& params) override;
   std::string getClaimPubKey() const override;
   bool hasConfirmedClaim(const SwapParams& params) override;
+  LockRefund lockRefunded(const SwapParams& params) override;
   ChainClientResult bumpClaim(const SwapParams& params) override;
   bool supportsPtlc() const override { return true; }
   // Taproot point locks (UtxoPointLock) over the full node or, for Bob, SPV.

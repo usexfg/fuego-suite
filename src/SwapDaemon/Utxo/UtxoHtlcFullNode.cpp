@@ -289,6 +289,27 @@ std::string UtxoHtlcFullNode::tryExtractClaimedSecret(const SwapParams& params) 
   return encodeHex(preimage);
 }
 
+LockRefund UtxoHtlcFullNode::lockRefunded(const SwapParams& params) {
+  const bool point = isPointLockSwap(params);
+  if (point && usesBchPointLock()) return LockRefund::UNKNOWN;
+  std::vector<uint8_t> script;
+  UtxoHtlcTerms terms;
+  PointLockState state;
+  if (point ? !decodePointLockState(params.chainState, state) : !lockScriptFromState(params, script, terms))
+    return LockRefund::UNKNOWN;
+  const UtxoOutpoint lock = lockOutpoint(params);
+  UtxoSpend spend;
+  uint64_t lockHeight = 0;
+  std::string error;
+  if (!lookupWalletTxBlockHeight(m_rpc, lock.txid, lockHeight, error)) return LockRefund::UNKNOWN;
+  if (!m_spends.findSpend(m_rpc, lock, lockHeight, spend, error))
+    return error.empty() ? LockRefund::NOT_REFUNDED : LockRefund::UNKNOWN;
+  const bool refund = point ? isPointLockRefundSpend(spend.rawTx, lock, state.terms)
+                            : isHtlcRefundSpend(m_chain.encoding, spend.rawTx, lock, script);
+  return refund && spend.confirmations >= requiredConfirmations(params) ? LockRefund::REFUNDED
+                                                                        : LockRefund::NOT_REFUNDED;
+}
+
 bool UtxoHtlcFullNode::hasConfirmedClaim(const SwapParams& params) {
   if (isPointLockSwap(params)) return hasConfirmedPointClaim(params);
   std::vector<uint8_t> script;

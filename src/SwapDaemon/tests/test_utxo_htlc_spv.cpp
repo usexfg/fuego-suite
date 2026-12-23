@@ -363,6 +363,9 @@ static void testRefundAndDiscovery(const ChainCase& chain) {
   std::memcpy(&aliceView.hashLock, sha256Digest(adaptorSecretBytes(swap.params)).data(), 32);
   aliceView.ctrAddress = p2pkhAddress(chain.network, publicKeyOf(0x22));
 
+  const bool answers = chain.pair != SwapPair::BCH;
+  const LockRefund open = answers ? LockRefund::NOT_REFUNDED : LockRefund::UNKNOWN;
+  check(alice->lockRefunded(aliceView) == open, chain.ticker + ": an unspent lock is not refunded");
   check(alice->tryExtractClaimedSecret(aliceView).empty(), chain.ticker + ": nothing to extract before the claim");
   check(contains(alice->refund(aliceView).error, "refund locked until height"),
         chain.ticker + ": refund refused before the timeout");
@@ -382,6 +385,7 @@ static void testRefundAndDiscovery(const ChainCase& chain) {
   check(alice->tryExtractClaimedSecret(aliceView) == encodeHex(adaptorSecretBytes(swap.params)),
         chain.ticker + ": t discovered from chain data without the claim txid");
   check(alice->hasConfirmedClaim(aliceView), chain.ticker + ": claim buried six deep is final");
+  check(alice->lockRefunded(aliceView) == open, chain.ticker + ": a claim is not a refund");
   aliceSpv->spends[swap.lockTxid + ":" + std::to_string(LOCK_VOUT)].inclusion = {true, aliceSpv->tip - 4, 5, true};
   check(!alice->hasConfirmedClaim(aliceView), chain.ticker + ": claim five deep is not final");
 
@@ -404,6 +408,20 @@ static void testRefundAndDiscovery(const ChainCase& chain) {
         chain.ticker + ": refund pays Alice's own key, never the counterparty address");
   check(lockTimeOf(refundTx) == swap.timeout && spendsOutpoint(refundTx, swap.lockTxid, LOCK_VOUT),
         chain.ticker + ": refund spends the lock with nLockTime at the timeout");
+
+  SpvSpend back;
+  back.spent = true;
+  back.spendingTxid = ElectrumSpvClient::computeTransactionId(refundTx);
+  back.rawSpendingTx = refundTx;
+  back.inclusion = {true, aliceSpv->tip - 4, 5, true};
+  aliceSpv->spends[swap.lockTxid + ":" + std::to_string(LOCK_VOUT)] = back;
+  check(alice->lockRefunded(aliceView) == open, chain.ticker + ": a refund five deep is not final");
+  aliceSpv->spends[swap.lockTxid + ":" + std::to_string(LOCK_VOUT)].inclusion = {true, aliceSpv->tip - 5, 6, true};
+  check(alice->lockRefunded(aliceView) == (answers ? LockRefund::REFUNDED : LockRefund::UNKNOWN),
+        chain.ticker + ": a refund six deep is reported");
+  aliceSpv->syncs = false;
+  check(alice->lockRefunded(aliceView) == LockRefund::UNKNOWN, chain.ticker + ": no header sync, no answer");
+  aliceSpv->syncs = true;
 }
 
 static void testTransactionDetails(const ChainCase& chain) {

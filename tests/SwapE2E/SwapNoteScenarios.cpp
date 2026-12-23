@@ -1319,6 +1319,121 @@ TEST_F(SwapFeeTiming, ASwapOneBlockPastTheLastMomentIsNeverFunded) {
   EXPECT_EQ(before, balance(*bob.wallet));
 }
 
+class SellerAfterAClaimAttempt : public SwapNoteScenario {
+protected:
+  uint32_t refundHeight = 0;
+  uint64_t bobBefore = 0;
+  const std::string swapId = std::string(64, '6');
+
+  void reachAClaimThatDoesNotConfirm() {
+    startParties();
+    ASSERT_FALSE(HasFatalFailure());
+    refundHeight = height() + 160;
+    createSwap(swapId, kSwapAmount, refundHeight);
+    bobBefore = balance(*bob.wallet);
+    chain.holdClaims = true;
+    ASSERT_TRUE(runUntil(swapId, [&] { return chain.claimCalls == 1; })) << describe(swapId);
+    for (int i = 0; i < 3; ++i) turn(swapId);
+    ASSERT_EQ(SwapState::ADAPTOR_CTR_LOCKED, state(bob, swapId));
+    ASSERT_TRUE(record(bob, swapId).params().ctrClaimAttempted);
+    SwapDaemonTestAccess::silence(*alice.daemon);
+  }
+
+  void theLockGoesBack() {
+    ChainAccess access(chain);
+    for (auto& entry : chain.locks) entry.second.refunded = true;
+  }
+
+  void mineToTheRefundHeight() {
+    ASSERT_LT(height(), refundHeight);
+    mine(refundHeight - height() + 1);
+  }
+
+  void tickTheSeller(int times) {
+    for (int i = 0; i < times && !record(bob, swapId).isTerminal(); ++i) {
+      tick(bob, swapId);
+      mine(1);
+    }
+  }
+
+  void expectNoRefund() {
+    EXPECT_TRUE(record(bob, swapId).params().escrowRefundTxHex.empty()) << describe(swapId);
+    EXPECT_FALSE(bob.daemon->refund(swapId));
+    EXPECT_TRUE(record(bob, swapId).params().escrowRefundTxHex.empty()) << describe(swapId);
+  }
+};
+
+TEST_F(SellerAfterAClaimAttempt, TakesTheNotesBackByItselfOnceTheLockWentBackToTheBuyer) {
+  reachAClaimThatDoesNotConfirm();
+  ASSERT_FALSE(HasFatalFailure());
+  theLockGoesBack();
+  tickTheSeller(3);
+  expectNoRefund();
+  mineToTheRefundHeight();
+  tickTheSeller(30);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
+  expectFunderPaidOnlyNetworkFees(bobBefore - swapProtocolFee(kSwapAmount));
+}
+
+TEST_F(SellerAfterAClaimAttempt, KeepsWaitingWhileTheChainCannotAnswerOrTheLockIsStillOpen) {
+  reachAClaimThatDoesNotConfirm();
+  ASSERT_FALSE(HasFatalFailure());
+  mineToTheRefundHeight();
+  tickTheSeller(4);
+  expectNoRefund();
+  theLockGoesBack();
+  chain.unreadable = true;
+  tickTheSeller(4);
+  expectNoRefund();
+  chain.unreadable = false;
+  tickTheSeller(30);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
+}
+
+TEST_F(SellerAfterAClaimAttempt, LeavesTheNotesWhenTheClaimConfirmsLate) {
+  reachAClaimThatDoesNotConfirm();
+  ASSERT_FALSE(HasFatalFailure());
+  mineToTheRefundHeight();
+  tickTheSeller(3);
+  {
+    ChainAccess access(chain);
+    for (auto& entry : chain.locks) entry.second.claimed = true;
+  }
+  tickTheSeller(4);
+  EXPECT_EQ(SwapState::ADAPTOR_SECRET_REVEALED, state(bob, swapId));
+  expectNoRefund();
+  theLockGoesBack();
+  tickTheSeller(4);
+  EXPECT_EQ(SwapState::ADAPTOR_SECRET_REVEALED, state(bob, swapId));
+  expectNoRefund();
+  {
+    ChainAccess access(chain);
+    for (auto& entry : chain.locks) entry.second.claimed = false;
+  }
+  tickTheSeller(30);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId)) << "the claim was reorganised away and the lock went back";
+}
+
+TEST_F(SellerAfterAClaimAttempt, ARefundAlreadySentEndsAsARefundEvenIfTheCounterpartyChainTurnsBack) {
+  reachAClaimThatDoesNotConfirm();
+  ASSERT_FALSE(HasFatalFailure());
+  theLockGoesBack();
+  mineToTheRefundHeight();
+  tick(bob, swapId);
+  ASSERT_FALSE(record(bob, swapId).params().escrowRefundTxHex.empty()) << describe(swapId);
+  {
+    ChainAccess access(chain);
+    for (auto& entry : chain.locks) {
+      entry.second.refunded = false;
+      entry.second.claimed = true;
+    }
+  }
+  for (int i = 0; i < 4; ++i) tick(bob, swapId);
+  EXPECT_NE(SwapState::ADAPTOR_XFG_SPENT, state(bob, swapId)) << "our own refund was read as the buyer's claim";
+  tickTheSeller(30);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
+}
+
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

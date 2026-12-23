@@ -37,6 +37,7 @@ struct ScriptedChain {
   uint64_t height = kCounterHeight;
   bool loseLockAnswer = false;
   bool unreadable = false;
+  bool holdClaims = false;
   std::string file;
 
   void load() {
@@ -135,8 +136,8 @@ public:
     ++m_chain.claimCalls;
     ScriptedChain::Lock& lock = m_chain.locks.at(reference(params));
     if (lock.refunded) return ChainClientResult::fail("refunded");
-    lock.claimed = true;
     lock.secret = params.adaptorSecret;
+    lock.claimed = !m_chain.holdClaims;
     return ChainClientResult::ok("claim" + params.swapId);
   }
   ChainClientResult refund(const SwapParams& params) override {
@@ -159,9 +160,23 @@ public:
     result = ChainClientResult::ok(txId);
     result.confirmed = true;
     result.confirmations = 100;
+    if (txId.rfind("claim", 0) == 0) {
+      ChainAccess access(m_chain);
+      const auto found = m_chain.locks.find("lock" + txId.substr(5));
+      if (found == m_chain.locks.end() || !found->second.claimed) {
+        result.confirmed = false;
+        result.confirmations = 0;
+      }
+    }
     return result;
   }
   bool hasConfirmedClaim(const SwapParams& params) override { return !tryExtractClaimedSecret(params).empty(); }
+  LockRefund lockRefunded(const SwapParams& params) override {
+    ChainAccess access(m_chain);
+    const auto found = m_chain.locks.find(reference(params));
+    if (m_chain.unreadable || found == m_chain.locks.end()) return LockRefund::UNKNOWN;
+    return found->second.refunded ? LockRefund::REFUNDED : LockRefund::NOT_REFUNDED;
+  }
   bool getCurrentHeight(uint64_t& height) override {
     height = m_chain.height;
     return true;

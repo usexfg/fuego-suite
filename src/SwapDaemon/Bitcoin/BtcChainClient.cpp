@@ -120,6 +120,11 @@ std::string BtcChainClient::tryExtractClaimedSecret(const SwapParams& params) {
   return m_spvHtlc ? m_spvHtlc->tryExtractClaimedSecret(params) : std::string();
 }
 
+LockRefund BtcChainClient::lockRefunded(const SwapParams& params) {
+  if (m_fullNode) return m_fullNode->lockRefunded(params);
+  return m_spvHtlc ? m_spvHtlc->lockRefunded(params) : LockRefund::UNKNOWN;
+}
+
 bool BtcChainClient::hasConfirmedClaim(const SwapParams& params) {
   if (m_fullNode) return m_fullNode->hasConfirmedClaim(params);
   return m_spvHtlc && m_spvHtlc->hasConfirmedClaim(params);

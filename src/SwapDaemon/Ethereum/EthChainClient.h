@@ -60,6 +60,7 @@ public:
   bool getCurrentHeight(uint64_t& height) override;
   std::string tryExtractClaimedSecret(const SwapParams& params) override;
   bool hasConfirmedClaim(const SwapParams& params) override;
+  LockRefund lockRefunded(const SwapParams& params) override;
 
 private:
   bool lockOpenUntil(const SwapParams& params, uint64_t minTimeoutBlock, std::string& error);

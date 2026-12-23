@@ -250,6 +250,26 @@ std::string UtxoHtlcSpv::tryExtractClaimedSecret(const SwapParams& params) {
   return {};
 }
 
+LockRefund UtxoHtlcSpv::lockRefunded(const SwapParams& params) {
+  const bool point = isPointLockSwap(params);
+  if (point && usesBchPointLock()) return LockRefund::UNKNOWN;
+  std::vector<uint8_t> script;
+  UtxoHtlcTerms terms;
+  PointLockState state;
+  if (point ? !decodePointLockState(params.chainState, state) : !lockScriptFromState(params, script, terms))
+    return LockRefund::UNKNOWN;
+  uint64_t tip = 0;
+  std::string error;
+  const UtxoOutpoint lock = lockOutpoint(params);
+  if (!syncedTip(tip, error) || !isTxidHex(lock.txid)) return LockRefund::UNKNOWN;
+  SpvSpend spend;
+  if (!m_spv->findSpend(lock.txid, lock.vout, spend)) return LockRefund::UNKNOWN;
+  const bool refund = isVerifiedSpvSpend(spend, requiredConfirmations(params)) &&
+                      (point ? isPointLockRefundSpend(spend.rawSpendingTx, lock, state.terms)
+                             : isHtlcRefundSpend(m_chain.encoding, spend.rawSpendingTx, lock, script));
+  return refund ? LockRefund::REFUNDED : LockRefund::NOT_REFUNDED;
+}
+
 bool UtxoHtlcSpv::hasConfirmedClaim(const SwapParams& params) {
   if (isPointLockSwap(params)) return hasConfirmedPointClaim(params);
   uint64_t tip = 0;

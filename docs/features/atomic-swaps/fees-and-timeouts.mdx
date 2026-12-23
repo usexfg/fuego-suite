@@ -53,6 +53,7 @@ The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TU
 - The counterparty lock may have at most 12 hours left to run when it is made, and the XFG refund height must come at least 60 Fuego blocks (about 8 hours) after its timeout. Both daemons check this when the swap starts, before the seller funds, before the fee is paid and before the buyer locks. The counterparty lock must also still have the pair's claim window plus its own confirmations left to run. The seller funds only if all of this would still hold 14 Fuego blocks later, and pays the fee only if it would hold by the time the funding has its 10 confirmations. A seller who names no counterparty timeout gets 10 hours. With the 180-block refund height the daemon sets by default, that leaves about 6 hours of room.
 - Doma and Scroll cannot be swapped under these limits: their shortest lock can run for more than 12 hours at their slowest block time.
 - The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 60 Fuego blocks (about 8 hours) or less before the refund height.
+- If the seller's claim never confirms and the counterparty chain shows the lock went back to the buyer at the required depth, the seller's daemon takes the notes back from the refund height. BTC, LTC and EVM chains can show this. On other chains the notes stay where they are.
 - Keep both daemons running until the swap ends.
 
 ## Network upgrades

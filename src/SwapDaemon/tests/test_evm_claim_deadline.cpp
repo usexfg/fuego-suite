@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -68,7 +69,14 @@ public:
       const std::string method = call("method").getString();
       std::string result = "null";
       if (method == "eth_blockNumber") result = "\"0x" + hexOf(tip.load()) + "\"";
-      if (method == "eth_call") result = "\"0x" + contract() + "\"";
+      if (method == "eth_call") {
+        const Common::JsonValue& params = call("params");
+        if (params.size() > 1) {
+          std::lock_guard<std::mutex> guard(m_tagMutex);
+          m_lastTag = params[1].getString();
+        }
+        if (!silent.load()) result = "\"0x" + contract() + "\"";
+      }
       response.set_content("{\"jsonrpc\":\"2.0\",\"id\":" + call("id").toString() + ",\"result\":" + result + "}",
                            "application/json");
     });
@@ -84,6 +92,12 @@ public:
   std::atomic<uint64_t> tip{1000000};
   std::atomic<uint64_t> timeoutBlock{0};
   std::atomic<bool> claimed{false};
+  std::atomic<bool> refunded{false};
+  std::atomic<bool> silent{false};
+  std::string lastBlockTag() {
+    std::lock_guard<std::mutex> guard(m_tagMutex);
+    return m_lastTag;
+  }
 
 private:
   static std::string hexOf(uint64_t value) {
@@ -93,13 +107,16 @@ private:
   }
   std::string contract() const {
     return addressWord("0x00000000000000000000000000000000000000bb") + addressWord(RECIPIENT) + word(AMOUNT) +
-           m_hashLock + word(timeoutBlock.load()) + word(claimed.load() ? 1 : 0) + word(0) + std::string(64, '0');
+           m_hashLock + word(timeoutBlock.load()) + word(claimed.load() ? 1 : 0) +
+           word(refunded.load() ? 1 : 0) + std::string(64, '0');
   }
 
   httplib::Server m_server;
   std::thread m_thread;
   int m_port = 0;
   std::string m_hashLock;
+  std::mutex m_tagMutex;
+  std::string m_lastTag;
 };
 
 int main() {
@@ -131,6 +148,16 @@ int main() {
   std::memset(&other, 0x5b, sizeof(other));
   params.adaptorSecret = other;
   check(!bob.claimDeadlineError(params).empty(), "a lock for another hash is not claimed");
+
+  params.adaptorSecret = secret;
+  check(bob.lockRefunded(params) == LockRefund::NOT_REFUNDED, "an open lock is not refunded");
+  std::ostringstream deep;
+  deep << "0x" << std::hex << (node.tip.load() - 6 + 1);
+  check(node.lastBlockTag() == deep.str(), "the registry is read at the required depth (" + node.lastBlockTag() + ")");
+  node.refunded = true;
+  check(bob.lockRefunded(params) == LockRefund::REFUNDED, "a refunded lock is reported");
+  node.silent = true;
+  check(bob.lockRefunded(params) == LockRefund::UNKNOWN, "a node that does not answer gives no verdict");
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

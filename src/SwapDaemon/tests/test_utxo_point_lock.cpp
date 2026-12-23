@@ -154,6 +154,10 @@ static void testRefund(const Fixture& f) {
   const uint32_t lockTime = refundTx[lockTimeOffset] | refundTx[lockTimeOffset + 1] << 8 |
                             refundTx[lockTimeOffset + 2] << 16 | static_cast<uint32_t>(refundTx[lockTimeOffset + 3]) << 24;
   check(lockTime == f.terms.timeoutBlock, "the refund's nLockTime is the timeout");
+  check(isPointLockRefundSpend(refundTx, refund.lock, f.terms), "a refund is read as a refund");
+  std::vector<uint8_t> claimSpend;
+  pointLockClaimTransaction(f.terms, refund, aliceSignature, aliceSignature, claimSpend);
+  check(!isPointLockRefundSpend(claimSpend, refund.lock, f.terms), "a claim is not read as a refund");
   Bip340::Signature ignored;
   check(!pointLockClaimSignature(refundTx, f.claim.lock, f.terms, ignored), "a refund is not read as a claim");
   Bip340::Message claimSighash;

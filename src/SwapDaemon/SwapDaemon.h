@@ -456,6 +456,8 @@ public:
   bool noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys);
   bool buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings);
   bool noteRingsStillOnChain(const NoteEscrowRecord& record);
+  bool noteRefundRingMoved(const NoteEscrowRecord& record);
+  void followNoteRefund(SwapStateMachine& sm);
   bool anyNoteSpent(const NoteEscrowRecord& record, bool& known);
   bool trackNoteFunding(SwapStateMachine& sm, SwapPayment& payment);
   bool fundNoteSwap(SwapStateMachine& sm);

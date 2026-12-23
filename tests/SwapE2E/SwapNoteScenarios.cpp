@@ -93,6 +93,15 @@ struct SwapDaemonTestAccess {
     params.escrowClaimTxId = Common::podToHex(getObjectHash(claim));
     return true;
   }
+  static bool cooperativeRefundFor(SwapDaemon& daemon, SwapStateMachine& sm) {
+    CryptoNote::Transaction refund;
+    if (!daemon.advanceNoteRound(sm, true) || !daemon.noteSession(sm.params(), true).claimTransaction(nullptr, refund))
+      return false;
+    sm.params().escrowRefundTxHex = Common::toHex(toBinaryArray(refund));
+    sm.params().escrowRefundTxId = Common::podToHex(getObjectHash(refund));
+    sm.params().escrowRefundBroadcast = true;
+    return daemon.m_db.saveSwap(sm);
+  }
   static bool refundFor(SwapDaemon& daemon, SwapParams& params, const AccountPublicAddress& payout) {
     CryptoNote::Transaction refund;
     if (!daemon.noteSession(params, false).refundTransaction(payout, daemon.noteMinimumFee(), refund)) return false;
@@ -1069,6 +1078,109 @@ TEST_F(EarlyRefund, ABuyerWhoGivesUpBeforeTheFundingIsInABlockStillSignsTheSelle
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
   EXPECT_LT(height(), refundHeight) << "the refund the buyer could co-sign waited for the refund height";
   EXPECT_EQ(0u, chain.lockCalls);
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
+class SavedRefund : public SwapNoteScenario {
+protected:
+  bool untilTheCooperativeRefundIsSignedAndUnsent(const std::string& swapId) {
+    if (!runUntil(swapId, [&] { return state(bob, swapId) == SwapState::ADAPTOR_ESCROW_FUNDED; })) return false;
+    if (!bob.daemon->refund(swapId)) return false;
+    for (int i = 0; i < 60; ++i) {
+      SwapStateMachine machine = record(bob, swapId);
+      if (SwapDaemonTestAccess::cooperativeRefundFor(*bob.daemon, machine)) return true;
+      tick(alice, swapId);
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    return false;
+  }
+
+  static bool isTimeoutRefund(const Transaction& tx) {
+    return !tx.inputs.empty() && tx.inputs.front().type() == typeid(TransactionInputSwapNoteRefund);
+  }
+
+  Transaction savedRefund(const std::string& swapId) {
+    Transaction tx;
+    BinaryArray blob = Common::fromHex(record(bob, swapId).params().escrowRefundTxHex);
+    EXPECT_TRUE(fromBinaryArray(tx, blob));
+    return tx;
+  }
+
+  void finishRefund(const std::string& swapId) {
+    for (int i = 0; i < 30 && state(bob, swapId) != SwapState::ADAPTOR_REFUNDED; ++i) {
+      tick(bob, swapId);
+      mine(1);
+    }
+    EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
+  }
+};
+
+TEST_F(SavedRefund, AnUnsentCooperativeRefundGivesWayToTheTimeoutRefund) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '7');
+  const uint32_t refundHeight = height() + 100;
+  createSwap(swapId, kSwapAmount, refundHeight);
+  const uint64_t before = balance(*bob.wallet);
+  ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
+  SwapDaemonTestAccess::silence(*alice.daemon);
+  const std::string cooperative = record(bob, swapId).params().escrowRefundTxHex;
+  mine(refundHeight - height());
+  tick(bob, swapId);
+  EXPECT_TRUE(isTimeoutRefund(savedRefund(swapId))) << "the cooperative refund is still the saved one";
+  finishRefund(swapId);
+  EXPECT_FALSE(SwapDaemonTestAccess::rpc(*bob.daemon).sendRawTransaction(cooperative)) << "two refunds were accepted";
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
+TEST_F(SavedRefund, ACooperativeRefundThatConfirmsAfterAllEndsTheSwap) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '8');
+  const uint32_t refundHeight = height() + 100;
+  createSwap(swapId, kSwapAmount, refundHeight);
+  const uint64_t before = balance(*bob.wallet);
+  ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
+  SwapDaemonTestAccess::silence(*alice.daemon);
+  const std::string cooperative = record(bob, swapId).params().escrowRefundTxHex;
+  mine(refundHeight - height());
+  ASSERT_TRUE(SwapDaemonTestAccess::rpc(*bob.daemon).sendRawTransaction(cooperative));
+  finishRefund(swapId);
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
+TEST_F(SavedRefund, ACooperativeRefundWhoseNotesMovedIsBuiltAgain) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '9');
+  const uint32_t refundHeight = height() + 100;
+  createSwap(swapId, kSwapAmount, refundHeight);
+  const uint64_t before = balance(*bob.wallet);
+  ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
+  Crypto::Hash blockId;
+  uint32_t fundedAt = 0;
+  ASSERT_TRUE(core_().getBlockContainingTx(record(bob, swapId).params().escrowTxHash, blockId, fundedAt));
+  const uint32_t indexBefore = record(bob, swapId).params().noteEscrow.notes[0].note.globalIndex;
+  const std::string stale = record(bob, swapId).params().escrowRefundTxHex;
+  std::vector<uint64_t> amounts;
+  ASSERT_TRUE(planSwapNotes(kSwapAmount, amounts));
+  ASSERT_TRUE(core_().rollback_chain_to(fundedAt - 1));
+  std::vector<WalletLegacyTransfer> transfers;
+  for (int copy = 0; copy < 4; ++copy)
+    for (uint64_t amount : amounts) transfers.push_back({minerAddress, static_cast<int64_t>(amount)});
+  WalletLegacyTransaction tx;
+  Crypto::SecretKey secret;
+  const TransactionId id = miner->wallet.sendTransaction(secret, transfers, currency.minimumFee() * 50, "", kRingMinimum);
+  ASSERT_TRUE(waitFor([&] {
+    return miner->wallet.getTransaction(id, tx) && tx.state != WalletLegacyTransactionState::Sending;
+  }));
+  mine(2);
+  while (height() < refundHeight - 5 && state(bob, swapId) != SwapState::ADAPTOR_REFUNDED && !HasFatalFailure())
+    turn(swapId);
+  EXPECT_NE(indexBefore, record(bob, swapId).params().noteEscrow.notes[0].note.globalIndex);
+  EXPECT_NE(stale, record(bob, swapId).params().escrowRefundTxHex);
+  EXPECT_FALSE(isTimeoutRefund(savedRefund(swapId)));
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
   expectFunderPaidOnlyNetworkFees(before);
 }
 

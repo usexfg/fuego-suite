@@ -316,6 +316,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("abandoned", flagOf(record.abandoned));
   out.insert("cooperativeRefundRequested", flagOf(record.cooperativeRefundRequested));
   out.insert("cooperativeRefundSettled", flagOf(record.cooperativeRefundSettled));
+  out.insert("supersededRefundTxId", record.supersededRefundTxId);
   out.insert("feeProof", record.feeProof);
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
@@ -351,8 +352,10 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
       !in("feeProof").isString() || !readFlag(in, "ctrLockIntended", record.ctrLockIntended) ||
       !readFlag(in, "abandoned", record.abandoned) ||
       !readFlag(in, "cooperativeRefundRequested", record.cooperativeRefundRequested) ||
-      !readFlag(in, "cooperativeRefundSettled", record.cooperativeRefundSettled))
+      !readFlag(in, "cooperativeRefundSettled", record.cooperativeRefundSettled) ||
+      !in.contains("supersededRefundTxId") || !in("supersededRefundTxId").isString())
     return false;
+  record.supersededRefundTxId = in("supersededRefundTxId").getString();
   record.fundingBlockHash = in("fundingBlockHash").getString();
   record.feeProof = in("feeProof").getString();
   record.notes.clear();

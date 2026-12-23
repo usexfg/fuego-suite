@@ -97,7 +97,7 @@ mempool, deposit logic, chain storage indices, and upgrade detection.
 - KeyInput                       — Regular stealth address transfer
 - MultisignatureInput            — Legacy multisig (deprecated)
 - TransactionInputCommitmentSpend — CD withdrawal (v10+)
-- TransactionInputCommitmentTransfer — CD transfer between addresses (v11)
+- TransactionInputCommitmentTransfer — retired, refused from v11 (a CD cannot be moved)
 - TransactionInputUnified        — MLSAG-based unified input (v11, planned)
 
 ## Transaction Output Types

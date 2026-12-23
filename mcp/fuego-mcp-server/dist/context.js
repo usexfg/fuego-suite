@@ -96,7 +96,7 @@ mempool, deposit logic, chain storage indices, and upgrade detection.
 - KeyInput                       — Regular stealth address transfer
 - MultisignatureInput            — Legacy multisig (deprecated)
 - TransactionInputCommitmentSpend — CD withdrawal (v10+)
-- TransactionInputCommitmentTransfer — CD transfer between addresses (v11)
+- TransactionInputCommitmentTransfer — retired, refused from v11 (a CD cannot be moved)
 - TransactionInputUnified        — MLSAG-based unified input (v11, planned)
 
 ## Transaction Output Types
@@ -386,6 +386,19 @@ send_raw_transaction
   → Params: { tx_as_hex: string }
   → Response: { status: string }
 \`\`\`
+
+### HEAT / AMM / Aggregate Stats
+
+get_network_summary
+  → Response: { status, height, heat: { heat_supply, heat_on_deposit, burned_xfg,
+                  total_burned_xfg, redemption_price_num, redemption_price_denom, ... },
+                  amm: { reserve_xfg, reserve_heat, spot_price, epoch_auntpol_fees, ... },
+                  auntpol: { auntpol_balance, fee_pool_balance, bonus_vault_balance, ... },
+                  price: { xfg_heat_ratio, hearthstone, xfg_spot_usd, ... },
+                  note }
+  → Single pull composing heat_metrics + amm_pool_info + get_auntpol_info +
+    get_fuego_price into one response; whole HEAT/Hearth/price/AuntPoL ops summary
+    in a single RPC call.
 
 ### Mining
 \`\`\`

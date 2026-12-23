@@ -6,13 +6,13 @@ keywords: ["risk", "warning", "HEAT CD", "swap risk", "impermanent loss", "mint 
 
 ## HEAT Certificates of Deposit (CDs)
 
-CDs lock **HEAT**, not XFG. You must [mint HEAT](/features/heat/mint-heat) first (`mintHeatV10`), then open a term-locked HEAT CD.
+HEAT CDs start at v12 (the height, block 2,000,000, is a placeholder). CDs lock **HEAT**, not XFG. You must [mint HEAT](/features/heat/mint-heat) first (`mintHeatV10`), then open a term-locked HEAT CD.
 
 <Warning>
   CD yield is variable and not guaranteed. Interest depends on protocol fee volume (swapXFG atomic swaps and Hearth trades). Low activity periods can mean very low or zero yield.
 </Warning>
 
-**Lock-up risk.** Your **HEAT** is inaccessible until the maturity height. You cannot withdraw early. Liquidity before maturity requires [transferring the CD](/features/commitment-deposits/transferring-deposits), typically at a negotiated discount.
+**Lock-up risk.** Your **HEAT** is inaccessible until the maturity height. You cannot withdraw early, and a CD [cannot be transferred or sold](/features/commitment-deposits/transferring-deposits) before it matures.
 
 **Interest rate risk.** You lock a term, not a fixed APY. If fee volume falls after you lock, you earn less than expected.
 

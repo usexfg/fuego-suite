@@ -4,6 +4,8 @@ description: "CD terms, epochs, and maturity heights for HEAT deposits."
 keywords: ["term", "epoch", "maturity", "HEAT", "CD"]
 ---
 
+<Note>HEAT CDs start at v12. The v12 height, block 2,000,000, is a placeholder.</Note>
+
 ## Epoch
 
 An **epoch** is the CD accounting period. Fee accumulation and distribution are epoch-scoped.
@@ -38,10 +40,7 @@ Example (mainnet, 6 epochs):
 
 ## Locked until maturity
 
-You cannot withdraw early. Liquidity options:
-
-1. [Transfer the CD](/features/commitment-deposits/transferring-deposits) off-chain negotiated price  
-2. Wait  
+You cannot withdraw early, and a CD [cannot be moved to another owner](/features/commitment-deposits/transferring-deposits) before it matures.
 
 ## HEAT_TERM vs CD term
 

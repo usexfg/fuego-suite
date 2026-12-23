@@ -11,6 +11,7 @@
 #include <sstream>
 #include <thread>
 
+#include <boost/asio.hpp>
 #include <boost/filesystem.hpp>
 #include <gtest/gtest.h>
 
@@ -1599,6 +1600,44 @@ TEST_F(SwapNoteScenario, ALockThatCouldNotBeSavedIsSavedBeforeAnythingElse) {
   EXPECT_EQ("lock" + swapId, record(alice, swapId).params().ctrLockTxId) << describe(swapId);
   ASSERT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT; }))
       << describe(swapId);
+}
+
+TEST_F(SwapNoteScenario, ALongPaymentSearchLeavesTheNodeToOthersAndStillFinishes) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  mine(1100 - height());
+  uint32_t paidAt = 0;
+  std::string key;
+  for (uint32_t at = 1; at < height() && key.empty(); ++at) {
+    Block block;
+    ASSERT_TRUE(core_().getBlockByHash(core_().getBlockIdByHeight(at), block));
+    if (block.transactionHashes.empty()) continue;
+    Transaction paid;
+    ASSERT_TRUE(core_().getTransaction(block.transactionHashes.front(), paid, false));
+    paidAt = at;
+    key = Common::podToHex(boost::get<KeyOutput>(paid.outputs.front().target).key);
+  }
+  ASSERT_FALSE(key.empty());
+  const auto ask = [&] {
+    const std::string body = "{\"from_height\":0,\"output_keys\":[\"" + key + "\"]}";
+    boost::asio::ip::tcp::iostream stream("127.0.0.1", std::to_string(kRpcPort));
+    stream << "POST /find_swap_payment HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+           << "Content-Length: " << body.size() << "\r\n\r\n" << body << std::flush;
+    std::string protocol, code;
+    stream >> protocol >> code;
+    return code;
+  };
+  std::this_thread::sleep_for(std::chrono::seconds(2));
+  EXPECT_EQ("200", ask());
+  EXPECT_EQ("429", ask()) << "one address may scan again at once";
+
+  FuegoRpcClient rpc("127.0.0.1", kRpcPort);
+  for (int i = 0; i < 2; ++i) {
+    std::vector<SwapPayment> found;
+    ASSERT_TRUE(rpc.findSwapPayments("", {key}, "", 0, found)) << "search " << i;
+    ASSERT_EQ(1u, found.size());
+    EXPECT_EQ(paidAt, found.front().blockHeight);
+  }
 }
 
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {

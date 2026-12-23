@@ -118,6 +118,8 @@ RpcServer::HandlerFunction jsonMethodSwapAuth(bool (RpcServer::*handler)(typenam
 static constexpr uint32_t MAX_TX_SUBMITS_PER_SEC    = 20;
 static constexpr uint32_t MAX_ORDER_SUBMITS_PER_SEC = 20;
 static constexpr uint32_t MAX_SWAP_SCANS_PER_SEC    = 10;
+static constexpr std::chrono::milliseconds SWAP_SCAN_SLICE{10};
+static constexpr int SWAP_SCAN_REST_FACTOR = 99;
 
 // ── Rate limiting helper ───────────────────────────────────────────────────
 // Per-IP 1-second window token bucket keyed on the TCP-layer peer address
@@ -152,6 +154,22 @@ bool RpcServer::rateLimitByIp(
   return true;
 }
 
+
+bool RpcServer::scanResting(const std::string& ip) {
+  std::lock_guard<std::mutex> lock(m_rateMutex);
+  const auto found = m_scanRestUntil.find(ip);
+  return found != m_scanRestUntil.end() && std::chrono::steady_clock::now() < found->second;
+}
+
+void RpcServer::restAfterScan(const std::string& ip, std::chrono::steady_clock::duration spent) {
+  std::lock_guard<std::mutex> lock(m_rateMutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (m_scanRestUntil.size() >= MAX_IP_BUCKETS) {
+    for (auto it = m_scanRestUntil.begin(); it != m_scanRestUntil.end();)
+      it = it->second <= now ? m_scanRestUntil.erase(it) : std::next(it);
+  }
+  m_scanRestUntil[ip] = now + spent * SWAP_SCAN_REST_FACTOR;
+}
 
 static bool isSwapScan(const std::string& body) {
   COMMAND_RPC_FIND_SWAP_PAYMENT::request search;
@@ -292,18 +310,18 @@ void RpcServer::processRequest(const HttpRequest& request, HttpResponse& respons
   // Per-IP rate limiting for expensive / state-changing endpoints.
   // IP is set by HttpServer from the TCP-layer peer address (X-Remote-Addr);
   // X-Forwarded-For is intentionally not consulted.
+  const auto& hdrs = request.getHeaders();
+  const auto ipIt = hdrs.find("X-Remote-Addr");
+  const std::string ip = (ipIt != hdrs.end()) ? ipIt->second : "unknown";
+  const bool swapScan = url == "/find_swap_payment" && isSwapScan(request.getBody());
   {
-    const auto& hdrs = request.getHeaders();
-    auto ipIt = hdrs.find("X-Remote-Addr");
-    const std::string ip = (ipIt != hdrs.end()) ? ipIt->second : "unknown";
-
     bool throttled = false;
     if (url == "/sendrawtransaction") {
       throttled = !rateLimitByIp(m_txRateBuckets, ip, MAX_TX_SUBMITS_PER_SEC);
     } else if (url == "/placeorder") {
       throttled = !rateLimitByIp(m_orderRateBuckets, ip, MAX_ORDER_SUBMITS_PER_SEC);
-    } else if (url == "/find_swap_payment" && isSwapScan(request.getBody())) {
-      throttled = !rateLimitByIp(m_scanRateBuckets, ip, MAX_SWAP_SCANS_PER_SEC);
+    } else if (swapScan) {
+      throttled = scanResting(ip) || !rateLimitByIp(m_scanRateBuckets, ip, MAX_SWAP_SCANS_PER_SEC);
     }
     if (throttled) {
       response.setStatus(HttpResponse::STATUS_429);
@@ -324,7 +342,9 @@ void RpcServer::processRequest(const HttpRequest& request, HttpResponse& respons
     return;
   }
 
+  const auto begun = std::chrono::steady_clock::now();
   it->second.handler(this, request, response);
+  if (swapScan) restAfterScan(ip, std::chrono::steady_clock::now() - begun);
 }
 
 bool RpcServer::processJsonRpcRequest(const HttpRequest& request, HttpResponse& response) {
@@ -1000,7 +1020,12 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
   } else {
     const uint32_t from = std::min(req.from_height, topHeight + 1);
     const uint32_t end = topHeight + 1 - from > MAX_BLOCKS_PER_SEARCH ? from + MAX_BLOCKS_PER_SEARCH : topHeight + 1;
+    const auto sliceEnd = std::chrono::steady_clock::now() + SWAP_SCAN_SLICE;
     for (uint32_t height = from; height < end; ++height) {
+      if (height > from && std::chrono::steady_clock::now() >= sliceEnd) {
+        res.next_height = height;
+        return true;
+      }
       Block block;
       if (!m_core.getBlockByHash(m_core.getBlockIdByHeight(height), block)) {
         res.status = "Failed: a block could not be read";

@@ -14,6 +14,12 @@ Flow is the same idea across pairs; endpoints and chain daemons differ.
 - XFG (or counterparty asset) funded
 - A counterparty online on the same offer/protocol
 
+## Use your own node
+
+The swap daemon asks its `fuegod` about the outputs of each swap, so whoever runs that node sees the note keys and can tie them to your swap. Point the daemon at a node you run yourself.
+
+The node answers long payment searches in short pieces and makes one address wait between them, so a search over many blocks takes a while.
+
 ## Initiate
 
 Via TUI / RPC (names vary):

@@ -24,6 +24,8 @@
 #include <cctype>
 #include <cstring>
 #include <sstream>
+#include <thread>
+#include <chrono>
 #include <stdexcept>
 
 namespace XfgSwap {
@@ -532,12 +534,19 @@ PaymentResult FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& 
 
 // ── Daemon RPC: transaction inspection ───────────────────────────────
 
+namespace {
+const char* const SCAN_REFUSED_FOR_NOW = "Rate limit exceeded";
+const uint32_t SCAN_MAX_WAITS = 100;
+const std::chrono::milliseconds SCAN_WAIT{50};
+}
+
 bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
                                       const std::string& feeBindingHex, uint32_t fromHeight,
                                       std::vector<SwapPayment>& payments) {
   try {
     payments.clear();
     uint32_t from = fromHeight;
+    uint32_t waits = 0;
     for (;;) {
       Common::JsonValue request(Common::JsonValue::OBJECT);
       request.insert("from_height", static_cast<int64_t>(from));
@@ -547,7 +556,13 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
       for (const std::string& key : outputKeys) keys.pushBack(key);
       request.insert("output_keys", keys);
       const Common::JsonValue response = Common::JsonValue::fromString(daemonPost("/find_swap_payment", request.toString()));
-      if (!response.isObject() || !response.contains("status") || response("status").getString() != "OK") return false;
+      if (!response.isObject() || !response.contains("status")) return false;
+      if (response("status").getString() == SCAN_REFUSED_FOR_NOW && ++waits <= SCAN_MAX_WAITS) {
+        std::this_thread::sleep_for(SCAN_WAIT);
+        continue;
+      }
+      if (response("status").getString() != "OK") return false;
+      waits = 0;
 
       const size_t count = response.contains("payments") ? response("payments").size() : 0;
       for (size_t p = 0; p < count; ++p) {

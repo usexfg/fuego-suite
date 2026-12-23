@@ -114,6 +114,10 @@ namespace CryptoNote {
     // The most bytes the template's transactions may total when this one joins.
     static size_t templateSizeLimit(uint64_t fee, size_t medianSize, size_t maxCumulativeSize, size_t coinbaseReserve);
 
+    // Removes relayed transactions with a ring the next block refuses as too small, which frees
+    // their key images.
+    void dropTransactionsWithSmallRings();
+
     bool fill_block_template(Block &bl, size_t median_size, size_t maxCumulativeSize, uint64_t already_generated_coins, size_t &total_size, uint64_t &fee, uint32_t& height);
 
     void get_transactions(std::list<Transaction>& txs) const;

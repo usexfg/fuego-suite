@@ -76,6 +76,8 @@ namespace CryptoNote {
     // The median block size and the size cap the next block template works
     // with. False when there is no chain to take them from.
     virtual bool templateSizes(size_t& medianSize, size_t& maxCumulativeSize) { return false; }
+    // False once the next block's ring minimum refuses a ring of tx.
+    virtual bool ringsStillMeetMinimum(const CryptoNote::Transaction& tx) { return true; }
     // From v11 a ring index holds at most as many spent key images as it has
     // outputs a ring can spend. True when tx still fits the next block beside
     // the chain and `pending`, the spends of transactions the block template

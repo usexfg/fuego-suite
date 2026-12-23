@@ -1,5 +1,5 @@
-// The v11 ring minimum: a ring has at least min(ring minimum, usable outputs of its amount and asset)
-// distinct members, at the mainnet minimum of 8.
+// The v11 ring minimum: a ring has at least min(ring minimum, outputs of its amount and asset
+// usable LAG blocks earlier) distinct members, at the mainnet minimum of 8.
 
 #include <chrono>
 
@@ -10,7 +10,8 @@
 
 namespace {
 
-constexpr uint32_t V11_HEIGHT = 80;
+constexpr uint32_t V11_HEIGHT = 260;
+constexpr uint32_t LAG = parameters::RING_COUNT_LAG_BLOCKS;
 constexpr uint32_t FUNDING_HEIGHT = 40;
 constexpr size_t RING_MINIMUM = 8;
 constexpr uint8_t V10 = BLOCK_MAJOR_VERSION_10;
@@ -277,43 +278,110 @@ void testDepthOfUsableOutputs() {
   TEST(notes.size() == 8);
   if (notes.size() != 8) return;
   const Transaction alone = ring.ring(notes, 1);
-  TEST(ring.node.mineUpTo(fundedAt + WINDOW - 1));
+  TEST(ring.node.mineUpTo(fundedAt + WINDOW + LAG - 1));
   TEST_NAMED("one block short of the depth", ring.meets(alone));
   TEST(ring.node.mineNext());
   TEST_NAMED("at the depth", !ring.meets(alone));
 }
 
-void testPoolEntryThatStopsQualifying() {
+// Five outputs, then a sixth that opens at a height lock. A ring of the five holds for LAG blocks
+// more, in the pool, the template and a block; then the pool drops it and takes a ring of six.
+void testSmallerRingOutlivesANewOutput() {
+  std::filesystem::path dir;
+  constexpr uint32_t OPENS = V11_HEIGHT + 10;
+  constexpr uint32_t EDGE = OPENS + LAG;
+  Transaction tx;
+  {
+    RingNode ring;
+    TEST(ring.node.ok);
+    TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+    constexpr uint64_t AMOUNT = 123456789;
+    std::vector<Note> notes = ring.fund(AMOUNT, 5);
+    const std::vector<Note> sixth = ring.fund(AMOUNT, 1, OPENS);
+    TEST(notes.size() == 5 && sixth.size() == 1);
+    if (notes.size() != 5 || sixth.size() != 1) return;
+
+    TEST(ring.node.mineUpTo(OPENS));
+    tx = ring.spend(notes);
+    TEST_NAMED("accepted when the sixth opens", ring.node.poolAccepts(tx));
+    TEST_NAMED("and templated", templateHolds(ring.node, tx));
+    Transaction taken;
+    size_t blobSize = 0;
+    uint64_t fee = 0;
+    TEST(ring.node.daemonCore->m_mempool.take_tx(getObjectHash(tx), taken, blobSize, fee));
+
+    TEST(ring.node.mineUpTo(EDGE - 1));
+    TEST_NAMED("one block before the edge", ring.meets(tx));
+    std::vector<Note> other = {notes[1], notes[0], notes[2], notes[3], notes[4]};
+    const Transaction mined = ring.spend(other);
+    TEST_NAMED("a block holds it", ring.node.blockWithTransactionsConnects({mined}));
+    popTip(ring.node);
+    TEST(ring.node.daemonCore->m_mempool.take_tx(getObjectHash(mined), taken, blobSize, fee));
+    TEST(ring.stateMatchesChain());
+
+    const Block without = ring.node.nextTemplate();
+    TEST_NAMED("still accepted", ring.node.poolAccepts(tx));
+    TEST_NAMED("still templated", templateHolds(ring.node, tx));
+    std::vector<Note> six = notes;
+    six.push_back(sixth.front());
+    const Transaction replacement = ring.spend(six);
+    TEST_NAMED("its key image is held", !ring.node.poolAccepts(replacement));
+    TEST(ring.node.submitBlock(without));
+    TEST(ring.node.height() == EDGE);
+
+    TEST_NAMED("at the edge", !ring.meets(tx));
+    TEST_NAMED("dropped from the pool", !ring.node.daemonCore->m_mempool.have_tx(getObjectHash(tx)));
+    TEST_NAMED("a block holding it is refused", !ring.node.blockWithTransactionsConnects({tx}));
+    TEST_NAMED("the ring of six is taken",
+               ring.node.poolAccepts(replacement) && templateHolds(ring.node, replacement));
+    TEST_NAMED("and mined", ring.node.mineNext() && ring.chain().haveTransaction(getObjectHash(replacement)));
+    TEST_NAMED("one block past the edge", !ring.meets(tx));
+
+    popTip(ring.node);
+    popTip(ring.node);
+    TEST(ring.node.height() == EDGE - 1);
+    TEST_NAMED("accepted again after the pops", ring.meets(tx));
+    TEST(ring.stateMatchesChain());
+    ring.node.keepDirectory = true;
+    dir = ring.node.dir;
+  }
+  TestNode reloaded(V11_HEIGHT, dir, true);
+  reloaded.currency.m_testnetMinMixin = RING_MINIMUM;
+  reloaded.blockClock += 12 * 60 * 60;
+  TEST(reloaded.ok);
+  TEST(reloaded.height() == EDGE - 1);
+  TEST_NAMED("before the edge after a reload", reloaded.chain().ringsMeetMinimum(tx, V11));
+  TEST(reloaded.mineUpTo(EDGE));
+  TEST_NAMED("at the edge after a reload", !reloaded.chain().ringsMeetMinimum(tx, V11));
+}
+
+// An output that opened LAG blocks before the second v11 block counts in it and not in the first.
+void testSmallerRingAcrossTheFork() {
   RingNode ring;
   TEST(ring.node.ok);
   TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
   constexpr uint64_t AMOUNT = 123456789;
-  constexpr uint32_t UNLOCKS = V11_HEIGHT + 10;
-  const std::vector<Note> seven = ring.fund(AMOUNT, 7);
-  TEST(ring.fund(AMOUNT, 1, UNLOCKS).size() == 1);
-  TEST(seven.size() == 7);
-  if (seven.size() != 7) return;
-  TEST(ring.node.mineUpTo(UNLOCKS - 1));
-
-  const Transaction tx = ring.ring(seven, 7);
-  Block without = ring.node.nextTemplate();
-  TEST_NAMED("accepted while seven count", ring.node.poolAccepts(tx));
-  TEST_NAMED("and templated", templateHolds(ring.node, tx));
+  std::vector<Note> notes = ring.fund(AMOUNT, 5);
+  const std::vector<Note> sixth = ring.fund(AMOUNT, 1, V11_HEIGHT + 2 - LAG);
+  TEST(notes.size() == 5 && sixth.size() == 1);
+  if (notes.size() != 5 || sixth.size() != 1) return;
+  TEST(ring.node.mineUpTo(V11_HEIGHT + 1));
+  TEST(ring.chain().getBlockMajorVersionForHeight(ring.node.height()) == V11);
+  const Transaction five = ring.spend(notes);
+  TEST_NAMED("first v11 block: four refused", !ring.meets(ring.ring(notes, 4)));
+  TEST_NAMED("first v11 block: five taken", ring.node.poolAccepts(five) && templateHolds(ring.node, five));
+  const Block without = [&] {
+    Transaction taken;
+    size_t blobSize = 0;
+    uint64_t fee = 0;
+    ring.node.daemonCore->m_mempool.take_tx(getObjectHash(five), taken, blobSize, fee);
+    const Block block = ring.node.nextTemplate();
+    ring.node.poolAccepts(five);
+    return block;
+  }();
   TEST(ring.node.submitBlock(without));
-  TEST(ring.node.height() == UNLOCKS);
-
-  TEST_NAMED("the eighth counts now", !ring.meets(tx));
-  TEST_NAMED("still in the pool", ring.node.daemonCore->m_mempool.have_tx(getObjectHash(tx)));
-  TEST_NAMED("never templated", !templateHolds(ring.node, tx));
-  TEST_NAMED("a block holding it is refused", !ring.node.blockWithTransactionsConnects({tx}));
-  TEST_NAMED("mining goes on", ring.node.mineNext() && ring.node.mineNext());
-
-  popTip(ring.node);
-  popTip(ring.node);
-  popTip(ring.node);
-  TEST(ring.node.height() == UNLOCKS - 1);
-  TEST_NAMED("counts seven again", ring.meets(tx));
-  TEST(ring.stateMatchesChain());
+  TEST_NAMED("second v11 block: five refused", !ring.meets(five));
+  TEST_NAMED("and dropped", !ring.node.daemonCore->m_mempool.have_tx(getObjectHash(five)));
 }
 
 // The template re-checks every entry.
@@ -344,6 +412,7 @@ void testTemplateRechecksEveryEntry() {
   TEST_NAMED("still never templated", !templateHolds(reloaded, tx));
   TEST(reloaded.mineNext());
   TEST(!reloaded.chain().haveTransaction(getObjectHash(tx)));
+  TEST_NAMED("still pooled after the reload", reloaded.daemonCore->m_mempool.have_tx(getObjectHash(tx)));
 }
 
 void testStateAcrossFailedBlocksReorgsAndRestarts() {
@@ -558,7 +627,8 @@ int main() {
   testWhichOutputsCount();
   testSevenAndEightAtTheFork();
   testDepthOfUsableOutputs();
-  testPoolEntryThatStopsQualifying();
+  testSmallerRingOutlivesANewOutput();
+  testSmallerRingAcrossTheFork();
   testTemplateRechecksEveryEntry();
   testStateAcrossFailedBlocksReorgsAndRestarts();
   testChainSwitch();

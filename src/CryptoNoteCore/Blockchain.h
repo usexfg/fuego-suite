@@ -100,6 +100,7 @@ namespace CryptoNote {
     virtual bool outputsValidForBlock(const CryptoNote::Transaction& tx, uint32_t height, uint8_t blockMajorVersion,
                                       std::optional<bool>& keysArePrimeOrder) override;
     virtual bool templateSizes(size_t& medianSize, size_t& maxCumulativeSize) override;
+    virtual bool ringsStillMeetMinimum(const CryptoNote::Transaction& tx) override;
     virtual uint64_t nextBlockMinimumFee(size_t outputCount) override;
     virtual uint8_t nextBlockMajorVersion() override;
     virtual bool legacySpendFitsBesides(const CryptoNote::Transaction& tx, const SpendTally& pending) override;
@@ -1012,7 +1013,7 @@ namespace CryptoNote {
     bool checkCommitmentTransferInput(const TransactionInputCommitmentTransfer& txin, const Crypto::Hash& tx_prefix_hash, const std::vector<Crypto::Signature>& sig, uint32_t* pmax_related_block_height = nullptr, uint8_t blockMajorVersion = 0);
     bool isUnspendableAfterHeatwave(const CommitmentOutputRef& ref) const;
     // From v11 a ring has at least min(ring minimum, usable outputs of its amount and asset)
-    // distinct members. Usable is judged on the parent of the block being checked.
+    // distinct members, counting the outputs usable RING_COUNT_LAG_BLOCKS before the block.
     bool ringsMeetMinimum(const Transaction& tx, uint8_t blockMajorVersion);
     std::vector<UsableRingOutput> usableRingOutputsOf(const TransactionPrefix& tx, uint32_t height,
                                                       uint8_t blockMajorVersion) const;

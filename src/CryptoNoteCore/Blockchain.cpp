@@ -1094,6 +1094,11 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const CryptoNote::Transactio
   return ringsMeetMinimum(tx, nextBlockMajorVersion());
 }
 
+bool CryptoNote::Blockchain::ringsStillMeetMinimum(const CryptoNote::Transaction& tx) {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  return ringsMeetMinimum(tx, nextBlockMajorVersion());
+}
+
 bool CryptoNote::Blockchain::haveSpentKeyImages(const CryptoNote::Transaction& tx) {
   return this->haveTransactionKeyImagesAsSpent(tx);
 }
@@ -3276,7 +3281,9 @@ bool CryptoNote::Blockchain::ringsMeetMinimum(const Transaction& tx, uint8_t blo
       index.kind = SpendIndexKind::Commitment;
       index.asset = Currency::classifyCommitmentTermAsset(refs->second[offsets->front()].term);
     }
-    const uint64_t usable = m_usableRingOutputs.count(index, getCurrentBlockchainHeight(), minimum);
+    const uint32_t blockHeight = getCurrentBlockchainHeight();
+    const uint64_t usable = blockHeight < parameters::RING_COUNT_LAG_BLOCKS
+        ? 0 : m_usableRingOutputs.count(index, blockHeight - parameters::RING_COUNT_LAG_BLOCKS, minimum);
     if (members.size() < usable) {
       logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " has a ring of " << members.size()
                                  << " members where the chain has at least " << usable << " usable outputs";

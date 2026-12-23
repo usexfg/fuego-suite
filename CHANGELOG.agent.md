@@ -209,6 +209,7 @@ Assumptions:
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | The block template applies its size and fee limits before its other checks; a transaction's key check is done once and kept with its pool entry; the pool refuses at admission a transaction no template can take, by the same limit function (`templateSizeLimit`). Tests in `output_key_tests`; 4 of 4 mutants caught | Claude Sonnet 5.6 (Thread OF) | 2026-12-23 | DONE |
+| 2 | The v11 ring minimum counts the outputs usable `RING_COUNT_LAG_BLOCKS` (180) blocks before the block; members are eligible by the same rules as before; wallets are unchanged. Effect: for 180 blocks after an output opens, consensus accepts a ring one smaller than every usable output, and on a chain younger than 180 blocks it sets no minimum. A relayed pool transaction that falls below the minimum is dropped and its key images are released. Tests in `ring_rule_tests`; 6 of 6 mutants caught | Claude Sonnet 5.6 (Thread OF) | 2026-12-23 | DONE |
 
 ---
 ## SLH-DSA signatures for positions (spec 2026-12-22, step 1)

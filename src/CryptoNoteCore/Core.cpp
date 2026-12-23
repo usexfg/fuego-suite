@@ -1211,6 +1211,7 @@ bool core::removeObserver(ICoreObserver* observer) {
 
 void core::blockchainUpdated() {
   dropRefusedTransactionsFromPool();
+  m_mempool.dropTransactionsWithSmallRings();
   m_observerManager.notify(&ICoreObserver::blockchainUpdated);
 }
 

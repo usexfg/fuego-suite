@@ -552,6 +552,11 @@ const uint64_t CRYPTONOTE_NUMBER_OF_PERIODS_TO_FORGET_TX_DELETED_FROM_POOL =
     7; /* CRYPTONOTE_NUMBER_OF_PERIODS_TO_FORGET_TX_DELETED_FROM_POOL *
           CRYPTONOTE_MEMPOOL_TX_LIVETIME  = time to forget tx */
 
+// The v11 ring minimum counts the outputs that were usable this many blocks earlier, twice the
+// blocks a transaction waits in the pool at the target interval, so a ring of every usable
+// output stays valid while it waits.
+const uint32_t RING_COUNT_LAG_BLOCKS = 180;
+
 const size_t FUSION_TX_MAX_SIZE =
     CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE * 30 / 100;
 const size_t FUSION_TX_MIN_INPUT_COUNT = 12;

@@ -705,6 +705,31 @@ namespace CryptoNote
     return ss.str();
   }
   //---------------------------------------------------------------------------------
+  void tx_memory_pool::dropTransactionsWithSmallRings()
+  {
+    bool somethingRemoved = false;
+    {
+      std::lock_guard<std::recursive_mutex> lock(m_transactions_lock);
+      for (auto it = m_transactions.begin(); it != m_transactions.end();)
+      {
+        if (!it->keptByBlock && !m_validator.ringsStillMeetMinimum(it->tx))
+        {
+          logger(INFO) << "Tx " << it->id << " removed from tx pool: a ring of it is below the ring minimum now";
+          it = removeTransaction(it);
+          somethingRemoved = true;
+        }
+        else
+        {
+          ++it;
+        }
+      }
+    }
+    if (somethingRemoved)
+    {
+      m_observerManager.notify(&ITxPoolObserver::txDeletedFromPool);
+    }
+  }
+  //---------------------------------------------------------------------------------
   size_t tx_memory_pool::templateSizeLimit(uint64_t fee, size_t medianSize, size_t maxCumulativeSize, size_t coinbaseReserve)
   {
     if (fee == 0)

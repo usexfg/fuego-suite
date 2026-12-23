@@ -569,7 +569,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     return false;
   }
 
-  if (!check_tx_mixin(tx, blockMajorVersion, keeped_by_block)) {
+  if (!check_tx_mixin(tx, extraMajorVersion, keeped_by_block)) {
     logger(ERROR) << "tx with invalid mixin, rejected for tx id= " << getObjectHash(tx);
     return false;
   }

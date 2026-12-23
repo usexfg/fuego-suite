@@ -684,6 +684,24 @@ void testNoNewTermZeroOutputs() {
   TEST_NAMED("a coinbase pays keys only", !ring.chain().prevalidate_miner_transaction(block, ring.node.height()));
 }
 
+// The pool's fixed ring minimum ends with the last v10 block, the one at the activation height.
+void testPoolMinimumAroundTheFork() {
+  RingNode ring;
+  TEST(ring.node.ok);
+  TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+  const std::vector<Note> five = ring.fund(123456789, 5);
+  TEST(five.size() == 5);
+  if (five.size() != 5) return;
+  const Transaction tx = ring.spend(five);
+  for (uint32_t next : {V11_HEIGHT - 1, V11_HEIGHT}) {
+    TEST(ring.node.mineUpTo(next));
+    ring.node.logText.str("");
+    TEST_NAMED("a v10 block is next", !ring.node.poolAccepts(tx) && ring.node.logHolds("below the required minimum 8"));
+  }
+  TEST(ring.node.mineUpTo(V11_HEIGHT + 1));
+  TEST_NAMED("a v11 block is next", ring.node.poolAccepts(tx) && templateHolds(ring.node, tx));
+}
+
 int main() {
   testWhichOutputsCount();
   testSevenAndEightAtTheFork();
@@ -695,6 +713,7 @@ int main() {
   testChainSwitch();
   testCommitmentRings();
   testNoNewTermZeroOutputs();
+  testPoolMinimumAroundTheFork();
   testCostWithManyOutputsThatDoNotCount();
   printf("%d/%d passed\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

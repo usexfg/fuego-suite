@@ -1571,6 +1571,36 @@ TEST_F(BuyerCounterpartyRefund, IsSentAgainWhenTheTransactionNeverConfirms) {
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
 }
 
+TEST_F(SwapNoteScenario, ALockThatCouldNotBeSavedIsSavedBeforeAnythingElse) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId = std::string(64, '9');
+  createSwap(swapId);
+  boost::filesystem::path blocker;
+  chain.afterLock = [&](const std::string&) {
+    for (boost::filesystem::recursive_directory_iterator it(alice.dataDir), end; it != end; ++it) {
+      if (it->path().filename().string() != swapId + ".json") continue;
+      blocker = it->path().string() + ".tmp";
+    }
+    boost::filesystem::create_directory(blocker);
+  };
+  ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; })) << describe(swapId);
+  ASSERT_FALSE(blocker.empty());
+  for (int i = 0; i < 4; ++i) turn(swapId);
+  EXPECT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
+  EXPECT_FALSE(alice.daemon->processSwap(swapId)) << "went on without the reference saved";
+  chain.height = record(alice, swapId).params().ctrTimeoutBlock;
+  alice.daemon->checkTimeouts();
+  EXPECT_EQ(0u, chain.refundCalls);
+  chain.height = kCounterHeight;
+  boost::filesystem::remove(blocker);
+  turn(swapId);
+  EXPECT_EQ(1u, chain.lockCalls);
+  EXPECT_EQ("lock" + swapId, record(alice, swapId).params().ctrLockTxId) << describe(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT; }))
+      << describe(swapId);
+}
+
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

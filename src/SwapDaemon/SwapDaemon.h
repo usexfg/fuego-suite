@@ -637,6 +637,15 @@ public:
    std::atomic<bool>     m_running{false};
    std::mutex            m_tickMutex;
    std::recursive_mutex  m_swapMutex;
+
+    struct UnsavedLock {
+      std::string reference;
+      uint32_t vout = 0;
+      std::string chainState;
+    };
+    std::map<std::string, UnsavedLock> m_unsavedLocks;
+    bool saveCounterpartyLock(SwapStateMachine& sm, const ChainClientResult& lock);
+    bool keepUnsavedLock(SwapStateMachine& sm);
     std::condition_variable m_tickCv;
 
     // SPV header stores for Neutrino clients (must outlive the chain clients)

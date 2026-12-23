@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -36,6 +37,7 @@ struct ScriptedChain {
   uint32_t claimCalls = 0;
   uint64_t height = kCounterHeight;
   bool loseLockAnswer = false;
+  std::function<void(const std::string& swapId)> afterLock;
   bool unreadable = false;
   bool holdClaims = false;
   uint32_t refundCalls = 0;
@@ -109,6 +111,7 @@ public:
     lock.hashLock = params.hashLock;
     lock.timeout = params.ctrTimeoutBlock;
     m_chain.locks[reference(params)] = lock;
+    if (m_chain.afterLock) m_chain.afterLock(params.swapId);
     if (m_chain.loseLockAnswer) return ChainClientResult::fail("the answer was lost");
     return ChainClientResult::ok(reference(params));
   }

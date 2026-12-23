@@ -1532,6 +1532,7 @@ bool SwapDaemon::checkTimeouts() {
   for (const auto& swapId : swapIds) {
     SwapStateMachine sm;
     if (!m_db.loadSwap(swapId, sm)) continue;
+    if (!keepUnsavedLock(sm)) continue;
     if (sm.isTerminal()) continue;
 
     const auto& params = sm.params();
@@ -1911,15 +1912,7 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
     if (result.success) {
       m_logger(Logging::INFO) << "  " << client->chainName()
         << " locked, ref: " << result.txId;
-      params.ctrLockTxId = result.txId;
-      params.ctrLockVout = result.outputIndex;
-      if (!result.chainState.empty()) {
-        params.chainState = result.chainState;
-      }
-      sm.transition(SwapState::ADAPTOR_CTR_LOCKED);
-      m_db.saveSwap(sm);
-      announceCounterpartyLock(params);
-      return true;
+      return saveCounterpartyLock(sm, result);
     }
     m_logger(Logging::ERROR) << "  " << client->chainName()
       << " lock failed: " << result.error;
@@ -2465,14 +2458,7 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
         m_logger(Logging::INFO) << "  AFK: CTR lock pending — " << lockResult.error;
         return true;  // retry next tick
       }
-      params.ctrLockTxId = lockResult.txId;
-      if (!lockResult.chainState.empty()) {
-        params.chainState = lockResult.chainState;
-      }
-      m_db.saveSwap(sm);
-      m_logger(Logging::INFO) << "  AFK: CTR locked (tx " << params.ctrLockTxId
-        << "). Waiting for maker claim...";
-      return true;
+      return saveCounterpartyLock(sm, lockResult);
     }
 
     // 2. Wait for the maker's on-chain claim → extract t.
@@ -2584,8 +2570,40 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
   return true;
 }
 
+bool SwapDaemon::saveCounterpartyLock(SwapStateMachine& sm, const ChainClientResult& lock) {
+  std::lock_guard<std::recursive_mutex> guard(m_swapMutex);
+  UnsavedLock& unsaved = m_unsavedLocks[sm.params().swapId];
+  unsaved.reference = lock.txId;
+  unsaved.vout = lock.outputIndex;
+  unsaved.chainState = lock.chainState;
+  return keepUnsavedLock(sm);
+}
+
+bool SwapDaemon::keepUnsavedLock(SwapStateMachine& sm) {
+  std::lock_guard<std::recursive_mutex> guard(m_swapMutex);
+  const auto found = m_unsavedLocks.find(sm.params().swapId);
+  if (found == m_unsavedLocks.end()) return true;
+  const UnsavedLock unsaved = found->second;
+  const bool saved = saveSwapMerged(sm, [unsaved](SwapStateMachine& latest) {
+    latest.params().ctrLockTxId = unsaved.reference;
+    latest.params().ctrLockVout = unsaved.vout;
+    if (!unsaved.chainState.empty()) latest.params().chainState = unsaved.chainState;
+    latest.transition(SwapState::ADAPTOR_CTR_LOCKED);
+  });
+  if (!saved) {
+    m_logger(Logging::ERROR) << "Swap " << sm.params().swapId << ": locked, ref " << unsaved.reference
+                             << ", but the record could not be saved; nothing else happens until it is";
+    return false;
+  }
+  m_unsavedLocks.erase(sm.params().swapId);
+  m_logger(Logging::INFO) << "  Swap " << sm.params().swapId << ": lock recorded, ref " << unsaved.reference;
+  if (sm.currentState() == SwapState::ADAPTOR_CTR_LOCKED) announceCounterpartyLock(sm.params());
+  return true;
+}
+
 bool SwapDaemon::processSwap(SwapStateMachine& sm) {
-  const std::string& swapId = sm.params().swapId;
+  if (!keepUnsavedLock(sm)) return false;
+  const std::string swapId = sm.params().swapId;
 
   if (sm.isTerminal()) {
     m_logger(Logging::INFO) << "Swap " << swapId
@@ -2830,11 +2848,14 @@ void SwapDaemon::showSwap(const std::string& swapId) {
 }
 
 bool SwapDaemon::refund(const std::string& swapId) {
+  std::lock_guard<std::recursive_mutex> guard(m_swapMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
     m_logger(Logging::ERROR) << "Swap not found: " << swapId;
     return false;
   }
+
+  if (!keepUnsavedLock(sm)) return false;
 
   uint32_t currentHeight = 0;
   if (!m_rpc.getHeight(currentHeight)) {

@@ -531,10 +531,10 @@ void testRulesApplyAtTheRefusalHeight() {
 void testMainnetActivationHeight() {
   Logging::LoggerGroup group;
   const Currency mainnet = CurrencyBuilder(group).currency();
-  TEST(mainnet.v10HeatwaveRefusalHeight() == 1036000);
-  TEST(!mainnet.heatwaveRefusalActive(1035999, BLOCK_MAJOR_VERSION_10));
-  TEST(mainnet.heatwaveRefusalActive(1036000, BLOCK_MAJOR_VERSION_10));
-  TEST(!mainnet.heatwaveRefusalActive(1036000, BLOCK_MAJOR_VERSION_11));
+  TEST(mainnet.v10HeatwaveRefusalHeight() == 1040000);
+  TEST(!mainnet.heatwaveRefusalActive(1039999, BLOCK_MAJOR_VERSION_10));
+  TEST(mainnet.heatwaveRefusalActive(1040000, BLOCK_MAJOR_VERSION_10));
+  TEST(!mainnet.heatwaveRefusalActive(1040000, BLOCK_MAJOR_VERSION_11));
   TEST(!mainnet.heatwaveRefusalActive(mainnet.upgradeHeight(BLOCK_MAJOR_VERSION_11), BLOCK_MAJOR_VERSION_11));
 }
 

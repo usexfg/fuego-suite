@@ -9055,3 +9055,4 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | G10 | Test that the signer refuses to sign again once its nonce is marked used, with the nonce still in memory | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
 | G11 | `/find_swap_payment` scans run in slices of about 10 ms and one address waits 99 times the time its last scan took before the next; the swap daemon waits and asks again. Measured before: 2.8 ms per 1000 near-empty blocks, 10 allowed per second. Docs: the node operator sees the note keys | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
 | G12 | Test that the claim pays the fee and splits the amount exactly as the wallet's own fee function does for the same amount. It already did, so the fee is unchanged | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
+| G13 | Owner decision: `V10_HEATWAVE_REFUSAL_HEIGHT` on mainnet is 1,040,000 | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |

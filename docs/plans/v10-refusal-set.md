@@ -83,7 +83,7 @@ Swap escrow input and output types, tags 0x1D and 0xFF (AuntPoL and treasury), a
 
 ## Activation
 
-`V10_HEATWAVE_REFUSAL_HEIGHT` (`CryptoNoteConfig.h`, `Currency::v10HeatwaveRefusalHeight`): mainnet 1,036,000; testnet 28 (inside the v10 range 26 to 30). `Currency::heatwaveRefusalActive(height, majorVersion)` is true when `height >= V10_HEATWAVE_REFUSAL_HEIGHT` and the major version is below 11. Block validation, the coinbase check, the first-transaction balance check, the pool and the pool-load filter all call it, so they cannot drift. Below the height, behaviour is that of 1.10.12.
+`V10_HEATWAVE_REFUSAL_HEIGHT` (`CryptoNoteConfig.h`, `Currency::v10HeatwaveRefusalHeight`): mainnet 1,040,000; testnet 28 (inside the v10 range 26 to 30). `Currency::heatwaveRefusalActive(height, majorVersion)` is true when `height >= V10_HEATWAVE_REFUSAL_HEIGHT` and the major version is below 11. Block validation, the coinbase check, the first-transaction balance check, the pool and the pool-load filter all call it, so they cannot drift. Below the height, behaviour is that of 1.10.12.
 
 ## Predicate
 

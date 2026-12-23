@@ -708,6 +708,7 @@ bool core::add_new_tx(const Transaction& tx, const Crypto::Hash& tx_hash, size_t
 
 bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficulty_type& diffic, uint32_t& height, const BinaryArray& ex_nonce) {
   size_t median_size;
+  size_t maxCumulativeSize;
   uint64_t already_generated_coins;
   uint64_t remint = 0;
   TransactionExtraMinerBasketVote fciVote{};
@@ -797,15 +798,15 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
       }
     }
 //
-    median_size = m_blockchain.getCurrentCumulativeBlocksizeLimit() / 2;
+    m_blockchain.templateSizes(median_size, maxCumulativeSize);
     already_generated_coins = m_blockchain.getCoinsInCirculation();
   }
 
   size_t txs_size;
   uint64_t fee;
-  if (!m_mempool.fill_block_template(b, median_size, m_currency.maxBlockCumulativeSize(height), already_generated_coins, txs_size, fee, height)) {
+  if (!m_mempool.fill_block_template(b, median_size, maxCumulativeSize, already_generated_coins, txs_size, fee, height)) {
     logger(ERROR, BRIGHT_RED) << "fill_block_template failed - median_size=" << median_size
-      << ", max_block_size=" << m_currency.maxBlockCumulativeSize(height)
+      << ", max_block_size=" << maxCumulativeSize
       << ", already_generated_coins=" << already_generated_coins;
     return false;
   }

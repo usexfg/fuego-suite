@@ -97,7 +97,9 @@ namespace CryptoNote {
     virtual bool checkTransactionSettlement(const CryptoNote::Transaction& tx, uint64_t& fee) override;
     virtual bool aliasTagsCannotApply(const CryptoNote::Transaction& tx) override;
     virtual uint64_t blockMintCapHeat() override;
-    virtual bool outputsValidForBlock(const CryptoNote::Transaction& tx, uint32_t height, uint8_t blockMajorVersion) override;
+    virtual bool outputsValidForBlock(const CryptoNote::Transaction& tx, uint32_t height, uint8_t blockMajorVersion,
+                                      std::optional<bool>& keysArePrimeOrder) override;
+    virtual bool templateSizes(size_t& medianSize, size_t& maxCumulativeSize) override;
     virtual uint64_t nextBlockMinimumFee(size_t outputCount) override;
     virtual uint8_t nextBlockMajorVersion() override;
     virtual bool legacySpendFitsBesides(const CryptoNote::Transaction& tx, const SpendTally& pending) override;
@@ -968,7 +970,8 @@ namespace CryptoNote {
     // (which keys off block.bl.majorVersion) treats as v10. That is the same
     // validation-vs-settlement divergence the CD-interest off-by-one caused, one
     // function over on the same block loop.
-    bool check_tx_outputs(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion = 0) const;
+    bool check_tx_outputs(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion = 0,
+                          std::optional<bool>* keysArePrimeOrder = nullptr) const;
     const TransactionEntry& transactionByIndex(TxIndex index);
     bool pushBlock(const Block &blockData, const Crypto::Hash &id, block_verification_context &bvc, uint32_t height);
      bool pushBlock(const Block &blockData, const std::vector<Transaction> &transactions, const Crypto::Hash &id, block_verification_context &bvc, uint32_t height);

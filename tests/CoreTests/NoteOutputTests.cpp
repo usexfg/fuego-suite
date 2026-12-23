@@ -339,7 +339,7 @@ void testNotesAreAcceptedAtV11InPoolTemplateAndBlock() {
 
   const Transaction tx = spendPayingTermOutput(node, source, BLOCK_MAJOR_VERSION_11, TermOutputKind::Note);
   TEST(templateIncludes(node, tx, BLOCK_MAJOR_VERSION_11));
-  TEST(node.chain().outputsValidForBlock(tx, node.height(), BLOCK_MAJOR_VERSION_11));
+  TEST(node.chain().check_tx_outputs(tx, node.height(), BLOCK_MAJOR_VERSION_11));
   TEST(node.poolAccepts(tx));
   TEST(node.mineNext());
   TEST(node.chain().haveTransaction(getObjectHash(tx)));
@@ -442,7 +442,7 @@ void testUnknownSchemeIsRefusedAtV11ByTheLayersBelowParsing() {
 
     uint32_t height = node.height();
     TEST_NAMED("semantic", !node.daemonCore->check_tx_semantic(tx, false, height, BLOCK_MAJOR_VERSION_11));
-    TEST_NAMED("shared output rule", !node.chain().outputsValidForBlock(tx, height, BLOCK_MAJOR_VERSION_11));
+    TEST_NAMED("shared output rule", !node.chain().check_tx_outputs(tx, height, BLOCK_MAJOR_VERSION_11));
     TEST_NAMED("template", !templateIncludes(node, tx, BLOCK_MAJOR_VERSION_11));
     Block rejected;
     const uint32_t heightBefore = node.height();
@@ -557,7 +557,7 @@ void expectRetiredTypeRefusedOnEveryPath(TestNode& node, const char* label, cons
 
   TEST_NAMED(label, !templateIncludes(node, tx, BLOCK_MAJOR_VERSION_11));
   const size_t chainMarks = occurrences(node, RETIRED_CHAIN_LOG_MARK);
-  TEST_NAMED(label, !node.chain().outputsValidForBlock(tx, node.height(), BLOCK_MAJOR_VERSION_11));
+  TEST_NAMED(label, !node.chain().check_tx_outputs(tx, node.height(), BLOCK_MAJOR_VERSION_11));
   TEST_NAMED(label, occurrences(node, RETIRED_CHAIN_LOG_MARK) == chainMarks + 1);
   const uint32_t heightBefore = node.height();
   Block rejected;

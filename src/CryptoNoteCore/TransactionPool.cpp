@@ -411,6 +411,17 @@ namespace CryptoNote
       return false;
     }
 
+    // No block template can take a transaction over this limit.
+    size_t medianSize = 0;
+    size_t maxCumulativeSize = 0;
+    if (!keptByBlock && m_validator.templateSizes(medianSize, maxCumulativeSize) &&
+        blobSize > templateSizeLimit(fee, medianSize, maxCumulativeSize, m_currency.minerTxBlobReservedSize()))
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "tx " << id << " too big for a block template, rejected";
+      tvc.m_verification_failed = true;
+      return false;
+    }
+
     //check key images for transaction if it is not kept by block
     if (!keptByBlock)
     {
@@ -476,6 +487,11 @@ namespace CryptoNote
 
       txd.maxUsedBlock = maxUsedBlock;
       txd.lastFailedBlock.clear();
+      // Admission judged the outputs by the next block's rules, keys included.
+      if (!keptByBlock && inputsValid && m_validator.nextBlockMajorVersion() >= BLOCK_MAJOR_VERSION_11)
+      {
+        txd.keysArePrimeOrder = true;
+      }
 
       auto txd_p = m_transactions.insert(std::move(txd));
       if (!(txd_p.second))
@@ -689,6 +705,15 @@ namespace CryptoNote
     return ss.str();
   }
   //---------------------------------------------------------------------------------
+  size_t tx_memory_pool::templateSizeLimit(uint64_t fee, size_t medianSize, size_t maxCumulativeSize, size_t coinbaseReserve)
+  {
+    if (fee == 0)
+    {
+      return medianSize;
+    }
+    return std::min((125 * medianSize) / 100 - coinbaseReserve, maxCumulativeSize);
+  }
+  //---------------------------------------------------------------------------------
   bool tx_memory_pool::fill_block_template(
       Block &bl,
       size_t median_size,
@@ -701,9 +726,6 @@ namespace CryptoNote
     std::lock_guard<std::recursive_mutex> lock(m_transactions_lock);
     total_size = 0;
     fee = 0;
-    size_t max_total_size = (125 * median_size) / 100 - m_currency.minerTxBlobReservedSize();
-    max_total_size = std::min(max_total_size, maxCumulativeSize);
-
     BlockTemplate blockTemplate;
 
     bool reservesMoved = false;
@@ -757,6 +779,13 @@ namespace CryptoNote
         logger(DEBUGGING) << "Transaction " << txd.id << " pays less than the next block's minimum fee and will not be included in the block template";
         continue;
       }
+      // Size limits first.
+      const size_t blockSizeLimit =
+          templateSizeLimit(txFee, median_size, maxCumulativeSize, m_currency.minerTxBlobReservedSize());
+      if (blockSizeLimit < total_size + txd.blobSize)
+      {
+        continue;
+      }
       // A tx admitted inside the F8 grace window may lack the janus base the
       // template's height now requires.
       if (!validateSubaddressTxExtra(txd.tx, bl.majorVersion, m_currency.janusBaseRequiredAtHeight(height), nullptr))
@@ -764,7 +793,7 @@ namespace CryptoNote
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer meets the subaddress extra rules and will not be included in the block template";
         continue;
       }
-      if (!m_validator.outputsValidForBlock(txd.tx, height, bl.majorVersion))
+      if (!m_validator.outputsValidForBlock(txd.tx, height, bl.majorVersion, txd.keysArePrimeOrder))
       {
         logger(DEBUGGING) << "Transaction " << txd.id << " no longer meets the output rules and will not be included in the block template";
         continue;
@@ -789,12 +818,6 @@ namespace CryptoNote
           (touch.hasDeposit && (depositIds.count(touch.depositId) ||
                                 depositIds.size() >= parameters::LIMIT_DEPOSITS_MAX_PER_BLOCK)) ||
           (touch.hasWithdraw && withdrawIds.count(touch.withdrawId)) || claimsAliasTakenInTemplate(touch))
-      {
-        continue;
-      }
-
-      size_t blockSizeLimit = (txFee == 0) ? median_size : max_total_size;
-      if (blockSizeLimit < total_size + txd.blobSize)
       {
         continue;
       }

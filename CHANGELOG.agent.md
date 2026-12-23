@@ -200,6 +200,17 @@ Assumptions:
 | All tasks done | Task 5 open | Claude Sonnet 5.6 (Thread OF), 2026-12-22 |
 
 ---
+## Guardian findings on the v11 ring, key and CD rules
+
+**Started**: 2026-12-23
+**Agent**: Claude Sonnet 5.6 (Thread OF)
+**Status**: IN PROGRESS (local commits, not pushed)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | The block template applies its size and fee limits before its other checks; a transaction's key check is done once and kept with its pool entry; the pool refuses at admission a transaction no template can take, by the same limit function (`templateSizeLimit`). Tests in `output_key_tests`; 4 of 4 mutants caught | Claude Sonnet 5.6 (Thread OF) | 2026-12-23 | DONE |
+
+---
 ## SLH-DSA signatures for positions (spec 2026-12-22, step 1)
 
 **Started**: 2026-12-22

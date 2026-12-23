@@ -2131,9 +2131,7 @@ static bool keyOutputsAreDistinct(const CryptoNote::Transaction& tx) {
   return true;
 }
 
-// From v11 every key an output carries is a point of the prime-order subgroup.
-static bool outputKeysAreValid(const CryptoNote::TransactionPrefix& tx, uint8_t blockMajorVersion) {
-  if (blockMajorVersion < CryptoNote::BLOCK_MAJOR_VERSION_11) return true;
+static bool outputKeysArePrimeOrder(const CryptoNote::TransactionPrefix& tx) {
   for (const CryptoNote::TransactionOutput& out : tx.outputs) {
     std::vector<Crypto::PublicKey> keys;
     if (const auto* key = boost::get<CryptoNote::KeyOutput>(&out.target)) {
@@ -2157,6 +2155,16 @@ static bool outputKeysAreValid(const CryptoNote::TransactionPrefix& tx, uint8_t 
     }
   }
   return true;
+}
+
+// From v11 every key an output carries is a point of the prime-order subgroup.
+static bool outputKeysAreValid(const CryptoNote::TransactionPrefix& tx, uint8_t blockMajorVersion,
+                               std::optional<bool>* known = nullptr) {
+  if (blockMajorVersion < CryptoNote::BLOCK_MAJOR_VERSION_11) return true;
+  if (known != nullptr && known->has_value()) return **known;
+  const bool valid = outputKeysArePrimeOrder(tx);
+  if (known != nullptr) *known = valid;
+  return valid;
 }
 
 static bool paysOnlyKeyOutputs(const CryptoNote::Transaction& tx) {
@@ -3951,7 +3959,8 @@ void CryptoNote::Blockchain::mintVaultChangeUtxo(const VaultUtxoSet::SpendResult
                     << " (surplus of spent UTXO " << spendResult.changeSourceIndex << ")";
 }
 
-bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion) const {
+bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion,
+                                              std::optional<bool>* keysArePrimeOrder) const {
   // Resolve the rule set ONCE from the consensus authority when the caller did not
   // supply the block's own version. getBlockMajorVersionForHeight uses `height >`;
   // the old inline `height >= upgradeHeight(V11)` disagreed with it at exactly the
@@ -3963,7 +3972,7 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
     logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " pays two outputs to one key";
     return false;
   }
-  if (!outputKeysAreValid(tx, majorVersion)) {
+  if (!outputKeysAreValid(tx, majorVersion, keysArePrimeOrder)) {
     logger(INFO, BRIGHT_WHITE) << getObjectHash(tx) << " has an output key outside the prime-order subgroup";
     return false;
   }
@@ -9607,8 +9616,16 @@ void CryptoNote::Blockchain::unrecordRemint(uint32_t height) {
   m_remintByHeight.erase(it);
 }
 
-bool CryptoNote::Blockchain::outputsValidForBlock(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion) {
-  return check_tx_outputs(tx, height, blockMajorVersion);
+bool CryptoNote::Blockchain::outputsValidForBlock(const Transaction& tx, uint32_t height, uint8_t blockMajorVersion,
+                                                  std::optional<bool>& keysArePrimeOrder) {
+  return check_tx_outputs(tx, height, blockMajorVersion, &keysArePrimeOrder);
+}
+
+bool CryptoNote::Blockchain::templateSizes(size_t& medianSize, size_t& maxCumulativeSize) {
+  std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+  medianSize = getCurrentCumulativeBlocksizeLimit() / 2;
+  maxCumulativeSize = m_currency.maxBlockCumulativeSize(m_blocks.size());
+  return true;
 }
 
 // From v11 a block enforces the minimum fee itself; before, only the pool did.

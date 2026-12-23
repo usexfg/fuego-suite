@@ -18,6 +18,7 @@
 #pragma once
 
 #include <list>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -110,6 +111,9 @@ namespace CryptoNote {
     void unlock() const;
     std::unique_lock<std::recursive_mutex> obtainGuard() const;
 
+    // The most bytes the template's transactions may total when this one joins.
+    static size_t templateSizeLimit(uint64_t fee, size_t medianSize, size_t maxCumulativeSize, size_t coinbaseReserve);
+
     bool fill_block_template(Block &bl, size_t median_size, size_t maxCumulativeSize, uint64_t already_generated_coins, size_t &total_size, uint64_t &fee, uint32_t& height);
 
     void get_transactions(std::list<Transaction>& txs) const;
@@ -150,6 +154,8 @@ namespace CryptoNote {
       uint64_t fee;
       bool keptByBlock;
       time_t receiveTime;
+      // Not stored: computed again after a restart.
+      mutable std::optional<bool> keysArePrimeOrder;
     };
 
   private:

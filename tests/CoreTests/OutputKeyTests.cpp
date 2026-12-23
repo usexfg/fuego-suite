@@ -171,9 +171,100 @@ void testDevFundKeyAndCost() {
   printf("prime-order check: %lld us each\n", static_cast<long long>(micros / CHECKS));
 }
 
+// A payment of `outputs` notes, funded from coinbase outputs from block `source` on.
+Transaction manyOutputs(TestNode& node, size_t outputs, uint32_t& source) {
+  constexpr uint64_t NOTE = 1000;
+  const uint64_t needed = NOTE * outputs + node.currency.minimumFee(V11, outputs + 16);
+  std::vector<TransactionSourceEntry> sources;
+  for (uint64_t total = 0; total < needed; ++source) {
+    const SpendableOutput spendable = node.largestCoinbaseOutputOfBlock(source);
+    sources.push_back(spendable.source);
+    total += spendable.amount;
+  }
+  std::vector<TransactionDestinationEntry> destinations(outputs, TransactionDestinationEntry(NOTE, node.minerAddress()));
+  Transaction tx;
+  Crypto::SecretKey txSecret;
+  constructTransaction(node.minerAccount.getAccountKeys(), sources, destinations, {}, tx, 0, node.log, txSecret);
+  return tx;
+}
+
+double templateMillis(TestNode& node, Block& block) {
+  const auto start = std::chrono::steady_clock::now();
+  block = node.nextTemplate();
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+bool holds(const Block& block, const Transaction& tx) {
+  return std::find(block.transactionHashes.begin(), block.transactionHashes.end(), getObjectHash(tx)) !=
+         block.transactionHashes.end();
+}
+
+void addToPool(TestNode& node, const Transaction& tx) {
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  node.daemonCore->handle_incoming_tx(toBinaryArray(tx), tvc, true, 0);
+}
+
+constexpr double TEMPLATE_MILLIS = 100;
+constexpr size_t TOO_MANY_OUTPUTS = 24000;
+constexpr size_t MOST_OUTPUTS = 15000;
+
+// A template checks the keys of the transactions it has room for, each of them once.
+void testTemplateKeyChecks() {
+  Block block;
+  {
+    TestNode node(V11_HEIGHT);
+    TEST(node.mineUpTo(200));
+    uint32_t source = 1;
+    std::vector<Transaction> large;
+    for (int i = 0; i < 4; ++i) large.push_back(manyOutputs(node, TOO_MANY_OUTPUTS, source));
+    printf("%zu bytes for %zu outputs\n", toBinaryArray(large[0]).size(), large[0].outputs.size());
+    for (const Transaction& tx : large) {
+      node.logText.str("");
+      TEST(!node.poolAccepts(tx));
+      TEST(node.logHolds("too big for a block template"));
+    }
+    TEST(node.daemonCore->get_pool_transactions_count() == 0);
+    for (const Transaction& tx : large) addToPool(node, tx);
+    TEST(node.daemonCore->get_pool_transactions_count() == large.size());
+    const double millis = templateMillis(node, block);
+    printf("template beside 4 large transactions: %.0f ms\n", millis);
+    TEST(millis < TEMPLATE_MILLIS);
+    TEST(block.transactionHashes.empty());
+  }
+  {
+    TestNode node(V11_HEIGHT);
+    TEST(node.mineUpTo(200));
+    uint32_t source = 1;
+    std::vector<Transaction> fitting;
+    for (int i = 0; i < 4; ++i) fitting.push_back(manyOutputs(node, MOST_OUTPUTS, source));
+    printf("%zu bytes for %zu outputs\n", toBinaryArray(fitting[0]).size(), fitting[0].outputs.size());
+    for (const Transaction& tx : fitting) TEST(node.poolAccepts(tx));
+    for (int i = 0; i < 2; ++i) {
+      const double millis = templateMillis(node, block);
+      printf("template over 4 admitted transactions: %.0f ms\n", millis);
+      TEST(millis < TEMPLATE_MILLIS);
+      TEST(block.transactionHashes.size() == 1);
+    }
+  }
+  {
+    TestNode node(V11_HEIGHT);
+    TEST(node.mineUpTo(200));
+    uint32_t source = 1;
+    const Transaction large = manyOutputs(node, MOST_OUTPUTS, source);
+    addToPool(node, large);
+    const double first = templateMillis(node, block);
+    TEST(holds(block, large));
+    const double second = templateMillis(node, block);
+    TEST(holds(block, large));
+    printf("template with a large transaction: %.0f ms, then %.0f ms\n", first, second);
+    TEST(second < TEMPLATE_MILLIS);
+  }
+}
+
 }  // namespace
 
 int main() {
+  testTemplateKeyChecks();
   testBlocksPoolAndTemplateAtTheFork();
   testEveryOutputType();
   testDevFundKeyAndCost();

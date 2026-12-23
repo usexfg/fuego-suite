@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "CryptoNoteBasic.h"
 #include "LegacySpendCap.h"
 
@@ -67,7 +69,13 @@ namespace CryptoNote {
     virtual bool aliasTagsCannotApply(const CryptoNote::Transaction& tx) { return false; }
     // Output rules of the block being built: a tx admitted under an earlier
     // version, or through keptByBlock, can fail them at the template height.
-    virtual bool outputsValidForBlock(const CryptoNote::Transaction& tx, uint32_t height, uint8_t blockMajorVersion) { return true; }
+    // `keysArePrimeOrder` is the caller's cache for the transaction's key check,
+    // which no height or version changes.
+    virtual bool outputsValidForBlock(const CryptoNote::Transaction& tx, uint32_t height, uint8_t blockMajorVersion,
+                                      std::optional<bool>& keysArePrimeOrder) { return true; }
+    // The median block size and the size cap the next block template works
+    // with. False when there is no chain to take them from.
+    virtual bool templateSizes(size_t& medianSize, size_t& maxCumulativeSize) { return false; }
     // From v11 a ring index holds at most as many spent key images as it has
     // outputs a ring can spend. True when tx still fits the next block beside
     // the chain and `pending`, the spends of transactions the block template

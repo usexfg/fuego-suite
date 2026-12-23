@@ -72,4 +72,29 @@ bool timelockOrderingOk(SwapPair pair,
   return xfgDeadlineMs >= ctrDeadlineMs + marginMs;
 }
 
+std::string notePairRefusal(SwapPair pair, uint64_t requiredConfirmations) {
+  uint64_t blocks = 0;
+  const uint64_t blockMs = maxMsPerBlock(pair);
+  if (blockMs == 0 || !minimumCounterpartyWindowBlocks(pair, requiredConfirmations, blocks))
+    return "the pair's block times are unknown";
+  if (blocks <= NOTE_MAX_COUNTER_LOCK_MS / blockMs) return "";
+  const uint64_t tenthsOfHours = (blocks * blockMs + 359999) / 360000;
+  return std::string(swapPairToString(pair)) + " needs a counterparty lock of " + std::to_string(blocks) +
+         " blocks, up to " + std::to_string(tenthsOfHours / 10) + "." + std::to_string(tenthsOfHours % 10) +
+         " hours, and a lock may run for at most 12";
+}
+
+std::string noteTimelockRefusal(SwapPair pair,
+                                uint64_t xfgCurrentHeight,
+                                uint64_t xfgTimeoutHeight,
+                                uint64_t ctrCurrentHeight,
+                                uint64_t ctrTimeoutHeight) {
+  if (!timelockOrderingOk(pair, xfgCurrentHeight, xfgTimeoutHeight, ctrCurrentHeight, ctrTimeoutHeight,
+                          NOTE_LOCK_MARGIN_BLOCKS * CryptoNote::parameters::DIFFICULTY_TARGET))
+    return "not enough time is left for a lock";
+  if (ctrTimeoutHeight - ctrCurrentHeight > NOTE_MAX_COUNTER_LOCK_MS / maxMsPerBlock(pair))
+    return "the counterparty lock would run for more than 12 hours";
+  return "";
+}
+
 } // namespace XfgSwap

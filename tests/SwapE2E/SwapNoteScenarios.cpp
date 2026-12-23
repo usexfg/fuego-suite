@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -859,8 +860,11 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
             lockRefusal([](SwapParams& p) { p.noteEscrow.notes[0].peerResponseReceived = false; }));
   EXPECT_EQ("not enough time is left for a lock",
             lockRefusal([](SwapParams& p) { p.ctrTimeoutBlock = kCounterHeight + 1000000; }));
+  EXPECT_EQ("the counterparty lock would run for more than 12 hours",
+            lockRefusal([](SwapParams& p) { p.ctrTimeoutBlock = kCounterHeight + 3601; }));
+  EXPECT_EQ("", lockRefusal([](SwapParams& p) { p.ctrTimeoutBlock = kCounterHeight + 3600; }));
   EXPECT_EQ("not enough time is left for a lock", lockRefusal([&](SwapParams& p) {
-              p.noteEscrow.refundHeight = height() + 25;
+              p.noteEscrow.refundHeight = height() + 60;
               p.xfgTimeoutHeight = p.noteEscrow.refundHeight;
             }));
   EXPECT_EQ(0u, chain.lockCalls);
@@ -900,14 +904,18 @@ TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {
       << describe(swapId);
   const uint32_t refundHeight = record(bob, swapId).params().xfgTimeoutHeight;
   edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
-  ASSERT_LT(height(), refundHeight - 30);
-  mine(refundHeight - 30 - height());
+  ASSERT_LT(height(), refundHeight - 60);
+  mine(refundHeight - 60 - height());
   EXPECT_FALSE(bob.daemon->refund(swapId)) << "a refund after the counterparty leg was claimed";
   edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = false; });
   for (int i = 0; i < 6; ++i) tick(bob, swapId);
   EXPECT_EQ(0u, chain.claimCalls) << "claimed with no time left for the claimer";
+  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
+  for (int i = 0; i < 6; ++i) tick(bob, swapId);
+  EXPECT_EQ(0u, chain.claimCalls) << "a noted claim was sent again with no time left for the claimer";
+  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = false; });
 
-  mine(30);
+  mine(60);
   edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
   EXPECT_FALSE(bob.daemon->refund(swapId));
   EXPECT_TRUE(record(bob, swapId).params().escrowRefundTxHex.empty());
@@ -918,6 +926,61 @@ TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {
   }
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
   EXPECT_EQ(0u, chain.claimCalls);
+}
+
+TEST_F(SwapNoteScenario, ASwapWhoseCounterpartyLockWouldRunTooLongIsNeverFunded) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'e');
+  createSwap(swapId, kSwapAmount, height() + 400);
+  for (Party* party : {&alice, &bob}) {
+    edit(*party, swapId, [](SwapParams& p) { p.ctrTimeoutBlock = kCounterHeight + 3601; });
+  }
+  const uint64_t before = balance(*bob.wallet);
+  for (int i = 0; i < 10; ++i) turn(swapId);
+  EXPECT_FALSE(record(bob, swapId).params().noteEscrow.notes.empty());
+  EXPECT_EQ(0u, record(bob, swapId).params().noteEscrow.fundingIntentHeight);
+  EXPECT_EQ(before, balance(*bob.wallet));
+}
+
+TEST(NoteTimelock, DefaultWindowsForTheMainPairsLeaveRoomToSpare) {
+  const uint64_t refundBlocks = 180;
+  for (SwapPair pair : {SwapPair::BTC, SwapPair::LTC, SwapPair::ETH}) {
+    const uint64_t ctrBlocks = NOTE_DEFAULT_COUNTER_LOCK_MS / maxMsPerBlock(pair);
+    uint64_t minimum = 0;
+    ASSERT_TRUE(minimumCounterpartyWindowBlocks(pair, 6, minimum));
+    EXPECT_GE(ctrBlocks, minimum + minimum / 2) << swapPairToString(pair);
+    EXPECT_EQ("", notePairRefusal(pair, 6));
+    EXPECT_EQ("", noteTimelockRefusal(pair, 1000, 1000 + refundBlocks - 40, 5000, 5000 + ctrBlocks));
+    EXPECT_LT(ctrBlocks * maxMsPerBlock(pair), NOTE_MAX_COUNTER_LOCK_MS);
+  }
+}
+
+TEST(NoteTimelock, BothBoundsHoldAtTheirExactEdges) {
+  EXPECT_EQ("", noteTimelockRefusal(SwapPair::BTC, 1000, 1000 + 105, 5000, 5000 + 36));
+  EXPECT_EQ("not enough time is left for a lock",
+            noteTimelockRefusal(SwapPair::BTC, 1000, 1000 + 104, 5000, 5000 + 36));
+  EXPECT_EQ("", noteTimelockRefusal(SwapPair::BTC, 1000, 3000, 5000, 5000 + 72));
+  EXPECT_EQ("the counterparty lock would run for more than 12 hours",
+            noteTimelockRefusal(SwapPair::BTC, 1000, 3000, 5000, 5000 + 73));
+}
+
+TEST(NoteTimelock, LongWindowsWithLittleToSpareAreRefused) {
+  EXPECT_NE("", noteTimelockRefusal(SwapPair::BTC, 1000, 1000 + 210, 5000, 5000 + 144)) << "XFG 28 h against BTC 24 h";
+  EXPECT_NE("", noteTimelockRefusal(SwapPair::BTC, 1000, 1000 + 1290, 5000, 5000 + 1008)) << "a week plus 4 h";
+}
+
+TEST(NoteTimelock, OnlyPairsWhoseShortestWindowIsOverTwelveHoursAreRefused) {
+  std::set<std::string> refused;
+  for (int id = 0; id <= 41; ++id) {
+    const auto* descriptor = swapPairDescriptor(static_cast<SwapPair>(id));
+    if (!descriptor || (descriptor->support != SwapPairSupport::ACTIVE &&
+                        descriptor->support != SwapPairSupport::ADAPTER &&
+                        descriptor->support != SwapPairSupport::GATED))
+      continue;
+    if (!notePairRefusal(static_cast<SwapPair>(id), 6).empty()) refused.insert(descriptor->key);
+  }
+  EXPECT_EQ((std::set<std::string>{"doma", "scroll"}), refused);
 }
 
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
@@ -1549,6 +1612,10 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
   const Common::JsonValue unfair = call(0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount * 3) + "}");
   EXPECT_TRUE(unfair.contains("error")) << "a rate three times off the price was accepted: " << unfair.toString();
 
+  const Common::JsonValue tooLong = call(0, "initiate_swap",
+                                        "{\"pair\":\"doma\"," + terms("bob", 1, kSwapAmount).substr(13) + "}");
+  EXPECT_NE(std::string::npos, tooLong.toString().find("at most 12")) << tooLong.toString();
+
   const Common::JsonValue overUpgrade =
       call(0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount) + ",\"xfg_timeout_height\":1200}");
   EXPECT_TRUE(overUpgrade.contains("error")) << "a swap across an upgrade was started: " << overUpgrade.toString();
@@ -1557,6 +1624,8 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
   ASSERT_TRUE(started.contains("result")) << started.toString();
   const std::string swapId = started("result")("swap_id").getString();
   const std::string makerKey = started("result")("our_swap_pubkey").getString();
+  EXPECT_EQ(static_cast<int64_t>(kCounterHeight + 3000), started("result")("ctr_timeout_block").getInteger())
+      << "the default counterparty window is not ten hours";
   mine(1);
 
   const std::string join = "{" + terms("alice", 0, kSwapAmount) + ",\"swap_id\":\"" + swapId +

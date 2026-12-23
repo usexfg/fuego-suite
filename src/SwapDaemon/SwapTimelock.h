@@ -10,6 +10,7 @@
 
 #include "SwapTypes.h"
 #include <cstdint>
+#include <string>
 
 namespace XfgSwap {
 
@@ -17,6 +18,15 @@ namespace XfgSwap {
 constexpr uint64_t DEFAULT_SAFETY_MARGIN_SEC = 3600;
 constexpr uint64_t MIN_CLAIM_RUNWAY_MS = 3600ULL * 1000ULL;
 constexpr uint64_t MIN_CLAIM_RUNWAY_BLOCKS = 30;
+
+// A note escrow lock needs this much XFG time left beyond the counterparty
+// timeout, and the seller claims the counterparty leg only while at least this
+// many XFG blocks remain.
+constexpr uint64_t NOTE_LOCK_MARGIN_BLOCKS = 60;
+// Longest a counterparty lock may still have to run when it is made, counted at
+// the pair's slowest catalog block time.
+constexpr uint64_t NOTE_MAX_COUNTER_LOCK_MS = 12ULL * 3600ULL * 1000ULL;
+constexpr uint64_t NOTE_DEFAULT_COUNTER_LOCK_MS = 10ULL * 3600ULL * 1000ULL;
 
 // Conservative block-interval bounds in milliseconds.  The minimum is used
 // when converting a required claim runway into blocks; the maximum is used
@@ -45,5 +55,15 @@ bool timelockOrderingOk(SwapPair pair,
                         uint64_t ctrCurrentHeight,
                         uint64_t ctrTimeoutHeight,
                         uint64_t marginSec = DEFAULT_SAFETY_MARGIN_SEC);
+
+// Empty when the pair's shortest claimable window fits the longest lock allowed.
+std::string notePairRefusal(SwapPair pair, uint64_t requiredConfirmations);
+
+// Empty when a counterparty lock made now would satisfy both bounds above.
+std::string noteTimelockRefusal(SwapPair pair,
+                                uint64_t xfgCurrentHeight,
+                                uint64_t xfgTimeoutHeight,
+                                uint64_t ctrCurrentHeight,
+                                uint64_t ctrTimeoutHeight);
 
 } // namespace XfgSwap

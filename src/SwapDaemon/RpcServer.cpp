@@ -15,6 +15,7 @@
 #include "SwapFee.h"
 #include "RpcServer.h"
 #include "SwapDaemon.h"
+#include "SwapTimelock.h"
 #include "SwapTypes.h"
 #include "Common/JsonValue.h"
 #include "Common/StringTools.h"
@@ -434,6 +435,11 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
     if (!expectedPeerHex.empty() && expectedPeerHex.size() != 64) {
       return rpcError(-32602,
         "expected_peer_pubkey must be empty or 64-char hex Ed25519 pubkey of counterparty swap key");
+    }
+
+    const std::string pairRefusal = notePairRefusal(pair, 6);
+    if (!pairRefusal.empty()) {
+      return rpcError(-32602, pairRefusal);
     }
 
     SwapParams swapParams;

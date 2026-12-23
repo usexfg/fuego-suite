@@ -1029,6 +1029,8 @@ bool SwapDaemon::initiate(SwapParams& params) {
   {
     std::string refusal = newSwapRefusalFromNode();
     if (refusal.empty()) refusal = noteSwapAmountRefusal(params);
+    if (refusal.empty()) refusal = notePairRefusal(params.pair, params.requiredConfirmations
+                                                                    ? params.requiredConfirmations : 6);
     uint32_t height = 0;
     if (refusal.empty() && m_rpc.getHeight(height))
       refusal = upgradeRefusal(params.xfgTimeoutHeight ? params.xfgTimeoutHeight : height + 180);
@@ -1138,7 +1140,8 @@ bool SwapDaemon::initiate(SwapParams& params) {
         m_logger(Logging::ERROR) << "XFG timeout calculation overflow";
         return false;
       }
-      const uint64_t ctrWindowMs = (xfgBlocks * xfgBlockMs) / 2;
+      const uint64_t ctrWindowMs =
+          std::min<uint64_t>((xfgBlocks * xfgBlockMs) / 2, NOTE_DEFAULT_COUNTER_LOCK_MS);
       uint64_t ctrBlocks = ctrWindowMs / maxCtrBlockMs;
       ctrBlocks = std::max<uint64_t>(ctrBlocks, minimumCtrBlocks);
       if (ctrCurrentHeight > maxUint64 - ctrBlocks) {
@@ -1165,13 +1168,10 @@ bool SwapDaemon::initiate(SwapParams& params) {
         << "Counterparty timeout leaves less than the required confirmations plus 1h claim runway";
       return false;
     }
-    if (!timelockOrderingOk(params.pair, currentHeight, params.xfgTimeoutHeight,
-                             ctrCurrentHeight, params.ctrTimeoutBlock)) {
-      m_logger(Logging::ERROR)
-        << "Timelock ordering violation: XFG window ("
-        << (params.xfgTimeoutHeight - currentHeight) << " blocks) must outlast "
-        << swapPairToString(params.pair) << " timeout by >= "
-        << (DEFAULT_SAFETY_MARGIN_SEC / 3600) << "h in wall-clock";
+    const std::string timing = noteTimelockRefusal(params.pair, currentHeight, params.xfgTimeoutHeight,
+                                                   ctrCurrentHeight, params.ctrTimeoutBlock);
+    if (!timing.empty()) {
+      m_logger(Logging::ERROR) << "Cannot initiate new swap for " << swapPairToString(params.pair) << ": " << timing;
       return false;
     }
   }
@@ -1441,9 +1441,11 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
       m_logger(Logging::ERROR) << msg;
       return {false, msg};
     }
-    if (!timelockOrderingOk(params.pair, currentHeight, params.xfgTimeoutHeight,
-                             ctrCurrentHeight, params.ctrTimeoutBlock)) {
-      const std::string msg = "Timelock ordering violation: XFG window must outlast counterparty timeout";
+    std::string msg = notePairRefusal(params.pair, params.requiredConfirmations ? params.requiredConfirmations : 6);
+    if (msg.empty())
+      msg = noteTimelockRefusal(params.pair, currentHeight, params.xfgTimeoutHeight, ctrCurrentHeight,
+                                params.ctrTimeoutBlock);
+    if (!msg.empty()) {
       m_logger(Logging::ERROR) << msg;
       return {false, msg};
     }

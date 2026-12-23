@@ -50,7 +50,9 @@ The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TU
 - A fee payment that covers one swap still shows that swap's size. Round amounts make the size common, not secret.
 - Each buyer sees partial sums of the other swaps in the same fee payment, without which swaps they belong to.
 - Before the lock, the seller can have the notes back early only if the buyer gives the swap up (`refund`) and both daemons are online to co-sign. Otherwise the seller waits for the refund height. A refund made alone is visible on chain as a refund.
-- The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 30 Fuego blocks (about 4 hours) or less before the refund height.
+- The counterparty lock may have at most 12 hours left to run when it is made, and the XFG refund height must come at least 60 Fuego blocks (about 8 hours) after its timeout. Both daemons check this when the swap starts, before the seller funds, before the fee is paid and before the buyer locks. A seller who names no counterparty timeout gets 10 hours. With the 180-block refund height the daemon sets by default, that leaves about 6 hours of room.
+- Doma and Scroll cannot be swapped under these limits: their shortest lock can run for more than 12 hours at their slowest block time.
+- The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 60 Fuego blocks (about 8 hours) or less before the refund height.
 - Keep both daemons running until the swap ends.
 
 ## Network upgrades
@@ -75,7 +77,7 @@ For a counterparty lock:
 
 The protocol cannot repair these. Keep your daemon running while a swap is open.
 
-**You buy XFG and your daemon is off after the seller claims.** The seller's claim shows the secret you need. Your XFG notes wait for you, but the seller holds a refund key that the chain accepts from the refund height on. The released daemon never uses it after claiming. A changed one could, and would then have your coins and the XFG. The seller's daemon claims only while more than 30 blocks (about four hours) remain, so you can have that little time, less the confirmations your daemon waits for. Start your daemon and let it claim. If the refund height has passed, start it anyway: the notes are still yours if they are unspent.
+**You buy XFG and your daemon is off after the seller claims.** The seller's claim shows the secret you need. Your XFG notes wait for you, but the seller holds a refund key that the chain accepts from the refund height on. The released daemon never uses it after claiming. A changed one could, and would then have your coins and the XFG. The seller's daemon claims only while more than 60 blocks (about eight hours) remain, so you can have that little time, less the confirmations your daemon waits for. Start your daemon and let it claim. If the refund height has passed, start it anyway: the notes are still yours if they are unspent.
 
 **The XFG chain reorganises deeper than the confirmations.** This means more than 10 blocks are replaced.
 

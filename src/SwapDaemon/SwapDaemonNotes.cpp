@@ -350,9 +350,11 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
   uint32_t height = 0;
   uint64_t ctrHeight = 0;
   IChainClient* client = m_chainRegistry.getClient(params.pair);
-  if (!m_rpc.getHeight(height) || !client || !client->getCurrentHeight(ctrHeight) ||
-      !timelockOrderingOk(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock)) {
-    m_logger(ERROR) << "Swap " << swapId << ": not enough time left before the refund height; not funding";
+  if (!m_rpc.getHeight(height) || !client || !client->getCurrentHeight(ctrHeight)) return false;
+  const std::string timing =
+      noteTimelockRefusal(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock);
+  if (!timing.empty()) {
+    m_logger(ERROR) << "Swap " << swapId << ": not funding: " << timing;
     return false;
   }
   for (const NoteEscrowNote& entry : record.notes) {
@@ -550,10 +552,11 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   uint32_t height = 0;
   uint64_t ctrHeight = 0;
   IChainClient* client = m_chainRegistry.getClient(params.pair);
-  if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight) ||
-      !timelockOrderingOk(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock,
-                          MIN_CLAIM_RUNWAY_BLOCKS * CryptoNote::parameters::DIFFICULTY_TARGET))
-    return "not enough time is left for a lock";
+  if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight))
+    return "the chain heights are unknown";
+  const std::string timing =
+      noteTimelockRefusal(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock);
+  if (!timing.empty()) return timing;
   return noteFeeRefusal(params);
 }
 
@@ -591,6 +594,13 @@ bool SwapDaemon::payNoteSwapFees() {
       continue;
     SwapPayment payment;
     if (!noteSession(params, false).allPeerPresigsAccepted() || !findNotePayment(params, payment) || payment.inPool)
+      continue;
+    uint32_t height = 0;
+    uint64_t ctrHeight = 0;
+    IChainClient* client = m_chainRegistry.getClient(params.pair);
+    if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight) ||
+        !noteTimelockRefusal(params.pair, height, params.noteEscrow.refundHeight, ctrHeight,
+                             params.ctrTimeoutBlock).empty())
       continue;
     pressing = pressing || payment.confirmations >= FEE_BATCH_DUE_CONFIRMATIONS;
     due.push_back({swapId, {swapFeeId(swapId), swapProtocolFee(params.xfgAmount)}});
@@ -679,7 +689,7 @@ bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
     return sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) && m_db.saveSwap(sm);
   uint32_t height = 0;
   if (!m_rpc.getHeight(height) || params.noteEscrow.refundHeight <= height ||
-      params.noteEscrow.refundHeight - height <= MIN_CLAIM_RUNWAY_BLOCKS)
+      params.noteEscrow.refundHeight - height <= NOTE_LOCK_MARGIN_BLOCKS)
     return false;
   const std::string late = client->claimDeadlineError(terms);
   if (!late.empty()) {
@@ -847,7 +857,7 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     case SwapState::ADAPTOR_CTR_LOCKED:
     case SwapState::ADAPTOR_WAITING_SPV: {
       if (funder && !params.ctrClaimAttempted &&
-          (record.refundHeight <= height || record.refundHeight - height <= MIN_CLAIM_RUNWAY_BLOCKS)) {
+          (record.refundHeight <= height || record.refundHeight - height <= NOTE_LOCK_MARGIN_BLOCKS)) {
         m_logger(ERROR) << "Swap " << params.swapId
                         << ": too close to the refund height to claim the counterparty leg";
         return true;

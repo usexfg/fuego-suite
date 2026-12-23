@@ -538,7 +538,10 @@ namespace CryptoNote
       std::error_code nodeError;
 
       throwIfStopped();
-      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), deposit.height, deposit.term, decoys,
+      // Only a CD's interest claim needs members no younger than the deposit.
+      const uint32_t youngestMember = isCdCommitmentTerm(deposit.term) ? static_cast<uint32_t>(deposit.height) : 0;
+      m_node.getRandomCommitmentOutsForAmount(deposit.amount, m_currency.maxMixin(), youngestMember,
+        decoyRingTerm(deposit.term), decoys,
         [&requestFinished, &nodeError, this](std::error_code ec) {
           nodeError = ec;
           this->m_dispatcher.remoteSpawn(std::bind(asyncRequestCompletion, std::ref(requestFinished)));
@@ -1410,7 +1413,7 @@ namespace CryptoNote
         const uint32_t anyCreationHeight = 0;
         System::Event requestFinished(m_dispatcher);
         std::error_code nodeError;
-        m_node.getRandomCommitmentOutsForAmount(dep.amount, mixin, anyCreationHeight, dep.term, fetched,
+        m_node.getRandomCommitmentOutsForAmount(dep.amount, mixin, anyCreationHeight, decoyRingTerm(dep.term), fetched,
           [&requestFinished, &nodeError, this](std::error_code ec) {
             nodeError = ec;
             this->m_dispatcher.remoteSpawn(std::bind(asyncRequestCompletion, std::ref(requestFinished)));

@@ -2461,7 +2461,8 @@ void testPoolMarkerIsNoRingMemberForTransferOrSpend() {
 }
 
 // The node hands out only members a ring may hold: never a pool reserve, a
-// slashed or immature output, or a pre-v11 burn; with a term, only that term.
+// slashed or immature output, or a pre-v11 burn; with a note term, every output of its asset; with
+// a CD term, only that term.
 void testNodeDecoysAreRingValid() {
   TestChain t("node_decoys", true);
   TEST(t.ok);
@@ -2483,7 +2484,8 @@ void testNodeDecoysAreRingValid() {
   add(parameters::DEPOSIT_TERM_LP, firstHeatwaveHeight);            // 8 LP shares
   add(parameters::DIGM_TERM, firstHeatwaveHeight);                  // 9 disabled DIGM
 
-  TEST((VaultCoreTestAccess::nodeDecoyIndexes(t.chain, amount, parameters::HEAT_TERM) == std::vector<uint32_t>{0, 1}));
+  TEST((VaultCoreTestAccess::nodeDecoyIndexes(t.chain, amount, parameters::HEAT_TERM) == std::vector<uint32_t>{0, 1, 7}));
+  TEST((VaultCoreTestAccess::nodeDecoyIndexes(t.chain, amount, 1) == std::vector<uint32_t>{7}));
   TEST((VaultCoreTestAccess::nodeDecoyIndexes(t.chain, amount, parameters::DEPOSIT_TERM_LP) == std::vector<uint32_t>{8}));
   TEST((VaultCoreTestAccess::nodeDecoyIndexes(t.chain, amount, 0) == std::vector<uint32_t>{0, 1, 7, 8}));
 }

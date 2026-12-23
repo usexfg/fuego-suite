@@ -123,7 +123,7 @@ void testEveryOutputType() {
     TransactionOutputNote note;
     note.scheme = Crypto::SIGNATURE_SCHEME_ED25519;
     note.key = bad.key;
-    note.term = 0;
+    note.term = parameters::HEAT_TERM;
     TransactionOutputNote good = note;
     good.key = freshKey();
     TEST_NAMED(bad.name, !accepts(note, V11));

@@ -11,7 +11,7 @@ namespace CryptoNote {
 // Total on purpose: there is no "unrecognised term" result. Every finite term is a certificate
 // of deposit, and a CD is HEAT. A CD used to fall through to an XFG default, which made
 // inAssets.heat != outAssets.heat, so consensus rejected every HEAT CD ever built. Term 0 is
-// plain HEAT (check_tx_outputs admits it as such). A ring that mixes asset classes is rejected by
+// plain HEAT (check_tx_outputs refuses new ones from v11). A ring that mixes asset classes is rejected by
 // checkCommitmentSpendInput / checkCommitmentTransferInput, which is what makes classifying an
 // input by its first ring member exact.
 AssetType classifyCommitmentTermAsset(uint32_t term) {
@@ -32,6 +32,10 @@ bool isCdCommitmentTerm(uint32_t term) {
          term != parameters::DEPOSIT_TERM_LP &&
          term != parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG &&
          term != parameters::DIGM_TERM;
+}
+
+uint32_t decoyRingTerm(uint32_t term) {
+  return term == 0 ? parameters::HEAT_TERM : term;
 }
 
 bool isWalletHeatTerm(uint32_t term) {

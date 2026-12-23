@@ -3481,8 +3481,13 @@ bool CryptoNote::Blockchain::check_tx_input(const KeyInput& txin, const Crypto::
 // check_tx_input for KeyInput ring sigs.
 bool CryptoNote::Blockchain::ringMayHoldDecoy(const CommitmentOutputRef& ref, uint32_t ringTerm,
                                               uint32_t currentHeight) const {
+  // A note's ring is drawn from every output of its asset, which is what the ring minimum counts.
+  // A CD asks for its own term: an interest claim needs a ring of CDs only.
+  const bool otherRing = ringTerm != 0 && (isCdOutputTerm(ringTerm)
+      ? ref.term != ringTerm
+      : Currency::classifyCommitmentTermAsset(ref.term) != Currency::classifyCommitmentTermAsset(ringTerm));
   if (ref.isSlashed || ref.term == parameters::DEPOSIT_TERM_POOL_XFG || ref.term == parameters::DEPOSIT_TERM_POOL_HEAT ||
-      isUnspendableAfterHeatwave(ref) || (ringTerm != 0 && ref.term != ringTerm)) {
+      isUnspendableAfterHeatwave(ref) || otherRing) {
     return false;
   }
   if (!isCdOutputTerm(ref.term)) {
@@ -3996,7 +4001,7 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
   for (TransactionOutput out : tx.outputs) {
     if (isTermKeyOutput(out.target)) {
       // v11+: commitment-output terms must be one of the recognized classes —
-      // zero (plain HEAT), a CD term within [min, max], HEAT_TERM (mint), or a
+      // a CD term within [min, max], HEAT_TERM (a HEAT note), or a
       // protocol marker (LP / pool reserves / DIGM / swap receive / transfer).
       // Arbitrary terms are rejected so asset classification and lock
       // accounting cannot be spoofed.
@@ -4008,7 +4013,6 @@ bool CryptoNote::Blockchain::check_tx_outputs(const Transaction& tx, uint32_t he
       if (majorVersion >= BLOCK_MAJOR_VERSION_11) {
         const uint32_t term = commitment.term;
         bool validTerm =
-            (term == 0) ||
             (term == CryptoNote::parameters::HEAT_TERM) ||
             (term == CryptoNote::parameters::DIGM_TERM) ||
             (term == CryptoNote::parameters::DEPOSIT_TERM_SWAP_RECEIVE_XFG) ||

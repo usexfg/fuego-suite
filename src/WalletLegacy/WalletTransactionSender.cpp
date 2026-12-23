@@ -1884,8 +1884,9 @@ namespace CryptoNote
       const TransactionOutputInformation &transfer = context.commitmentTransfers[firstAttached + k];
       throwIf(transfer.type != TransactionTypes::OutputType::TermNote || transfer.amount != deposit.amount ||
               transfer.term != deposit.term, error::DEPOSIT_DOESNOT_EXIST);
-      const CommitmentRing ring{deposit.amount, deposit.term,
-                                capDecoysAtDepositHeight ? static_cast<uint32_t>(deposit.height) : 0};
+      const CommitmentRing ring{deposit.amount, decoyRingTerm(deposit.term),
+                                capDecoysAtDepositHeight && isCdCommitmentTerm(deposit.term)
+                                    ? static_cast<uint32_t>(deposit.height) : 0};
       context.commitmentRings.push_back(ring);
       rings.insert(ring);
     }

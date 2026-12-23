@@ -19,6 +19,9 @@ enum class AssetType : uint8_t {
     LP   = 2,
 };
 
+// The term a wallet names when it asks for ring members: term 0 is HEAT, and 0 asks for any asset.
+uint32_t decoyRingTerm(uint32_t term);
+
 // The single commitment-term -> asset table; see AssetType.cpp. Currency::classifyCommitmentTermAsset delegates here.
 AssetType classifyCommitmentTermAsset(uint32_t term);
 // A CD: the only time-locked commitment. Marker terms (HEAT, LP, swap receive, DIGM, pool) are not block counts.

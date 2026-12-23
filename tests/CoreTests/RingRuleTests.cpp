@@ -6,6 +6,7 @@
 #include "CoreTestNode.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteCore/TransactionUtils.h"
+#include "Rpc/CoreRpcServerCommandsDefinitions.h"
 #include "crypto/crypto.h"
 
 namespace {
@@ -575,6 +576,24 @@ void testCommitmentRings() {
     TEST_NAMED(transfer ? "transfer of seven" : "spend of seven", checked(spendOf(7, transfer)));
     TEST_NAMED(transfer ? "transfer repeating one" : "spend repeating one", !checked(spendOf(7, transfer, true)));
   }
+
+  // What a wallet is offered for a HEAT note is what the rule counts: the seven term-0 notes.
+  const auto offered = [&](uint32_t ringTerm) {
+    std::vector<COMMAND_RPC_GET_RANDOM_COMMITMENT_OUTPUTS_out_entry> outs;
+    ring.chain().getRandomCommitmentOutputsForAmount(AMOUNT, 64, outs, 0, ringTerm);
+    std::set<uint32_t> indexes;
+    for (const auto& out : outs) indexes.insert(out.global_amount_index);
+    return indexes;
+  };
+  SpendIndex heat;
+  heat.kind = SpendIndexKind::Commitment;
+  heat.asset = AssetType::HEAT;
+  heat.amount = AMOUNT;
+  TEST(ring.chain().m_usableRingOutputs.count(heat, ring.node.height(), 100) == 7);
+  TEST_NAMED("asked as a HEAT note", offered(parameters::HEAT_TERM) == (std::set<uint32_t>{0, 1, 2, 3, 4, 5, 6}));
+  TEST_NAMED("asked for a term-0 note", offered(decoyRingTerm(0)) == offered(parameters::HEAT_TERM));
+  TEST_NAMED("LP shares apart", offered(parameters::DEPOSIT_TERM_LP) == (std::set<uint32_t>{7}));
+
   TEST(ring.stateMatchesChain());
   popTip(ring.node);
   while (ring.node.height() > FUNDING_HEIGHT) popTip(ring.node);
@@ -623,6 +642,48 @@ void testCostWithManyOutputsThatDoNotCount() {
 
 }  // namespace
 
+// From v11 every new HEAT output of a note is a HEAT_TERM one: term 0 is refused everywhere.
+void testNoNewTermZeroOutputs() {
+  RingNode ring;
+  TEST(ring.node.ok);
+  TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+  const auto withTerm = [&](uint32_t term, bool note = true) {
+    std::vector<SpendableOutput> spent;
+    Transaction tx = ring.fundingTransaction({5000000}, 0, &spent);
+    if (note) {
+      tx.outputs.front().target = TransactionOutputNote{Crypto::SIGNATURE_SCHEME_ED25519, freshKey(), term};
+    } else {
+      TransactionOutputCommitment output{};
+      output.commitKey = freshKey();
+      output.term = term;
+      tx.outputs.front().target = output;
+    }
+    tx.version = TRANSACTION_VERSION_2;
+    ring.node.signAgain(tx, spent);
+    return tx;
+  };
+  const Transaction zero = withTerm(0, false);
+  const uint32_t height = ring.node.height();
+  TEST_NAMED("v10 keeps its verdict", ring.chain().check_tx_outputs(zero, height, V10));
+  TEST_NAMED("v11 refuses a commitment", !ring.chain().check_tx_outputs(zero, height, V11));
+  TEST_NAMED("v11 refuses a note", !ring.chain().check_tx_outputs(withTerm(0), height, V11));
+  TEST(ring.node.mineUpTo(V11_HEIGHT + 2));
+  const auto refusedSaying = [&](const std::string& reason, const std::function<bool()>& accepted) {
+    ring.node.logText.str("");
+    return !accepted() && ring.node.logHolds(reason);
+  };
+  TEST_NAMED("the pool refuses the term",
+             refusedSaying("invalid term", [&] { return ring.node.poolAccepts(withTerm(0)); }));
+  TEST_NAMED("so does a block", refusedSaying("has invalid term: 0", [&] {
+               return ring.node.blockWithTransactionsConnects({withTerm(0)});
+             }));
+  Block block = ring.node.nextTemplate();
+  TEST(ring.chain().prevalidate_miner_transaction(block, ring.node.height()));
+  block.baseTransaction.outputs.front().target =
+      TransactionOutputNote{Crypto::SIGNATURE_SCHEME_ED25519, freshKey(), 0};
+  TEST_NAMED("a coinbase pays keys only", !ring.chain().prevalidate_miner_transaction(block, ring.node.height()));
+}
+
 int main() {
   testWhichOutputsCount();
   testSevenAndEightAtTheFork();
@@ -633,6 +694,7 @@ int main() {
   testStateAcrossFailedBlocksReorgsAndRestarts();
   testChainSwitch();
   testCommitmentRings();
+  testNoNewTermZeroOutputs();
   testCostWithManyOutputsThatDoNotCount();
   printf("%d/%d passed\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

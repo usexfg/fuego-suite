@@ -357,6 +357,8 @@ static bool test_serialization_roundtrip() {
   params.ctrClaimTxId = "claim-tx";
   params.ctrRefundAttempted = true;
   params.ctrRefundSubmitted = true;
+  params.ctrRefundOnChain = true;
+  params.ctrRefundAttemptHeight = 123456;
   params.ctrRefundTxId = "refund-tx";
   params.escrowRefundBroadcast = true;
   params.escrowClaimTxHex = "signed-claim";
@@ -394,6 +396,8 @@ static bool test_serialization_roundtrip() {
       restored.params().ctrClaimTxId != "claim-tx" ||
       !restored.params().ctrRefundAttempted ||
       !restored.params().ctrRefundSubmitted ||
+      !restored.params().ctrRefundOnChain ||
+      restored.params().ctrRefundAttemptHeight != 123456 ||
       restored.params().ctrRefundTxId != "refund-tx" ||
       !restored.params().escrowRefundBroadcast ||
       restored.params().escrowClaimTxHex != "signed-claim" ||

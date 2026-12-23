@@ -227,8 +227,8 @@ bool SwapStateMachine::transition(SwapState newState, uint32_t currentHeight) {
     // Alice's verified counterparty refund can settle before the later XFG
     // deadline. The caller must verify its chain's height and inclusion.
     const bool aliceCtrConfirmed = newState == SwapState::ADAPTOR_REFUNDED &&
-        m_params.role == SwapRole::ALICE && m_params.ctrRefundSubmitted &&
-        !m_params.ctrRefundTxId.empty();
+        m_params.role == SwapRole::ALICE &&
+        (m_params.ctrRefundOnChain || (m_params.ctrRefundSubmitted && !m_params.ctrRefundTxId.empty()));
     const bool notesReleased = newState == SwapState::ADAPTOR_REFUNDED &&
         m_params.escrowFormat == EscrowFormat::NOTE_SPLIT && m_params.noteEscrow.cooperativeRefundSettled;
     if (!aliceCtrConfirmed && !notesReleased && m_params.xfgTimeoutHeight > 0 &&
@@ -427,6 +427,8 @@ std::string SwapStateMachine::serialize() const {
   root.insert("ctrRefundAttempted", static_cast<int64_t>(m_params.ctrRefundAttempted ? 1 : 0));
   root.insert("ctrRefundSubmitted", static_cast<int64_t>(m_params.ctrRefundSubmitted ? 1 : 0));
   root.insert("ctrRefundTxId", m_params.ctrRefundTxId);
+  root.insert("ctrRefundOnChain", static_cast<int64_t>(m_params.ctrRefundOnChain ? 1 : 0));
+  root.insert("ctrRefundAttemptHeight", static_cast<int64_t>(m_params.ctrRefundAttemptHeight));
   root.insert("escrowRefundBroadcast", static_cast<int64_t>(m_params.escrowRefundBroadcast ? 1 : 0));
   root.insert("escrowRefundTxHex", m_params.escrowRefundTxHex);
   root.insert("escrowRefundTxId", m_params.escrowRefundTxId);
@@ -668,6 +670,10 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.ctrRefundSubmitted = root("ctrRefundSubmitted").getInteger() != 0;
   if (root.contains("ctrRefundTxId"))
     params.ctrRefundTxId = root("ctrRefundTxId").getString();
+  if (root.contains("ctrRefundOnChain"))
+    params.ctrRefundOnChain = root("ctrRefundOnChain").getInteger() != 0;
+  if (root.contains("ctrRefundAttemptHeight"))
+    params.ctrRefundAttemptHeight = static_cast<uint64_t>(root("ctrRefundAttemptHeight").getInteger());
   if (root.contains("escrowRefundBroadcast"))
     params.escrowRefundBroadcast = root("escrowRefundBroadcast").getInteger() != 0;
   if (root.contains("escrowRefundTxHex"))

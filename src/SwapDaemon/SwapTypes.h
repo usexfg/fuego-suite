@@ -283,6 +283,8 @@ struct SwapParams {
   // outcome unknown and must not generate a different refund transaction.
   bool ctrRefundAttempted = false;
   bool ctrRefundSubmitted = false;
+  bool ctrRefundOnChain = false;
+  uint64_t ctrRefundAttemptHeight = 0;
   std::string ctrRefundTxId;
   bool escrowRefundBroadcast = false;
   // Signed once and persisted before broadcast so a lost RPC response retries

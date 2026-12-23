@@ -38,6 +38,11 @@ struct ScriptedChain {
   bool loseLockAnswer = false;
   bool unreadable = false;
   bool holdClaims = false;
+  uint32_t refundCalls = 0;
+  uint32_t refundsToFail = 0;
+  uint32_t refundAnswersToLose = 0;
+  uint32_t refundsToDrop = 0;
+  uint32_t refundsNotToSend = 0;
   std::string file;
 
   void load() {
@@ -143,8 +148,26 @@ public:
   ChainClientResult refund(const SwapParams& params) override {
     ChainAccess access(m_chain);
     ScriptedChain::Lock& lock = m_chain.locks.at(reference(params));
+    ++m_chain.refundCalls;
     if (lock.claimed) return ChainClientResult::fail("claimed");
+    if (lock.refunded) return ChainClientResult::fail("already refunded");
+    if (m_chain.refundsNotToSend) {
+      --m_chain.refundsNotToSend;
+      return ChainClientResult::notSent("nothing was sent");
+    }
+    if (m_chain.refundsToFail) {
+      --m_chain.refundsToFail;
+      return ChainClientResult::fail("the node went away");
+    }
+    if (m_chain.refundsToDrop) {
+      --m_chain.refundsToDrop;
+      return ChainClientResult::ok("refund" + params.swapId);
+    }
     lock.refunded = true;
+    if (m_chain.refundAnswersToLose) {
+      --m_chain.refundAnswersToLose;
+      return ChainClientResult::fail("the answer was lost");
+    }
     return ChainClientResult::ok("refund" + params.swapId);
   }
   ChainClientResult verifyReserveProof(const std::string&, uint64_t, const std::string&) override {
@@ -160,6 +183,14 @@ public:
     result = ChainClientResult::ok(txId);
     result.confirmed = true;
     result.confirmations = 100;
+    if (txId.rfind("refund", 0) == 0) {
+      ChainAccess access(m_chain);
+      const auto found = m_chain.locks.find("lock" + txId.substr(6));
+      if (found == m_chain.locks.end() || !found->second.refunded) {
+        result.confirmed = false;
+        result.confirmations = 0;
+      }
+    }
     if (txId.rfind("claim", 0) == 0) {
       ChainAccess access(m_chain);
       const auto found = m_chain.locks.find("lock" + txId.substr(5));

@@ -1504,6 +1504,73 @@ TEST_F(SellerBeforeItsClaim, DoesNotClaimWhenTheFundingSitsInAnotherBlockThanThe
   expectNoClaimAndBothRefund();
 }
 
+class BuyerCounterpartyRefund : public SwapNoteScenario {
+protected:
+  const std::string swapId = std::string(64, 'a');
+  const uint64_t retryBlocks = 300;
+
+  void lockAndLetItExpire() {
+    startParties();
+    ASSERT_FALSE(HasFatalFailure());
+    createSwap(swapId);
+    ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; })) << describe(swapId);
+    SwapDaemonTestAccess::silence(*bob.daemon);
+    chain.height = record(alice, swapId).params().ctrTimeoutBlock;
+  }
+
+  void check() { alice.daemon->checkTimeouts(); }
+};
+
+TEST_F(BuyerCounterpartyRefund, IsTriedAgainAfterAnAttemptThatMayOrMayNotHaveGoneOut) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  chain.refundsToFail = 1;
+  check();
+  check();
+  EXPECT_EQ(1u, chain.refundCalls) << "a second transaction while the first may still be on its way";
+  chain.height += retryBlocks;
+  check();
+  EXPECT_EQ(2u, chain.refundCalls);
+  check();
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
+}
+
+TEST_F(BuyerCounterpartyRefund, IsTriedAgainAtOnceWhenNothingWasSent) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  chain.refundsNotToSend = 1;
+  check();
+  check();
+  EXPECT_EQ(2u, chain.refundCalls);
+  check();
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
+}
+
+TEST_F(BuyerCounterpartyRefund, IsReadFromTheChainWhenTheAnswerWasLost) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  chain.refundAnswersToLose = 1;
+  check();
+  check();
+  EXPECT_EQ(1u, chain.refundCalls);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
+}
+
+TEST_F(BuyerCounterpartyRefund, IsSentAgainWhenTheTransactionNeverConfirms) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  chain.refundsToDrop = 1;
+  check();
+  check();
+  EXPECT_EQ(1u, chain.refundCalls);
+  EXPECT_NE(SwapState::ADAPTOR_REFUNDED, state(alice, swapId)) << "refunded on the word of a transaction id";
+  chain.height += retryBlocks;
+  check();
+  check();
+  EXPECT_EQ(2u, chain.refundCalls);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
+}
+
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

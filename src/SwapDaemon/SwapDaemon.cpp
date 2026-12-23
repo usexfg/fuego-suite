@@ -3044,39 +3044,56 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     m_logger(Logging::INFO) << "  Counterparty refund deadline not yet verified";
     return false;
   }
+  const auto settleRefund = [&]() {
+    if (!sm.transition(SwapState::ADAPTOR_REFUNDED, currentHeight) || !m_db.saveSwap(sm)) return false;
+    m_logger(Logging::INFO) << "  Counterparty refund confirmed; swap refunded";
+    return true;
+  };
+  const LockRefund onChain = params.ctrRefundAttempted
+      ? client->lockRefunded(counterChainTerms(params)) : LockRefund::UNKNOWN;
+  if (onChain == LockRefund::REFUNDED) {
+    params.ctrRefundOnChain = true;
+    return settleRefund();
+  }
+  const bool retryDue = onChain == LockRefund::NOT_REFUNDED &&
+      ctrHeight >= params.ctrRefundAttemptHeight &&
+      ctrHeight - params.ctrRefundAttemptHeight >= claimRunwayBlocks(params.pair);
   if (params.ctrRefundSubmitted) {
-    // Broadcast acceptance is not confirmation. Retain the funded swap until
-    // inclusion is verified; clients without this query need reconciliation.
     ChainClientResult status;
     client->getTransactionDetails(params.ctrRefundTxId, status);
     const uint32_t required = params.requiredConfirmations
         ? params.requiredConfirmations : 6;
     if (!params.ctrRefundTxId.empty() && status.success && status.confirmed &&
         (!params.useSpvVerification || status.spvVerified) &&
-        status.confirmations >= required) {
-      if (!sm.transition(SwapState::ADAPTOR_REFUNDED, currentHeight) ||
-          !m_db.saveSwap(sm)) return false;
-      m_logger(Logging::INFO) << "  Counterparty refund confirmed; swap refunded";
-      return true;
-    }
+        status.confirmations >= required)
+      return settleRefund();
     if (reconcileConfirmedClaim()) return true;
     if (claimReconciliationSaveFailed) return false;
-    m_logger(Logging::INFO) << "  Counterparty refund submitted; awaiting confirmation";
-    return false;
+    if (!retryDue || (status.success && status.confirmed)) {
+      m_logger(Logging::INFO) << "  Counterparty refund submitted; awaiting confirmation";
+      return false;
+    }
+  } else {
+    if (reconcileConfirmedClaim()) return true;
+    if (claimReconciliationSaveFailed) return false;
+    if (params.ctrRefundAttempted && !retryDue) {
+      m_logger(Logging::WARNING) << "  Counterparty refund outcome unknown; trying again once the chain shows "
+                                 << "the lock still open";
+      return false;
+    }
   }
-  if (reconcileConfirmedClaim()) return true;
-  if (claimReconciliationSaveFailed) return false;
-  if (params.ctrRefundAttempted) {
-    m_logger(Logging::WARNING)
-      << "  Counterparty refund outcome unknown; reconcile the chain before retrying";
-    return false;
-  }
+  params.ctrRefundSubmitted = false;
+  params.ctrRefundAttemptHeight = ctrHeight;
   params.ctrRefundAttempted = true;
   if (!m_db.saveSwap(sm)) {
     m_logger(Logging::ERROR) << "  Could not persist counterparty refund intent";
     return false;
   }
   auto result = client->refund(counterChainTerms(params));
+  if (!result.success && result.nothingSent) {
+    params.ctrRefundAttempted = false;
+    if (!m_db.saveSwap(sm)) return false;
+  }
   if (!result.success || result.txId.empty()) {
     m_logger(Logging::ERROR) << "  Counterparty refund failed or outcome unknown: "
       << result.error;

@@ -666,7 +666,7 @@ namespace CryptoNote
     // survivor count so we can bail before mutating if any ring would drop below
     // min mixin.
     std::vector<bool> keepMask(queries.size(), false);
-    const size_t minMix = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10);
+    const size_t minMix = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_11);
     size_t qi = 0;
     for (const auto& oa : context->outs) {
       size_t survivors = 0;
@@ -738,16 +738,19 @@ namespace CryptoNote
       // doesn't support /get_outputs_heights or the filter would over-prune).
       applyOspeadMaskFromHeights(context);
 
-      // Determine the binding constraint: the minimum outs actually returned by the daemon
-      // across all input amounts. Each input ring must independently satisfy the ring size.
+      // Mainnet: the binding constraint is the fewest outs the daemon returned for any input.
+      // Testnet: each input takes what its amount has, up to the size the best-stocked one reaches,
+      // so a scarce amount does not shrink the rings of the others.
       size_t minAvailable = context->outs.empty() ? 0 : SIZE_MAX;
+      size_t maxAvailable = 0;
       for (const auto& oa : context->outs) {
         minAvailable = std::min(minAvailable, oa.outs.size());
+        maxAvailable = std::max(maxAvailable, oa.outs.size());
       }
 
       // Build a single OutputInfo representing the binding constraint and run DynamicRingSizeCalculator.
       std::vector<CryptoNote::OutputInfo> outputInfos;
-      outputInfos.emplace_back(0, minAvailable);
+      outputInfos.emplace_back(0, m_currency.isTestnet() ? maxAvailable : minAvailable);
 
       // On testnet allow bootstrap ring sizes (pool is small); mainnet enforces minMixin.
       size_t minRing = m_currency.isTestnet() ? 0 : m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10);
@@ -1776,7 +1779,8 @@ namespace CryptoNote
 
     std::shared_ptr<SendTransactionContext> context = std::make_shared<SendTransactionContext>();
     context->dustPolicy.dustThreshold = m_currency.defaultDustThreshold();
-    context->mixIn = mixIn;
+    context->mixIn = mixIn == 0 ? m_currency.maxMixin() : mixIn;
+    context->dynamicRingSize = m_currency.isTestnet();
     context->outputVersion = version;
 
     outputAmount = payableHeat(outputAmount, version);

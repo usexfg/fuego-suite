@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <optional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -101,8 +102,11 @@ public:
   size_t minMixin() const { return m_minMixin; }
   size_t minMixin(uint8_t blockMajorVersion) const {
     if (blockMajorVersion >= BLOCK_MAJOR_VERSION_10) {
-      // Testnet allows mixin=0 so fresh chains can bootstrap before the decoy pool fills up
-      return m_testnet ? m_testnetMinMixin : parameters::MIN_TX_MIXIN_SIZE_V10;
+      // Before v11 testnet sets no minimum, so fresh chains can bootstrap; from v11 it has the
+      // mainnet one, so the activation can be rehearsed. An explicit testnetMinMixin replaces both.
+      if (!m_testnet) return parameters::MIN_TX_MIXIN_SIZE_V10;
+      if (m_testnetMinMixin) return *m_testnetMinMixin;
+      return blockMajorVersion >= BLOCK_MAJOR_VERSION_11 ? parameters::MIN_TX_MIXIN_SIZE_V10 : 0;
     } else if (blockMajorVersion >= BLOCK_MAJOR_VERSION_7) {
       return parameters::MIN_TX_MIXIN_SIZE_V2;  // Legacy mixin: 2 for BMV7-BMV9
     } else {
@@ -402,7 +406,7 @@ private:
   size_t m_numberOfDecimalPlaces;
   uint64_t m_coin;
   size_t m_minMixin;
-  size_t m_testnetMinMixin = 0;
+  std::optional<size_t> m_testnetMinMixin;
   size_t m_maxMixin;
   uint64_t m_minimumFee;
   uint64_t m_minimumFeeV1;

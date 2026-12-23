@@ -702,6 +702,27 @@ void testPoolMinimumAroundTheFork() {
   TEST_NAMED("a v11 block is next", ring.node.poolAccepts(tx) && templateHolds(ring.node, tx));
 }
 
+// A testnet with no minimum set has none before v11 and the mainnet one from v11.
+void testDefaultTestnetMinimum() {
+  RingNode ring;
+  TEST(ring.node.ok);
+  ring.node.currency.m_testnetMinMixin.reset();
+  TEST(ring.node.currency.minMixin(V10) == 0);
+  TEST(ring.node.currency.minMixin(V11) == RING_MINIMUM);
+  TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+  const std::vector<Note> eight = ring.fund(123456789, 8);
+  TEST(eight.size() == 8);
+  if (eight.size() != 8) return;
+  TEST(ring.node.mineUpTo(V11_HEIGHT));
+  TEST_NAMED("no minimum while a v10 block is next", ring.node.poolAccepts(ring.ring(eight, 1)));
+  TEST(ring.node.mineUpTo(V11_HEIGHT + 1));
+  std::vector<Note> others(eight.rbegin(), eight.rend());
+  TEST_NAMED("seven of eight refused", !ring.node.poolAccepts(ring.ring(others, 7)));
+  TEST_NAMED("eight taken", ring.node.poolAccepts(ring.ring(others, 8)));
+  ring.node.currency.m_testnetMinMixin = 0;
+  TEST_NAMED("an explicit minimum replaces it", ring.node.currency.minMixin(V11) == 0);
+}
+
 int main() {
   testWhichOutputsCount();
   testSevenAndEightAtTheFork();
@@ -714,6 +735,7 @@ int main() {
   testCommitmentRings();
   testNoNewTermZeroOutputs();
   testPoolMinimumAroundTheFork();
+  testDefaultTestnetMinimum();
   testCostWithManyOutputsThatDoNotCount();
   printf("%d/%d passed\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

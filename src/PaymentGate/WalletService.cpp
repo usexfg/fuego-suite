@@ -1644,15 +1644,8 @@ namespace PaymentService
       sendParams.destinations = convertWalletRpcOrdersToWalletOrders(request.transfers);
       sendParams.messages = convertWalletRpcMessagesToWalletMessages(messages);
       sendParams.fee = currency.minimumFee();
-      // Mainnet: enforce V10 minimum decoy count (8).
-      // Testnet: force mixIn=0 until the decoy/ring pool is large enough
-      // (avoids MIXIN_COUNT_TOO_BIG on fresh chains). Raise again when pool grows.
-      if (currency.isTestnet()) {
-        sendParams.mixIn = 0;
-        logger(Logging::INFO) << "testnet sendTransaction: mixIn=0 (decoy-pool bootstrap)";
-      } else {
-        sendParams.mixIn = std::max<uint64_t>(request.anonymity, parameters::MIN_TX_MIXIN_SIZE_V10);
-      }
+      // On testnet the wallet takes fewer when the chain holds fewer.
+      sendParams.mixIn = std::max<uint64_t>(request.anonymity, parameters::MIN_TX_MIXIN_SIZE_V10);
       sendParams.unlockTimestamp = request.unlockTime;
       sendParams.changeDestination = request.changeAddress;
 
@@ -1721,12 +1714,8 @@ namespace PaymentService
       sendParams.destinations = convertWalletRpcOrdersToWalletOrders(request.transfers);
       sendParams.messages = convertWalletRpcMessagesToWalletMessages(messages);
       sendParams.fee = request.fee;
-      // Same policy as sendTransaction: testnet bootstrap mixIn=0.
-      if (currency.isTestnet()) {
-        sendParams.mixIn = 0;
-      } else {
-        sendParams.mixIn = std::max<uint64_t>(request.anonymity, parameters::MIN_TX_MIXIN_SIZE_V10);
-      }
+      // Same policy as sendTransaction.
+      sendParams.mixIn = std::max<uint64_t>(request.anonymity, parameters::MIN_TX_MIXIN_SIZE_V10);
       sendParams.unlockTimestamp = request.unlockTime;
       sendParams.changeDestination = request.changeAddress;
 

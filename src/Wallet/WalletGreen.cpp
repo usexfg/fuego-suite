@@ -5092,12 +5092,11 @@ namespace CryptoNote
     }
 
     throwIfDecoysDoNotMatch(selectedTransfers, mixinResult, mixIn);
-    if (m_currency.isTestnet()) {
-      for (const auto &decoys : mixinResult) {
-        mixIn = std::min<uint64_t>(mixIn, decoys.outs.size());
-      }
+    // Testnet: each input takes what its amount has, up to mixIn, so a scarce amount does not
+    // shrink the rings of the others.
+    if (!m_currency.isTestnet()) {
+      checkIfEnoughMixins(mixinResult, mixIn);
     }
-    checkIfEnoughMixins(mixinResult, mixIn);
     return mixIn;
   }
 
@@ -7051,7 +7050,7 @@ namespace CryptoNote
     selfOutput.amount = m_currency.minimumFee();
     params.destinations.push_back(selfOutput);
     params.fee = m_currency.minimumFee() + amount;
-    params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10);
+    params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_11);
     params.extra = std::string(extraVec.begin(), extraVec.end());
 
     Crypto::SecretKey txSK;
@@ -7093,7 +7092,7 @@ namespace CryptoNote
     selfOutput.amount = m_currency.minimumFee();
     params.destinations.push_back(selfOutput);
     params.fee = m_currency.minimumFee() + amount;
-    params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10);
+    params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_11);
     params.extra = std::string(extraVec.begin(), extraVec.end());
 
     Crypto::SecretKey txSK;
@@ -7206,7 +7205,7 @@ namespace CryptoNote
       return make_error_code(error::WRONG_AMOUNT);
     }
     params.fee   = plan.fee;
-    params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_10);
+    params.mixIn = m_currency.minMixin(CryptoNote::BLOCK_MAJOR_VERSION_11);
     params.extra = plan.extra;
     params.changeDestination = ownerAddress;
 

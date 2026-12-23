@@ -213,6 +213,7 @@ void testTemplateKeyChecks() {
   Block block;
   {
     TestNode node(V11_HEIGHT);
+    node.currency.m_testnetMinMixin = 0;  // spends in rings of one
     TEST(node.mineUpTo(200));
     uint32_t source = 1;
     std::vector<Transaction> large;
@@ -233,6 +234,7 @@ void testTemplateKeyChecks() {
   }
   {
     TestNode node(V11_HEIGHT);
+    node.currency.m_testnetMinMixin = 0;  // spends in rings of one
     TEST(node.mineUpTo(200));
     uint32_t source = 1;
     std::vector<Transaction> fitting;
@@ -248,6 +250,7 @@ void testTemplateKeyChecks() {
   }
   {
     TestNode node(V11_HEIGHT);
+    node.currency.m_testnetMinMixin = 0;  // spends in rings of one
     TEST(node.mineUpTo(200));
     uint32_t source = 1;
     const Transaction large = manyOutputs(node, MOST_OUTPUTS, source);

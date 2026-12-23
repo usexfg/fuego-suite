@@ -223,6 +223,11 @@ void testSignerEnforcesCommitThenRevealThenSingleUse() {
   Crypto::SecretKey zero{};
   CHECK(std::memcmp(&restored.state().ourNonce.secret, &zero, sizeof(zero)) == 0);
 
+  SwapNoteSignerState marked = beforeSigning;
+  marked.nonceConsumed = true;
+  SwapNoteSigner markedSigner(marked);
+  CHECK(!markedSigner.partialResponse(challenge, partial, response));
+
   CHECK(!beforeSigning.nonceConsumed);
   SwapNoteSigner resumed(beforeSigning);
   CHECK(resumed.partialResponse(challenge, partial, response));

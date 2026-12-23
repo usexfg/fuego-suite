@@ -757,6 +757,7 @@ bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
     m_logger(ERROR) << "Swap " << params.swapId << ": not claiming again: " << late;
     return false;
   }
+  if (!noteClaimBackedByTheChain(params)) return false;
   const ChainClientResult result = client->claim(terms);
   if (!result.success || result.txId.empty()) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the claim is still unconfirmed: " << result.error;
@@ -794,6 +795,17 @@ bool SwapDaemon::settleNoteSpend(SwapStateMachine& sm, const std::string& txId, 
   }
   if (confirmations == 0) m_rpc.sendRawTransaction(txHex);
   return true;
+}
+
+bool SwapDaemon::noteClaimBackedByTheChain(const SwapParams& params) {
+  if (params.escrowFormat != EscrowFormat::NOTE_SPLIT) return true;
+  SwapPayment payment;
+  if (findNotePayment(params, payment) && !payment.inPool &&
+      payment.blockHash == params.noteEscrow.fundingBlockHash && noteRingsStillOnChain(params.noteEscrow))
+    return true;
+  m_logger(ERROR) << "Swap " << params.swapId << ": the funding or a claim ring is not on the chain as it was "
+                  << "signed; not claiming the counterparty lock. Both sides refund at their timeouts";
+  return false;
 }
 
 bool SwapDaemon::counterLockWentBack(const SwapParams& params) {

@@ -1434,6 +1434,76 @@ TEST_F(SellerAfterAClaimAttempt, ARefundAlreadySentEndsAsARefundEvenIfTheCounter
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
 }
 
+class SellerBeforeItsClaim : public SwapNoteScenario {
+protected:
+  const std::string swapId = std::string(64, 'b');
+  uint32_t refundHeight = 0;
+
+  void reachTheVerifiedLock() {
+    startParties();
+    ASSERT_FALSE(HasFatalFailure());
+    refundHeight = height() + 160;
+    createSwap(swapId, kSwapAmount, refundHeight);
+    ASSERT_TRUE(runUntil(swapId, [&] { return state(bob, swapId) == SwapState::ADAPTOR_CTR_LOCKED; }))
+        << describe(swapId);
+    ASSERT_EQ(0u, chain.claimCalls);
+  }
+
+  void expectNoClaimAndBothRefund() {
+    for (int i = 0; i < 6; ++i) turn(swapId);
+    EXPECT_EQ(0u, chain.claimCalls);
+    EXPECT_FALSE(record(bob, swapId).params().ctrClaimAttempted);
+    chain.height = record(alice, swapId).params().ctrTimeoutBlock + 1;
+    while (height() < refundHeight && !HasFatalFailure()) mine(5);
+    for (int i = 0; i < 40 && !(record(bob, swapId).isTerminal() && record(alice, swapId).isTerminal()); ++i) {
+      alice.daemon->checkTimeouts();
+      turn(swapId);
+    }
+    EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId)) << describe(swapId);
+    EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId)) << describe(swapId);
+    EXPECT_EQ(0u, chain.claimCalls);
+  }
+};
+
+TEST_F(SellerBeforeItsClaim, DoesNotClaimOnceTheFundingMoved) {
+  reachTheVerifiedLock();
+  ASSERT_FALSE(HasFatalFailure());
+  Crypto::Hash blockId;
+  uint32_t fundedAt = 0;
+  ASSERT_TRUE(core_().getBlockContainingTx(record(bob, swapId).params().escrowTxHash, blockId, fundedAt));
+  std::vector<uint64_t> amounts;
+  ASSERT_TRUE(planSwapNotes(kSwapAmount, amounts));
+  ASSERT_TRUE(core_().rollback_chain_to(fundedAt - 1));
+  std::vector<WalletLegacyTransfer> transfers;
+  for (int copy = 0; copy < 4; ++copy)
+    for (uint64_t amount : amounts) transfers.push_back({minerAddress, static_cast<int64_t>(amount)});
+  WalletLegacyTransaction tx;
+  Crypto::SecretKey secret;
+  const TransactionId id = miner->wallet.sendTransaction(secret, transfers, currency.minimumFee() * 50, "", kRingMinimum);
+  ASSERT_TRUE(waitFor([&] {
+    return miner->wallet.getTransaction(id, tx) && tx.state != WalletLegacyTransactionState::Sending;
+  }));
+  mine(3);
+  expectNoClaimAndBothRefund();
+}
+
+TEST_F(SellerBeforeItsClaim, DoesNotClaimOnceARingMemberIsNotTheOneSigned) {
+  reachTheVerifiedLock();
+  ASSERT_FALSE(HasFatalFailure());
+  edit(bob, swapId, [](SwapParams& p) {
+    SwapNoteRingMembers& ring = p.noteEscrow.notes[0].ring;
+    ring.keys[ring.realIndex == 0 ? 1 : 0] = p.ourSwapPubKey;
+  });
+  expectNoClaimAndBothRefund();
+}
+
+TEST_F(SellerBeforeItsClaim, DoesNotClaimWhenTheFundingSitsInAnotherBlockThanTheOneSigned) {
+  reachTheVerifiedLock();
+  ASSERT_FALSE(HasFatalFailure());
+  edit(bob, swapId, [](SwapParams& p) { p.noteEscrow.fundingBlockHash = std::string(64, '1'); });
+  expectNoClaimAndBothRefund();
+}
+
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

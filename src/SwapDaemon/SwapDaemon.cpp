@@ -2020,6 +2020,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
       m_logger(Logging::ERROR) << "  Not claiming " << client->chainName() << ": " << lateClaim;
       return false;
     }
+    if (!noteClaimBackedByTheChain(params)) return false;
     params.ctrClaimAttempted = true;
     if (!m_db.saveSwap(sm)) {
       m_logger(Logging::ERROR) << "  Cannot persist CTR claim intent";
@@ -2318,6 +2319,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
         m_logger(Logging::ERROR) << "  Not claiming " << client->chainName() << ": " << lateClaim;
         return false;
       }
+      if (!noteClaimBackedByTheChain(params)) return false;
       // Save the intent before the external call: a lost RPC response does not
       // prove the claim failed and must not authorize an XFG refund later.
       params.ctrClaimAttempted = true;

@@ -458,6 +458,7 @@ public:
   bool noteRingsStillOnChain(const NoteEscrowRecord& record);
   bool noteRefundRingMoved(const NoteEscrowRecord& record);
   bool counterLockWentBack(const SwapParams& params);
+  bool noteClaimBackedByTheChain(const SwapParams& params);
   bool noteRefundOpenAfterClaim(const SwapParams& params, uint32_t height);
   void followNoteRefund(SwapStateMachine& sm);
   bool anyNoteSpent(const NoteEscrowRecord& record, bool& known);

@@ -2,6 +2,7 @@
 // usable LAG blocks earlier) distinct members, at the mainnet minimum of 8.
 
 #include <chrono>
+#include <random>
 
 #include "CoreTestNode.h"
 #include "CryptoNoteCore/TransactionExtra.h"
@@ -779,6 +780,130 @@ void testDelayedCountsAndSecondInput() {
   TEST_NAMED("nothing left after a reset", count() == 0);
 }
 
+// The counts the blocks alone give at height `at`, without the code that keeps them.
+std::map<std::tuple<bool, AssetType, uint64_t>, uint64_t> countFromBlocks(Blockchain& chain, const Currency& currency,
+                                                                          uint32_t at) {
+  std::map<std::tuple<bool, AssetType, uint64_t>, uint64_t> counts;
+  const uint64_t depth = std::max<uint64_t>(currency.minedMoneyUnlockWindow(), 1);
+  for (uint32_t height = 0; height < chain.m_blocks.size(); ++height) {
+    const auto block = chain.m_blocks[height];
+    for (size_t t = 0; t < block.transactions.size(); ++t) {
+      const Transaction& tx = block.transactions[t].tx;
+      if (tx.unlockTime >= parameters::CRYPTONOTE_MAX_BLOCK_NUMBER) continue;
+      if (uint64_t(at) + currency.lockedTxAllowedDeltaBlocks() < tx.unlockTime + 1) continue;
+      if (height + depth > at) continue;
+      for (const TransactionOutput& output : tx.outputs) {
+        if (const KeyOutput* key = boost::get<KeyOutput>(&output.target)) {
+          if (Crypto::check_key(key->key)) ++counts[{false, AssetType::XFG, output.amount}];
+          continue;
+        }
+        const auto* commitment = boost::get<TransactionOutputCommitment>(&output.target);
+        if (commitment == nullptr || t == 0 || !Crypto::check_key(commitment->commitKey)) continue;
+        const uint32_t term = commitment->term;
+        const bool burn = term == parameters::HEAT_TERM && block.bl.majorVersion < V11;
+        if (burn || term == parameters::DIGM_TERM || term == parameters::DEPOSIT_TERM_POOL_XFG ||
+            term == parameters::DEPOSIT_TERM_POOL_HEAT) {
+          continue;
+        }
+        if (term >= currency.depositMinTerm() && term <= currency.depositMaxTerm() && uint64_t(height) + term > at) {
+          continue;
+        }
+        const AssetType asset = term == parameters::DEPOSIT_TERM_LP ? AssetType::LP : AssetType::HEAT;
+        ++counts[{true, asset, output.amount}];
+      }
+    }
+  }
+  return counts;
+}
+
+// A random walk of pushes and pops across the activation, with height and time locks, then the
+// same counts from the block cache and from a rebuild.
+void testCountsOverARandomWalk() {
+  constexpr uint32_t FORK = 70;
+  const uint64_t amounts[] = {1000, 3000, 10000};
+  std::filesystem::path dir;
+  int disagreements = 0, funded = 0, pops = 0, commitments = 0;
+  const auto agrees = [&](TestNode& node) {
+    for (uint32_t at : {node.height(), node.height() + 3, node.height() + 30, node.height() + 2000, 4000000000u}) {
+      auto expected = countFromBlocks(node.chain(), node.currency, at);
+      for (bool commitment : {false, true}) {
+        for (AssetType asset : {AssetType::XFG, AssetType::HEAT, AssetType::LP}) {
+          for (uint64_t amount : amounts) {
+            SpendIndex index;
+            index.kind = commitment ? SpendIndexKind::Commitment : SpendIndexKind::Key;
+            index.asset = asset;
+            index.amount = amount;
+            const uint64_t blocks = expected[{commitment, asset, amount}];
+            if (node.chain().m_usableRingOutputs.count(index, at, 1000000) != blocks) ++disagreements;
+          }
+        }
+      }
+    }
+  };
+  {
+    RingNode ring(FORK);
+    TEST(ring.node.ok);
+    std::mt19937 random(20261223);
+    TEST(ring.node.mineUpTo(45));
+    std::map<uint32_t, uint32_t> sourceAt;
+    for (int step = 0; step < 160; ++step) {
+      const uint32_t height = ring.node.height();
+      sourceAt[height] = ring.nextSource;
+      const uint32_t what = random() % 10;
+      if (what < 2 && height > 50) {
+        for (uint32_t back = random() % 3 + 1; back > 0 && ring.node.height() > 50; --back, ++pops) popTip(ring.node);
+        const auto saved = sourceAt.find(ring.node.height());
+        if (saved != sourceAt.end()) ring.nextSource = saved->second;
+      } else if (what < 7 && ring.nextSource + 6 < height) {
+        std::vector<uint64_t> outputs;
+        for (uint32_t i = random() % 5 + 1; i > 0; --i) outputs.push_back(amounts[random() % 3]);
+        uint64_t unlockTime = 0;
+        switch (random() % 4) {
+          case 0: unlockTime = height + random() % 20; break;
+          case 1: unlockTime = parameters::CRYPTONOTE_MAX_BLOCK_NUMBER + (random() % 2) * 2000000000ull; break;
+          default: break;
+        }
+        std::vector<SpendableOutput> spent;
+        Transaction tx = ring.fundingTransaction(outputs, unlockTime, &spent);
+        const bool beforeV11 = ring.chain().getBlockMajorVersionForHeight(height) < V11;
+        if (beforeV11 && random() % 2 == 0) {
+          const uint32_t terms[] = {0, parameters::HEAT_TERM, parameters::DEPOSIT_TERM_LP};
+          for (auto& output : tx.outputs) {
+            TransactionOutputCommitment commitment{};
+            commitment.commitKey = freshKey();
+            commitment.term = terms[random() % 3];
+            output.target = commitment;
+            ++commitments;
+          }
+          ring.node.signAgain(tx, spent);
+        }
+        funded += ring.node.blockWithTransactionsConnects({tx});
+      } else {
+        ring.node.mineNext();
+      }
+      agrees(ring.node);
+    }
+    ring.node.keepDirectory = true;
+    dir = ring.node.dir;
+    TEST(ring.node.height() > FORK);
+  }
+  TEST(funded > 20 && pops > 20 && commitments > 10);
+  for (bool rebuild : {false, true}) {
+    for (const auto& file : std::filesystem::directory_iterator(dir)) {
+      if (rebuild && file.path().filename().string().find("blockscache") != std::string::npos) {
+        std::filesystem::remove(file);
+      }
+    }
+    TestNode node(FORK, dir, true);
+    node.keepDirectory = !rebuild;
+    TEST(node.ok);
+    TEST(node.logHolds("Rebuilding cache") == rebuild);
+    agrees(node);
+  }
+  if (disagreements != 0) printf("%d counts differ from the blocks\n", disagreements);
+  TEST_NAMED("the counts are the ones the blocks give", disagreements == 0);
+}
+
 int main() {
   testWhichOutputsCount();
   testSevenAndEightAtTheFork();
@@ -793,6 +918,7 @@ int main() {
   testPoolMinimumAroundTheFork();
   testDefaultTestnetMinimum();
   testDelayedCountsAndSecondInput();
+  testCountsOverARandomWalk();
   testCostWithManyOutputsThatDoNotCount();
   printf("%d/%d passed\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

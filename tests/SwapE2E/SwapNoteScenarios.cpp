@@ -983,6 +983,95 @@ TEST(NoteTimelock, OnlyPairsWhoseShortestWindowIsOverTwelveHoursAreRefused) {
   EXPECT_EQ((std::set<std::string>{"doma", "scroll"}), refused);
 }
 
+class EarlyRefund : public SwapNoteScenario {
+protected:
+  bool untilFundingIsInThePool(const std::string& swapId) {
+    for (int i = 0; i < 40; ++i) {
+      tick(alice, swapId);
+      tick(bob, swapId);
+      if (!(record(bob, swapId).params().escrowTxHash == Crypto::Hash{})) return true;
+      mine(1);
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    return false;
+  }
+
+  void expectNoRefundWasStarted(const std::string& swapId) {
+    const SwapParams params = record(bob, swapId).params();
+    EXPECT_TRUE(params.noteEscrow.fundingBlockHash.empty());
+    EXPECT_TRUE(params.escrowRefundTxHex.empty());
+    for (const NoteEscrowNote& entry : params.noteEscrow.notes) {
+      EXPECT_FALSE(entry.refundRound.ringAgreed);
+      EXPECT_FALSE(entry.refundRound.signer.prepared);
+    }
+  }
+};
+
+TEST_F(EarlyRefund, AskedBeforeTheFundingIsInABlockWithTheBuyerAwayItRunsAtTheRefundHeight) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'c');
+  const uint32_t refundHeight = height() + 100;
+  createSwap(swapId, kSwapAmount, refundHeight);
+  const uint64_t before = balance(*bob.wallet);
+  ASSERT_TRUE(untilFundingIsInThePool(swapId));
+  SwapDaemonTestAccess::silence(*alice.daemon);
+  ASSERT_TRUE(bob.daemon->refund(swapId));
+  tick(bob, swapId);
+  expectNoRefundWasStarted(swapId);
+  edit(bob, swapId, [&](SwapParams& p) { p.noteEscrow.refundHeight = height(); });
+  EXPECT_TRUE(bob.daemon->refund(swapId));
+  expectNoRefundWasStarted(swapId);
+  edit(bob, swapId, [&](SwapParams& p) { p.noteEscrow.refundHeight = refundHeight; });
+  while (height() < refundHeight && !HasFatalFailure()) {
+    mine(5);
+    tick(bob, swapId);
+  }
+  for (int i = 0; i < 30 && state(bob, swapId) != SwapState::ADAPTOR_REFUNDED; ++i) {
+    tick(bob, swapId);
+    mine(1);
+  }
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
+TEST_F(EarlyRefund, AskedBeforeTheFundingIsInABlockWithBothOnlineItWaitsAndThenRuns) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'd');
+  const uint32_t refundHeight = height() + 100;
+  createSwap(swapId, kSwapAmount, refundHeight);
+  const uint64_t before = balance(*bob.wallet);
+  ASSERT_TRUE(untilFundingIsInThePool(swapId));
+  ASSERT_TRUE(bob.daemon->refund(swapId));
+  tick(bob, swapId);
+  expectNoRefundWasStarted(swapId);
+  while (height() < refundHeight + 25 && state(bob, swapId) != SwapState::ADAPTOR_REFUNDED && !HasFatalFailure())
+    turn(swapId);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
+  EXPECT_LT(height(), refundHeight) << "the refund the buyer could co-sign waited for the refund height";
+  EXPECT_EQ(0u, chain.lockCalls);
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
+TEST_F(EarlyRefund, ABuyerWhoGivesUpBeforeTheFundingIsInABlockStillSignsTheSellersRefund) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'f');
+  const uint32_t refundHeight = height() + 100;
+  createSwap(swapId, kSwapAmount, refundHeight);
+  const uint64_t before = balance(*bob.wallet);
+  ASSERT_TRUE(untilFundingIsInThePool(swapId));
+  ASSERT_TRUE(alice.daemon->refund(swapId));
+  ASSERT_TRUE(bob.daemon->refund(swapId));
+  while (height() < refundHeight + 25 && state(bob, swapId) != SwapState::ADAPTOR_REFUNDED && !HasFatalFailure())
+    turn(swapId);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
+  EXPECT_LT(height(), refundHeight) << "the refund the buyer could co-sign waited for the refund height";
+  EXPECT_EQ(0u, chain.lockCalls);
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

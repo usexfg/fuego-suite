@@ -326,6 +326,8 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
   NoteSwapSession session = noteSession(params, false);
   const std::vector<std::pair<std::string, uint64_t>> destinations = session.fundingDestinations();
 
+  if (record.cooperativeRefundRequested && record.fundingIntentHeight == 0) return true;
+
   if (record.fundingIntentHeight != 0) {
     std::vector<std::string> keys;
     for (const auto& destination : destinations) keys.push_back(destination.first);
@@ -751,7 +753,13 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the counterparty leg was claimed; the notes are the claimer's";
     return false;
   }
-  if (record.notes.empty() || isZero(params.escrowTxHash)) return false;
+  if (record.notes.empty() || (isZero(params.escrowTxHash) && record.fundingIntentHeight == 0)) return false;
+  SwapPayment funding;
+  if (!fundingRecorded(record)) trackNoteFunding(sm, funding);
+  if (!fundingRecorded(record)) {
+    record.cooperativeRefundRequested = true;
+    return m_db.saveSwap(sm);
+  }
   uint32_t height = 0;
   if (!m_rpc.getHeight(height)) return false;
   if (height < record.refundHeight) {
@@ -798,15 +806,21 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     return false;
   }
   const bool funder = params.role == SwapRole::BOB;
+  SwapPayment placed;
+  if (!fundingRecorded(record)) trackNoteFunding(sm, placed);
+  const bool funding = fundingRecorded(record);
   const SwapState state = sm.currentState();
   const bool beforeLock = state == SwapState::ADAPTOR_ESCROW_FUNDED || state == SwapState::ADAPTOR_PRESIGS_READY ||
                           state == SwapState::ADAPTOR_CTR_LOCKED;
 
-  if (funder && !params.ctrClaimAttempted && !isZero(params.escrowTxHash) && !record.notes.empty() &&
+  if (funder && !params.ctrClaimAttempted && funding && !record.notes.empty() &&
       height >= record.refundHeight && state != SwapState::ADAPTOR_SECRET_REVEALED &&
       state != SwapState::ADAPTOR_SECRET_CONFIRMED_SPV)
     return refundNoteEscrow(sm);
-  if (funder && record.cooperativeRefundRequested) return advanceCooperativeNoteRefund(sm);
+  if (funder && funding && record.cooperativeRefundRequested) {
+    announceNoteFunding(params);
+    return advanceCooperativeNoteRefund(sm);
+  }
   if (!funder && record.abandoned) {
     bool known = false;
     if (anyNoteSpent(record, known)) {
@@ -815,7 +829,7 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     }
     bool refundProposed = false;
     for (const NoteEscrowNote& entry : record.notes) refundProposed = refundProposed || entry.refundRound.ringAgreed;
-    return refundProposed ? advanceNoteRound(sm, true) : true;
+    return funding && refundProposed ? advanceNoteRound(sm, true) : true;
   }
   if (!funder && beforeLock && !record.ctrLockIntended) {
     bool known = false;

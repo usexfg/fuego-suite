@@ -6,7 +6,11 @@
 #include <vector>
 
 #include "SwapDaemon/SwapNoteEscrow.h"
+#include "CryptoNoteConfig.h"
+#include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/NoteDenominations.h"
+#include "CryptoNoteCore/WalletOutputs.h"
+#include "Logging/ConsoleLogger.h"
 
 using namespace XfgSwap;
 
@@ -405,7 +409,31 @@ void testSignerRefusesTorsionNoncesAndSigningBeforeReveal() {
 
 }  // namespace
 
+void testClaimPaysWhatTheWalletPaysForTheSameAmount() {
+  Logging::ConsoleLogger logger(Logging::ERROR);
+  const CryptoNote::Currency currency = CryptoNote::CurrencyBuilder(logger).currency();
+  const MinimumFee floors = [&](size_t outputs) { return currency.minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_11, outputs); };
+  size_t aboveTheFloor = 0;
+  for (uint64_t total = 10000; total < 40000000; total += 7000) {
+    std::vector<uint64_t> claim;
+    CryptoNote::XfgChange wallet;
+    const bool planned = planSwapPayout(total, floors, claim);
+    CHECK(planned == (CryptoNote::settleXfgChange(currency, total, 0, currency.minimumFee(), CryptoNote::BLOCK_MAJOR_VERSION_11, wallet) &&
+                      !wallet.amounts.empty()));
+    if (!planned) continue;
+    std::sort(claim.begin(), claim.end());
+    std::sort(wallet.amounts.begin(), wallet.amounts.end());
+    CHECK(claim == wallet.amounts);
+    uint64_t paid = 0;
+    for (uint64_t amount : claim) paid += amount;
+    CHECK(total - paid == wallet.fee);
+    if (wallet.fee > floors(claim.size())) ++aboveTheFloor;
+  }
+  CHECK(aboveTheFloor > 0);
+}
+
 int main() {
+  testClaimPaysWhatTheWalletPaysForTheSameAmount();
   testNotePlanning();
   testAliceRefusesBadNoteTerms();
   testNoteKeyCommitsToTheRefundScheme();

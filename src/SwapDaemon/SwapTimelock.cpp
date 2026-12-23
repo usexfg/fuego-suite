@@ -72,10 +72,20 @@ bool timelockOrderingOk(SwapPair pair,
   return xfgDeadlineMs >= ctrDeadlineMs + marginMs;
 }
 
+bool noteLockWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uint64_t& out) {
+  const uint64_t confirmations = requiredConfirmations ? requiredConfirmations : 6;
+  uint64_t claimable = 0;
+  if (!minimumCounterpartyWindowBlocks(pair, confirmations, claimable) ||
+      confirmations > std::numeric_limits<uint64_t>::max() - claimable)
+    return false;
+  out = claimable + confirmations;
+  return true;
+}
+
 std::string notePairRefusal(SwapPair pair, uint64_t requiredConfirmations) {
   uint64_t blocks = 0;
   const uint64_t blockMs = maxMsPerBlock(pair);
-  if (blockMs == 0 || !minimumCounterpartyWindowBlocks(pair, requiredConfirmations, blocks))
+  if (blockMs == 0 || !noteLockWindowBlocks(pair, requiredConfirmations, blocks))
     return "the pair's block times are unknown";
   if (blocks <= NOTE_MAX_COUNTER_LOCK_MS / blockMs) return "";
   const uint64_t tenthsOfHours = (blocks * blockMs + 359999) / 360000;
@@ -85,15 +95,26 @@ std::string notePairRefusal(SwapPair pair, uint64_t requiredConfirmations) {
 }
 
 std::string noteTimelockRefusal(SwapPair pair,
+                                uint64_t requiredConfirmations,
                                 uint64_t xfgCurrentHeight,
                                 uint64_t xfgTimeoutHeight,
                                 uint64_t ctrCurrentHeight,
-                                uint64_t ctrTimeoutHeight) {
-  if (!timelockOrderingOk(pair, xfgCurrentHeight, xfgTimeoutHeight, ctrCurrentHeight, ctrTimeoutHeight,
+                                uint64_t ctrTimeoutHeight,
+                                uint32_t leadBlocks) {
+  const uint64_t xfgBlockMs = CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
+  const uint64_t fastMs = minMsPerBlock(pair);
+  const uint64_t slowMs = maxMsPerBlock(pair);
+  uint64_t window = 0;
+  if (fastMs == 0 || slowMs == 0 || !noteLockWindowBlocks(pair, requiredConfirmations, window))
+    return "the pair's block times are unknown";
+  const uint64_t leadMs = static_cast<uint64_t>(leadBlocks) * xfgBlockMs;
+  if (!timelockOrderingOk(pair, xfgCurrentHeight + leadBlocks, xfgTimeoutHeight, ctrCurrentHeight, ctrTimeoutHeight,
                           NOTE_LOCK_MARGIN_BLOCKS * CryptoNote::parameters::DIFFICULTY_TARGET))
     return "not enough time is left for a lock";
-  if (ctrTimeoutHeight - ctrCurrentHeight > NOTE_MAX_COUNTER_LOCK_MS / maxMsPerBlock(pair))
+  if (ctrTimeoutHeight - ctrCurrentHeight > NOTE_MAX_COUNTER_LOCK_MS / slowMs)
     return "the counterparty lock would run for more than 12 hours";
+  if (ctrTimeoutHeight - ctrCurrentHeight < window + (leadMs + fastMs - 1) / fastMs)
+    return "the counterparty timeout leaves too few blocks to claim";
   return "";
 }
 

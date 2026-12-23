@@ -37,6 +37,9 @@ namespace XfgSwap {
 namespace {
 
 constexpr uint32_t NOTE_FUNDING_CONFIRMATIONS = 10;
+// Blocks between the decision to fund and the latest moment the buyer should
+// need to lock: the funding's confirmations and a few for the fee and messages.
+constexpr uint32_t NOTE_FUNDING_LEAD_BLOCKS = NOTE_FUNDING_CONFIRMATIONS + 4;
 constexpr size_t NOTE_RING_DECOYS = CryptoNote::parameters::MAX_TX_MIXIN_SIZE;
 constexpr size_t NOTE_RING_MINIMUM = CryptoNote::parameters::MIN_TX_MIXIN_SIZE;
 constexpr uint32_t FEE_BATCH_DUE_CONFIRMATIONS = NOTE_FUNDING_CONFIRMATIONS - (SWAP_FEE_CONFIRMATIONS + 1);
@@ -393,21 +396,13 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
     return m_db.saveSwap(sm);
   }
 
-  const std::string upgrade = upgradeRefusal(record.refundHeight);
-  if (!upgrade.empty()) {
-    m_logger(ERROR) << "Swap " << swapId << ": not funding: " << upgrade;
-    return false;
-  }
-  uint32_t height = 0;
-  uint64_t ctrHeight = 0;
-  IChainClient* client = m_chainRegistry.getClient(params.pair);
-  if (!m_rpc.getHeight(height) || !client || !client->getCurrentHeight(ctrHeight)) return false;
-  const std::string timing =
-      noteTimelockRefusal(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock);
+  const std::string timing = noteTimingRefusal(params, NOTE_FUNDING_LEAD_BLOCKS);
   if (!timing.empty()) {
     m_logger(ERROR) << "Swap " << swapId << ": not funding: " << timing;
     return false;
   }
+  uint32_t height = 0;
+  if (!m_rpc.getHeight(height)) return false;
   for (const NoteEscrowNote& entry : record.notes) {
     std::vector<RandomOutputEntry> decoys;
     if (!noteDecoys(record, entry.note.terms.amount, decoys)) {
@@ -581,12 +576,40 @@ std::string SwapDaemon::noteFeePaymentRefusal(const SwapParams& params, SwapFeeP
   transaction.binding = payment.feeBinding;
   return swapFeeProofRefusal(proof, params.swapId, params.xfgAmount, m_currency.genesisBlockHash(), transaction);
 }
-std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
-  SwapParams& params = sm.params();
+std::string SwapDaemon::noteTimingRefusal(const SwapParams& params, uint32_t leadBlocks) {
   const NoteEscrowRecord& record = params.noteEscrow;
   if (record.abandoned) return "this swap was given up";
+  if (record.cooperativeRefundRequested || !params.escrowRefundTxHex.empty() || !record.supersededRefundTxId.empty())
+    return "this swap is being refunded";
   const std::string upgrade = upgradeRefusal(record.refundHeight);
   if (!upgrade.empty()) return upgrade;
+  uint32_t height = 0;
+  uint64_t ctrHeight = 0;
+  IChainClient* client = m_chainRegistry.getClient(params.pair);
+  if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight))
+    return "the chain heights are unknown";
+  if (record.refundHeight <= height) return "the refund height has passed";
+  return noteTimelockRefusal(params.pair, params.requiredConfirmations, height, record.refundHeight, ctrHeight,
+                             params.ctrTimeoutBlock, leadBlocks);
+}
+
+std::string SwapDaemon::noteFundedRefusal(const SwapParams& params, const SwapPayment& payment) {
+  const NoteEscrowRecord& record = params.noteEscrow;
+  const std::string locked = fundingLockTimeRefusal(payment);
+  if (!locked.empty()) return locked;
+  SwapParams copy = params;
+  NoteSwapSession session = noteSession(copy, false);
+  if (!session.allPeerPresigsAccepted() || !session.signedOurPresig()) return "the presignatures are not complete";
+  if (!noteRingsStillOnChain(record)) return "a ring member is no longer on the chain";
+  bool known = false;
+  if (anyNoteSpent(record, known) || !known) return "a note is spent or its state is unknown";
+  return "";
+}
+
+std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
+  SwapParams& params = sm.params();
+  const std::string timing = noteTimingRefusal(params, 0);
+  if (!timing.empty()) return timing;
   SwapPayment payment;
   if (findNotePayment(params, payment)) {
     const std::string locked = fundingLockTimeRefusal(payment);
@@ -595,19 +618,8 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   if (!trackNoteFunding(sm, payment) || sm.currentState() != SwapState::ADAPTOR_PRESIGS_READY)
     return "the funding is not in a block";
   if (payment.confirmations < NOTE_FUNDING_CONFIRMATIONS) return "the funding is not confirmed deeply enough";
-  NoteSwapSession session = noteSession(params, false);
-  if (!session.allPeerPresigsAccepted() || !session.signedOurPresig()) return "the presignatures are not complete";
-  if (!noteRingsStillOnChain(record)) return "a ring member is no longer on the chain";
-  bool known = false;
-  if (anyNoteSpent(record, known) || !known) return "a note is spent or its state is unknown";
-  uint32_t height = 0;
-  uint64_t ctrHeight = 0;
-  IChainClient* client = m_chainRegistry.getClient(params.pair);
-  if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight))
-    return "the chain heights are unknown";
-  const std::string timing =
-      noteTimelockRefusal(params.pair, height, record.refundHeight, ctrHeight, params.ctrTimeoutBlock);
-  if (!timing.empty()) return timing;
+  const std::string funded = noteFundedRefusal(params, payment);
+  if (!funded.empty()) return funded;
   return noteFeeRefusal(params);
 }
 
@@ -644,15 +656,9 @@ bool SwapDaemon::payNoteSwapFees() {
          sm.currentState() != SwapState::ADAPTOR_PRESIGS_READY))
       continue;
     SwapPayment payment;
-    if (!noteSession(params, false).allPeerPresigsAccepted() || !findNotePayment(params, payment) || payment.inPool)
-      continue;
-    uint32_t height = 0;
-    uint64_t ctrHeight = 0;
-    IChainClient* client = m_chainRegistry.getClient(params.pair);
-    if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight) ||
-        !noteTimelockRefusal(params.pair, height, params.noteEscrow.refundHeight, ctrHeight,
-                             params.ctrTimeoutBlock).empty())
-      continue;
+    if (!findNotePayment(params, payment) || payment.inPool || !noteFundedRefusal(params, payment).empty()) continue;
+    const uint32_t lead = NOTE_FUNDING_LEAD_BLOCKS - std::min(payment.confirmations, NOTE_FUNDING_CONFIRMATIONS);
+    if (!noteTimingRefusal(params, lead).empty()) continue;
     pressing = pressing || payment.confirmations >= FEE_BATCH_DUE_CONFIRMATIONS;
     due.push_back({swapId, {swapFeeId(swapId), swapProtocolFee(params.xfgAmount)}});
     if (due.size() == SWAP_FEE_BATCH_CAPACITY) {

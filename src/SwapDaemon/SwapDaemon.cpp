@@ -1168,8 +1168,9 @@ bool SwapDaemon::initiate(SwapParams& params) {
         << "Counterparty timeout leaves less than the required confirmations plus 1h claim runway";
       return false;
     }
-    const std::string timing = noteTimelockRefusal(params.pair, currentHeight, params.xfgTimeoutHeight,
-                                                   ctrCurrentHeight, params.ctrTimeoutBlock);
+    const std::string timing =
+        noteTimelockRefusal(params.pair, params.requiredConfirmations, currentHeight, params.xfgTimeoutHeight,
+                            ctrCurrentHeight, params.ctrTimeoutBlock);
     if (!timing.empty()) {
       m_logger(Logging::ERROR) << "Cannot initiate new swap for " << swapPairToString(params.pair) << ": " << timing;
       return false;
@@ -1443,8 +1444,8 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     }
     std::string msg = notePairRefusal(params.pair, params.requiredConfirmations ? params.requiredConfirmations : 6);
     if (msg.empty())
-      msg = noteTimelockRefusal(params.pair, currentHeight, params.xfgTimeoutHeight, ctrCurrentHeight,
-                                params.ctrTimeoutBlock);
+      msg = noteTimelockRefusal(params.pair, params.requiredConfirmations, currentHeight, params.xfgTimeoutHeight,
+                                ctrCurrentHeight, params.ctrTimeoutBlock);
     if (!msg.empty()) {
       m_logger(Logging::ERROR) << msg;
       return {false, msg};

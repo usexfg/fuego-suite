@@ -463,6 +463,8 @@ public:
   bool fundNoteSwap(SwapStateMachine& sm);
   bool setUpNoteSwap(SwapStateMachine& sm);
   bool advanceNoteRound(SwapStateMachine& sm, bool refundRound);
+  std::string noteTimingRefusal(const SwapParams& params, uint32_t leadBlocks);
+  std::string noteFundedRefusal(const SwapParams& params, const SwapPayment& payment);
   std::string noteFeeRefusal(const SwapParams& params);
   std::string noteFeePaymentRefusal(const SwapParams& params, SwapFeeProof proof, const SwapPayment& payment);
   std::string noteLockRefusal(SwapStateMachine& sm);

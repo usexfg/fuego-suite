@@ -59,11 +59,18 @@ bool timelockOrderingOk(SwapPair pair,
 // Empty when the pair's shortest claimable window fits the longest lock allowed.
 std::string notePairRefusal(SwapPair pair, uint64_t requiredConfirmations);
 
-// Empty when a counterparty lock made now would satisfy both bounds above.
+// Blocks a counterparty lock must still have to run when it is made: what the
+// claimer asks before claiming, plus the lock's own confirmations.
+bool noteLockWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uint64_t& out);
+
+// Empty when a counterparty lock made now, and one made any time within the next
+// leadBlocks XFG blocks, satisfies every bound above.
 std::string noteTimelockRefusal(SwapPair pair,
+                                uint64_t requiredConfirmations,
                                 uint64_t xfgCurrentHeight,
                                 uint64_t xfgTimeoutHeight,
                                 uint64_t ctrCurrentHeight,
-                                uint64_t ctrTimeoutHeight);
+                                uint64_t ctrTimeoutHeight,
+                                uint32_t leadBlocks = 0);
 
 } // namespace XfgSwap

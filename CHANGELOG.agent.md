@@ -53,6 +53,29 @@ Owner request: try centering `div.fuego-hero-value` (the TVL number). One-line c
 
 ---
 
+## Repo organization: explorer frontends move to usexfg/xfg-explorer `stats` branch
+
+**Started**: 2026-12-19
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (frontends canonical in xfg-explorer `stats` at 636c0e4; daemon fields remain in fuego-suite)
+**Scope**: `charming/README.md` (pointer), deletions of `charming/{ui.js,styles.css,server.js,package.json,bridge.mjs,cloudflare/**}` from fuego-suite
+
+Owner question: where does all the code needed for this live, what must stay in fuego-suite, and should one explorer become the stats-summary-pull repo? Answer implemented: daemon-side summary fields (`src/CryptoNoteCore/Blockchain.{h,cpp}` getFciSnapshot, `src/Rpc/*` fci + circulating_supply, docs, MCP context) stay in fuego-suite. All frontend/deploy code (Charming app, Cloudflare mirror, bridge) is now canonical in **usexfg/xfg-explorer `stats`** (orphan branch; legacy PHP explorer untouched on master/testnet), with tunnel origins scrubbed to placeholders. Duplicated copies in the fyrcraft skill assets were removed in favor of pointing at the explorer repo (the copies had already drifted: differing ui.js hashes, divergent bridge).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Create `stats` orphan branch in usexfg/xfg-explorer with charming/ + cloudflare/ + bridge/ + README runbook; push (636c0e4) | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 2 | Remove frontend files from fuego-suite `charming/`; leave pointer README (daemon fields stay; publish from the explorer checkout; restart any bridge still running from the old path) | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 3 | Slim fyrcraft `free-service-explorer` skill: drop duplicated app copies, keep generic bridge/worker templates, point runbook at the explorer repo | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | n/a for the move; `node --check` passed for ui.js/server.js/bridge/worker in the explorer repo before push | Muse Ember 1.1 Free 2026-12-19 |
+| Tests pass | explorer repo grep sweep clean (no tunnel host/app id/personal paths); fuego-suite staged diff contains only the deletions, pointer README, and this entry | Muse Ember 1.1 Free 2026-12-19 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-19 |
+
+---
+
 ## Cloudflare mirror: brand-color-per-instance identity (orange/white)
 
 **Started**: 2026-12-19

@@ -2272,8 +2272,13 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
         ++kills;
       }
       const auto time = std::chrono::steady_clock::now();
-      if (time - mined > std::chrono::seconds(1) &&
-          (time - changed > std::chrono::seconds(2) || time - mined > std::chrono::seconds(20))) {
+      const SwapStateMachine buyer = stored(alice);
+      const uint64_t headroom = buyer.params().ctrLockTxId.empty() ? 100 : 40;
+      const bool waitingForABlock = core_().get_pool_transactions_count() > 0;
+      const bool quiet = time - changed > std::chrono::seconds(2);
+      if ((waitingForABlock && time - mined > std::chrono::seconds(quiet ? 2 : 10)) ||
+          (height() + headroom < buyer.params().xfgTimeoutHeight &&
+           time - mined > std::chrono::seconds(quiet ? 4 : 20))) {
         mine(1);
         mined = time;
       }

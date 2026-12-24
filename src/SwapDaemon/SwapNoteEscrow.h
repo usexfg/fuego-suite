@@ -21,6 +21,7 @@ constexpr size_t MAX_SWAP_NOTES = 32;
 constexpr size_t CLAIM_FEE_TABLE_SIZE = 128;
 constexpr uint64_t SWAP_NOTE_UNIT = 1000;
 
+uint64_t maxSwapAmount();
 bool planSwapNotes(uint64_t xfgAmount, std::vector<uint64_t>& amounts);
 
 Crypto::Hash swapNoteBinding(const Crypto::Hash& swapId);

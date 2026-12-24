@@ -6,6 +6,9 @@
 #include <cstring>
 #include <limits>
 #include <set>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 #include "CryptoNoteConfig.h"
 #include "SwapDaemon/SwapFee.h"
@@ -58,6 +61,29 @@ static void testRoundSizes() {
         "the refusal names the allowed amounts");
   check(!swapAmountRefusal(10000, 10000).empty() && swapAmountRefusal(11000, 10000).empty(),
         "an amount the claim fee would consume is refused");
+}
+
+static void testTheAmountCap() {
+#ifndef _WIN32
+  const rlimit limit = {rlim_t(6000000) * 1024, rlim_t(6000000) * 1024};
+  check(setrlimit(RLIMIT_AS, &limit) == 0, "memory limit set");
+#endif
+  check(maxSwapAmount() == 32000 * XFG && isRoundSwapAmount(32000 * XFG) && swapAmountRefusal(32000 * XFG, 10000).empty(),
+        "thirty two of the largest note are allowed");
+  for (const uint64_t amount : {33000 * XFG, 32000 * XFG + 1000, uint64_t(10000000000000000000ULL),
+                                (std::numeric_limits<uint64_t>::max)() / 1000 * 1000}) {
+    std::vector<uint64_t> notes;
+    check(!planSwapNotes(amount, notes) && !isRoundSwapAmount(amount), "an amount above the cap has no split");
+    check(swapAmountRefusal(amount, 10000).find("at most") != std::string::npos, "and is refused as too large");
+    uint64_t below = 1;
+    uint64_t above = 1;
+    nearestRoundSwapAmounts(amount, below, above);
+    check(below == 32000 * XFG && above == 0, "the only neighbour is the cap");
+  }
+  uint64_t below = 0;
+  uint64_t above = 0;
+  nearestRoundSwapAmounts(32000 * XFG - 1000, below, above);
+  check(below == 31000 * XFG && above == 32000 * XFG, "the neighbours under the cap");
 }
 
 static SwapFeeTransaction paid(const SwapFeeBatch& batch, const Crypto::Hash& network) {
@@ -222,6 +248,7 @@ static void testBatchShape() {
 int main() {
   testAmounts();
   testRoundSizes();
+  testTheAmountCap();
   testBatchProofs();
   testHashLayout();
   testProofEncoding();

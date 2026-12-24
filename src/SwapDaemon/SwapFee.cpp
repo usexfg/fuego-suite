@@ -107,21 +107,28 @@ bool isRoundSwapAmount(uint64_t xfgAmount) {
 }
 
 void nearestRoundSwapAmounts(uint64_t xfgAmount, uint64_t& below, uint64_t& above) {
+  if (xfgAmount > maxSwapAmount()) {
+    below = maxSwapAmount();
+    above = 0;
+    return;
+  }
   const uint64_t step = roundStep(xfgAmount);
   below = xfgAmount - xfgAmount % step;
   if (below == xfgAmount) below = below >= step ? below - roundStep(below - 1) : 0;
   above = xfgAmount - xfgAmount % step;
-  above = above > std::numeric_limits<uint64_t>::max() - step ? 0 : above + step;
+  above += step;
   while (below != 0 && !isRoundSwapAmount(below)) below -= roundStep(below - 1);
-  while (above != 0 && !isRoundSwapAmount(above)) {
-    const uint64_t next = roundStep(above);
-    above = above > std::numeric_limits<uint64_t>::max() - next ? 0 : above + next;
-  }
+  while (above <= maxSwapAmount() && !isRoundSwapAmount(above)) above += roundStep(above);
+  if (above > maxSwapAmount()) above = 0;
 }
 
 std::string swapAmountRefusal(uint64_t xfgAmount, uint64_t claimFeeFloor) {
   uint64_t below = 0;
   uint64_t above = 0;
+  if (xfgAmount > maxSwapAmount()) {
+    return "A swap amount is at most " + std::to_string(maxSwapAmount()) + " atomic units; " +
+           std::to_string(xfgAmount) + " is above that";
+  }
   if (!isRoundSwapAmount(xfgAmount)) {
     nearestRoundSwapAmounts(xfgAmount, below, above);
     return "A swap amount has at most two significant digits; " + std::to_string(xfgAmount) +

@@ -48,9 +48,13 @@ Crypto::EllipticCurvePoint asPoint(const Crypto::PublicKey& key) {
 
 }  // namespace
 
+uint64_t maxSwapAmount() {
+  return MAX_SWAP_NOTES * CryptoNote::noteDenominations(AssetType::XFG).front();
+}
+
 bool planSwapNotes(uint64_t xfgAmount, std::vector<uint64_t>& amounts) {
   amounts.clear();
-  if (xfgAmount == 0 || xfgAmount % SWAP_NOTE_UNIT != 0) return false;
+  if (xfgAmount == 0 || xfgAmount > maxSwapAmount() || xfgAmount % SWAP_NOTE_UNIT != 0) return false;
   std::vector<uint64_t> split;
   if (CryptoNote::splitIntoNotes(AssetType::XFG, xfgAmount, split) != 0) return false;
   if (split.empty() || split.size() > MAX_SWAP_NOTES) return false;

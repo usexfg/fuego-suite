@@ -2174,24 +2174,43 @@ TEST_F(SwapNoteScenario, ThePaymentSearchAnswersExactlyAndBoundsItsScans) {
   send(*miner, transfers);
   mine(2);
   WalletLegacyTransaction sent;
-  ASSERT_TRUE(miner->wallet.getTransaction(miner->wallet.getTransactionCount() - 1, sent));
+  sent.totalAmount = 0;
+  for (size_t id = miner->wallet.getTransactionCount(); id > 0 && sent.totalAmount >= 0; --id)
+    ASSERT_TRUE(miner->wallet.getTransaction(id - 1, sent));
+  ASSERT_LT(sent.totalAmount, 0);
   const std::string hash = Common::podToHex(sent.hash);
   const Transaction tx = transactionOf(hash);
   ASSERT_FALSE(tx.outputs.empty());
   const std::string key = Common::podToHex(boost::get<KeyOutput>(tx.outputs[0].target).key);
   const std::string from = std::to_string(before);
 
+  const auto search = [&](const std::string& body) {
+    std::string answer = post(body);
+    for (int i = 0; i < 40 && has(answer, " 429 "); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      answer = post(body);
+    }
+    return answer;
+  };
   const std::string byHash = post("{\"tx_hash\":\"" + hash + "\"}");
   EXPECT_TRUE(has(byHash, "\"status\":\"OK\"") && has(byHash, hash)) << byHash;
-  const std::string byKey = post("{\"from_height\":" + from + ",\"output_keys\":[\"" + key + "\"]}");
+  std::string byKey;
+  for (uint32_t page = before; page < height();) {
+    byKey = search("{\"from_height\":" + std::to_string(page) + ",\"output_keys\":[\"" + key + "\"]}");
+    const size_t next = byKey.find("\"next_height\":");
+    if (has(byKey, hash) || next == std::string::npos) break;
+    const uint32_t following = static_cast<uint32_t>(std::stoul(byKey.substr(next + 14)));
+    ASSERT_GT(following, page) << byKey;
+    page = following;
+  }
   EXPECT_TRUE(has(byKey, hash)) << byKey;
-  const std::string later = post("{\"from_height\":" + std::to_string(height()) + ",\"output_keys\":[\"" + key + "\"]}");
+  const std::string later = search("{\"from_height\":" + std::to_string(height()) + ",\"output_keys\":[\"" + key + "\"]}");
   EXPECT_TRUE(has(later, "\"status\":\"OK\"") && !has(later, hash)) << later;
-  const std::string two = post("{\"tx_hash\":\"" + hash + "\",\"output_keys\":[\"" + key + "\"]}");
+  const std::string two = search("{\"tx_hash\":\"" + hash + "\",\"output_keys\":[\"" + key + "\"]}");
   EXPECT_FALSE(has(two, "\"status\":\"OK\"")) << two;
   std::string many;
   for (int i = 0; i < 65; ++i) many += std::string(i ? "," : "") + "\"" + key + "\"";
-  const std::string tooMany = post("{\"output_keys\":[" + many + "]}");
+  const std::string tooMany = search("{\"output_keys\":[" + many + "]}");
   EXPECT_FALSE(has(tooMany, "\"status\":\"OK\"")) << tooMany;
 
   std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -2393,7 +2412,7 @@ TEST_F(HostileFunder, ATimeLockedFundingIsNeverLockedAgainst) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, 'c');
-  const uint32_t refundHeight = height() + 100;
+  const uint32_t refundHeight = height() + 180;
   createSwap(swapId, kSwapAmount, refundHeight);
   const Transaction funding = fundWith(swapId, refundHeight);
   ASSERT_FALSE(HasFailure());

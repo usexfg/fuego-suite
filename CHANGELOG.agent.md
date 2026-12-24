@@ -9057,3 +9057,4 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | G12 | Test that the claim pays the fee and splits the amount exactly as the wallet's own fee function does for the same amount. It already did, so the fee is unchanged | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
 | G13 | Owner decision: `V10_HEATWAVE_REFUSAL_HEIGHT` on mainnet is 1,040,000 | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
 | G14 | Docs: with the default windows the seller has about 4 hours in which to fund | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
+| G15 | Tests: the payment search test follows pages, waits out a refusal and picks the payment rather than the newest wallet entry; the time-locked funding test gives the swap a refund height that leaves time to lock | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |

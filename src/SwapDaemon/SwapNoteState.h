@@ -75,7 +75,7 @@ struct NoteEscrowRecord {
   bool abandoned = false;
   bool cooperativeRefundRequested = false;
   bool cooperativeRefundSettled = false;
-  std::string supersededRefundTxId;
+  std::vector<std::string> supersededRefundTxIds;
   std::string feeProof;
 };
 

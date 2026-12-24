@@ -461,6 +461,8 @@ public:
   bool noteClaimBackedByTheChain(const SwapParams& params);
   bool noteRefundOpenAfterClaim(const SwapParams& params, uint32_t height);
   void followNoteRefund(SwapStateMachine& sm);
+  void supersedeSavedRefund(SwapParams& params);
+  bool supersededRefundOnChain(SwapStateMachine& sm, uint32_t height);
   bool anyNoteSpent(const NoteEscrowRecord& record, bool& known);
   bool trackNoteFunding(SwapStateMachine& sm, SwapPayment& payment);
   bool fundNoteSwap(SwapStateMachine& sm);

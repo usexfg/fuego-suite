@@ -1144,6 +1144,32 @@ protected:
   }
 };
 
+TEST_F(SavedRefund, ADroppedRefundThatConfirmsLaterEndsTheSwap) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'd');
+  createSwap(swapId, kSwapAmount, height() + 180);
+  const uint64_t before = balance(*bob.wallet);
+  ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
+  const std::string dropped = record(bob, swapId).params().escrowRefundTxHex;
+  const std::string droppedId = record(bob, swapId).params().escrowRefundTxId;
+  Crypto::Hash blockId;
+  uint32_t fundedAt = 0;
+  ASSERT_TRUE(core_().getBlockContainingTx(record(bob, swapId).params().escrowTxHash, blockId, fundedAt));
+  ASSERT_TRUE(core_().rollback_chain_to(fundedAt - 1));
+  mine(3);
+  tick(bob, swapId);
+  ASSERT_NE(droppedId, record(bob, swapId).params().escrowRefundTxId) << "the saved refund was kept";
+  ASSERT_TRUE(SwapDaemonTestAccess::rpc(*bob.daemon).sendRawTransaction(dropped));
+  mine(1);
+  for (int i = 0; i < 30 && state(bob, swapId) != SwapState::ADAPTOR_REFUNDED; ++i) {
+    tick(bob, swapId);
+    mine(1);
+  }
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId)) << describe(swapId);
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
 TEST_F(SavedRefund, AnUnsentCooperativeRefundGivesWayToTheTimeoutRefund) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

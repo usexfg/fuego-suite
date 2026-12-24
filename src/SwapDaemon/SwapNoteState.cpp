@@ -316,7 +316,9 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("abandoned", flagOf(record.abandoned));
   out.insert("cooperativeRefundRequested", flagOf(record.cooperativeRefundRequested));
   out.insert("cooperativeRefundSettled", flagOf(record.cooperativeRefundSettled));
-  out.insert("supersededRefundTxId", record.supersededRefundTxId);
+  Common::JsonValue superseded(Common::JsonValue::ARRAY);
+  for (const std::string& txId : record.supersededRefundTxIds) superseded.pushBack(Common::JsonValue(txId));
+  out.insert("supersededRefundTxIds", superseded);
   out.insert("feeProof", record.feeProof);
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
@@ -353,9 +355,13 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
       !readFlag(in, "abandoned", record.abandoned) ||
       !readFlag(in, "cooperativeRefundRequested", record.cooperativeRefundRequested) ||
       !readFlag(in, "cooperativeRefundSettled", record.cooperativeRefundSettled) ||
-      !in.contains("supersededRefundTxId") || !in("supersededRefundTxId").isString())
+      !in.contains("supersededRefundTxIds") || !in("supersededRefundTxIds").isArray())
     return false;
-  record.supersededRefundTxId = in("supersededRefundTxId").getString();
+  record.supersededRefundTxIds.clear();
+  for (size_t i = 0; i < in("supersededRefundTxIds").size(); ++i) {
+    if (!in("supersededRefundTxIds")[i].isString()) return false;
+    record.supersededRefundTxIds.push_back(in("supersededRefundTxIds")[i].getString());
+  }
   record.fundingBlockHash = in("fundingBlockHash").getString();
   record.feeProof = in("feeProof").getString();
   record.notes.clear();

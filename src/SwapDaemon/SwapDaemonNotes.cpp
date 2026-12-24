@@ -328,10 +328,29 @@ void SwapDaemon::followNoteRefund(SwapStateMachine& sm) {
   if (record.fundingBlockHash == before && !noteRefundRingMoved(record)) return;
   m_logger(WARNING) << "Swap " << params.swapId << ": the notes moved; the refund is signed again";
   forgetRefundRound(record);
-  params.escrowRefundTxHex.clear();
-  params.escrowRefundTxId.clear();
+  supersedeSavedRefund(params);
   params.escrowRefundBroadcast = false;
   m_db.saveSwap(sm);
+}
+
+void SwapDaemon::supersedeSavedRefund(SwapParams& params) {
+  if (!params.escrowRefundTxId.empty()) params.noteEscrow.supersededRefundTxIds.push_back(params.escrowRefundTxId);
+  params.escrowRefundTxHex.clear();
+  params.escrowRefundTxId.clear();
+}
+
+bool SwapDaemon::supersededRefundOnChain(SwapStateMachine& sm, uint32_t height) {
+  NoteEscrowRecord& record = sm.params().noteEscrow;
+  for (const std::string& txId : record.supersededRefundTxIds) {
+    uint32_t confirmations = 0;
+    if (!m_rpc.getTransactionConfirmations(txId, confirmations) || confirmations == 0) continue;
+    if (confirmations >= NOTE_FUNDING_CONFIRMATIONS) {
+      record.cooperativeRefundSettled = record.cooperativeRefundRequested;
+      if (sm.transition(SwapState::ADAPTOR_REFUNDED, height)) m_db.saveSwap(sm);
+    }
+    return true;
+  }
+  return false;
 }
 
 bool SwapDaemon::anyNoteSpent(const NoteEscrowRecord& record, bool& known) {
@@ -583,7 +602,7 @@ std::string SwapDaemon::noteFeePaymentRefusal(const SwapParams& params, SwapFeeP
 std::string SwapDaemon::noteTimingRefusal(const SwapParams& params, uint32_t leadBlocks) {
   const NoteEscrowRecord& record = params.noteEscrow;
   if (record.abandoned) return "this swap was given up";
-  if (record.cooperativeRefundRequested || !params.escrowRefundTxHex.empty() || !record.supersededRefundTxId.empty())
+  if (record.cooperativeRefundRequested || !params.escrowRefundTxHex.empty() || !record.supersededRefundTxIds.empty())
     return "this swap is being refunded";
   const std::string upgrade = upgradeRefusal(record.refundHeight);
   if (!upgrade.empty()) return upgrade;
@@ -859,19 +878,11 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
     record.cooperativeRefundRequested = true;
     return m_db.saveSwap(sm);
   }
+  if (supersededRefundOnChain(sm, height)) return true;
   uint32_t confirmations = 0;
-  if (!record.supersededRefundTxId.empty() &&
-      m_rpc.getTransactionConfirmations(record.supersededRefundTxId, confirmations) && confirmations > 0) {
-    if (confirmations < NOTE_FUNDING_CONFIRMATIONS) return true;
-    record.cooperativeRefundSettled = record.cooperativeRefundRequested;
-    return sm.transition(SwapState::ADAPTOR_REFUNDED, height) && m_db.saveSwap(sm);
-  }
-  confirmations = 0;
   if (!params.escrowRefundTxHex.empty() && isRingSpend(params.escrowRefundTxHex) &&
       !(m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) && confirmations > 0)) {
-    record.supersededRefundTxId = params.escrowRefundTxId;
-    params.escrowRefundTxHex.clear();
-    params.escrowRefundTxId.clear();
+    supersedeSavedRefund(params);
   }
   if (params.escrowRefundTxHex.empty()) {
     std::string address;
@@ -913,6 +924,7 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     return false;
   }
   const bool funder = params.role == SwapRole::BOB;
+  if (funder && supersededRefundOnChain(sm, height)) return true;
   SwapPayment placed;
   if (!fundingRecorded(record)) trackNoteFunding(sm, placed);
   const bool funding = fundingRecorded(record);

@@ -76,6 +76,30 @@ Owner question: where does all the code needed for this live, what must stay in 
 
 ---
 
+## Suite cleanup: remove charming/ folder; FCI_README redlines; HEARTHSTONE rename
+
+**Started**: 2026-12-19
+**Agent**: Muse Ember 1.1 Free (OpenCode)
+**Status**: DONE (daemon rebuilt 100%; folder removed; docs cleaned)
+**Scope**: `charming/README.md` (removed), `src/CryptoNoteConfig.h`, `src/SwapDaemon/{PriceFeed.h,PriceOracle.cpp}`, `docs/FCI_README.md` (newly tracked)
+
+Owner requests: (1) no reason to leave the `charming/` folder in fuego-suite just for a pointer README — remove it entirely and put the note in the explorer README; (2) in `docs/FCI_README.md`, delete from "so an attacker" to the end of that sentence (no attack instructions, even framed as defence); (3) rename the heat-peg-USD reference to HEARTHSTONE, the reference value HEAT uses.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `git rm charming/README.md` — the folder is gone from fuego-suite; the explanation now lives in usexfg/xfg-explorer `stats` README | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 2 | FCI_README: deleted the attacker clause (sentence now ends at the 25 bps drift cap); zero "attacker" mentions remain | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 3 | Renamed code constant `HEAT_PEG_USD` → `HEARTHSTONE_USD` (defined once, consumed nowhere in src; comment above it already names `FCI_HEARTHSTONE_INITIAL_CENTS` the source of truth), updated SwapDaemon comments and all FCI_README terminology/table rows to HEARTHSTONE | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+| 4 | Rebuild daemon (`make -j4` in build/release, 100%) | Muse Ember 1.1 Free | 2026-12-19 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | `make -j4` completed 100% after the rename | Muse Ember 1.1 Free 2026-12-19 |
+| Tests pass | grep clean: no `HEAT_PEG_USD` in src or FCI_README, no "attacker" in FCI_README; build 100% | Muse Ember 1.1 Free 2026-12-19 |
+| All tasks done | DONE | Muse Ember 1.1 Free 2026-12-19 |
+
+---
+
 ## Cloudflare mirror: brand-color-per-instance identity (orange/white)
 
 **Started**: 2026-12-19

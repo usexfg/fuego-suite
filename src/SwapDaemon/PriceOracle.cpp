@@ -19,7 +19,7 @@
 namespace XfgSwap {
 
 // =============================================================================
-// Seed prices: 1 XFG = $0.1975 (8:1 Hearth pool bootstrap; HEAT peg = $1.58)
+// Seed prices: 1 XFG = $0.1975 (8:1 Hearth pool bootstrap; HEARTHSTONE = $1.58)
 // =============================================================================
 //
 // Counterparty prices (Sept 2026):

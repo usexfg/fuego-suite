@@ -336,7 +336,7 @@ const uint64_t EPOCHS_PER_YEAR = 73; // 65700 blocks/yr / 900 blocks/epoch
 // Dollar view of the FCI reference. FCI_HEARTHSTONE_INITIAL_CENTS is the single
 // source of truth; consensus reads the integer cents, and this double exists
 // only for display code. Never hand-edit this to a different number.
-const double HEAT_PEG_USD =
+const double HEARTHSTONE_USD =
     static_cast<double>(FCI_HEARTHSTONE_INITIAL_CENTS) / 100.0;
 
 // HEAT mint burn split

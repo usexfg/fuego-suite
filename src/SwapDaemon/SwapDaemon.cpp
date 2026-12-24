@@ -3111,6 +3111,10 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     return false;
   }
   auto result = client->refund(counterChainTerms(params));
+  if (!result.chainState.empty()) {
+    params.ctrRefundSlot = result.chainState;
+    if (!m_db.saveSwap(sm)) return false;
+  }
   if (!result.success && result.nothingSent) {
     params.ctrRefundAttempted = false;
     if (!m_db.saveSwap(sm)) return false;
@@ -3121,7 +3125,9 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     return false;
   }
   const std::string refundTxId = result.txId;
-  if (!saveSwapMerged(sm, [refundTxId](SwapStateMachine& latest) {
+  const std::string refundSlot = params.ctrRefundSlot;
+  if (!saveSwapMerged(sm, [refundTxId, refundSlot](SwapStateMachine& latest) {
+        latest.params().ctrRefundSlot = refundSlot;
         latest.params().ctrRefundAttempted = true;
         latest.params().ctrRefundSubmitted = true;
         latest.params().ctrRefundTxId = refundTxId;

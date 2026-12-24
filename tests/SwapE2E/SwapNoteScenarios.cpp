@@ -1561,10 +1561,13 @@ TEST_F(BuyerCounterpartyRefund, IsTriedAgainOnTheNextPassThatCanReadTheChainAfte
   check();
   EXPECT_EQ(1u, chain.refundCalls) << "sent again without knowing whether the lock is still open";
   chain.unreadable = false;
+  restart(alice);
   check();
   EXPECT_EQ(2u, chain.refundCalls);
   check();
   EXPECT_EQ(3u, chain.refundCalls);
+  EXPECT_EQ((std::vector<std::string>{"", "slot 1", "slot 2"}), chain.refundSlotsGiven)
+      << "a retry is not told what the last attempt sent";
   check();
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
 }

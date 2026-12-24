@@ -298,6 +298,11 @@ ChainClientResult EthChainClient::claim(const SwapParams& params) {
 ChainClientResult EthChainClient::refund(const SwapParams& params) {
   try {
     std::string refundTxHash;
+    std::string slot = params.ctrRefundSlot;
+    const auto answered = [&slot](ChainClientResult result) {
+      result.chainState = slot;
+      return result;
+    };
     // Pure PTLC: refund(contractId) on the PointTimelock registry. Selector is
     // identical to the HTLC path (refund(bytes32) — verified in both .sol
     // files), so we route to the shared encoding with the PointTimelock registry as target.
@@ -308,17 +313,17 @@ ChainClientResult EthChainClient::refund(const SwapParams& params) {
       bool ok = m_rpc->refundPoint(
           m_address,
           params.ctrLockTxId,
-          refundTxHash);
-      if (!ok) return ChainClientResult::fail(m_chainName + " refundPoint failed");
-      return ChainClientResult::ok(refundTxHash);
+          refundTxHash, &slot);
+      if (!ok) return answered(ChainClientResult::fail(m_chainName + " refundPoint failed"));
+      return answered(ChainClientResult::ok(refundTxHash));
     }
 
     bool ok = m_rpc->refundHtlc(
         m_address,
         params.ctrLockTxId,
-        refundTxHash);
-    if (!ok) return ChainClientResult::fail(m_chainName + " refundHtlc failed");
-    return ChainClientResult::ok(refundTxHash);
+        refundTxHash, &slot);
+    if (!ok) return answered(ChainClientResult::fail(m_chainName + " refundHtlc failed"));
+    return answered(ChainClientResult::ok(refundTxHash));
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " refund error: " + e.what());
     r.fatal = true;

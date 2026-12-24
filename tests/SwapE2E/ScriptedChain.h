@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -42,6 +43,7 @@ struct ScriptedChain {
   bool holdClaims = false;
   uint32_t refundCalls = 0;
   uint32_t refundsToFail = 0;
+  std::vector<std::string> refundSlotsGiven;
   uint32_t refundAnswersToLose = 0;
   uint32_t refundsToDrop = 0;
   uint32_t refundsNotToSend = 0;
@@ -152,6 +154,11 @@ public:
     ChainAccess access(m_chain);
     ScriptedChain::Lock& lock = m_chain.locks.at(reference(params));
     ++m_chain.refundCalls;
+    m_chain.refundSlotsGiven.push_back(params.ctrRefundSlot);
+    const auto sent = [this](ChainClientResult result) {
+      result.chainState = "slot " + std::to_string(m_chain.refundCalls);
+      return result;
+    };
     if (lock.claimed) return ChainClientResult::fail("claimed");
     if (lock.refunded) return ChainClientResult::fail("already refunded");
     if (m_chain.refundsNotToSend) {
@@ -160,18 +167,18 @@ public:
     }
     if (m_chain.refundsToFail) {
       --m_chain.refundsToFail;
-      return ChainClientResult::fail("the node went away");
+      return sent(ChainClientResult::fail("the node went away"));
     }
     if (m_chain.refundsToDrop) {
       --m_chain.refundsToDrop;
-      return ChainClientResult::ok("refund" + params.swapId);
+      return sent(ChainClientResult::ok("refund" + params.swapId));
     }
     lock.refunded = true;
     if (m_chain.refundAnswersToLose) {
       --m_chain.refundAnswersToLose;
-      return ChainClientResult::fail("the answer was lost");
+      return sent(ChainClientResult::fail("the answer was lost"));
     }
-    return ChainClientResult::ok("refund" + params.swapId);
+    return sent(ChainClientResult::ok("refund" + params.swapId));
   }
   ChainClientResult verifyReserveProof(const std::string&, uint64_t, const std::string&) override {
     return ChainClientResult::ok("");

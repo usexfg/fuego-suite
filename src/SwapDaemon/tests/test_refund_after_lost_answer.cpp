@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -21,6 +22,7 @@
 #include "SwapDaemon/SwapPairCatalog.h"
 #include "SwapDaemon/Utxo/UtxoHtlc.h"
 #include "SwapDaemon/Utxo/UtxoHtlcSwap.h"
+#include "crypto/keccak.h"
 
 using namespace XfgSwap;
 
@@ -262,6 +264,7 @@ private:
     else if (method == "eth_estimateGas") result = "\"0x10000\"";
     else if (method == "eth_getBalance") result = "\"0xde0b6b3a7640000\"";
     else if (method == "eth_getTransactionCount") result = "\"0x7\"";
+    else if (method == "eth_getTransactionByHash") result = "null";
     else if (method == "eth_sendRawTransaction") {
       if (m_lose) {
         m_lose = false;
@@ -282,6 +285,140 @@ private:
   std::unique_ptr<ScriptedNode> m_node;
   std::unique_ptr<IChainClient> m_client;
 };
+
+struct SignedTx {
+  std::string hash;
+  uint64_t nonce = 0;
+  uint64_t tip = 0;
+  uint64_t maxFee = 0;
+};
+
+static SignedTx readSignedTx(const std::string& hex) {
+  const std::vector<uint8_t> raw = [&] {
+    std::vector<uint8_t> bytes;
+    decodeHex(hex.substr(2), bytes);
+    return bytes;
+  }();
+  size_t at = 1;
+  if (raw.at(at) >= 0xf8)
+    at += 1 + raw.at(at) - 0xf7;
+  else
+    at += 1;
+  uint64_t fields[4] = {};
+  for (uint64_t& field : fields) {
+    const uint8_t head = raw.at(at++);
+    if (head < 0x80) {
+      field = head;
+      continue;
+    }
+    for (int i = 0; i < head - 0x80; ++i) field = field << 8 | raw.at(at++);
+  }
+  std::array<uint8_t, 32> digest;
+  keccak(raw.data(), static_cast<int>(raw.size()), digest.data(), 32);
+  SignedTx tx;
+  tx.hash = "0x" + encodeHex(std::vector<uint8_t>(digest.begin(), digest.end()));
+  tx.nonce = fields[1];
+  tx.tip = fields[2];
+  tx.maxFee = fields[3];
+  return tx;
+}
+
+class StuckEvm {
+public:
+  StuckEvm() {
+    m_node.reset(new ScriptedNode([this](const std::string& method, const Common::JsonValue& args,
+                                         std::string& result) { return answer(method, args, result); }));
+    auto rpc = std::make_unique<EthRpcClient>("http://127.0.0.1:" + std::to_string(m_node->port), 0,
+                                              std::string(64, '1'), "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A", 1);
+    rpc->setHtlcRegistry(CANONICAL_HTLC_REGISTRY_ADDRESS);
+    m_client.reset(new EthChainClient(std::move(rpc), "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A", "ETH"));
+  }
+
+  ChainClientResult refund() {
+    SwapParams params{};
+    params.pair = SwapPair::ETH;
+    params.ctrLockTxId = std::string(64, 'c');
+    params.ctrRefundSlot = slot;
+    const ChainClientResult result = m_client->refund(params);
+    if (!result.chainState.empty()) slot = result.chainState;
+    return result;
+  }
+
+  std::string slot;
+  uint64_t mined = 7;
+  unsigned sends = 0;
+  bool dropAnswer = false;
+  std::map<uint64_t, SignedTx> pool;
+
+private:
+  bool answer(const std::string& method, const Common::JsonValue& args, std::string& result) {
+    if (method == "eth_maxPriorityFeePerGas") result = "\"0x3b9aca00\"";
+    else if (method == "eth_getBlockByNumber") result = "{\"baseFeePerGas\":\"0x3b9aca00\"}";
+    else if (method == "eth_estimateGas") result = "\"0x10000\"";
+    else if (method == "eth_getBalance") result = "\"0xde0b6b3a7640000\"";
+    else if (method == "eth_getTransactionCount") {
+      uint64_t count = mined;
+      if (args[1].getString() == "pending")
+        while (pool.count(count)) ++count;
+      result = "\"0x" + std::string(1, "0123456789abcdef"[count]) + "\"";
+    } else if (method == "eth_getTransactionByHash") {
+      result = "null";
+      for (const auto& entry : pool)
+        if (entry.second.hash == args[0].getString()) result = "{\"hash\":\"" + entry.second.hash + "\"}";
+    } else if (method == "eth_sendRawTransaction") {
+      const SignedTx tx = readSignedTx(args[0].getString());
+      const auto held = pool.find(tx.nonce);
+      if (held != pool.end() && (tx.maxFee < held->second.maxFee + held->second.maxFee / 10 ||
+                                 tx.tip < held->second.tip + held->second.tip / 10))
+        return false;
+      pool[tx.nonce] = tx;
+      ++sends;
+      if (dropAnswer) {
+        dropAnswer = false;
+        return false;
+      }
+      result = "\"" + tx.hash + "\"";
+    } else
+      return false;
+    return true;
+  }
+
+  std::unique_ptr<ScriptedNode> m_node;
+  std::unique_ptr<EthChainClient> m_client;
+};
+
+static void testAStuckRefundIsReplaced() {
+  StuckEvm node;
+  const ChainClientResult first = node.refund();
+  check(first.success && node.pool.size() == 1 && node.pool.begin()->first == 7, "the first refund takes the next nonce");
+  const SignedTx stuck = node.pool[7];
+  check(first.txId == stuck.hash, "under the hash of what was signed");
+  const ChainClientResult second = node.refund();
+  check(second.success && node.pool.size() == 1 && second.txId != first.txId && node.pool[7].maxFee > stuck.maxFee,
+        "a retry replaces it at the same nonce with a higher fee (" + second.error + ")");
+}
+
+static void testALostAnswerDoesNotRaiseTheFee() {
+  StuckEvm node;
+  node.dropAnswer = true;
+  check(!node.refund().success && node.sends == 1, "the answer is lost after the node took the refund");
+  const std::string held = node.pool[7].hash;
+  const ChainClientResult found = node.refund();
+  check(found.success && found.txId == held && node.sends == 1, "the pending refund is taken up without another");
+  const ChainClientResult later = node.refund();
+  check(later.success && node.sends == 2 && node.pool.size() == 1 && later.txId != held, "and replaced after that");
+}
+
+static void testAFreedNonceIsNotReused() {
+  StuckEvm node;
+  check(node.refund().success, "a refund goes out");
+  node.mined = 8;
+  check(node.refund().success && node.pool.size() == 2 && node.pool.count(8) == 1, "a used nonce is left alone");
+  node.pool.clear();
+  node.pool[8] = SignedTx{"0xsomethingelse", 8, 1000000000, 3000000000};
+  check(node.refund().success && node.pool[8].hash == "0xsomethingelse" && node.pool.count(9) == 1,
+        "another transaction at the old nonce is not replaced once the refund is gone");
+}
 
 static std::unique_ptr<Backend> backendFor(SwapPair pair) {
   switch (pair) {
@@ -322,6 +459,9 @@ int main() {
     check(client.lockRefunded(params) == LockRefund::REFUNDED, name + ": a mined refund is reported");
   }
   check(open > 0, "no pair is open");
+  testAStuckRefundIsReplaced();
+  testALostAnswerDoesNotRaiseTheFee();
+  testAFreedNonceIsNotReused();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

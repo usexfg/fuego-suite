@@ -92,6 +92,7 @@ public:
   bool getBalance(const std::string& address, AtomicAmount& balanceWei);
   bool getTransactionReceipt(const std::string& txHash, EthTxReceipt& receipt);
   bool getNonce(const std::string& address, uint64_t& nonce);
+  bool getTransactionCount(const std::string& address, const std::string& tag, uint64_t& count);
 
   // Contract interaction
   // Deploy the HashedTimelock contract (returns tx hash)
@@ -231,13 +232,15 @@ public:
   // Refund ETH after timeout: refund(contractId) on the registry.
   bool refundHtlc(const std::string& fromAddress,
                    const std::string& contractIdHex,
-                   std::string& refundTxHash);
+                   std::string& refundTxHash,
+                  std::string* slot = nullptr);
 
   // Refund ETH after timeout via PointTimelock: refund(contractId) on the
   // PointTimelock registry (same selector as the HTLC path).
   bool refundPoint(const std::string& fromAddress,
                    const std::string& contractIdHex,
-                   std::string& refundTxHash);
+                   std::string& refundTxHash,
+                  std::string* slot = nullptr);
 
   // Legacy name kept for callers still wiring bytecode-only deploys.
   bool deployHtlc(const std::string& fromAddress,
@@ -268,11 +271,26 @@ private:
   // gasCeiling: the most gas the buffered estimate may set as the limit.
   // Returns the tx hash on success.
   // Throws std::runtime_error if the signer private key is not configured.
+  // With a slot, a transaction still pending from an earlier call is replaced
+  // at its nonce instead of being queued behind.
   bool signAndSend(const std::vector<uint8_t>& to,
                    const std::vector<uint8_t>& data,
                    const AtomicAmount& valueWei,
                    uint64_t gasCeiling,
-                   std::string& txHash);
+                   std::string& txHash,
+                   std::string* slot = nullptr);
+
+  struct SentSlot {
+    uint64_t nonce = 0;
+    uint64_t maxFee = 0;
+    uint64_t priorityFee = 0;
+    bool acknowledged = false;
+    std::vector<std::string> hashes;
+  };
+  static std::string encodeSlot(const SentSlot& slot);
+  static bool decodeSlot(const std::string& text, SentSlot& slot);
+  enum class TxLookup { FOUND, NOT_FOUND, UNKNOWN };
+  TxLookup lookUpTransaction(const std::string& txHash);
 
   // The gas estimate is already buffered by estimateGas(). Fees remain
   // uint64 wei-per-gas and uint64 gas units; only their product and total are

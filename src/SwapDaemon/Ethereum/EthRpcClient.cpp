@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <iomanip>
 #include <algorithm>
+#include <array>
 #include <limits>
 
 namespace XfgSwap {
@@ -577,7 +578,32 @@ bool EthRpcClient::getTransactionReceipt(const std::string& txHash, EthTxReceipt
 }
 
 bool EthRpcClient::getNonce(const std::string& address, uint64_t& nonce) {
-  std::string params = "[\"" + address + "\",\"pending\"]";
+  return getTransactionCount(address, "pending", nonce);
+}
+
+std::string EthRpcClient::encodeSlot(const SentSlot& slot) {
+  std::ostringstream text;
+  text << slot.nonce << ' ' << slot.maxFee << ' ' << slot.priorityFee << ' ' << slot.acknowledged;
+  for (const std::string& hash : slot.hashes) text << ' ' << hash;
+  return text.str();
+}
+
+bool EthRpcClient::decodeSlot(const std::string& text, SentSlot& slot) {
+  std::istringstream in(text);
+  if (!(in >> slot.nonce >> slot.maxFee >> slot.priorityFee >> slot.acknowledged)) return false;
+  slot.hashes.clear();
+  for (std::string hash; in >> hash;) slot.hashes.push_back(hash);
+  return !slot.hashes.empty();
+}
+
+EthRpcClient::TxLookup EthRpcClient::lookUpTransaction(const std::string& txHash) {
+  const std::string resp = jsonRpc("eth_getTransactionByHash", "[\"" + txHash + "\"]");
+  if (resp.empty() || jsonHasError(resp) || resp.find("\"result\"") == std::string::npos) return TxLookup::UNKNOWN;
+  return jsonGetResult(resp).empty() ? TxLookup::NOT_FOUND : TxLookup::FOUND;
+}
+
+bool EthRpcClient::getTransactionCount(const std::string& address, const std::string& tag, uint64_t& nonce) {
+  std::string params = "[\"" + address + "\",\"" + tag + "\"]";
   std::string resp = jsonRpc("eth_getTransactionCount", params);
   if (resp.empty() || jsonHasError(resp)) return false;
   std::string result = jsonGetResult(resp);
@@ -824,11 +850,14 @@ bool EthRpcClient::transactionFundingSufficient(const AtomicAmount& balanceWei,
   return balanceWei >= valueWei + feeWei;
 }
 
+static constexpr size_t MAX_SLOT_HASHES = 4;
+
 bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                 const std::vector<uint8_t>& data,
                                 const AtomicAmount& valueWei,
                                 uint64_t gasCeiling,
-                                std::string& txHash) {
+                                std::string& txHash,
+                                std::string* slot) {
   if (!m_hasSigner) {
     throw std::runtime_error("EthRpcClient::signAndSend: no signer configured — "
                              "construct with EthRpcClient(host, port, privKeyHex, address, chainId)");
@@ -853,6 +882,36 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
   if (!estimateGas(toHexValue, bytesToHex(data), valueWei, gasLimit) ||
       gasLimit > gasCeiling) return false;
 
+  SentSlot sent;
+  bool replacing = false;
+  if (slot && decodeSlot(*slot, sent)) {
+    uint64_t mined = 0;
+    if (!getTransactionCount(m_signerAddress, "latest", mined)) return false;
+    if (sent.nonce >= mined) {
+      for (auto hash = sent.hashes.rbegin(); !replacing && hash != sent.hashes.rend(); ++hash) {
+        const TxLookup found = lookUpTransaction(*hash);
+        if (found == TxLookup::UNKNOWN) return false;
+        if (found != TxLookup::FOUND) continue;
+        if (!sent.acknowledged) {
+          sent.acknowledged = true;
+          txHash = *hash;
+          *slot = encodeSlot(sent);
+          return true;
+        }
+        replacing = true;
+      }
+    }
+  }
+  if (replacing) {
+    const auto raised = [](uint64_t previous) { return previous + previous / 8 + 1; };
+    if (raised(sent.maxFee) > MAX_FEE_PER_GAS_WEI) return false;
+    gasPriceWei = std::max(gasPriceWei, raised(sent.maxFee));
+    maxFeePerGas = gasPriceWei;
+    maxPriorityFeePerGas = std::min(std::max(maxPriorityFeePerGas, raised(sent.priorityFee)), maxFeePerGas);
+  } else {
+    sent = SentSlot();
+  }
+
   // Balance includes both the native lock value and the maximum transaction
   // fee. No transaction signature or broadcast is produced on an RPC failure,
   // insufficient balance, or uint256 addition overflow.
@@ -862,8 +921,8 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                     gasPriceWei, gasLimit)) return false;
 
   // Fetch nonce only after funding preflight, then sign and broadcast.
-  uint64_t nonce = 0;
-  if (!getNonce(m_signerAddress, nonce)) return false;
+  uint64_t nonce = sent.nonce;
+  if (!replacing && !getNonce(m_signerAddress, nonce)) return false;
 
   std::vector<uint8_t> rawTx;
 
@@ -875,7 +934,23 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
   }
 
   std::string rawHex = bytesToHex(rawTx);
-  return sendRawTransaction(rawHex, txHash);
+  if (slot) {
+    std::array<uint8_t, 32> digest;
+    keccak(rawTx.data(), static_cast<int>(rawTx.size()), digest.data(), static_cast<int>(digest.size()));
+    sent.nonce = nonce;
+    sent.maxFee = gasPriceWei;
+    sent.priorityFee = maxPriorityFeePerGas;
+    sent.acknowledged = false;
+    sent.hashes.push_back(bytesToHex(digest.data(), digest.size()));
+    if (sent.hashes.size() > MAX_SLOT_HASHES) sent.hashes.erase(sent.hashes.begin());
+    *slot = encodeSlot(sent);
+  }
+  if (!sendRawTransaction(rawHex, txHash)) return false;
+  if (slot) {
+    sent.acknowledged = true;
+    *slot = encodeSlot(sent);
+  }
+  return true;
 }
 
 bool EthRpcClient::deployContract(const std::string& /*fromAddress*/,
@@ -1108,24 +1183,26 @@ bool EthRpcClient::claimPoint(const std::string& /*fromAddress*/, const std::str
 
 bool EthRpcClient::refundHtlc(const std::string& /*fromAddress*/,
                                 const std::string& contractIdHex,
-                                std::string& refundTxHash) {
+                                std::string& refundTxHash,
+                              std::string* slot) {
   if (m_htlcRegistry.empty()) return false;
   std::string calldata = EthAbi::encodeRefund(contractIdHex);
   auto toBytes   = hexToBytes(m_htlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
-  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash);
+  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot);
 }
 
 bool EthRpcClient::refundPoint(const std::string& fromAddress,
                                  const std::string& contractIdHex,
-                                 std::string& refundTxHash) {
+                                 std::string& refundTxHash,
+                              std::string* slot) {
   // Same selector as the HTLC path: refund(bytes32) — verified identical in
   // PointTimelock.sol and HashedTimelock.sol. Only the target registry differs.
   if (m_ptlcRegistry.empty()) return false;
   std::string calldata = EthAbi::encodeRefund(contractIdHex);
   auto toBytes   = hexToBytes(m_ptlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
-  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash);
+  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot);
 }
 
 bool EthRpcClient::sendRawTransaction(const std::string& signedTxHex, std::string& txHash) {

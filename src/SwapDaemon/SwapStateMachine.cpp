@@ -429,6 +429,7 @@ std::string SwapStateMachine::serialize() const {
   root.insert("ctrRefundTxId", m_params.ctrRefundTxId);
   root.insert("ctrRefundOnChain", static_cast<int64_t>(m_params.ctrRefundOnChain ? 1 : 0));
   root.insert("ctrRefundAttemptHeight", static_cast<int64_t>(m_params.ctrRefundAttemptHeight));
+  root.insert("ctrRefundSlot", m_params.ctrRefundSlot);
   root.insert("escrowRefundBroadcast", static_cast<int64_t>(m_params.escrowRefundBroadcast ? 1 : 0));
   root.insert("escrowRefundTxHex", m_params.escrowRefundTxHex);
   root.insert("escrowRefundTxId", m_params.escrowRefundTxId);
@@ -672,6 +673,7 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.ctrRefundTxId = root("ctrRefundTxId").getString();
   if (root.contains("ctrRefundOnChain"))
     params.ctrRefundOnChain = root("ctrRefundOnChain").getInteger() != 0;
+  if (root.contains("ctrRefundSlot")) params.ctrRefundSlot = root("ctrRefundSlot").getString();
   if (root.contains("ctrRefundAttemptHeight"))
     params.ctrRefundAttemptHeight = static_cast<uint64_t>(root("ctrRefundAttemptHeight").getInteger());
   if (root.contains("escrowRefundBroadcast"))

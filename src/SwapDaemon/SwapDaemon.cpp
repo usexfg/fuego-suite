@@ -3100,7 +3100,12 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     m_logger(Logging::ERROR) << "  Could not persist counterparty refund intent";
     return false;
   }
-  auto result = client->refund(counterChainTerms(params));
+  SwapParams terms = counterChainTerms(params);
+  terms.saveRefundSlot = [this, &sm](const std::string& slot) {
+    sm.params().ctrRefundSlot = slot;
+    return m_db.saveSwap(sm);
+  };
+  auto result = client->refund(terms);
   if (!result.chainState.empty()) {
     params.ctrRefundSlot = result.chainState;
     if (!m_db.saveSwap(sm)) return false;

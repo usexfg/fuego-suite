@@ -857,7 +857,8 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                 const AtomicAmount& valueWei,
                                 uint64_t gasCeiling,
                                 std::string& txHash,
-                                std::string* slot) {
+                                std::string* slot,
+                                const SlotSaver& save) {
   if (!m_hasSigner) {
     throw std::runtime_error("EthRpcClient::signAndSend: no signer configured — "
                              "construct with EthRpcClient(host, port, privKeyHex, address, chainId)");
@@ -944,6 +945,7 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
     sent.hashes.push_back(bytesToHex(digest.data(), digest.size()));
     if (sent.hashes.size() > MAX_SLOT_HASHES) sent.hashes.erase(sent.hashes.begin());
     *slot = encodeSlot(sent);
+    if (save && !save(*slot)) return false;
   }
   if (!sendRawTransaction(rawHex, txHash)) return false;
   if (slot) {
@@ -1184,25 +1186,27 @@ bool EthRpcClient::claimPoint(const std::string& /*fromAddress*/, const std::str
 bool EthRpcClient::refundHtlc(const std::string& /*fromAddress*/,
                                 const std::string& contractIdHex,
                                 std::string& refundTxHash,
-                              std::string* slot) {
+                              std::string* slot,
+                              const SlotSaver& save) {
   if (m_htlcRegistry.empty()) return false;
   std::string calldata = EthAbi::encodeRefund(contractIdHex);
   auto toBytes   = hexToBytes(m_htlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
-  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot);
+  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot, save);
 }
 
 bool EthRpcClient::refundPoint(const std::string& fromAddress,
                                  const std::string& contractIdHex,
                                  std::string& refundTxHash,
-                              std::string* slot) {
+                              std::string* slot,
+                              const SlotSaver& save) {
   // Same selector as the HTLC path: refund(bytes32) — verified identical in
   // PointTimelock.sol and HashedTimelock.sol. Only the target registry differs.
   if (m_ptlcRegistry.empty()) return false;
   std::string calldata = EthAbi::encodeRefund(contractIdHex);
   auto toBytes   = hexToBytes(m_ptlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
-  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot);
+  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot, save);
 }
 
 bool EthRpcClient::sendRawTransaction(const std::string& signedTxHex, std::string& txHash) {

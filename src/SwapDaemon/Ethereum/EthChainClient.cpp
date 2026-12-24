@@ -313,7 +313,7 @@ ChainClientResult EthChainClient::refund(const SwapParams& params) {
       bool ok = m_rpc->refundPoint(
           m_address,
           params.ctrLockTxId,
-          refundTxHash, &slot);
+          refundTxHash, &slot, params.saveRefundSlot);
       if (!ok) return answered(ChainClientResult::fail(m_chainName + " refundPoint failed"));
       return answered(ChainClientResult::ok(refundTxHash));
     }
@@ -321,7 +321,7 @@ ChainClientResult EthChainClient::refund(const SwapParams& params) {
     bool ok = m_rpc->refundHtlc(
         m_address,
         params.ctrLockTxId,
-        refundTxHash, &slot);
+        refundTxHash, &slot, params.saveRefundSlot);
     if (!ok) return answered(ChainClientResult::fail(m_chainName + " refundHtlc failed"));
     return answered(ChainClientResult::ok(refundTxHash));
   } catch (const std::runtime_error& e) {

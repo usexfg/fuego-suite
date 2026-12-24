@@ -45,6 +45,7 @@ struct ScriptedChain {
   uint32_t refundsToFail = 0;
   std::vector<std::string> refundSlotsGiven;
   uint32_t refundAnswersToLose = 0;
+  std::function<void()> afterSlotSaved;
   uint32_t refundsToDrop = 0;
   uint32_t refundsNotToSend = 0;
   std::string file;
@@ -161,6 +162,9 @@ public:
     };
     if (lock.claimed) return ChainClientResult::fail("claimed");
     if (lock.refunded) return ChainClientResult::fail("already refunded");
+    if (params.saveRefundSlot && params.saveRefundSlot("slot " + std::to_string(m_chain.refundCalls)) &&
+        m_chain.afterSlotSaved)
+      m_chain.afterSlotSaved();
     if (m_chain.refundsNotToSend) {
       --m_chain.refundsNotToSend;
       return ChainClientResult::notSent("nothing was sent");

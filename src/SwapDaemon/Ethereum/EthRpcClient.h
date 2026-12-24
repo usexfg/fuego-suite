@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
 #include <cstdint>
 #include <vector>
@@ -229,18 +230,22 @@ public:
                   const std::string& secretHex32,
                   std::string& claimTxHash);
 
+  using SlotSaver = std::function<bool(const std::string&)>;
+
   // Refund ETH after timeout: refund(contractId) on the registry.
   bool refundHtlc(const std::string& fromAddress,
                    const std::string& contractIdHex,
                    std::string& refundTxHash,
-                  std::string* slot = nullptr);
+                  std::string* slot = nullptr,
+                  const SlotSaver& save = SlotSaver());
 
   // Refund ETH after timeout via PointTimelock: refund(contractId) on the
   // PointTimelock registry (same selector as the HTLC path).
   bool refundPoint(const std::string& fromAddress,
                    const std::string& contractIdHex,
                    std::string& refundTxHash,
-                  std::string* slot = nullptr);
+                  std::string* slot = nullptr,
+                  const SlotSaver& save = SlotSaver());
 
   // Legacy name kept for callers still wiring bytecode-only deploys.
   bool deployHtlc(const std::string& fromAddress,
@@ -272,13 +277,15 @@ private:
   // Returns the tx hash on success.
   // Throws std::runtime_error if the signer private key is not configured.
   // With a slot, a transaction still pending from an earlier call is replaced
-  // at its nonce instead of being queued behind.
+  // at its nonce instead of being queued behind. The new slot is saved before
+  // the transaction is sent; if it cannot be saved nothing is sent.
   bool signAndSend(const std::vector<uint8_t>& to,
                    const std::vector<uint8_t>& data,
                    const AtomicAmount& valueWei,
                    uint64_t gasCeiling,
                    std::string& txHash,
-                   std::string* slot = nullptr);
+                   std::string* slot = nullptr,
+                   const SlotSaver& save = SlotSaver());
 
   struct SentSlot {
     uint64_t nonce = 0;

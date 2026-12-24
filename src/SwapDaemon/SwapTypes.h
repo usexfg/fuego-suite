@@ -286,6 +286,8 @@ struct SwapParams {
   bool ctrRefundOnChain = false;
   uint64_t ctrRefundAttemptHeight = 0;
   std::string ctrRefundSlot;
+  // Not stored. Saves the slot before the refund it names is sent.
+  std::function<bool(const std::string&)> saveRefundSlot;
   std::string ctrRefundTxId;
   bool escrowRefundBroadcast = false;
   // Signed once and persisted before broadcast so a lost RPC response retries

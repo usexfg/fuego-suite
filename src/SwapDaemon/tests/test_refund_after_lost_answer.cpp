@@ -339,10 +339,20 @@ public:
     params.pair = SwapPair::ETH;
     params.ctrLockTxId = std::string(64, 'c');
     params.ctrRefundSlot = slot;
+    params.saveRefundSlot = [this](const std::string& next) {
+      if (diskFull) return false;
+      saved = next;
+      sentWhenSaved = sends;
+      return true;
+    };
     const ChainClientResult result = m_client->refund(params);
     if (!result.chainState.empty()) slot = result.chainState;
     return result;
   }
+
+  std::string saved;
+  unsigned sentWhenSaved = 0;
+  bool diskFull = false;
 
   std::string slot;
   uint64_t mined = 7;
@@ -420,6 +430,25 @@ static void testAFreedNonceIsNotReused() {
         "another transaction at the old nonce is not replaced once the refund is gone");
 }
 
+// The daemon stops after sending and before it saves what the call returned.
+static void testARefundSentBeforeACrashIsFoundAgain() {
+  StuckEvm node;
+  check(node.refund().success && node.sentWhenSaved == 0 && !node.saved.empty(), "the slot is saved before the send");
+  const std::string sent = node.pool[7].hash;
+  node.slot = node.saved;
+  const ChainClientResult found = node.refund();
+  check(found.success && found.txId == sent && node.sends == 1 && node.pool.size() == 1,
+        "the restarted daemon takes up the pending refund and queues none behind it");
+  const ChainClientResult later = node.refund();
+  check(later.success && node.pool.size() == 1 && node.pool[7].hash != sent, "and then replaces it at its nonce");
+}
+
+static void testNothingIsSentIfTheSlotCannotBeSaved() {
+  StuckEvm node;
+  node.diskFull = true;
+  check(!node.refund().success && node.sends == 0, "a refund that cannot be recorded is not sent");
+}
+
 static std::unique_ptr<Backend> backendFor(SwapPair pair) {
   switch (pair) {
     case SwapPair::BTC:
@@ -462,6 +491,8 @@ int main() {
   testAStuckRefundIsReplaced();
   testALostAnswerDoesNotRaiseTheFee();
   testAFreedNonceIsNotReused();
+  testARefundSentBeforeACrashIsFoundAgain();
+  testNothingIsSentIfTheSlotCannotBeSaved();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

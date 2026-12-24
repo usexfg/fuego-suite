@@ -1724,6 +1724,15 @@ TEST_F(BuyerCounterpartyRefund, IsTriedAgainOnTheNextPassThatCanReadTheChainAfte
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
 }
 
+TEST_F(BuyerCounterpartyRefund, HasItsSlotStoredBeforeItIsSent) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  std::string stored;
+  chain.afterSlotSaved = [&] { stored = record(alice, swapId).params().ctrRefundSlot; };
+  check();
+  EXPECT_EQ("slot 1", stored) << "a daemon that stopped during the send would not know what it sent";
+}
+
 TEST_F(BuyerCounterpartyRefund, IsTriedAgainAtOnceWhenNothingWasSent) {
   lockAndLetItExpire();
   ASSERT_FALSE(HasFatalFailure());

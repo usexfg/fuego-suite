@@ -9066,3 +9066,4 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | R1 | Only BTC, LTC and ETH may start a swap; the other 33 active and generic-adapter pairs are gated, ids unchanged. Offers, orders, initiation, acceptance, the incoming key exchange, the AFK lock and the CLI refuse them. Docs list the live pairs and the two conditions for opening one. A test that loads the example EVM config now expects every EVM entry, gated or not | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
+| R2 | A counterparty refund whose answer was lost is sent again on the next pass that can read the chain and finds the lock open, instead of after the claim margin. A refund that returned a transaction id still waits the margin. A test runs the BTC, LTC and ETH adapters against scripted nodes and fails for any open pair without one | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |

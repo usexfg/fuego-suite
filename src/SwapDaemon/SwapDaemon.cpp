@@ -3097,7 +3097,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
   } else {
     if (reconcileConfirmedClaim()) return true;
     if (claimReconciliationSaveFailed) return false;
-    if (params.ctrRefundAttempted && !retryDue) {
+    if (params.ctrRefundAttempted && onChain != LockRefund::NOT_REFUNDED) {
       m_logger(Logging::WARNING) << "  Counterparty refund outcome unknown; trying again once the chain shows "
                                  << "the lock still open";
       return false;

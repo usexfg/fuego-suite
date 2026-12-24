@@ -54,6 +54,7 @@ The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TU
 - Doma and Scroll cannot be swapped under these limits: their shortest lock can run for more than 12 hours at their slowest block time.
 - The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 60 Fuego blocks (about 8 hours) or less before the refund height.
 - If the seller's claim never confirms and the counterparty chain shows the lock went back to the buyer at the required depth, the seller's daemon takes the notes back from the refund height. BTC, LTC and EVM chains can show this. On other chains the notes stay where they are.
+- If a refund of your counterparty lock gets no answer, your daemon sends it again on the next check that can read the chain and finds the lock still open. A refund that was accepted but does not confirm is sent again after the pair's claim window.
 - Keep both daemons running until the swap ends.
 
 ## Network upgrades

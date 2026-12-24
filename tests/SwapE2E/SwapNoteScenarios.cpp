@@ -1526,16 +1526,19 @@ protected:
   void check() { alice.daemon->checkTimeouts(); }
 };
 
-TEST_F(BuyerCounterpartyRefund, IsTriedAgainAfterAnAttemptThatMayOrMayNotHaveGoneOut) {
+TEST_F(BuyerCounterpartyRefund, IsTriedAgainOnTheNextPassThatCanReadTheChainAfterALostAnswer) {
   lockAndLetItExpire();
   ASSERT_FALSE(HasFatalFailure());
-  chain.refundsToFail = 1;
+  chain.refundsToFail = 2;
   check();
+  chain.unreadable = true;
   check();
-  EXPECT_EQ(1u, chain.refundCalls) << "a second transaction while the first may still be on its way";
-  chain.height += retryBlocks;
+  EXPECT_EQ(1u, chain.refundCalls) << "sent again without knowing whether the lock is still open";
+  chain.unreadable = false;
   check();
   EXPECT_EQ(2u, chain.refundCalls);
+  check();
+  EXPECT_EQ(3u, chain.refundCalls);
   check();
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
 }

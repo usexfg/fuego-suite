@@ -609,6 +609,11 @@ add_executable(test_evm_claim_deadline
 target_link_libraries(test_evm_claim_deadline PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+add_executable(test_refund_after_lost_answer
+    SwapDaemon/tests/test_refund_after_lost_answer.cpp)
+target_link_libraries(test_refund_after_lost_answer PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto secp256k1)
+
 # R12a X6: Taproot point lock scripts, sighash and transactions.
 add_executable(test_utxo_point_lock
     SwapDaemon/tests/test_utxo_point_lock.cpp)
@@ -1332,6 +1337,7 @@ set(_TEST_DAEMON_TARGETS
     test_swap_state_machine_spv
     test_afk_fill_result
     test_evm_claim_deadline
+    test_refund_after_lost_answer
     test_cross_dleq
     test_cross_dleq_inhouse
     test_bip340_adaptor

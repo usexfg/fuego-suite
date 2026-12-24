@@ -2667,7 +2667,7 @@ TEST(SwapPayments, ANodeThatDoesNotReportTheUnlockTimeIsRefused) {
   httplib::Server node;
   std::string unlockField;
   node.Post("/find_swap_payment", [&](const httplib::Request&, httplib::Response& response) {
-    response.set_content("{\"status\":\"OK\",\"next_height\":10,\"payments\":[{\"tx_hash\":\"" +
+    response.set_content("{\"status\":\"OK\",\"next_height\":10,\"top_height\":9,\"payments\":[{\"tx_hash\":\"" +
                              std::string(64, '1') + "\",\"block_height\":5" + unlockField + "}]}",
                          "application/json");
   });

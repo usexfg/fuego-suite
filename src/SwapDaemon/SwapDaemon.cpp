@@ -4173,8 +4173,9 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
     return false;
   }
 
-  const std::string amountRefusal =
+  std::string amountRefusal =
       swapAmountRefusal(fillAmount, m_currency.minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_11, MAX_SWAP_NOTES));
+  if (amountRefusal.empty()) amountRefusal = noteClaimRefusal(fillAmount);
   if (!amountRefusal.empty()) {
     m_logger(Logging::ERROR) << amountRefusal;
     return false;

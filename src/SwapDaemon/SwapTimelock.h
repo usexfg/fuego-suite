@@ -23,6 +23,8 @@ constexpr uint64_t MIN_CLAIM_RUNWAY_BLOCKS = 30;
 // timeout, and the seller claims the counterparty leg only while at least this
 // many XFG blocks remain.
 constexpr uint64_t NOTE_LOCK_MARGIN_BLOCKS = 120;
+// The buyer's claims after the first are sent within this many XFG blocks.
+constexpr uint32_t NOTE_CLAIM_SPREAD_BLOCKS = 12;
 // XFG refund height a seller gets without naming one, in blocks from now.
 constexpr uint32_t NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS = 210;
 // Longest a counterparty lock may still have to run when it is made, counted at

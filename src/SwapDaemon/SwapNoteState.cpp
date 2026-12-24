@@ -188,8 +188,10 @@ Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& enc
   Common::JsonValue refundRound(Common::JsonValue::OBJECT);
   roundToJson(entry.refundRound, encryptedRefundNonceHex, refundRound);
   out.insert("refundRound", refundRound);
-  out.insert("claimed", flagOf(entry.claimed));
-  out.insert("refunded", flagOf(entry.refunded));
+  out.insert("spendTxHex", entry.spendTxHex);
+  out.insert("spendTxId", entry.spendTxId);
+  out.insert("spendDueHeight", static_cast<int64_t>(entry.spendDueHeight));
+  out.insert("spent", flagOf(entry.spent));
   return out;
 }
 
@@ -209,9 +211,12 @@ bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
       !readPod(in, "adaptorHashed", entry.adaptorHashed) || !readPod(in, "adaptorProof", entry.adaptorProof) ||
       !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "peerImagesAccepted", entry.peerImagesAccepted) ||
       !in.contains("refundRound") ||
-      !roundFromJson(in("refundRound"), entry.refundRound) || !readFlag(in, "claimed", entry.claimed) ||
-      !readFlag(in, "refunded", entry.refunded))
+      !roundFromJson(in("refundRound"), entry.refundRound) || !in.contains("spendTxHex") ||
+      !in("spendTxHex").isString() || !in.contains("spendTxId") || !in("spendTxId").isString() ||
+      !readUint32(in, "spendDueHeight", entry.spendDueHeight) || !readFlag(in, "spent", entry.spent))
     return false;
+  entry.spendTxHex = in("spendTxHex").getString();
+  entry.spendTxId = in("spendTxId").getString();
   note.terms.refundHeight = refundHeight;
   if (!in.contains("amount") || !in("amount").isString()) return false;
   const std::string& amount = in("amount").getString();
@@ -302,6 +307,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   if (record.notes.empty()) return false;
   out = Common::JsonValue(Common::JsonValue::OBJECT);
   out.insert("format", static_cast<int64_t>(static_cast<uint8_t>(record.format)));
+  out.insert("oneClaimPerNote", flagOf(true));
   out.insert("fundingTxHash", hexOf(record.fundingTxHash));
   out.insert("refundHeight", static_cast<int64_t>(record.refundHeight));
   out.insert("refundScheme", static_cast<int64_t>(record.refundScheme));

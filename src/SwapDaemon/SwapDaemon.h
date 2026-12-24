@@ -246,6 +246,9 @@ struct ChainClientConfig {
 class SwapDaemon {
   friend struct SwapDaemonTestAccess;
 public:
+  // The buyer's claims are sent at once instead of spread over several blocks.
+  void setClaimAllAtOnce(bool value) { m_claimAllAtOnce = value; }
+
   // Construct with only the Fuegod connection.  Chain clients are disabled;
   // processSwap() will log a warning and skip counterparty-chain steps.
   SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
@@ -462,7 +465,10 @@ public:
   bool noteRefundOpenAfterClaim(const SwapParams& params, uint32_t height);
   void followNoteRefund(SwapStateMachine& sm);
   void supersedeSavedRefund(SwapParams& params);
-  bool supersededRefundOnChain(SwapStateMachine& sm, uint32_t height);
+  bool noteRefundSettled(const SwapParams& params);
+  bool allNotesSpent(const NoteEscrowRecord& record, bool& known);
+  bool sendNoteSpends(SwapStateMachine& sm, SwapState settled);
+  std::string noteClaimRefusal(uint64_t xfgAmount) const;
   bool anyNoteSpent(const NoteEscrowRecord& record, bool& known);
   bool trackNoteFunding(SwapStateMachine& sm, SwapPayment& payment);
   bool fundNoteSwap(SwapStateMachine& sm);
@@ -600,6 +606,7 @@ public:
     Crypto::PublicKey m_makerPublicKey;
     Crypto::SecretKey m_makerViewSecretKey;
     bool m_makerKeysSet = false;
+    bool m_claimAllAtOnce = false;
 
     // Publicly reachable swap P2P endpoint advertised in AFK fill results.
     std::string m_publicEndpoint;

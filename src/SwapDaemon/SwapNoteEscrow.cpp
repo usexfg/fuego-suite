@@ -25,7 +25,8 @@ using CryptoNote::AssetType;
 
 const char NOTE_BINDING_DOMAIN[] = "fuego-swap-binding-v1";
 const char REFUND_KEY_DOMAIN[] = "fuego-swap-refund-key-v1";
-const char CLAIM_TXKEY_DOMAIN[] = "fuego-swap-note-claim-txkey-v1";
+const char CLAIM_TXKEY_DOMAIN[] = "fuego-swap-note-claim-txkey-v2";
+const char CLAIM_CUT_DOMAIN[] = "fuego-swap-note-claim-cut-v1";
 
 void append(std::vector<uint8_t>& out, const void* data, size_t size) {
   const uint8_t* bytes = static_cast<const uint8_t*>(data);
@@ -333,16 +334,17 @@ bool ringMembersAreSound(const SwapNoteRingMembers& ring, const SwapNote& note, 
   return true;
 }
 
-bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vector<uint64_t>& payoutAmounts) {
+bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vector<uint64_t>& payoutAmounts,
+                    size_t otherOutputs) {
   payoutAmounts.clear();
-  uint64_t fee = minimumFee(1);
+  uint64_t fee = minimumFee(otherOutputs);
   if (inputTotal <= fee) return false;
   uint64_t payout = inputTotal - fee;
   for (size_t round = 0; round < 8; ++round) {
     std::vector<uint64_t> notes;
     CryptoNote::splitIntoNotes(AssetType::XFG, payout, notes);
     const uint64_t paid = sumOf(notes);
-    const uint64_t floor = minimumFee(notes.size());
+    const uint64_t floor = minimumFee(otherOutputs + notes.size());
     if (!notes.empty() && inputTotal - paid >= floor) {
       std::sort(notes.begin(), notes.end());
       payoutAmounts = notes;
@@ -354,8 +356,69 @@ bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vect
   return false;
 }
 
+bool noteCanPayItsClaim(uint64_t amount, const MinimumFee& minimumFee) {
+  const uint64_t fee = minimumFee(1);
+  return amount > fee && amount - fee >= SWAP_NOTE_UNIT;
+}
+
+namespace {
+
+uint64_t drawFrom(const Crypto::SecretKey& seed, uint32_t attempt, uint8_t which) {
+  std::vector<uint8_t> preimage;
+  append(preimage, CLAIM_CUT_DOMAIN, sizeof(CLAIM_CUT_DOMAIN) - 1);
+  append(preimage, &seed, sizeof(seed));
+  append(preimage, &attempt, sizeof(attempt));
+  append(preimage, &which, sizeof(which));
+  Crypto::Hash hash = Crypto::cn_fast_hash(preimage.data(), preimage.size());
+  uint64_t value = 0;
+  std::memcpy(&value, &hash, sizeof(value));
+  OPENSSL_cleanse(preimage.data(), preimage.size());
+  OPENSSL_cleanse(&hash, sizeof(hash));
+  return value;
+}
+
+// Payment sizes spread evenly over orders of magnitude, half of them round, in
+// integers so that both parties compute the same one.
+uint64_t drawPart(const Crypto::SecretKey& seed, uint32_t attempt, uint64_t units) {
+  uint64_t decades = 1;
+  for (uint64_t bound = 10; bound < units; bound *= 10) ++decades;
+  uint64_t low = 1;
+  for (uint64_t e = drawFrom(seed, attempt, 0) % decades; e > 0; --e) low *= 10;
+  const uint64_t high = std::min<uint64_t>(low * 10, units);
+  uint64_t part = low + drawFrom(seed, attempt, 1) % (high - low);
+  if (drawFrom(seed, attempt, 2) & 1) {
+    uint64_t step = 1;
+    while (part / step >= 100) step *= 10;
+    part -= part % step;
+  }
+  return part;
+}
+
+}  // namespace
+
+bool planSwapCut(uint64_t inputTotal, const MinimumFee& minimumFee, const Crypto::SecretKey& seed,
+                 std::vector<uint64_t>& payoutAmounts) {
+  payoutAmounts.clear();
+  const uint64_t fee = minimumFee(2);
+  const uint64_t units = inputTotal > fee ? (inputTotal - fee) / SWAP_NOTE_UNIT : 0;
+  for (uint32_t attempt = 0; units >= 2 && attempt < 64; ++attempt) {
+    const uint64_t part = drawPart(seed, attempt, units) * SWAP_NOTE_UNIT;
+    std::vector<uint64_t> first;
+    if (CryptoNote::splitIntoNotes(AssetType::XFG, part, first) != 0 || first.empty()) continue;
+    const size_t firstCount = first.size();
+    std::vector<uint64_t> rest;
+    if (!planSwapPayout(inputTotal - part, minimumFee, rest, firstCount) || sumOf(rest) == part)
+      continue;
+    payoutAmounts = first;
+    payoutAmounts.insert(payoutAmounts.end(), rest.begin(), rest.end());
+    std::sort(payoutAmounts.begin(), payoutAmounts.end());
+    return true;
+  }
+  return planSwapPayout(inputTotal, minimumFee, payoutAmounts);
+}
+
 bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey& peerPublic, const Crypto::Hash& binding,
-                    const CryptoNote::AccountPublicAddress& destination, CryptoNote::KeyPair& txKey) {
+                    const CryptoNote::AccountPublicAddress& destination, uint32_t noteIndex, CryptoNote::KeyPair& txKey) {
   Crypto::KeyDerivation shared;
   if (!Crypto::generate_key_derivation(peerPublic, ourSecret, shared)) return false;
   std::vector<uint8_t> preimage;
@@ -364,6 +427,7 @@ bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey&
   append(preimage, &binding, sizeof(binding));
   append(preimage, &destination.spendPublicKey, sizeof(Crypto::PublicKey));
   append(preimage, &destination.viewPublicKey, sizeof(Crypto::PublicKey));
+  append(preimage, &noteIndex, sizeof(noteIndex));
   Crypto::EllipticCurveScalar scalar;
   Crypto::hash_to_scalar(preimage.data(), preimage.size(), scalar);
   std::memcpy(&txKey.secretKey, &scalar, sizeof(txKey.secretKey));
@@ -390,10 +454,8 @@ bool appendPayoutOutputs(CryptoNote::Transaction& tx, const std::vector<uint64_t
   return true;
 }
 
-bool finishPayoutTransaction(CryptoNote::Transaction& tx, uint64_t inputTotal, const SwapPayout& payout,
-                             const MinimumFee& minimumFee, bool janusFiller) {
-  std::vector<uint64_t> amounts;
-  if (!planSwapPayout(inputTotal, minimumFee, amounts)) return false;
+bool finishPayoutTransaction(CryptoNote::Transaction& tx, const std::vector<uint64_t>& amounts, const SwapPayout& payout,
+                             bool janusFiller) {
   if (!CryptoNote::addTransactionPublicKeyToExtra(tx.extra, payout.txKey.publicKey)) return false;
   if (janusFiller && !CryptoNote::addJanusFillerWhenMissing(tx.extra, payout.txKey.secretKey)) return false;
   return appendPayoutOutputs(tx, amounts, payout);
@@ -407,26 +469,22 @@ Crypto::Hash prefixHashOf(const CryptoNote::Transaction& tx) {
 
 }  // namespace
 
-bool buildSwapClaimSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
-                            const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx,
-                            Crypto::Hash& prefixHash) {
-  if (notes.empty() || notes.size() != rings.size() || notes.size() > MAX_SWAP_NOTES) return false;
+bool buildSwapClaimSkeleton(const SwapNote& note, const SwapNoteRingMembers& ring, const SwapPayout& payout,
+                            const MinimumFee& minimumFee, CryptoNote::Transaction& tx, Crypto::Hash& prefixHash) {
+  if (!note.imagesKnown || !noteCanPayItsClaim(note.terms.amount, minimumFee)) return false;
   tx = CryptoNote::Transaction{};
   tx.version = CryptoNote::TRANSACTION_VERSION_1;
   tx.unlockTime = 0;
-  uint64_t inputTotal = 0;
-  for (size_t i = 0; i < notes.size(); ++i) {
-    if (!notes[i].imagesKnown) return false;
-    CryptoNote::KeyInput input;
-    input.amount = notes[i].terms.amount;
-    input.outputIndexes = CryptoNote::absolute_output_offsets_to_relative(rings[i].globalIndices);
-    input.keyImage = notes[i].keyImage;
-    tx.inputs.push_back(input);
-    inputTotal += notes[i].terms.amount;
-  }
-  if (!finishPayoutTransaction(tx, inputTotal, payout, minimumFee, payout.janusFiller)) return false;
-  tx.signatures.assign(notes.size(), std::vector<Crypto::Signature>());
-  for (size_t i = 0; i < notes.size(); ++i) tx.signatures[i].assign(rings[i].keys.size(), Crypto::Signature{});
+  CryptoNote::KeyInput input;
+  input.amount = note.terms.amount;
+  input.outputIndexes = CryptoNote::absolute_output_offsets_to_relative(ring.globalIndices);
+  input.keyImage = note.keyImage;
+  tx.inputs.push_back(input);
+  std::vector<uint64_t> amounts;
+  if (!planSwapCut(note.terms.amount, minimumFee, payout.txKey.secretKey, amounts) ||
+      !finishPayoutTransaction(tx, amounts, payout, payout.janusFiller))
+    return false;
+  tx.signatures.assign(1, std::vector<Crypto::Signature>(ring.keys.size(), Crypto::Signature{}));
   prefixHash = prefixHashOf(tx);
   return true;
 }
@@ -444,30 +502,21 @@ bool makeNoteRingTerms(const Crypto::Hash& prefixHash, const SwapNoteRingMembers
   return true;
 }
 
-bool attachNoteRingSignatures(CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings,
-                              const std::vector<std::vector<Crypto::Signature>>& signatures) {
-  if (tx.inputs.size() != rings.size() || signatures.size() != rings.size()) return false;
-  for (size_t i = 0; i < rings.size(); ++i) {
-    if (signatures[i].size() != rings[i].keys.size()) return false;
-  }
-  tx.signatures = signatures;
+bool attachNoteRingSignature(CryptoNote::Transaction& tx, const SwapNoteRingMembers& ring,
+                             const std::vector<Crypto::Signature>& signature) {
+  if (tx.inputs.size() != 1 || signature.size() != ring.keys.size()) return false;
+  tx.signatures.assign(1, signature);
   return true;
 }
 
-bool swapClaimVerifies(const CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings) {
-  if (tx.inputs.size() != rings.size() || tx.signatures.size() != rings.size()) return false;
-  const Crypto::Hash prefixHash = prefixHashOf(tx);
-  for (size_t i = 0; i < rings.size(); ++i) {
-    if (tx.inputs[i].type() != typeid(CryptoNote::KeyInput)) return false;
-    if (tx.signatures[i].size() != rings[i].keys.size()) return false;
-    std::vector<const Crypto::PublicKey*> keys;
-    for (const Crypto::PublicKey& key : rings[i].keys) keys.push_back(&key);
-    const CryptoNote::KeyInput& input = boost::get<CryptoNote::KeyInput>(tx.inputs[i]);
-    if (!Crypto::check_ring_signature(prefixHash, input.keyImage, keys.data(), keys.size(), tx.signatures[i].data())) {
-      return false;
-    }
-  }
-  return true;
+bool swapClaimVerifies(const CryptoNote::Transaction& tx, const SwapNoteRingMembers& ring) {
+  if (tx.inputs.size() != 1 || tx.signatures.size() != 1 || tx.inputs[0].type() != typeid(CryptoNote::KeyInput) ||
+      tx.signatures[0].size() != ring.keys.size())
+    return false;
+  std::vector<const Crypto::PublicKey*> keys;
+  for (const Crypto::PublicKey& key : ring.keys) keys.push_back(&key);
+  return Crypto::check_ring_signature(prefixHashOf(tx), boost::get<CryptoNote::KeyInput>(tx.inputs[0]).keyImage,
+                                      keys.data(), keys.size(), tx.signatures[0].data());
 }
 
 bool buildSwapRefund(const std::vector<SwapNote>& notes, const Crypto::SecretKey& refundSecret, const SwapPayout& payout,
@@ -502,7 +551,9 @@ bool buildSwapRefund(const std::vector<SwapNote>& notes, const Crypto::SecretKey
     tx.inputs.push_back(input);
     inputTotal += note.terms.amount;
   }
-  if (!finishPayoutTransaction(tx, inputTotal, payout, minimumFee, false)) return false;
+  std::vector<uint64_t> amounts;
+  if (!planSwapPayout(inputTotal, minimumFee, amounts) || !finishPayoutTransaction(tx, amounts, payout, false))
+    return false;
   const Crypto::Hash prefixHash = prefixHashOf(tx);
   tx.signatures.assign(notes.size(), std::vector<Crypto::Signature>(1));
   for (size_t i = 0; i < notes.size(); ++i) {

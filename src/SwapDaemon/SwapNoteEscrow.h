@@ -140,16 +140,26 @@ struct SwapPayout {
 
 using MinimumFee = std::function<uint64_t(size_t outputCount)>;
 
-bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vector<uint64_t>& payoutAmounts);
-bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey& peerPublic, const Crypto::Hash& binding,
-                    const CryptoNote::AccountPublicAddress& destination, CryptoNote::KeyPair& txKey);
+bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vector<uint64_t>& payoutAmounts,
+                    size_t otherOutputs = 0);
+// A note is claimed by its own transaction, so it must cover that transaction's
+// fee and still pay the smallest note.
+bool noteCanPayItsClaim(uint64_t amount, const MinimumFee& minimumFee);
 
-bool buildSwapClaimSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
-                            const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx,
-                            Crypto::Hash& prefixHash);
-bool attachNoteRingSignatures(CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings,
-                              const std::vector<std::vector<Crypto::Signature>>& signatures);
-bool swapClaimVerifies(const CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings);
+// Payout of one note cut into two unequal parts, each split into notes, the way
+// a payment and its change are. The same seed always gives the same cut. A note
+// too small to cut pays one part.
+bool planSwapCut(uint64_t inputTotal, const MinimumFee& minimumFee, const Crypto::SecretKey& seed,
+                 std::vector<uint64_t>& payoutAmounts);
+
+bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey& peerPublic, const Crypto::Hash& binding,
+                    const CryptoNote::AccountPublicAddress& destination, uint32_t noteIndex, CryptoNote::KeyPair& txKey);
+
+bool buildSwapClaimSkeleton(const SwapNote& note, const SwapNoteRingMembers& ring, const SwapPayout& payout,
+                            const MinimumFee& minimumFee, CryptoNote::Transaction& tx, Crypto::Hash& prefixHash);
+bool attachNoteRingSignature(CryptoNote::Transaction& tx, const SwapNoteRingMembers& ring,
+                             const std::vector<Crypto::Signature>& signature);
+bool swapClaimVerifies(const CryptoNote::Transaction& tx, const SwapNoteRingMembers& ring);
 
 bool makeNoteRingTerms(const Crypto::Hash& prefixHash, const SwapNoteRingMembers& ring, const SwapNote& note,
                        const Crypto::EllipticCurvePoint& sharedPoint, const Crypto::PublicKey& aggregateNonce,

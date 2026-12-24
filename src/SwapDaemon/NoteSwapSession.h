@@ -71,9 +71,9 @@ public:
   bool makePresig(const MinimumFee& minimumFee, MsgNotePresig& message);
   std::string acceptPresig(const MsgNotePresig& message, const MinimumFee& minimumFee);
 
-  // The claim with adaptor-incomplete signatures, or complete ones once `adaptorSecret` is known.
-  bool claimTransaction(const Crypto::SecretKey* adaptorSecret,
-                        CryptoNote::Transaction& tx);
+  // One transaction for each note, in note order: the claims with
+  // adaptor-incomplete signatures, or complete ones once `adaptorSecret` is known.
+  bool claimTransactions(const Crypto::SecretKey* adaptorSecret, std::vector<CryptoNote::Transaction>& txs);
 
   // Funder only: one transaction refunding every unspent note to `payoutAddress`.
   bool refundTransaction(const CryptoNote::AccountPublicAddress& payoutAddress, const MinimumFee& minimumFee,

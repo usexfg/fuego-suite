@@ -155,6 +155,7 @@ void printUsage() {
     "  --offer-config <file>   JSON config for managed auto-pricing offers\n"
     "  --service               Run as background service (no interactive commands)\n"
     "  --auto-complete         Automatically complete swaps when counterparty reveals secret\n"
+    "  --claim-all-at-once     Send all claim transactions of a swap at once, not over 12 blocks\n"
     "  --socks5-proxy <proxy>  Route swap P2P through SOCKS5 proxy (e.g. Tor: 127.0.0.1:9050)\n"
     "  --status-port <port>    Status endpoint for monitoring (default: 18900)\n"
     "  --rpc-port <port>       JSON-RPC server for wallet integration (default: 18902)\n"
@@ -411,6 +412,7 @@ int main(int argc, char* argv[]) {
   bool testnet = false;
   bool serviceMode = false;
   bool autoComplete = false;
+  bool claimAllAtOnce = false;
   std::string socks5Proxy;
 
   // Parse options (before the command)
@@ -476,6 +478,8 @@ int main(int argc, char* argv[]) {
       serviceMode = true;
     } else if (opt == "--auto-complete") {
       autoComplete = true;
+    } else if (opt == "--claim-all-at-once") {
+      claimAllAtOnce = true;
     } else if (opt == "--socks5-proxy") {
       if (++argIdx >= argc) {
         std::cerr << "Error: --socks5-proxy requires an argument (host:port)" << std::endl;
@@ -612,6 +616,8 @@ int main(int argc, char* argv[]) {
     return XfgSwap::SwapDaemon(host, port, dataDir, consoleLogger,
                                expectedNetwork, expectedNetwork);
   }();
+
+  daemon.setClaimAllAtOnce(claimAllAtOnce);
 
   // Load maker wallet key for signing managed offers
   if (!swapConfigPath.empty()) {

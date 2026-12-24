@@ -29,7 +29,7 @@ Not paid to the counterparty. Not the Hearth 1% fee (that is a separate protocol
 
 ## Swap amounts
 
-The XFG side of a swap is held in ordinary notes, so its amount must be round: a multiple of 0.0001 XFG with at most two significant digits (for example 1.5 XFG or 230 XFG), no more than 32 notes, and larger than the network fee of claiming them. The daemon names the nearest amounts when it refuses one. Direct XFG-XMR swaps are not offered: they were dropped for now.
+The XFG side of a swap is held in ordinary notes, so its amount must be round: a multiple of 0.0001 XFG with at most two significant digits (for example 1.5 XFG or 230 XFG), no more than 32 notes, and each note larger than the network fee of its own claim (a note of 0.0001 or 0.0003 XFG is not, so an amount that needs one is refused). The daemon names the nearest amounts when it refuses one. Direct XFG-XMR swaps are not offered: they were dropped for now.
 
 Swaps start at block major version 11. No new swap starts before it.
 
@@ -63,6 +63,16 @@ Claim and refund transactions are signed with a fixed fee, and the lowest accept
 
 For releases: a release that raises the fee floor has to announce its upgrade height at least one maximum swap duration ahead, so that no open swap can cross it.
 
+## How the XFG is claimed
+
+Each note of the escrow has its own claim transaction with one input, and its own network fee. The claim pays you in two unequal parts, like a payment and its change. A cooperative refund is built the same way. The one-sided refund after the refund height is one transaction for all the notes still unspent.
+
+The first claim is sent as soon as the secret is known and the others at random heights within the next 12 blocks, so the swap takes a little longer to finish. All claims are saved, signed, before the first is sent; a daemon that restarts sends what is due. When less than 132 blocks remain before the refund height, all are sent at once. Start the daemon with `--claim-all-at-once` to send them all at once every time. The swap is complete when every claim is confirmed.
+
+Claim fees are about 0.001 XFG per note. Below 1 XFG they can take a noticeable share of a swap (up to about 22% between 0.01 and 0.1 XFG).
+
+A swap record saved by an earlier build that claims all notes in one transaction is refused. That format was never released.
+
 ## When the daemon stops and asks you
 
 A restart needs nothing from you. A claim that was noted and possibly not sent is sent again while there is time left before the refund height, and a saved transaction is broadcast as it stands. If your wallet answers that it sent nothing (not enough funds, for example), the daemon tries again by itself. It asks you only when it cannot tell whether a payment left.
@@ -85,8 +95,8 @@ The protocol cannot repair these. Keep your daemon running while a swap is open.
 
 - Before the buyer has locked: nothing to do. The daemons sign again.
 - After the buyer has locked, before the seller has claimed: the buyer's prepared claim may no longer fit the notes. Buyer: do not count on receiving XFG. Ask the seller not to claim, and refund your counterparty lock after its timeout. Seller: refund your XFG after the refund height.
-- After the seller has claimed: if the buyer's claim no longer fits the notes, the daemon cannot make a new one and there is no command for it. The XFG stays in escrow. The two of you have to settle it between yourselves.
-- After the buyer's claim was confirmed: check your wallet. If the XFG is not there, send the saved claim again. It is the `escrowClaimTxHex` field of the swap record in the daemon's data directory; post it to fuegod's `/sendrawtransaction` before the seller refunds.
+- After the seller has claimed: if a claim of the buyer's no longer fits its note, the daemon cannot make a new one and there is no command for it. That note stays in escrow. The two of you have to settle it between yourselves.
+- After the buyer's claims were confirmed: check your wallet. If XFG is missing, send the saved claims again. Each is the `spendTxHex` field of a note in the swap record in the daemon's data directory; post each to fuegod's `/sendrawtransaction` before the seller refunds.
 
 **The counterparty chain reorganises deeper than the confirmations.**
 

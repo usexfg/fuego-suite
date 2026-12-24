@@ -53,8 +53,13 @@ struct NoteEscrowNote : NoteSigningRound {
   bool adaptorKnown = false;
   bool peerImagesAccepted = false;
 
-  bool claimed = false;
-  bool refunded = false;
+  // This note's own claim (claimer) or cooperative refund (funder), saved signed
+  // before it is first sent, and the height from which it is sent.
+  std::string spendTxHex;
+  std::string spendTxId;
+  uint32_t spendDueHeight = 0;
+  // Set by the funder before a one-sided refund: not one of the notes left.
+  bool spent = false;
 };
 
 struct NoteEscrowRecord {

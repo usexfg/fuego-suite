@@ -94,6 +94,13 @@ void forgetSignatures(NoteEscrowRecord& record) {
     restartSigningSession(entry.note, entry);
     entry.ring = SwapNoteRingMembers();
     entry.ringAgreed = false;
+    // A saved claim stays as it is. A saved refund is replaced, and its id is
+    // kept in case it confirms after all.
+    if (record.cooperativeRefundRequested && !entry.spendTxId.empty()) {
+      record.supersededRefundTxIds.push_back(entry.spendTxId);
+      entry.spendTxHex.clear();
+      entry.spendTxId.clear();
+    }
   }
   record.payoutAddress.clear();
   record.claimFeeFloors.clear();
@@ -109,11 +116,30 @@ void forgetRefundRound(NoteEscrowRecord& record) {
   record.refundFeeFloors.clear();
 }
 
-bool isRingSpend(const std::string& txHex) {
+// Saves each note's signed transaction with the height from which it is sent:
+// one now, the others within the spread.
+void scheduleNoteSpends(NoteEscrowRecord& record, const std::vector<CryptoNote::Transaction>& txs, uint32_t height) {
+  const size_t first = Crypto::rand<uint32_t>() % txs.size();
+  for (size_t i = 0; i < txs.size(); ++i) {
+    NoteEscrowNote& entry = record.notes[i];
+    entry.spendTxHex = Common::toHex(CryptoNote::toBinaryArray(txs[i]));
+    entry.spendTxId = Common::podToHex(CryptoNote::getObjectHash(txs[i]));
+    entry.spendDueHeight = i == first ? height : height + Crypto::rand<uint32_t>() % (NOTE_CLAIM_SPREAD_BLOCKS + 1);
+  }
+}
+
+bool spendsAny(const std::string& txHex, const NoteEscrowRecord& record) {
   std::vector<uint8_t> blob;
   CryptoNote::Transaction tx;
-  return Common::fromHex(txHex, blob) && CryptoNote::fromBinaryArray(tx, blob) && !tx.inputs.empty() &&
-         tx.inputs.front().type() == typeid(CryptoNote::KeyInput);
+  if (!Common::fromHex(txHex, blob) || !CryptoNote::fromBinaryArray(tx, blob)) return false;
+  for (const auto& input : tx.inputs) {
+    if (input.type() != typeid(CryptoNote::TransactionInputSwapNoteRefund)) continue;
+    const auto& image = boost::get<CryptoNote::TransactionInputSwapNoteRefund>(input).keyImage;
+    for (const NoteEscrowNote& entry : record.notes) {
+      if (entry.spent && std::memcmp(&image, &entry.note.keyImage, sizeof(image)) == 0) return true;
+    }
+  }
+  return false;
 }
 
 bool claimWasStarted(const SwapParams& params) {
@@ -171,8 +197,21 @@ std::string SwapDaemon::noteSwapAmountRefusal(const SwapParams& params) const {
   if (!m_makerKeysSet) return "Note-split swaps need the daemon's key to encrypt their signing secrets";
   AtomicAmount total;
   if (!counterChainLockAmount(params.ctrAmount, total)) return "Counterparty amount is too large";
-  return swapAmountRefusal(params.xfgAmount,
-                           m_currency.minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_11, MAX_SWAP_NOTES));
+  const std::string refusal = swapAmountRefusal(
+      params.xfgAmount, m_currency.minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_11, MAX_SWAP_NOTES));
+  return refusal.empty() ? noteClaimRefusal(params.xfgAmount) : refusal;
+}
+
+std::string SwapDaemon::noteClaimRefusal(uint64_t xfgAmount) const {
+  std::vector<uint64_t> amounts;
+  if (!planSwapNotes(xfgAmount, amounts)) return "A swap of " + std::to_string(xfgAmount) + " atomic units has no notes";
+  const MinimumFee minimumFee = noteMinimumFee();
+  for (uint64_t amount : amounts) {
+    if (!noteCanPayItsClaim(amount, minimumFee))
+      return "A swap of " + std::to_string(xfgAmount) + " atomic units holds a note of " + std::to_string(amount) +
+             ", too small to pay the fee of its own claim";
+  }
+  return "";
 }
 
 uint64_t SwapDaemon::noteSwapFunderCost(uint64_t xfgAmount) const {
@@ -319,6 +358,11 @@ void SwapDaemon::followNoteRefund(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
   uint32_t confirmations = 0;
+  for (const NoteEscrowNote& entry : record.notes) {
+    if (!entry.spendTxId.empty() && m_rpc.getTransactionConfirmations(entry.spendTxId, confirmations) &&
+        confirmations > 0)
+      return;
+  }
   if (!params.escrowRefundTxHex.empty() &&
       m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) && confirmations > 0)
     return;
@@ -327,6 +371,11 @@ void SwapDaemon::followNoteRefund(SwapStateMachine& sm) {
   if (!trackNoteFunding(sm, payment)) return;
   if (record.fundingBlockHash == before && !noteRefundRingMoved(record)) return;
   m_logger(WARNING) << "Swap " << params.swapId << ": the notes moved; the refund is signed again";
+  for (NoteEscrowNote& entry : record.notes) {
+    if (!entry.spendTxId.empty()) record.supersededRefundTxIds.push_back(entry.spendTxId);
+    entry.spendTxHex.clear();
+    entry.spendTxId.clear();
+  }
   forgetRefundRound(record);
   supersedeSavedRefund(params);
   params.escrowRefundBroadcast = false;
@@ -339,18 +388,36 @@ void SwapDaemon::supersedeSavedRefund(SwapParams& params) {
   params.escrowRefundTxId.clear();
 }
 
-bool SwapDaemon::supersededRefundOnChain(SwapStateMachine& sm, uint32_t height) {
-  NoteEscrowRecord& record = sm.params().noteEscrow;
-  for (const std::string& txId : record.supersededRefundTxIds) {
+// Every note is spent and each of the funder's refunds that reached the chain,
+// with at least one among them, is deep enough.
+bool SwapDaemon::noteRefundSettled(const SwapParams& params) {
+  const NoteEscrowRecord& record = params.noteEscrow;
+  std::vector<std::string> refunds = record.supersededRefundTxIds;
+  if (!params.escrowRefundTxId.empty()) refunds.push_back(params.escrowRefundTxId);
+  for (const NoteEscrowNote& entry : record.notes) {
+    if (!entry.spendTxId.empty()) refunds.push_back(entry.spendTxId);
+  }
+  bool deep = false;
+  for (const std::string& txId : refunds) {
     uint32_t confirmations = 0;
     if (!m_rpc.getTransactionConfirmations(txId, confirmations) || confirmations == 0) continue;
-    if (confirmations >= NOTE_FUNDING_CONFIRMATIONS) {
-      record.cooperativeRefundSettled = record.cooperativeRefundRequested;
-      if (sm.transition(SwapState::ADAPTOR_REFUNDED, height)) m_db.saveSwap(sm);
-    }
-    return true;
+    if (confirmations < NOTE_FUNDING_CONFIRMATIONS) return false;
+    deep = true;
   }
-  return false;
+  bool known = false;
+  return deep && allNotesSpent(record, known);
+}
+
+bool SwapDaemon::allNotesSpent(const NoteEscrowRecord& record, bool& known) {
+  known = true;
+  bool all = !record.notes.empty();
+  for (const NoteEscrowNote& entry : record.notes) {
+    const SpentState state =
+        entry.note.imagesKnown ? m_rpc.keyImageSpentState(entry.note.keyImage) : SpentState::Unspent;
+    known = known && state != SpentState::Unknown;
+    all = all && state == SpentState::Spent;
+  }
+  return all;
 }
 
 bool SwapDaemon::anyNoteSpent(const NoteEscrowRecord& record, bool& known) {
@@ -786,19 +853,43 @@ bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
   return saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) { latest.params().ctrClaimTxId = claimTxId; });
 }
 
+bool SwapDaemon::sendNoteSpends(SwapStateMachine& sm, SwapState settled) {
+  SwapParams& params = sm.params();
+  NoteEscrowRecord& record = params.noteEscrow;
+  uint32_t height = 0;
+  if (!m_rpc.getHeight(height)) return false;
+  const bool allAtOnce = m_claimAllAtOnce || record.refundHeight <= height ||
+                         record.refundHeight - height < NOTE_LOCK_MARGIN_BLOCKS + NOTE_CLAIM_SPREAD_BLOCKS;
+  bool confirmed = true;
+  for (const NoteEscrowNote& entry : record.notes) {
+    uint32_t confirmations = 0;
+    const bool mined = m_rpc.getTransactionConfirmations(entry.spendTxId, confirmations) && confirmations > 0;
+    if (mined && confirmations >= NOTE_FUNDING_CONFIRMATIONS) continue;
+    confirmed = false;
+    if (!mined && (allAtOnce || height >= entry.spendDueHeight)) m_rpc.sendRawTransaction(entry.spendTxHex);
+  }
+  if (!confirmed) return true;
+  if (settled == SwapState::ADAPTOR_REFUNDED) record.cooperativeRefundSettled = record.cooperativeRefundRequested;
+  if (!sm.transition(settled, height)) return false;
+  return m_db.saveSwap(sm);
+}
+
 bool SwapDaemon::claimNotes(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
-  if (params.escrowClaimTxHex.empty()) {
-    CryptoNote::Transaction claim;
-    if (!noteSession(params, false).claimTransaction(&params.adaptorSecret, claim)) {
-      m_logger(ERROR) << "Swap " << params.swapId << ": the claim cannot be completed";
+  NoteEscrowRecord& record = params.noteEscrow;
+  if (record.notes.empty()) return false;
+  if (record.notes.front().spendTxHex.empty()) {
+    std::vector<CryptoNote::Transaction> claims;
+    uint32_t height = 0;
+    if (!m_rpc.getHeight(height)) return false;
+    if (!noteSession(params, false).claimTransactions(&params.adaptorSecret, claims)) {
+      m_logger(ERROR) << "Swap " << params.swapId << ": the claims cannot be completed";
       return false;
     }
-    params.escrowClaimTxHex = Common::toHex(CryptoNote::toBinaryArray(claim));
-    params.escrowClaimTxId = Common::podToHex(CryptoNote::getObjectHash(claim));
+    scheduleNoteSpends(record, claims, height);
     if (!m_db.saveSwap(sm)) return false;
   }
-  return settleNoteSpend(sm, params.escrowClaimTxId, params.escrowClaimTxHex, SwapState::ADAPTOR_XFG_SPENT);
+  return sendNoteSpends(sm, SwapState::ADAPTOR_XFG_SPENT);
 }
 
 bool SwapDaemon::settleNoteSpend(SwapStateMachine& sm, const std::string& txId, const std::string& txHex,
@@ -841,7 +932,7 @@ bool SwapDaemon::noteRefundOpenAfterClaim(const SwapParams& params, uint32_t hei
       m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) && confirmations > 0)
     return true;
   bool known = false;
-  if (height < params.noteEscrow.refundHeight || anyNoteSpent(params.noteEscrow, known) || !known) return false;
+  if (height < params.noteEscrow.refundHeight || allNotesSpent(params.noteEscrow, known) || !known) return false;
   return counterLockWentBack(params);
 }
 
@@ -878,13 +969,21 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
     record.cooperativeRefundRequested = true;
     return m_db.saveSwap(sm);
   }
-  if (supersededRefundOnChain(sm, height)) return true;
+  bool anyLeft = false;
+  for (NoteEscrowNote& entry : record.notes) {
+    const SpentState spent = m_rpc.keyImageSpentState(entry.note.keyImage);
+    if (spent == SpentState::Unknown) return false;
+    entry.spent = spent == SpentState::Spent;
+    anyLeft = anyLeft || !entry.spent;
+  }
   uint32_t confirmations = 0;
-  if (!params.escrowRefundTxHex.empty() && isRingSpend(params.escrowRefundTxHex) &&
-      !(m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) && confirmations > 0)) {
+  if (!params.escrowRefundTxHex.empty() &&
+      !(m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) && confirmations > 0) &&
+      spendsAny(params.escrowRefundTxHex, record)) {
     supersedeSavedRefund(params);
   }
   if (params.escrowRefundTxHex.empty()) {
+    if (!anyLeft) return true;
     std::string address;
     CryptoNote::AccountPublicAddress payout;
     CryptoNote::Transaction refund;
@@ -901,19 +1000,24 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
 
 bool SwapDaemon::advanceCooperativeNoteRefund(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
+  NoteEscrowRecord& record = params.noteEscrow;
   if (!params.escrowRefundTxHex.empty())
     return settleNoteSpend(sm, params.escrowRefundTxId, params.escrowRefundTxHex, SwapState::ADAPTOR_REFUNDED);
-  if (!advanceNoteRound(sm, true)) return false;
-  if (params.role != SwapRole::BOB) return true;
-  CryptoNote::Transaction refund;
-  NoteSwapSession session = noteSession(params, true);
-  if (!session.allPeerPresigsAccepted() || !session.signedOurPresig() || !session.claimTransaction(nullptr, refund))
-    return true;
-  params.escrowRefundTxHex = Common::toHex(CryptoNote::toBinaryArray(refund));
-  params.escrowRefundTxId = Common::podToHex(CryptoNote::getObjectHash(refund));
-  params.escrowRefundBroadcast = true;
-  if (!m_db.saveSwap(sm)) return false;
-  return settleNoteSpend(sm, params.escrowRefundTxId, params.escrowRefundTxHex, SwapState::ADAPTOR_REFUNDED);
+  if (record.notes.empty()) return false;
+  if (record.notes.front().spendTxHex.empty()) {
+    if (!advanceNoteRound(sm, true)) return false;
+    if (params.role != SwapRole::BOB) return true;
+    std::vector<CryptoNote::Transaction> refunds;
+    NoteSwapSession session = noteSession(params, true);
+    uint32_t height = 0;
+    if (!session.allPeerPresigsAccepted() || !session.signedOurPresig() ||
+        !session.claimTransactions(nullptr, refunds) || !m_rpc.getHeight(height))
+      return true;
+    scheduleNoteSpends(record, refunds, height);
+    params.escrowRefundBroadcast = true;
+    if (!m_db.saveSwap(sm)) return false;
+  }
+  return sendNoteSpends(sm, SwapState::ADAPTOR_REFUNDED);
 }
 
 bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
@@ -924,7 +1028,10 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     return false;
   }
   const bool funder = params.role == SwapRole::BOB;
-  if (funder && supersededRefundOnChain(sm, height)) return true;
+  if (funder && noteRefundSettled(params)) {
+    record.cooperativeRefundSettled = record.cooperativeRefundRequested;
+    if (sm.transition(SwapState::ADAPTOR_REFUNDED, height)) return m_db.saveSwap(sm);
+  }
   SwapPayment placed;
   if (!fundingRecorded(record)) trackNoteFunding(sm, placed);
   const bool funding = fundingRecorded(record);
@@ -1005,7 +1112,7 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     case SwapState::ADAPTOR_SECRET_CONFIRMED_SPV: {
       if (!funder) return claimNotes(sm);
       bool known = false;
-      if (anyNoteSpent(record, known) && sm.transition(SwapState::ADAPTOR_XFG_SPENT, height)) return m_db.saveSwap(sm);
+      if (allNotesSpent(record, known) && sm.transition(SwapState::ADAPTOR_XFG_SPENT, height)) return m_db.saveSwap(sm);
       return true;
     }
 

@@ -328,28 +328,32 @@ void testClaimTxKeyIsSharedAndBoundToTheSwapAndDestination() {
 
   CryptoNote::KeyPair first;
   CryptoNote::KeyPair second;
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, first));
-  CHECK(swapClaimTxKey(bobSecret, alicePublic, binding, destination, second));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 0, first));
+  CHECK(swapClaimTxKey(bobSecret, alicePublic, binding, destination, 0, second));
   CHECK(std::memcmp(&first.secretKey, &second.secretKey, sizeof(first.secretKey)) == 0);
   CHECK(std::memcmp(&first.publicKey, &second.publicKey, sizeof(first.publicKey)) == 0);
 
   CryptoNote::KeyPair otherSwap;
   Crypto::Hash otherBinding = binding;
   otherBinding.data[0] = 4;
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, otherBinding, destination, otherSwap));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, otherBinding, destination, 0, otherSwap));
   CHECK(std::memcmp(&first.secretKey, &otherSwap.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherSpend;
   CryptoNote::AccountPublicAddress changedSpend = destination;
   changedSpend.spendPublicKey = freshKey();
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedSpend, otherSpend));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedSpend, 0, otherSpend));
   CHECK(std::memcmp(&first.secretKey, &otherSpend.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherView;
   CryptoNote::AccountPublicAddress changedView = destination;
   changedView.viewPublicKey = freshKey();
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedView, otherView));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedView, 0, otherView));
   CHECK(std::memcmp(&first.secretKey, &otherView.secretKey, sizeof(first.secretKey)) != 0);
+
+  CryptoNote::KeyPair otherNote;
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 1, otherNote));
+  CHECK(std::memcmp(&first.secretKey, &otherNote.secretKey, sizeof(first.secretKey)) != 0);
 }
 
 void testRefundOnlyForTheFundersRefundKey() {
@@ -432,7 +436,62 @@ void testClaimPaysWhatTheWalletPaysForTheSameAmount() {
   CHECK(aboveTheFloor > 0);
 }
 
+void testClaimIsCutLikeAPaymentAndItsChange() {
+  Logging::ConsoleLogger logger(Logging::ERROR);
+  const CryptoNote::Currency currency = CryptoNote::CurrencyBuilder(logger).currency();
+  const MinimumFee floors = [&](size_t outputs) { return currency.minimumFee(CryptoNote::BLOCK_MAJOR_VERSION_11, outputs); };
+  const auto sumOf = [](const std::vector<uint64_t>& amounts) {
+    uint64_t total = 0;
+    for (uint64_t amount : amounts) total += amount;
+    return total;
+  };
+  CHECK(!noteCanPayItsClaim(3000, floors));
+  CHECK(!noteCanPayItsClaim(8000, floors));
+  CHECK(noteCanPayItsClaim(10000, floors));
+
+  size_t cut = 0, total = 0, differing = 0;
+  for (uint64_t note : CryptoNote::parameters::XFG_NOTE_DENOMINATIONS) {
+    if (!noteCanPayItsClaim(note, floors)) continue;
+    std::vector<uint64_t> previous;
+    for (uint32_t i = 0; i < 400; ++i) {
+      const uint64_t label[2] = {note, i};
+      Crypto::SecretKey seed;
+      const Crypto::Hash hash = Crypto::cn_fast_hash(label, sizeof(label));
+      std::memcpy(&seed, &hash, sizeof(seed));
+      std::vector<uint64_t> outputs, again;
+      CHECK(planSwapCut(note, floors, seed, outputs) && planSwapCut(note, floors, seed, again) && outputs == again);
+      CHECK(std::is_sorted(outputs.begin(), outputs.end()));
+      const uint64_t paid = sumOf(outputs);
+      CHECK(paid < note && note - paid >= floors(outputs.size()));
+      if (note < 100000) continue;
+      ++total;
+      differing += outputs != previous;
+      previous = outputs;
+      // Some part of the outputs is a payment whose change the wallet would make of the rest.
+      bool likeAWallet = false;
+      for (size_t mask = 1; !likeAWallet && outputs.size() < 20 && mask < (size_t(1) << outputs.size()); ++mask) {
+        std::vector<uint64_t> payment, change;
+        for (size_t n = 0; n < outputs.size(); ++n) (mask >> n & 1 ? payment : change).push_back(outputs[n]);
+        std::vector<uint64_t> expected;
+        CryptoNote::splitIntoNotes(CryptoNote::AssetType::XFG, sumOf(payment), expected);
+        std::sort(expected.begin(), expected.end());
+        CryptoNote::XfgChange wallet;
+        if (change.empty() || sumOf(payment) == sumOf(change) || expected != payment ||
+            !CryptoNote::settleXfgChange(currency, note - sumOf(payment), payment.size(), currency.minimumFee(),
+                                         CryptoNote::BLOCK_MAJOR_VERSION_11, wallet))
+          continue;
+        std::sort(wallet.amounts.begin(), wallet.amounts.end());
+        likeAWallet = wallet.amounts == change && wallet.fee == note - paid;
+      }
+      cut += likeAWallet || outputs.size() >= 20;
+    }
+  }
+  CHECK(total > 0 && cut == total);
+  CHECK(differing > total / 2);
+}
+
 int main() {
+  testClaimIsCutLikeAPaymentAndItsChange();
   testClaimPaysWhatTheWalletPaysForTheSameAmount();
   testNotePlanning();
   testAliceRefusesBadNoteTerms();

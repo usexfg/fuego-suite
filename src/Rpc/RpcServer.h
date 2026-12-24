@@ -27,6 +27,7 @@
 #include <mutex>
 
 #include "HttpServer.h"
+#include "ScanTurns.h"
 #include <Logging/LoggerRef.h>
 #include "Common/MathUtils.h"
 #include "CoreRpcServerCommandsDefinitions.h"
@@ -229,11 +230,7 @@ private:
   std::unordered_map<std::string, IpBucket> m_txRateBuckets;
   std::unordered_map<std::string, IpBucket> m_orderRateBuckets;
   std::unordered_map<std::string, IpBucket> m_scanRateBuckets;
-  struct ScanQueue {
-    std::chrono::steady_clock::time_point restUntil;
-    std::deque<std::pair<std::string, std::chrono::steady_clock::time_point>> waiting;
-  };
-  std::unordered_map<std::string, ScanQueue> m_scanQueues;
+  std::unordered_map<std::string, ScanTurns> m_scanTurns;
   bool scanMustWait(const std::string& ip, const std::string& searcher);
   void restAfterScan(const std::string& ip, std::chrono::steady_clock::duration spent);
 

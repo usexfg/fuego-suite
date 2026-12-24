@@ -120,9 +120,6 @@ static constexpr uint32_t MAX_ORDER_SUBMITS_PER_SEC = 20;
 static constexpr uint32_t MAX_SWAP_SCANS_PER_SEC    = 10;
 static constexpr std::chrono::milliseconds SWAP_SCAN_SLICE{10};
 static constexpr int SWAP_SCAN_REST_FACTOR = 99;
-static constexpr std::chrono::milliseconds SWAP_SCAN_TURN{500};
-static constexpr size_t MAX_SCAN_QUEUE = 16;
-static constexpr size_t MAX_SEARCHER_BYTES = 64;
 
 // ── Rate limiting helper ───────────────────────────────────────────────────
 // Per-IP 1-second window token bucket keyed on the TCP-layer peer address
@@ -161,32 +158,16 @@ bool RpcServer::rateLimitByIp(
 bool RpcServer::scanMustWait(const std::string& ip, const std::string& searcher) {
   std::lock_guard<std::mutex> lock(m_rateMutex);
   const auto now = std::chrono::steady_clock::now();
-  if (m_scanQueues.size() >= MAX_IP_BUCKETS) {
-    for (auto it = m_scanQueues.begin(); it != m_scanQueues.end();)
-      it = it->second.restUntil + SWAP_SCAN_TURN <= now ? m_scanQueues.erase(it) : std::next(it);
+  if (m_scanTurns.size() >= MAX_IP_BUCKETS) {
+    for (auto it = m_scanTurns.begin(); it != m_scanTurns.end();)
+      it = it->second.idle(now) ? m_scanTurns.erase(it) : std::next(it);
   }
-  ScanQueue& queue = m_scanQueues[ip];
-  auto& waiting = queue.waiting;
-  waiting.erase(std::remove_if(waiting.begin(), waiting.end(),
-                               [&](const auto& entry) { return now - std::max(entry.second, queue.restUntil) > SWAP_SCAN_TURN; }),
-                waiting.end());
-  auto own = std::find_if(waiting.begin(), waiting.end(),
-                          [&](const auto& entry) { return entry.first == searcher; });
-  const bool turn = waiting.empty() || own == waiting.begin();
-  if (now >= queue.restUntil && turn) {
-    if (own != waiting.end()) waiting.erase(own);
-    return false;
-  }
-  if (own != waiting.end())
-    own->second = now;
-  else if (searcher.size() <= MAX_SEARCHER_BYTES && waiting.size() < MAX_SCAN_QUEUE)
-    waiting.emplace_back(searcher, now);
-  return true;
+  return m_scanTurns[ip].mustWait(searcher, now);
 }
 
 void RpcServer::restAfterScan(const std::string& ip, std::chrono::steady_clock::duration spent) {
   std::lock_guard<std::mutex> lock(m_rateMutex);
-  m_scanQueues[ip].restUntil = std::chrono::steady_clock::now() + spent * SWAP_SCAN_REST_FACTOR;
+  m_scanTurns[ip].rest(std::chrono::steady_clock::now() + spent * SWAP_SCAN_REST_FACTOR);
 }
 
 static bool isSwapScan(const std::string& body, std::string& searcher) {

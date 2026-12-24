@@ -689,6 +689,12 @@ target_link_libraries(note_output_tests PRIVATE
 add_test(NAME note_output_tests COMMAND note_output_tests)
 set_tests_properties(note_output_tests PROPERTIES TIMEOUT 600)
 
+# Turns among the searcher ids of one address at the payment search.
+add_executable(scan_turns_tests UnitTests/ScanTurnsTest.cpp)
+target_include_directories(scan_turns_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(scan_turns_tests PRIVATE Crypto Common ${Boost_LIBRARIES})
+add_test(NAME scan_turns_tests COMMAND scan_turns_tests)
+
 # Note planning, fee quote, Alice's term checks and the nonce state machine of the swap escrow.
 add_executable(swap_note_escrow_tests UnitTests/SwapNoteEscrowTest.cpp)
 target_include_directories(swap_note_escrow_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)

@@ -75,6 +75,8 @@ struct NoteEscrowRecord {
   std::vector<NoteEscrowNote> notes;
 
   uint32_t fundingIntentHeight = 0;
+  // Height at which the claimer drew the claim rings.
+  uint32_t claimRingHeight = 0;
   std::string fundingBlockHash;
   bool ctrLockIntended = false;
   bool abandoned = false;

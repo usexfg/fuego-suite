@@ -65,6 +65,7 @@ static SwapParams paramsWithNotes(size_t count, uint8_t amountProtocolVersion = 
   params.noteEscrow.format = EscrowFormat::NOTE_SPLIT;
   params.noteEscrow.fundingTxHash = Crypto::rand<Crypto::Hash>();
   params.noteEscrow.refundHeight = 777777;
+  params.noteEscrow.claimRingHeight = 4242;
   params.noteEscrow.refundKey = randomKey();
   const Crypto::Hash binding = Crypto::rand<Crypto::Hash>();
   for (size_t i = 0; i < count; ++i) {
@@ -114,7 +115,7 @@ static void testRoundTrip() {
     check(after.notes.size() == count, "note count survives");
     check(before.refundScheme == Crypto::SIGNATURE_SCHEME_ED25519 && after.refundScheme == before.refundScheme,
           "refund scheme survives");
-    check(same(before.fundingTxHash, after.fundingTxHash) && before.refundHeight == after.refundHeight &&
+    check(same(before.fundingTxHash, after.fundingTxHash) && before.refundHeight == after.refundHeight && before.claimRingHeight == after.claimRingHeight &&
               same(before.refundKey, after.refundKey),
           "funding hash, refund height and refund key survive");
     for (size_t i = 0; i < count; ++i) {

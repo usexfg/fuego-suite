@@ -40,6 +40,11 @@ constexpr uint32_t NOTE_FUNDING_CONFIRMATIONS = 10;
 // Blocks between the decision to fund and the latest moment the buyer should
 // need to lock: the funding's confirmations and a few for the fee and messages.
 constexpr uint32_t NOTE_FUNDING_LEAD_BLOCKS = NOTE_FUNDING_CONFIRMATIONS + 4;
+// A ring member may be as young as a wallet can spend. Waiting this long before
+// the lock leaves every member as deep as the funding, so no shallower reorg can
+// break a presigned claim.
+constexpr uint32_t NOTE_CLAIM_RING_AGE =
+    NOTE_FUNDING_CONFIRMATIONS - static_cast<uint32_t>(CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE);
 constexpr size_t NOTE_RING_DECOYS = CryptoNote::parameters::MAX_TX_MIXIN_SIZE;
 constexpr size_t NOTE_RING_MINIMUM = CryptoNote::parameters::MIN_TX_MIXIN_SIZE;
 constexpr uint32_t FEE_BATCH_DUE_CONFIRMATIONS = NOTE_FUNDING_CONFIRMATIONS - (SWAP_FEE_CONFIRMATIONS + 1);
@@ -598,6 +603,7 @@ bool SwapDaemon::advanceNoteRound(SwapStateMachine& sm, bool refundRound) {
         m_logger(WARNING) << "Swap " << params.swapId << ": the rings cannot be built yet";
         return false;
       }
+      if (!refundRound && !m_rpc.getHeight(record.claimRingHeight)) return false;
       if (!m_db.saveSwap(sm)) return false;
     }
     proposal.noteRings = MsgNoteRings();
@@ -710,6 +716,10 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   if (payment.confirmations < NOTE_FUNDING_CONFIRMATIONS) return "the funding is not confirmed deeply enough";
   const std::string funded = noteFundedRefusal(params, payment);
   if (!funded.empty()) return funded;
+  uint32_t height = 0;
+  if (!m_rpc.getHeight(height)) return "the chain heights are unknown";
+  if (params.noteEscrow.claimRingHeight == 0 || height < params.noteEscrow.claimRingHeight + NOTE_CLAIM_RING_AGE)
+    return "the claim rings were drawn too recently";
   return noteFeeRefusal(params);
 }
 

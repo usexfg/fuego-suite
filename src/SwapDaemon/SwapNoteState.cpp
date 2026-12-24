@@ -317,6 +317,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("refundPayoutAddress", record.refundPayoutAddress);
   out.insert("refundFeeFloors", amountsToJson(record.refundFeeFloors));
   out.insert("fundingIntentHeight", static_cast<int64_t>(record.fundingIntentHeight));
+  out.insert("claimRingHeight", static_cast<int64_t>(record.claimRingHeight));
   out.insert("fundingBlockHash", record.fundingBlockHash);
   out.insert("ctrLockIntended", flagOf(record.ctrLockIntended));
   out.insert("abandoned", flagOf(record.abandoned));
@@ -355,7 +356,8 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
       !in("refundPayoutAddress").isString())
     return false;
   record.refundPayoutAddress = in("refundPayoutAddress").getString();
-  if (!readUint32(in, "fundingIntentHeight", record.fundingIntentHeight) ||
+  if (!readUint32(in, "claimRingHeight", record.claimRingHeight) ||
+      !readUint32(in, "fundingIntentHeight", record.fundingIntentHeight) ||
       !in.contains("fundingBlockHash") || !in("fundingBlockHash").isString() || !in.contains("feeProof") ||
       !in("feeProof").isString() || !readFlag(in, "ctrLockIntended", record.ctrLockIntended) ||
       !readFlag(in, "abandoned", record.abandoned) ||

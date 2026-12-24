@@ -2652,7 +2652,8 @@ size_t CryptoNote::Blockchain::find_end_of_allowed_index(const std::vector<std::
   size_t i = amount_outs.size();
   do {
     --i;
-    if (amount_outs[i].first.block + m_currency.minedMoneyUnlockWindow() <= getCurrentBlockchainHeight()) {
+    // As young as a wallet may spend. Coinbase still locked is left out by its unlock time.
+    if (amount_outs[i].first.block + parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE < getCurrentBlockchainHeight()) {
       return i + 1;
     }
   } while (i != 0);

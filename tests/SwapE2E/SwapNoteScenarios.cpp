@@ -291,9 +291,10 @@ struct ScenarioWallet {
 
 class SwapNoteScenario : public ::testing::Test {
 protected:
-  SwapNoteScenario()
+  SwapNoteScenario() : SwapNoteScenario(true) {}
+  explicit SwapNoteScenario(bool testnet)
       : logger(Logging::ERROR),
-        currency(CurrencyBuilder(logger).testnet(true).testnetMinMixin(kRingMinimum).currency()) {}
+        currency(CurrencyBuilder(logger).testnet(testnet).testnetMinMixin(kRingMinimum).currency()) {}
 
   struct Party {
     std::string dataDir;
@@ -935,6 +936,9 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
     mine(1);
   }
   ASSERT_EQ("", lockRefusal(unchanged));
+  EXPECT_EQ("the claim rings were drawn too recently",
+            lockRefusal([&](SwapParams& p) { p.noteEscrow.claimRingHeight = height() - 6; }));
+  EXPECT_EQ("", lockRefusal([&](SwapParams& p) { p.noteEscrow.claimRingHeight = height() - 7; }));
   EXPECT_EQ("this swap was given up", lockRefusal([](SwapParams& p) { p.noteEscrow.abandoned = true; }));
   // Testnet's next upgrade is at 1000; a claim must be minable before it.
   const uint32_t lastRefund = parameters::TESTNET_UPGRADE_HEIGHT_V12 - MIN_CLAIM_RUNWAY_BLOCKS;
@@ -2910,6 +2914,63 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
     return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
   }, 120)) << describe(swapId);
   for (auto& server : control) server->stop();
+}
+
+// A mainnet chain: testnet has no coinbase unlock window.
+class DecoyAge : public SwapNoteScenario {
+protected:
+  DecoyAge() : SwapNoteScenario(false) {}
+
+  std::set<uint32_t> offered(uint64_t amount) {
+    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::request request;
+    COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::response response;
+    request.amounts = {amount};
+    request.outs_count = 100000;
+    EXPECT_TRUE(core_().get_random_outs_for_amounts(request, response));
+    std::set<uint32_t> indexes;
+    for (const auto& outs : response.outs)
+      for (const auto& out : outs.outs) indexes.insert(out.global_amount_index);
+    return indexes;
+  }
+
+  std::vector<std::pair<uint64_t, uint32_t>> outputsAt(uint32_t blockHeight, bool coinbase) {
+    Block block;
+    EXPECT_TRUE(core_().getBlockByHash(core_().getBlockIdByHeight(blockHeight), block));
+    std::vector<std::pair<uint64_t, uint32_t>> found;
+    const auto add = [&](const Transaction& tx) {
+      std::vector<uint32_t> indexes;
+      EXPECT_TRUE(core_().get_tx_outputs_gindexs(getObjectHash(tx), indexes));
+      for (size_t i = 0; i < tx.outputs.size(); ++i) found.emplace_back(tx.outputs[i].amount, indexes[i]);
+    };
+    if (coinbase) add(block.baseTransaction);
+    if (!coinbase) {
+      for (const Crypto::Hash& hash : block.transactionHashes) add(transactionOf(Common::podToHex(hash)));
+    }
+    return found;
+  }
+};
+
+TEST_F(DecoyAge, DecoysAreAsYoungAsAWalletCanSpendAndNeverLockedCoinbase) {
+  ASSERT_EQ(parameters::CRYPTONOTE_MINED_MONEY_UNLOCK_WINDOW, currency.minedMoneyUnlockWindow());
+  mine(150);
+  ASSERT_TRUE(waitFor([&] { return miner->wallet.actualBalance() >= 100 * parameters::COIN; }));
+  send(*miner, {{minerAddress, static_cast<int64_t>(3 * parameters::COIN)}});
+  mine(1);
+  const uint32_t created = height() - 1;
+  const auto fresh = outputsAt(created, false);
+  ASSERT_FALSE(fresh.empty());
+  for (uint32_t age = 0; age <= parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE; ++age) {
+    for (const auto& output : fresh) {
+      EXPECT_EQ(age == parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE ? 1u : 0u, offered(output.first).count(output.second))
+          << "age " << age << ", amount " << output.first;
+    }
+    mine(1);
+  }
+  for (const auto& output : outputsAt(height() - 20, true))
+    EXPECT_EQ(0u, offered(output.first).count(output.second)) << "a locked coinbase output was offered";
+  size_t unlocked = 0;
+  for (const auto& output : outputsAt(height() - 70, true)) unlocked += offered(output.first).count(output.second);
+  EXPECT_GT(unlocked, 0u);
 }
 
 class HostileFunder : public SwapNoteScenario {

@@ -5060,8 +5060,6 @@ namespace CryptoNote
     return keys;
   }
 
-  // Returns the ring size the inputs take: the requested one, or on testnet,
-  // whose output pool is small, the fewest decoys the node had for any input.
   uint64_t WalletGreen::requestMixinOuts(
       const std::vector<OutputToTransfer> &selectedTransfers,
       uint64_t mixIn,

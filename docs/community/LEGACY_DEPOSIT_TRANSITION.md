@@ -36,7 +36,7 @@ Your XFG returns to your wallet. No lock. No penalty. No fee.
 
 HEAT is the flatcoin — pegged to $1.58 (the December 2008 dollar, CPI-adjusted). Minting destroys XFG and creates HEAT at the current oracle rate.
 
-**Step 3:** Lock HEAT in a CD.
+**Step 3:** Lock HEAT in a CD. HEAT CDs start at v12; the v12 height, block 2,000,000, is a placeholder.
 
 Choose a term from 1 to 72 epochs (~5 days to ~1 year). Your HEAT earns real yield from the swap fee pool every epoch. No dilution. No inflation. Just protocol revenue shared with savers.
 

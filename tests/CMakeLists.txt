@@ -581,7 +581,8 @@ else()
   target_link_libraries(swap_note_swapd PRIVATE SwapDaemonLib IntegrationTestLib
     Rpc Wallet Transfers P2P CryptoNoteCore Rpc Wallet Transfers P2P CryptoNoteCore Rpc ${OPENSSL_LIBRARIES})
   add_dependencies(swap_note_e2e_tests swap_note_swapd)
-  target_compile_definitions(swap_note_e2e_tests PRIVATE SWAP_NOTE_SWAPD="$<TARGET_FILE:swap_note_swapd>")
+  target_compile_definitions(swap_note_e2e_tests PRIVATE SWAP_NOTE_SWAPD="$<TARGET_FILE:swap_note_swapd>"
+    CPPHTTPLIB_OPENSSL_SUPPORT)
   add_test(NAME swap_note_e2e_tests COMMAND swap_note_e2e_tests --gtest_filter=-*Killed*)
   set_tests_properties(swap_note_e2e_tests PROPERTIES TIMEOUT 3600)
   add_test(NAME swap_note_kill_tests COMMAND swap_note_e2e_tests --gtest_filter=*Killed*)

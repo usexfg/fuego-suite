@@ -41,6 +41,10 @@
 #include "ScriptedChain.h"
 #include "SwapDaemon/RpcServer.h"
 #include "Logging/LoggerGroup.h"
+// httplib's classes differ with this definition, and the libraries have it.
+#ifndef CPPHTTPLIB_OPENSSL_SUPPORT
+#error "compile with CPPHTTPLIB_OPENSSL_SUPPORT, as the linked libraries are"
+#endif
 #include <HTTP/httplib.h>
 #include <arpa/inet.h>
 #include <csignal>

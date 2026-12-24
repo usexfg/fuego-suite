@@ -161,12 +161,12 @@ int main() {
                     static_cast<uint8_t>(XfgSwap::SwapPair::ZCASH) == 22 &&
                     static_cast<uint8_t>(XfgSwap::SwapPair::ZANO) == 24 &&
                     static_cast<uint8_t>(XfgSwap::SwapPair::TON) == 27,
-                "Update executable-pair admission when staged indices change");
+                "Update pair admission when catalog ids change");
   for (uint8_t pair = 0; pair <= SwapOfferRelay::MAX_PAIR_INDEX; ++pair) {
-    const bool staged = pair == 2 || pair == 6 || pair == 8 || pair == 17 ||
-                        pair == 20 || pair == 21 || pair == 22 ||
-                        pair == 24 || pair == 27 || pair == 28;
-    TEST(SwapOfferRelay::isExecutablePair(pair) == !staged);
+    const bool open = pair == static_cast<uint8_t>(XfgSwap::SwapPair::BTC) ||
+                      pair == static_cast<uint8_t>(XfgSwap::SwapPair::LTC) ||
+                      pair == static_cast<uint8_t>(XfgSwap::SwapPair::ETH);
+    TEST(SwapOfferRelay::isExecutablePair(pair) == open);
   }
   TEST(!SwapOfferRelay::isExecutablePair(XfgSwap::MAX_SWAP_PAIR_INDEX + 1));
   TEST(!SwapOfferRelay::isExecutablePair(255));

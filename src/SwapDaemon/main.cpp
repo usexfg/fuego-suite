@@ -185,11 +185,11 @@ void printUsage() {
     "  xfg-swapd --service --offer-config offers.json\n"
     << std::endl;
 
-  std::cout << "Protocol pairs (runtime configuration/readiness still required):\n  ";
+  std::cout << "Pairs open for swaps (runtime configuration/readiness still required):\n  ";
   size_t column = 2;
   bool first = true;
   for (const auto& descriptor : XfgSwap::SWAP_PAIR_CATALOG) {
-    if (!XfgSwap::isProtocolSwapPair(descriptor.id)) continue;
+    if (!XfgSwap::isExecutableSwapPair(descriptor.id)) continue;
     const std::string item = descriptor.symbol;
     if (!first) {
       if (column + 2 + item.size() > 78) {
@@ -204,10 +204,10 @@ void printUsage() {
     column += item.size();
     first = false;
   }
-  std::cout << "\nStaged (not accepted for new swaps): ";
+  std::cout << "\nNot open for new swaps: ";
   first = true;
   for (const auto& descriptor : XfgSwap::SWAP_PAIR_CATALOG) {
-    if (XfgSwap::isProtocolSwapPair(descriptor.id)) continue;
+    if (XfgSwap::isExecutableSwapPair(descriptor.id)) continue;
     if (!first) std::cout << ", ";
     std::cout << descriptor.symbol;
     first = false;

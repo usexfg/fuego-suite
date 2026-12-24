@@ -3537,6 +3537,11 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
 
     switch (msg.type) {
       case PeerMessageType::KEY_EXCHANGE:
+        if (!isExecutableSwapPair(static_cast<uint8_t>(params.pair))) {
+          m_logger(Logging::WARNING) << "KEY_EXCHANGE rejected: " << swapPairToString(params.pair)
+                                     << " is not open for new swaps";
+          return false;
+        }
         if (msg.keyExchange.amountProtocolVersion != params.amountProtocolVersion ||
             (params.amountProtocolVersion == 2 &&
              (msg.keyExchange.pair != params.pair ||

@@ -2157,8 +2157,7 @@ std::error_code WalletLegacy::create_afk_lock(uint64_t amount, uint32_t timeout_
   if (timeout_hours == 0 || timeout_hours > 200) return make_error_code(CryptoNote::error::INVALID_ARGUMENT);
   const auto* pairDescriptor =
       XfgSwap::swapPairDescriptor(static_cast<XfgSwap::SwapPair>(pair));
-  if (!pairDescriptor ||
-      pairDescriptor->support == XfgSwap::SwapPairSupport::STAGED) {
+  if (!pairDescriptor || !XfgSwap::isExecutableSwapPair(static_cast<uint8_t>(pair))) {
     return make_error_code(CryptoNote::error::INVALID_ARGUMENT);
   }
 

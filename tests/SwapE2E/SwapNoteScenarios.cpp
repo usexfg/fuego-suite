@@ -27,6 +27,7 @@
 #include "Logging/ConsoleLogger.h"
 #include "P2p/NetNode.h"
 #include "Rpc/RpcServer.h"
+#include "CryptoNoteCore/SwapOfferRelay.h"
 #include "SwapDaemon/SwapTimelock.h"
 #include "SwapDaemon/ChainRegistry.h"
 #include "SwapDaemon/SwapDaemon.h"
@@ -81,6 +82,9 @@ struct SwapDaemonTestAccess {
     daemon.refreshHearthPrice();
     if (daemon.m_oracle.getLiveXfgUsd() <= 0.0) daemon.m_oracle.setLiveXfgUsd(1.0);
     return daemon.m_oracle.getLiveXfgUsd();
+  }
+  static bool mayStart(SwapDaemon& daemon, SwapPair pair, std::string& reason) {
+    return daemon.canStartNewSwap(pair, SwapRole::BOB, &reason, true);
   }
   static bool deliver(SwapDaemon& daemon, const PeerMessage& message) { return daemon.handlePeerMessage(message); }
   static bool sign(SwapDaemon& daemon, PeerMessage& message, const SwapParams& sender) {
@@ -1637,6 +1641,131 @@ TEST_F(SwapNoteScenario, ALongPaymentSearchLeavesTheNodeToOthersAndStillFinishes
     ASSERT_TRUE(rpc.findSwapPayments("", {key}, "", 0, found)) << "search " << i;
     ASSERT_EQ(1u, found.size());
     EXPECT_EQ(paidAt, found.front().blockHeight);
+  }
+}
+
+TEST_F(SwapNoteScenario, NoSwapStartsOnAPairThatIsNotOpen) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const double ethUsd = SwapDaemonTestAccess::xfgUsd(*bob.daemon) * (static_cast<double>(kSwapAmount) / 1e7) /
+                        (kCounterAmount.convert_to<double>() / 1e18);
+  SwapDaemonTestAccess::xfgUsd(*alice.daemon);
+  FixedFeed primary("primary", ethUsd);
+  FixedFeed secondary("secondary", ethUsd);
+  for (Party* party : {&alice, &bob}) SwapDaemonTestAccess::usePrices(*party->daemon, primary, secondary);
+  char which = 'a';
+  for (const SwapPair pair : {SwapPair::ARB, SwapPair::BCH, SwapPair::SOL, SwapPair::ETH}) {
+    const bool open = pair == SwapPair::ETH;
+    const std::string name = swapPairToString(pair);
+    for (Party* party : {&alice, &bob})
+      SwapDaemonTestAccess::registerChain(*party->daemon, pair, std::make_unique<ScriptedClient>(chain));
+
+    std::string reason;
+    EXPECT_EQ(open, SwapDaemonTestAccess::mayStart(*bob.daemon, pair, reason)) << name << ": " << reason;
+    if (!open) {
+      EXPECT_EQ("transport awaits its end-to-end gate", reason) << name;
+    }
+
+    SwapParams started;
+    started.pair = pair;
+    started.role = SwapRole::ALICE;
+    started.xfgAmount = kSwapAmount;
+    started.ctrAmount = kCounterAmount;
+    started.ctrAddress = "0x0000000000000000000000000000000000000001";
+    started.xfgTimeoutHeight = height() + kRefundAfterBlocks;
+    started.ctrTimeoutBlock = kCounterHeight + 1000;
+    Crypto::generate_keys(started.ourSwapPubKey, started.ourSwapSecKey);
+    Crypto::SecretKey peerSecret;
+    Crypto::generate_keys(started.peerSwapPubKey, peerSecret);
+    started.expectedPeerSwapPubKey = started.peerSwapPubKey;
+    EXPECT_EQ(open, alice.daemon->initiate(started)) << name;
+
+    const std::string swapId(64, which++);
+    createSwap(swapId);
+    edit(alice, swapId, [&](SwapParams& params) {
+      params.pair = pair;
+      params.peerSwapPubKey = params.expectedPeerSwapPubKey;
+    });
+    const SwapDaemon::AcceptResult accepted = alice.daemon->accept(swapId);
+    EXPECT_EQ(open, accepted.success) << name << ": " << accepted.warning;
+
+    const std::string inbound(64, which++);
+    createSwap(inbound);
+    edit(alice, inbound, [&](SwapParams& params) { params.pair = pair; });
+    const SwapParams peer = record(bob, inbound).params();
+    PeerMessage hello;
+    hello.type = PeerMessageType::KEY_EXCHANGE;
+    hello.swapId = inbound;
+    hello.keyExchange.swapPubKey = peer.ourSwapPubKey;
+    hello.keyExchange.amountProtocolVersion = peer.amountProtocolVersion;
+    hello.keyExchange.pair = pair;
+    hello.keyExchange.xfgAmount = peer.xfgAmount;
+    hello.keyExchange.ctrAmount = peer.ctrAmount;
+    ASSERT_TRUE(SwapDaemonTestAccess::sign(*bob.daemon, hello, peer));
+    EXPECT_EQ(open, SwapDaemonTestAccess::deliver(*alice.daemon, hello)) << name;
+    EXPECT_EQ(open ? SwapState::ADAPTOR_KEYS_EXCHANGED : SwapState::INITIATED, state(alice, inbound)) << name;
+  }
+}
+
+TEST_F(SwapNoteScenario, TheOrderBookTakesNoOfferOrOrderForAPairThatIsNotOpen) {
+  System::Dispatcher dispatcher;
+  SynchronizedProtocolHandler protocol(currency, dispatcher, core_(), nullptr, logger);
+  NodeServer p2p(dispatcher, protocol, logger);
+  SwapOfferRelay relay(core_(), p2p);
+  Crypto::PublicKey maker;
+  Crypto::SecretKey secret;
+  Crypto::generate_keys(maker, secret);
+  const auto put = [](std::string& data, const auto& value) {
+    data.append(reinterpret_cast<const char*>(&value), sizeof(value));
+  };
+  const auto sign = [&](const std::string& data, Crypto::Hash& hash) {
+    Crypto::cn_fast_hash(data.data(), data.size(), hash);
+    Crypto::Signature signature;
+    Crypto::generate_signature(hash, maker, secret, signature);
+    return signature;
+  };
+  for (const SwapPair pair : {SwapPair::ARB, SwapPair::BCH, SwapPair::SOL, SwapPair::ETH}) {
+    const bool open = pair == SwapPair::ETH;
+    Crypto::Hash hash;
+    SwapOfferMsg offer;
+    offer.offerId = std::string("offer-") + swapPairToString(pair);
+    offer.pair = static_cast<uint8_t>(pair);
+    offer.xfgAmount = kSwapAmount;
+    offer.rateNum = 1;
+    offer.isSoftOrder = false;
+    offer.ttlBlocks = 100;
+    offer.allowedSlippagePct = 0;
+    offer.timestamp = static_cast<uint64_t>(std::time(nullptr));
+    offer.makerPubKey = maker;
+    std::string data = offer.offerId;
+    put(data, offer.pair);
+    put(data, offer.xfgAmount);
+    put(data, offer.rateNum);
+    data.append(1, '\0');
+    put(data, offer.ttlBlocks);
+    put(data, offer.allowedSlippagePct);
+    put(data, offer.timestamp);
+    offer.signature = sign(data, hash);
+    EXPECT_EQ(open, relay.submitOffer(offer)) << swapPairToString(pair);
+
+    SwapOrder order;
+    order.makerPubKey = maker;
+    order.side = SwapOrder::Side::ASK;
+    order.pair = static_cast<uint8_t>(pair);
+    order.price = 1;
+    order.amount = kSwapAmount;
+    order.nonce = 1;
+    order.ttlBlocks = 100;
+    std::string fields;
+    put(fields, order.makerPubKey);
+    put(fields, static_cast<uint8_t>(order.side));
+    put(fields, order.pair);
+    put(fields, order.price);
+    put(fields, order.amount);
+    put(fields, order.nonce);
+    order.signature = sign(fields, hash);
+    order.orderId = Common::podToHex(hash);
+    EXPECT_EQ(open, relay.placeSignedOrder(order)) << swapPairToString(pair);
   }
 }
 

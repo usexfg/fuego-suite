@@ -339,10 +339,10 @@ static void test_example_evm_chains_cover_every_adapter_pair() {
   const std::set<SwapPair> withoutExampleEndpoint = {SwapPair::GLEEC, SwapPair::ROBINHOOD};
   for (const auto& descriptor : SWAP_PAIR_CATALOG) {
     const bool executableEvm = descriptor.family == SwapChainFamily::EVM &&
-                               isExecutableSwapPair(descriptor.id) &&
+                               descriptor.support != SwapPairSupport::STAGED &&
                                withoutExampleEndpoint.count(descriptor.pair) == 0;
     expectConfig(configured.count(descriptor.pair) == (executableEvm ? 1u : 0u),
-                 "example evm_chains drifted from the catalog's executable EVM pairs");
+                 "example evm_chains drifted from the catalog's EVM pairs");
   }
   std::cout << "  PASS: test_example_evm_chains_cover_every_adapter_pair" << std::endl;
 }

@@ -9058,3 +9058,11 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | G13 | Owner decision: `V10_HEATWAVE_REFUSAL_HEIGHT` on mainnet is 1,040,000 | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
 | G14 | Docs: with the default windows the seller has about 4 hours in which to fund | Claude Sonnet 5.6 (Thread SE) | 2026-12-23 | DONE |
 | G15 | Tests: the payment search test follows pages, waits out a refusal and picks the payment rather than the newest wallet entry; the time-locked funding test gives the swap a refund height that leaves time to lock | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
+
+## Swap review 2
+
+**Start date**: 2026-12-24
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| R1 | Only BTC, LTC and ETH may start a swap; the other 33 active and generic-adapter pairs are gated, ids unchanged. Offers, orders, initiation, acceptance, the incoming key exchange, the AFK lock and the CLI refuse them. Docs list the live pairs and the two conditions for opening one. A test that loads the example EVM config now expects every EVM entry, gated or not | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |

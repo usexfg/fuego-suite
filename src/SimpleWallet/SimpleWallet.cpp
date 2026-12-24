@@ -2326,8 +2326,8 @@ bool simple_wallet::initiate_swap(const std::vector<std::string> &args) {
     // Parse pair
     XfgSwap::SwapPair pair;
     if (!XfgSwap::swapPairFromString(args[2], pair) ||
-        !XfgSwap::isProtocolSwapPair(static_cast<uint8_t>(pair))) {
-      fail_msg_writer() << "Invalid or staged pair: " << args[2]
+        !XfgSwap::isExecutableSwapPair(static_cast<uint8_t>(pair))) {
+      fail_msg_writer() << "Invalid pair, or not open for swaps yet: " << args[2]
                         << ". Run xfg-swapd --help for the catalog.";
       return true;
     }

@@ -59,14 +59,13 @@ static void testCatalogIsContiguousAndUnique() {
       assert(isExecutableSwapPair(static_cast<uint8_t>(i)));
   }
   assert(evmCount == 32);
-  assert(adapterCount == 17);
+  assert(adapterCount == 0);
   assert(stagedCount == 4);
-  assert(gatedCount == 6);
-  // CROSS_CURVE_PLAN X8: the UTXO chains whose point locks pass their node gates.
-  for (const SwapPair pair : {SwapPair::BTC, SwapPair::LTC, SwapPair::BCH}) {
-    assert(swapPairDescriptor(pair)->support == SwapPairSupport::ACTIVE);
-    assert(isExecutableSwapPair(static_cast<uint8_t>(pair)));
-  }
+  assert(gatedCount == 39);
+  std::set<std::string> open;
+  for (const auto& descriptor : SWAP_PAIR_CATALOG)
+    if (isExecutableSwapPair(descriptor.id)) open.insert(descriptor.key);
+  assert((open == std::set<std::string>{"btc", "eth", "ltc"}));
 }
 
 static void testActivationAndNames() {

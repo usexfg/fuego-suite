@@ -1,25 +1,31 @@
 ---
 title: "Supported pairs"
 description: "Chains available through swapXFG / SwapDaemon."
-keywords: ["swap pairs", "swapXFG", "BTC", "ETH", "SOL", "fuego"]
+keywords: ["swap pairs", "swapXFG", "BTC", "LTC", "ETH", "fuego"]
 ---
 
 ## Model
 
-swapXFG uses a **chain client** registry rather than one binary per pair forever. Client modules under `src/SwapDaemon/` include (among others): Bitcoin, Bitcoin Cash, Ethereum and EVM-family chains, Solana, Monero, Litecoin, Dash, Doge, and additional staging clients.
+swapXFG uses a **chain client** registry rather than one binary per pair forever. Client modules under `src/SwapDaemon/` cover Bitcoin, Litecoin, Ethereum and EVM-family chains, Bitcoin Cash, Solana and others. Having a client does not open a pair.
 
-Availability depends on **your build flags and config** (`fuego_swapd` / suite config). Always check the running daemon’s supported chains and RPC help.
+## Live pairs
 
-## Common pairs (product intent)
+Three pairs can start a swap:
 
-| Side A | Side B | Notes |
-|--------|--------|-------|
-| XFG | BTC / BCH / LTC / … | UTXO family clients |
-| XFG | ETH / other EVM | Ethereum-style clients |
-| XFG | SOL | Solana client |
-| XFG | XMR | Not offered: direct XFG-XMR swaps were dropped for now |
+| Side A | Side B | Client |
+|--------|--------|--------|
+| XFG | BTC | Bitcoin (full node or SPV) |
+| XFG | LTC | Litecoin (full node or SPV) |
+| XFG | ETH | Ethereum |
 
-Exact production-ready set changes with releases — do not treat a four-row table as exhaustive forever.
+Every other pair in the catalog is refused: no offer, order, initiation, acceptance or incoming handshake is taken for it. Your own config still has to name an endpoint and a key for a live pair before the daemon will use it.
+
+A pair is opened only after both of these hold:
+
+1. Its block time and contract clock have been checked on a live test network.
+2. Its adapter can report a refunded lock.
+
+Direct XFG-XMR swaps are not offered: they were dropped for now.
 
 ## On-chain vs cross-chain
 

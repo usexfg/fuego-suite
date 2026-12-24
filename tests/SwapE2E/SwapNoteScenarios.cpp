@@ -345,7 +345,7 @@ protected:
       node.reset();
     }
     boost::system::error_code ignored;
-    boost::filesystem::remove_all(dataDir, ignored);
+    if (!::getenv("SWAP_E2E_KEEP")) boost::filesystem::remove_all(dataDir, ignored);
   }
 
   core& core_() { return node->getCore(); }
@@ -2214,30 +2214,74 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
              (decodeSwapFeeProof(params.noteEscrow.feeProof, proof) && proof.feeTxHash == Crypto::Hash{});
     };
 
+    const auto reached = [&](Party& party) {
+      std::set<std::string> fields;
+      const std::function<void(const Common::JsonValue&, const std::string&)> walk =
+          [&](const Common::JsonValue& value, const std::string& path) {
+            if (value.isObject()) {
+              for (const auto& member : value.getObject()) walk(member.second, path + "." + member.first);
+            } else if (value.isArray()) {
+              for (size_t i = 0; i < value.size(); ++i) walk(value[i], path + "." + std::to_string(i));
+            } else if (value.toString().find_first_not_of("\"0.") != std::string::npos) {
+              fields.insert(path == ".state" ? path + value.toString() : path);
+            }
+          };
+      for (const char* directory : {"/swaps/", "/archive/"}) {
+        std::ifstream file(party.dataDir + directory + swapId + ".json", std::ios::binary);
+        std::ostringstream text;
+        text << file.rdbuf();
+        if (text.str().empty()) continue;
+        walk(Common::JsonValue::fromString(text.str()), "");
+        break;
+      }
+      return fields;
+    };
+
     std::mt19937 random(seed);
-    std::uniform_int_distribution<int> pause(4, 40);
+    std::uniform_int_distribution<int> stepsBeforeKill(1, 2);
+    std::uniform_int_distribution<int> delayBeforeKill(0, 500);
     Party* parties[2] = {&alice, &bob};
     pid_t children[2] = {spawn(alice), spawn(bob)};
+    const std::shared_ptr<void> reap(nullptr, [&](void*) {
+      for (pid_t child : children) {
+        if (child > 0 && ::kill(child, SIGKILL) == 0) ::waitpid(child, nullptr, 0);
+      }
+    });
+    std::set<std::string> seen[2] = {reached(alice), reached(bob)};
+    int stepsLeft[2] = {stepsBeforeKill(random), stepsBeforeKill(random)};
     int waited[2] = {0, 0};
     int kills = 0;
     int operatorSteps = 0;
-    int nextKill = pause(random);
     bool done = false;
-    for (int step = 0; step < 1500 && !done; ++step) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(250));
-      if (step % 4 == 0) mine(1);
-      if (step == nextKill) {
-        const int victim = static_cast<int>(random() % 2);
-        killProcess(children[victim]);
-        children[victim] = spawn(*parties[victim]);
+    const auto began = std::chrono::steady_clock::now();
+    auto changed = began;
+    auto mined = began;
+    while (!done && std::chrono::steady_clock::now() - began < std::chrono::minutes(9)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      for (int i = 0; i < 2; ++i) {
+        const size_t known = seen[i].size();
+        const std::set<std::string> now = reached(*parties[i]);
+        seen[i].insert(now.begin(), now.end());
+        if (seen[i].size() == known) continue;
+        changed = std::chrono::steady_clock::now();
+        if (--stepsLeft[i] > 0) continue;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayBeforeKill(random)));
+        killProcess(children[i]);
+        children[i] = spawn(*parties[i]);
+        stepsLeft[i] = stepsBeforeKill(random);
         ++kills;
-        nextKill = step + pause(random);
+      }
+      const auto time = std::chrono::steady_clock::now();
+      if (time - mined > std::chrono::seconds(1) &&
+          (time - changed > std::chrono::seconds(2) || time - mined > std::chrono::seconds(20))) {
+        mine(1);
+        mined = time;
       }
       done = stored(alice).currentState() == SwapState::ADAPTOR_XFG_SPENT &&
              stored(bob).currentState() == SwapState::ADAPTOR_XFG_SPENT;
       for (int i = 0; i < 2 && !done; ++i) {
         waited[i] = waiting(*parties[i]) ? waited[i] + 1 : 0;
-        if (waited[i] < 60) continue;
+        if (waited[i] < 150) continue;
         waited[i] = 0;
         killProcess(children[i]);
         std::this_thread::sleep_for(std::chrono::seconds(3));
@@ -2267,7 +2311,10 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
         children[i] = spawn(party);
       }
     }
-    for (int i = 0; i < 2; ++i) killProcess(children[i]);
+    for (int i = 0; i < 2; ++i) {
+      killProcess(children[i]);
+      children[i] = -1;
+    }
     std::cout << "[ seed " << seed << " ] kills " << kills << ", operator steps " << operatorSteps << std::endl;
     ASSERT_TRUE(done) << "alice " << swapStateToString(stored(alice).currentState()) << ", bob "
                       << swapStateToString(stored(bob).currentState()) << "; see " << dataDir;

@@ -216,6 +216,7 @@ Assumptions:
 | 6 | The risk and terms pages and the MCP context no longer say a CD can be transferred; every CD page says HEAT CDs start at v12 and that block 2,000,000 is a placeholder. The MCP `dist` was rebuilt from source with `npm ci` and `tsc` (which also brings in earlier source changes the checked-in `context.js` lacked) | Claude Sonnet 5.6 (Thread OF) | 2026-12-23 | DONE |
 | 7 | Tests for the five gaps in the ring count: pop of a delayed bucket, genesis reset, delayed counts in the block cache, delayed outputs kept out of the ordered list, every input judged. Each mutant is caught | Claude Sonnet 5.6 (Thread OF) | 2026-12-23 | DONE |
 | 8 | Standing test in `ring_rule_tests`: a random walk of pushes and pops with height and time locks across the activation, compared with counts computed from the blocks alone, then again from the block cache and a rebuild. 5 of 5 state mutants are caught by it | Claude Sonnet 5.6 (Thread OF) | 2026-12-23 | DONE |
+| 9 | Tests: every input judged after a small full ring; a transaction pooled while the next block is v10 is held to v11's key rule; both template size limits at the byte; the pool drops by the next block's version; a block cache of the older version is rebuilt. Each has a mutant that fails it | Claude Sonnet 5.6 (Thread OF) | 2026-12-24 | DONE |
 
 | Gate | Result | Signed off |
 |------|--------|------------|

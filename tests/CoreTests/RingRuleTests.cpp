@@ -2,6 +2,7 @@
 // usable LAG blocks earlier) distinct members, at the mainnet minimum of 8.
 
 #include <chrono>
+#include <fstream>
 #include <random>
 
 #include "CoreTestNode.h"
@@ -780,6 +781,71 @@ void testDelayedCountsAndSecondInput() {
   TEST_NAMED("nothing left after a reset", count() == 0);
 }
 
+// Every input is judged, also after one whose ring holds all there is and is below eight.
+void testEveryInputAfterASmallFullRing() {
+  RingNode ring;
+  TEST(ring.node.ok);
+  TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+  const std::vector<Note> five = ring.fund(234567891, 5);
+  const std::vector<Note> eight = ring.fund(345678912, 8);
+  TEST(five.size() == 5 && eight.size() == 8);
+  if (five.size() != 5 || eight.size() != 8) return;
+  TEST(ring.node.mineUpTo(V11_HEIGHT + 1));
+  const auto two = [&](size_t secondRing) {
+    Transaction tx = ring.ring(five, 5);
+    tx.inputs.push_back(ring.ring(eight, secondRing).inputs.front());
+    return tx;
+  };
+  TEST_NAMED("five of five and eight of eight", ring.meets(two(8)));
+  TEST_NAMED("five of five and seven of eight", !ring.meets(two(7)));
+}
+
+// The pool drops by the version of the next block, which at the fork is above the tip's.
+void testPoolDropsByTheNextBlocksVersion() {
+  RingNode ring;
+  TEST(ring.node.ok);
+  ring.node.currency.m_testnetMinMixin.reset();
+  TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+  const std::vector<Note> eight = ring.fund(123456789, 8);
+  TEST(eight.size() == 8);
+  if (eight.size() != 8) return;
+  TEST(ring.node.mineUpTo(V11_HEIGHT));
+  const Block without = ring.node.nextTemplate();
+  const Transaction alone = ring.ring(eight, 1);
+  TEST(ring.node.poolAccepts(alone));
+  TEST(ring.node.submitBlock(without));
+  TEST(ring.chain().getBlockMajorVersionForHeight(ring.node.height() - 1) == V10);
+  TEST(ring.chain().getBlockMajorVersionForHeight(ring.node.height()) == V11);
+  TEST_NAMED("dropped before the first v11 template", !ring.node.daemonCore->m_mempool.have_tx(getObjectHash(alone)));
+}
+
+// A block cache of the version before the ring counts is rebuilt, not loaded.
+void testOlderCacheIsRebuilt() {
+  std::filesystem::path dir;
+  UsableRingOutputs saved;
+  {
+    RingNode ring;
+    TEST(ring.node.ok);
+    TEST(ring.node.mineUpTo(FUNDING_HEIGHT));
+    TEST(ring.fund(123456789, 8).size() == 8);
+    saved = ring.chain().m_usableRingOutputs;
+    ring.node.keepDirectory = true;
+    dir = ring.node.dir;
+  }
+  size_t patched = 0;
+  for (const auto& file : std::filesystem::directory_iterator(dir)) {
+    if (file.path().filename().string().find("blockscache") == std::string::npos) continue;
+    std::fstream cache(file.path(), std::ios::in | std::ios::out | std::ios::binary);
+    cache.put(31);
+    ++patched;
+  }
+  TEST(patched == 1);
+  TestNode reloaded(V11_HEIGHT, dir, true);
+  TEST(reloaded.ok);
+  TEST_NAMED("rebuilt", reloaded.logHolds("Rebuilding cache"));
+  TEST(reloaded.chain().m_usableRingOutputs == saved);
+}
+
 // The counts the blocks alone give at height `at`, without the code that keeps them.
 std::map<std::tuple<bool, AssetType, uint64_t>, uint64_t> countFromBlocks(Blockchain& chain, const Currency& currency,
                                                                           uint32_t at) {
@@ -919,6 +985,9 @@ int main() {
   testDefaultTestnetMinimum();
   testDelayedCountsAndSecondInput();
   testCountsOverARandomWalk();
+  testEveryInputAfterASmallFullRing();
+  testPoolDropsByTheNextBlocksVersion();
+  testOlderCacheIsRebuilt();
   testCostWithManyOutputsThatDoNotCount();
   printf("%d/%d passed\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

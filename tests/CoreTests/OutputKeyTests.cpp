@@ -264,10 +264,61 @@ void testTemplateKeyChecks() {
   }
 }
 
+// A transaction the pool took while the next block was v10 is judged again by v11's key rule.
+void testPooledTorsionKeyAcrossTheFork() {
+  TestNode node(V11_HEIGHT);
+  TEST(node.mineUpTo(40));
+  const SpendableOutput spendable = node.largestCoinbaseOutputOfBlock(1);
+  // The v11 minimum fee, so that only the key separates it from the control.
+  Transaction tx = node.signedNoteSpend(spendable, V11);
+  tx.outputs.front().target = KeyOutput{badKeys()[2].key};
+  node.signAgain(tx, {spendable});
+  const Transaction control = node.signedNoteSpend(node.largestCoinbaseOutputOfBlock(2), V11);
+  TEST(node.mineUpTo(V11_HEIGHT));
+  const Block without = node.nextTemplate();
+  TEST(node.poolAccepts(tx));
+  TEST(node.poolAccepts(control));
+  TEST(node.submitBlock(without));
+  TEST(node.chain().getBlockMajorVersionForHeight(node.height()) == V11);
+  TEST(node.daemonCore->m_mempool.have_tx(getObjectHash(tx)));
+  const Block next = node.nextTemplate();
+  TEST(holds(next, control));
+  TEST_NAMED("not templated", !holds(next, tx));
+  TEST_NAMED("not accepted in a block", !node.blockWithTransactionsConnects({tx}));
+}
+
+// The template size limit, set to the transaction's own size and to one byte less.
+void testSizeLimitsAtTheByte() {
+  TestNode node(V11_HEIGHT);
+  node.currency.m_testnetMinMixin = 0;  // spends in rings of one
+  TEST(node.mineUpTo(40));
+  uint32_t source = 1;
+  const Transaction tx = manyOutputs(node, 4, source);
+  const size_t blobSize = toBinaryArray(tx).size();
+  size_t median = 0, maxCumulative = 0;
+  TEST(node.chain().templateSizes(median, maxCumulative));
+  const size_t reserveForExactFit = 125 * median / 100 - blobSize;
+  TEST(blobSize <= maxCumulative);
+  const size_t ordinary = node.currency.m_minerTxBlobReservedSize;
+
+  node.currency.m_minerTxBlobReservedSize = reserveForExactFit + 1;
+  node.logText.str("");
+  TEST_NAMED("admission: one byte over", !node.poolAccepts(tx) && node.logHolds("too big for a block template"));
+  node.currency.m_minerTxBlobReservedSize = reserveForExactFit;
+  TEST_NAMED("admission: at the limit", node.poolAccepts(tx));
+
+  TEST_NAMED("template: at the limit", holds(node.nextTemplate(), tx));
+  node.currency.m_minerTxBlobReservedSize = reserveForExactFit + 1;
+  TEST_NAMED("template: one byte over", !holds(node.nextTemplate(), tx));
+  node.currency.m_minerTxBlobReservedSize = ordinary;
+}
+
 }  // namespace
 
 int main() {
   testTemplateKeyChecks();
+  testPooledTorsionKeyAcrossTheFork();
+  testSizeLimitsAtTheByte();
   testBlocksPoolAndTemplateAtTheFork();
   testEveryOutputType();
   testDevFundKeyAndCost();

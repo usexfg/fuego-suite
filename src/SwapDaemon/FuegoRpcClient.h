@@ -15,6 +15,8 @@
 #pragma once
 
 #include <functional>
+#include <map>
+#include <mutex>
 #include <string>
 #include <cstdint>
 #include <utility>
@@ -222,6 +224,14 @@ private:
 
   // Convenience: JSON-RPC call to wallet RPC
   std::string walletJsonRpc(const std::string& method, const std::string& params);
+
+  struct ScanProgress {
+    uint32_t next = 0;
+    std::string lastHash;
+    std::vector<SwapPayment> payments;
+  };
+  std::mutex m_scanMutex;
+  std::map<std::string, ScanProgress> m_scans;
 
   std::string m_host;
   uint16_t m_port;

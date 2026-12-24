@@ -2543,12 +2543,14 @@ struct COMMAND_RPC_FIND_SWAP_PAYMENT {
     std::string tx_hash;
     std::vector<std::string> output_keys;
     std::string fee_binding;
+    std::string searcher;
 
     void serialize(ISerializer& s) {
       KV_MEMBER(from_height)
       KV_MEMBER(tx_hash)
       KV_MEMBER(output_keys)
       KV_MEMBER(fee_binding)
+      KV_MEMBER(searcher)
     }
   };
 
@@ -2597,11 +2599,17 @@ struct COMMAND_RPC_FIND_SWAP_PAYMENT {
   struct response {
     std::vector<payment_entry> payments;
     uint32_t next_height = 0;
+    uint32_t top_height = 0;
+    std::string previous_hash;
+    std::string last_hash;
     std::string status;
 
     void serialize(ISerializer& s) {
       KV_MEMBER(payments)
       KV_MEMBER(next_height)
+      KV_MEMBER(top_height)
+      KV_MEMBER(previous_hash)
+      KV_MEMBER(last_hash)
       KV_MEMBER(status)
     }
   };

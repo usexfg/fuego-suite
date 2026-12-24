@@ -19,7 +19,7 @@ Flow is the same idea across pairs; endpoints and chain daemons differ.
 
 The swap daemon asks its `fuegod` about the outputs of each swap, so whoever runs that node sees the note keys and can tie them to your swap. Point the daemon at a node you run yourself.
 
-The node answers long payment searches in short pieces and makes one address wait between them, so a search over many blocks takes a while.
+The node answers long payment searches in short pieces and makes one address wait between them, so a search over many blocks takes a while. Searches from one address take turns, and your daemon continues an interrupted search where it stopped.
 
 ## Initiate
 

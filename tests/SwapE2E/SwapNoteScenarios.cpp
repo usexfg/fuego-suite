@@ -1798,6 +1798,33 @@ TEST_F(SwapNoteScenario, TheOrderBookTakesNoOfferOrOrderForAPairThatIsNotOpen) {
   }
 }
 
+TEST_F(SwapNoteScenario, APaymentSearchFinishesBesideNeighboursThatNeverPause) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  mine(600 - height());
+  const std::string key(64, '1');
+  std::atomic<bool> stop{false};
+  std::vector<std::thread> neighbours;
+  std::atomic<int> served{0};
+  for (int n = 0; n < 2; ++n) neighbours.emplace_back([&] {
+    const std::string body = "{\"from_height\":0,\"output_keys\":[\"" + key + "\"]}";
+    while (!stop) {
+      boost::asio::ip::tcp::iostream stream("127.0.0.1", std::to_string(kRpcPort));
+      stream << "POST /find_swap_payment HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: " << body.size() << "\r\n\r\n" << body << std::flush;
+      std::string protocol, code; stream >> protocol >> code; if (code == "200") ++served;
+    }
+  });
+  FuegoRpcClient rpc("127.0.0.1", kRpcPort);
+  int ok = 0;
+  const auto begun = std::chrono::steady_clock::now();
+  for (int i = 0; i < 5; ++i) { std::vector<SwapPayment> found; ok += rpc.findSwapPayments("", {key}, "", 0, found); }
+  const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+  stop = true;
+  for (auto& t : neighbours) t.join();
+  EXPECT_EQ(5, ok) << "in " << spent << " s";
+  EXPECT_GT(served.load(), 0) << "the neighbours are not shut out either";
+}
+
 TEST_F(SwapNoteScenario, ASwapWhoseRingsCannotBeFullIsNeverFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

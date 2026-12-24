@@ -120,6 +120,9 @@ static constexpr uint32_t MAX_ORDER_SUBMITS_PER_SEC = 20;
 static constexpr uint32_t MAX_SWAP_SCANS_PER_SEC    = 10;
 static constexpr std::chrono::milliseconds SWAP_SCAN_SLICE{10};
 static constexpr int SWAP_SCAN_REST_FACTOR = 99;
+static constexpr std::chrono::milliseconds SWAP_SCAN_TURN{500};
+static constexpr size_t MAX_SCAN_QUEUE = 16;
+static constexpr size_t MAX_SEARCHER_BYTES = 64;
 
 // ── Rate limiting helper ───────────────────────────────────────────────────
 // Per-IP 1-second window token bucket keyed on the TCP-layer peer address
@@ -155,25 +158,42 @@ bool RpcServer::rateLimitByIp(
 }
 
 
-bool RpcServer::scanResting(const std::string& ip) {
+bool RpcServer::scanMustWait(const std::string& ip, const std::string& searcher) {
   std::lock_guard<std::mutex> lock(m_rateMutex);
-  const auto found = m_scanRestUntil.find(ip);
-  return found != m_scanRestUntil.end() && std::chrono::steady_clock::now() < found->second;
+  const auto now = std::chrono::steady_clock::now();
+  if (m_scanQueues.size() >= MAX_IP_BUCKETS) {
+    for (auto it = m_scanQueues.begin(); it != m_scanQueues.end();)
+      it = it->second.restUntil + SWAP_SCAN_TURN <= now ? m_scanQueues.erase(it) : std::next(it);
+  }
+  ScanQueue& queue = m_scanQueues[ip];
+  auto& waiting = queue.waiting;
+  waiting.erase(std::remove_if(waiting.begin(), waiting.end(),
+                               [&](const auto& entry) { return now - std::max(entry.second, queue.restUntil) > SWAP_SCAN_TURN; }),
+                waiting.end());
+  auto own = std::find_if(waiting.begin(), waiting.end(),
+                          [&](const auto& entry) { return entry.first == searcher; });
+  const bool turn = waiting.empty() || own == waiting.begin();
+  if (now >= queue.restUntil && turn) {
+    if (own != waiting.end()) waiting.erase(own);
+    return false;
+  }
+  if (own != waiting.end())
+    own->second = now;
+  else if (searcher.size() <= MAX_SEARCHER_BYTES && waiting.size() < MAX_SCAN_QUEUE)
+    waiting.emplace_back(searcher, now);
+  return true;
 }
 
 void RpcServer::restAfterScan(const std::string& ip, std::chrono::steady_clock::duration spent) {
   std::lock_guard<std::mutex> lock(m_rateMutex);
-  const auto now = std::chrono::steady_clock::now();
-  if (m_scanRestUntil.size() >= MAX_IP_BUCKETS) {
-    for (auto it = m_scanRestUntil.begin(); it != m_scanRestUntil.end();)
-      it = it->second <= now ? m_scanRestUntil.erase(it) : std::next(it);
-  }
-  m_scanRestUntil[ip] = now + spent * SWAP_SCAN_REST_FACTOR;
+  m_scanQueues[ip].restUntil = std::chrono::steady_clock::now() + spent * SWAP_SCAN_REST_FACTOR;
 }
 
-static bool isSwapScan(const std::string& body) {
+static bool isSwapScan(const std::string& body, std::string& searcher) {
   COMMAND_RPC_FIND_SWAP_PAYMENT::request search;
-  return !loadFromJson(search, body) || search.tx_hash.empty();
+  if (!loadFromJson(search, body)) return true;
+  searcher = search.searcher;
+  return search.tx_hash.empty();
 }
 
 std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction>> RpcServer::s_handlers = {
@@ -313,7 +333,8 @@ void RpcServer::processRequest(const HttpRequest& request, HttpResponse& respons
   const auto& hdrs = request.getHeaders();
   const auto ipIt = hdrs.find("X-Remote-Addr");
   const std::string ip = (ipIt != hdrs.end()) ? ipIt->second : "unknown";
-  const bool swapScan = url == "/find_swap_payment" && isSwapScan(request.getBody());
+  std::string searcher;
+  const bool swapScan = url == "/find_swap_payment" && isSwapScan(request.getBody(), searcher);
   {
     bool throttled = false;
     if (url == "/sendrawtransaction") {
@@ -321,7 +342,7 @@ void RpcServer::processRequest(const HttpRequest& request, HttpResponse& respons
     } else if (url == "/placeorder") {
       throttled = !rateLimitByIp(m_orderRateBuckets, ip, MAX_ORDER_SUBMITS_PER_SEC);
     } else if (swapScan) {
-      throttled = scanResting(ip) || !rateLimitByIp(m_scanRateBuckets, ip, MAX_SWAP_SCANS_PER_SEC);
+      throttled = scanMustWait(ip, searcher) || !rateLimitByIp(m_scanRateBuckets, ip, MAX_SWAP_SCANS_PER_SEC);
     }
     if (throttled) {
       response.setStatus(HttpResponse::STATUS_429);
@@ -1005,6 +1026,8 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
   };
   res.status = CORE_RPC_STATUS_OK;
   res.next_height = topHeight + 1;
+  res.top_height = topHeight;
+  const auto hashAt = [&](uint32_t height) { return Common::podToHex(m_core.getBlockIdByHeight(height)); };
 
   if (!req.tx_hash.empty()) {
     Transaction tx;
@@ -1020,10 +1043,12 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
   } else {
     const uint32_t from = std::min(req.from_height, topHeight + 1);
     const uint32_t end = topHeight + 1 - from > MAX_BLOCKS_PER_SEARCH ? from + MAX_BLOCKS_PER_SEARCH : topHeight + 1;
+    if (from > 0) res.previous_hash = hashAt(from - 1);
     const auto sliceEnd = std::chrono::steady_clock::now() + SWAP_SCAN_SLICE;
     for (uint32_t height = from; height < end; ++height) {
       if (height > from && std::chrono::steady_clock::now() >= sliceEnd) {
         res.next_height = height;
+        res.last_hash = hashAt(height - 1);
         return true;
       }
       Block block;
@@ -1043,10 +1068,12 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
       }
       if (res.payments.size() >= MATCHES_PER_PAGE) {
         res.next_height = height + 1;
+        res.last_hash = hashAt(height);
         return true;
       }
     }
     res.next_height = end;
+    if (end > 0) res.last_hash = hashAt(end - 1);
     if (end <= topHeight) return true;
   }
 

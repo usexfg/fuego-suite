@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cstdint>
 #include <chrono>
+#include <deque>
 #include <mutex>
 
 #include "HttpServer.h"
@@ -228,8 +229,12 @@ private:
   std::unordered_map<std::string, IpBucket> m_txRateBuckets;
   std::unordered_map<std::string, IpBucket> m_orderRateBuckets;
   std::unordered_map<std::string, IpBucket> m_scanRateBuckets;
-  std::unordered_map<std::string, std::chrono::steady_clock::time_point> m_scanRestUntil;
-  bool scanResting(const std::string& ip);
+  struct ScanQueue {
+    std::chrono::steady_clock::time_point restUntil;
+    std::deque<std::pair<std::string, std::chrono::steady_clock::time_point>> waiting;
+  };
+  std::unordered_map<std::string, ScanQueue> m_scanQueues;
+  bool scanMustWait(const std::string& ip, const std::string& searcher);
   void restAfterScan(const std::string& ip, std::chrono::steady_clock::duration spent);
 
   bool rateLimitByIp(std::unordered_map<std::string, IpBucket>& buckets,

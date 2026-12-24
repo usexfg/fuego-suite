@@ -13,6 +13,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "FuegoRpcClient.h"
+#include "crypto/crypto.h"
 #include "Wallet/WalletRpcServerErrorCodes.h"
 #include "Common/JsonValue.h"
 #include "Common/StringTools.h"
@@ -536,18 +537,43 @@ PaymentResult FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& 
 
 namespace {
 const char* const SCAN_REFUSED_FOR_NOW = "Rate limit exceeded";
-const uint32_t SCAN_MAX_WAITS = 100;
-const std::chrono::milliseconds SCAN_WAIT{50};
+const std::chrono::milliseconds SCAN_FIRST_WAIT{20};
+const std::chrono::milliseconds SCAN_LONGEST_WAIT{160};
+const std::chrono::milliseconds SCAN_PATIENCE{5000};
+const size_t SCAN_MAX_KEPT = 64;
+
+std::chrono::milliseconds jittered(std::chrono::milliseconds wait) {
+  return wait / 2 + std::chrono::milliseconds(Crypto::rand<uint32_t>() % (wait.count() / 2 + 1));
+}
 }
 
 bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
                                       const std::string& feeBindingHex, uint32_t fromHeight,
                                       std::vector<SwapPayment>& payments) {
+  std::string query = std::to_string(fromHeight) + "/" + txHashHex + "/" + feeBindingHex;
+  for (const std::string& key : outputKeys) query += "/" + key;
+  ScanProgress progress;
+  {
+    std::lock_guard<std::mutex> lock(m_scanMutex);
+    const auto kept = m_scans.find(query);
+    if (kept != m_scans.end()) progress = kept->second;
+  }
+  const auto keep = [&](bool finished) {
+    std::lock_guard<std::mutex> lock(m_scanMutex);
+    if (finished || progress.lastHash.empty()) {
+      m_scans.erase(query);
+      return;
+    }
+    if (m_scans.size() >= SCAN_MAX_KEPT) m_scans.clear();
+    m_scans[query] = progress;
+  };
   try {
     payments.clear();
-    uint32_t from = fromHeight;
-    uint32_t waits = 0;
+    const std::string searcher = Common::podToHex(Crypto::rand<Crypto::Hash>());
+    std::chrono::milliseconds wait = SCAN_FIRST_WAIT;
+    auto patience = std::chrono::steady_clock::now() + SCAN_PATIENCE;
     for (;;) {
+      const uint32_t from = progress.lastHash.empty() ? fromHeight : progress.next;
       Common::JsonValue request(Common::JsonValue::OBJECT);
       request.insert("from_height", static_cast<int64_t>(from));
       request.insert("tx_hash", txHashHex);
@@ -555,15 +581,23 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
       Common::JsonValue keys(Common::JsonValue::ARRAY);
       for (const std::string& key : outputKeys) keys.pushBack(key);
       request.insert("output_keys", keys);
+      request.insert("searcher", searcher);
       const Common::JsonValue response = Common::JsonValue::fromString(daemonPost("/find_swap_payment", request.toString()));
-      if (!response.isObject() || !response.contains("status")) return false;
-      if (response("status").getString() == SCAN_REFUSED_FOR_NOW && ++waits <= SCAN_MAX_WAITS) {
-        std::this_thread::sleep_for(SCAN_WAIT);
+      if (!response.isObject() || !response.contains("status")) break;
+      if (response("status").getString() == SCAN_REFUSED_FOR_NOW && std::chrono::steady_clock::now() < patience) {
+        std::this_thread::sleep_for(jittered(wait));
+        wait = std::min(wait * 2, SCAN_LONGEST_WAIT);
         continue;
       }
-      if (response("status").getString() != "OK") return false;
-      waits = 0;
+      if (response("status").getString() != "OK") break;
+      wait = SCAN_FIRST_WAIT;
+      patience = std::chrono::steady_clock::now() + SCAN_PATIENCE;
+      if (!progress.lastHash.empty() && response("previous_hash").getString() != progress.lastHash) {
+        progress = ScanProgress();
+        continue;
+      }
 
+      std::vector<SwapPayment> found = progress.payments;
       const size_t count = response.contains("payments") ? response("payments").size() : 0;
       for (size_t p = 0; p < count; ++p) {
         const Common::JsonValue& entry = response("payments")[p];
@@ -573,7 +607,7 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
         const auto flag = [&](const char* name) { return entry.contains(name) && entry(name).getBool(); };
         SwapPayment payment;
         payment.inPool = flag("in_pool");
-        if (!Common::podFromHex(entry("tx_hash").getString(), payment.txHash)) return false;
+        if (!Common::podFromHex(entry("tx_hash").getString(), payment.txHash)) throw std::runtime_error("bad tx hash");
         payment.blockHeight = static_cast<uint32_t>(number("block_height"));
         payment.blockHash = entry.contains("block_hash") ? entry("block_hash").getString() : "";
         payment.confirmations = payment.inPool ? 0 : static_cast<uint32_t>(number("confirmations"));
@@ -584,7 +618,7 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
           const Common::JsonValue& outputs = entry("outputs");
           for (size_t i = 0; i < outputs.size(); ++i) {
             SwapPayment::Output output;
-            if (!Common::podFromHex(outputs[i]("key").getString(), output.key)) return false;
+            if (!Common::podFromHex(outputs[i]("key").getString(), output.key)) throw std::runtime_error("bad output key");
             output.amount = static_cast<uint64_t>(outputs[i]("amount").getInteger());
             output.outputIndex = static_cast<uint32_t>(outputs[i]("output_index").getInteger());
             output.globalIndex = static_cast<uint32_t>(outputs[i]("global_index").getInteger());
@@ -594,21 +628,29 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
         payment.hasFee = flag("has_fee");
         if (payment.hasFee) {
           payment.feeAmount = number("fee_amount");
-          if (!Common::podFromHex(entry("fee_binding").getString(), payment.feeBinding)) return false;
+          if (!Common::podFromHex(entry("fee_binding").getString(), payment.feeBinding)) throw std::runtime_error("bad binding");
         }
-        payments.push_back(payment);
+        found.push_back(payment);
       }
-      const uint32_t next = response.contains("next_height")
-                                ? static_cast<uint32_t>(response("next_height").getInteger()) : 0;
-      if (!txHashHex.empty() || next <= from) return true;
-      uint32_t height = 0;
-      if (!getHeight(height)) return false;
-      if (next >= height) return true;
-      from = next;
+      const uint32_t next = static_cast<uint32_t>(response("next_height").getInteger());
+      const uint32_t top = static_cast<uint32_t>(response("top_height").getInteger());
+      progress.payments = found;
+      if (!txHashHex.empty() || next > top) {
+        for (SwapPayment& payment : found) {
+          if (txHashHex.empty() && !payment.inPool) payment.confirmations = top - payment.blockHeight + 1;
+        }
+        payments = found;
+        keep(true);
+        return true;
+      }
+      if (next <= from) break;
+      progress.next = next;
+      progress.lastHash = response("last_hash").getString();
     }
   } catch (const std::exception&) {
-    return false;
   }
+  keep(false);
+  return false;
 }
 
 bool FuegoRpcClient::getTransactionConfirmations(const std::string& txHashHex,

@@ -358,6 +358,16 @@ static void testLegacySwapPersistsAsLegacy() {
   check(threw, "a note-split record without notes is refused on load");
 }
 
+static void testTheAdaptorProofSurvivesARestart() {
+  SwapParams params = paramsWithNotes(1);
+  std::memset(&params.adaptorDleqProof, 0x5a, sizeof(params.adaptorDleqProof));
+  SwapStateMachine sm(params);
+  sm.setEncryptionKey(ENCRYPTION_KEY);
+  const SwapParams restored = SwapStateMachine::deserialize(sm.serialize()).params();
+  check(std::memcmp(&restored.adaptorDleqProof, &params.adaptorDleqProof, sizeof(params.adaptorDleqProof)) == 0,
+        "the proof sent with the adaptor point is still there to send again");
+}
+
 static void testCorruptRecordsAreRefused() {
   SwapStateMachine sm(paramsWithNotes(2));
   sm.setEncryptionKey(ENCRYPTION_KEY);
@@ -418,6 +428,7 @@ int main() {
   testNonceSecretIsNotWrittenInTheClear();
   testSpentSessionRestarts();
   testStoredResponseSurvivesARestart();
+  testTheAdaptorProofSurvivesARestart();
   testLoadWithoutAKeyKeepsTheNonceSecretEncrypted();
   testRestartClearsTheFeeTable();
   testFeeFloorsAreParsedStrictly();

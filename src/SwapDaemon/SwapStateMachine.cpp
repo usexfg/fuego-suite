@@ -406,6 +406,7 @@ std::string SwapStateMachine::serialize() const {
   root.insert("xfgTimeoutHeight", static_cast<int64_t>(m_params.xfgTimeoutHeight));
   root.insert("escrowClaimSigHex", m_params.escrowClaimSigHex);
   root.insert("secpPubHex", m_params.secpPubHex);
+  root.insert("adaptorDleqProof", Common::podToHex(m_params.adaptorDleqProof));
   root.insert("crossCurveProofVerified", static_cast<int64_t>(m_params.crossCurveProofVerified ? 1 : 0));
   root.insert("xmrSpendPub", Common::podToHex(m_params.xmrSpendPub));
   root.insert("xmrViewPub", Common::podToHex(m_params.xmrViewPub));
@@ -629,6 +630,8 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   params.xfgTimeoutHeight = static_cast<uint32_t>(root("xfgTimeoutHeight").getInteger());
   if (root.contains("escrowClaimSigHex") && root("escrowClaimSigHex").isString())
     params.escrowClaimSigHex = root("escrowClaimSigHex").getString();
+  if (root.contains("adaptorDleqProof") && !Common::podFromHex(root("adaptorDleqProof").getString(), params.adaptorDleqProof))
+    throw std::runtime_error("invalid adaptor proof in the swap record");
   if (root.contains("secpPubHex") && root("secpPubHex").isString())
     params.secpPubHex = root("secpPubHex").getString();
   if (root.contains("crossCurveProofVerified") && root("crossCurveProofVerified").isInteger())

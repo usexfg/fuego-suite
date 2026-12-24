@@ -22,7 +22,9 @@ constexpr uint64_t MIN_CLAIM_RUNWAY_BLOCKS = 30;
 // A note escrow lock needs this much XFG time left beyond the counterparty
 // timeout, and the seller claims the counterparty leg only while at least this
 // many XFG blocks remain.
-constexpr uint64_t NOTE_LOCK_MARGIN_BLOCKS = 60;
+constexpr uint64_t NOTE_LOCK_MARGIN_BLOCKS = 120;
+// XFG refund height a seller gets without naming one, in blocks from now.
+constexpr uint32_t NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS = 210;
 // Longest a counterparty lock may still have to run when it is made, counted at
 // the pair's slowest catalog block time.
 constexpr uint64_t NOTE_MAX_COUNTER_LOCK_MS = 12ULL * 3600ULL * 1000ULL;
@@ -55,6 +57,11 @@ bool timelockOrderingOk(SwapPair pair,
                         uint64_t ctrCurrentHeight,
                         uint64_t ctrTimeoutHeight,
                         uint64_t marginSec = DEFAULT_SAFETY_MARGIN_SEC);
+
+// Counterparty blocks of the lock a seller gets without naming a timeout: half
+// the XFG window, at most NOTE_DEFAULT_COUNTER_LOCK_MS, and never fewer than
+// minimumBlocks. Returns 0 for invalid catalog metadata.
+uint64_t defaultCounterLockBlocks(SwapPair pair, uint64_t xfgBlocks, uint64_t minimumBlocks);
 
 // Empty when the pair's shortest claimable window fits the longest lock allowed.
 std::string notePairRefusal(SwapPair pair, uint64_t requiredConfirmations);

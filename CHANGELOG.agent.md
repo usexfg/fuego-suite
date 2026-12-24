@@ -9073,3 +9073,11 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | R6 | An Ethereum refund retry replaces the transaction still pending from an earlier attempt, at its nonce with at least 12.5% more fee. A pending refund whose answer was lost is taken up first, without another transaction. The swap record keeps the nonce, fees and hashes. A restart between signing and saving leaves the older transaction in place. Docs: the seller takes the notes back after a claim that never confirms once the lock is shown refunded | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
 | R7 | The swap record keeps the proof sent with the adaptor point. Without it a seller restarted before the buyer took the message sent an empty proof from then on, and the swap stalled at key exchange until its timeout. Found by the kill test | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
 | R8 | The kill test kills after it sees a record gain something new, mines when nothing changes, stops its daemons when it fails, and keeps its directory when SWAP_E2E_KEEP is set | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
+
+## Swap fixes, round 5
+
+Start date: 2026-12-24
+
+| # | Task | Owner | Date | Status |
+|---|---|---|---|---|
+| F1 | The note escrow safety margin is 120 XFG blocks (was 60) and the default XFG refund height is 210 blocks ahead (was 180). The default counterparty timeout moved into SwapTimelock. Tests take both edges for BTC, LTC and ETH and the default offer; docs updated | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |

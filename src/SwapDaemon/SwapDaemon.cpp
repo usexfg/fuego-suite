@@ -1033,7 +1033,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
                                                                     ? params.requiredConfirmations : 6);
     uint32_t height = 0;
     if (refusal.empty() && m_rpc.getHeight(height))
-      refusal = upgradeRefusal(params.xfgTimeoutHeight ? params.xfgTimeoutHeight : height + 180);
+      refusal = upgradeRefusal(params.xfgTimeoutHeight ? params.xfgTimeoutHeight : height + NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS);
     if (!refusal.empty()) {
       m_logger(Logging::ERROR) << refusal;
       return false;
@@ -1087,9 +1087,8 @@ bool SwapDaemon::initiate(SwapParams& params) {
     return false;
   }
 
-  // Set default XFG timeout (cooperative refund window: ~1 day)
   if (params.xfgTimeoutHeight == 0) {
-    params.xfgTimeoutHeight = currentHeight + 180;
+    params.xfgTimeoutHeight = currentHeight + NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS;
   }
 
   // Timelock ordering: wall-clock comparison with per-chain block times.
@@ -1134,16 +1133,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
       }
       const uint64_t xfgBlocks =
           static_cast<uint64_t>(params.xfgTimeoutHeight) - currentHeight;
-      const uint64_t xfgBlockMs =
-          CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
-      if (xfgBlockMs == 0 || xfgBlocks > maxUint64 / xfgBlockMs) {
-        m_logger(Logging::ERROR) << "XFG timeout calculation overflow";
-        return false;
-      }
-      const uint64_t ctrWindowMs =
-          std::min<uint64_t>((xfgBlocks * xfgBlockMs) / 2, NOTE_DEFAULT_COUNTER_LOCK_MS);
-      uint64_t ctrBlocks = ctrWindowMs / maxCtrBlockMs;
-      ctrBlocks = std::max<uint64_t>(ctrBlocks, minimumCtrBlocks);
+      const uint64_t ctrBlocks = defaultCounterLockBlocks(params.pair, xfgBlocks, minimumCtrBlocks);
       if (ctrCurrentHeight > maxUint64 - ctrBlocks) {
         m_logger(Logging::ERROR) << "Counterparty timeout height overflow";
         return false;

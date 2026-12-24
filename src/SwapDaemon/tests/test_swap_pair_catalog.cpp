@@ -5,9 +5,11 @@
 #include "SwapDaemon/SwapTimelock.h"
 #include "SwapDaemon/PriceOracle.h"
 #include "SwapDaemon/Ethereum/EthRpcClient.h"
+#include "CryptoNoteConfig.h"
 
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -133,7 +135,36 @@ static void testRpcEndpointParsing() {
   }
 }
 
+static void expect(bool held, const std::string& what) {
+  if (held) return;
+  std::cerr << "FAIL: " << what << "\n";
+  std::exit(1);
+}
+
+static void testTheNoteLockMargin() {
+  const uint64_t xfgNow = 1000, ctrNow = 500000, confirmations = 6;
+  for (SwapPair pair : {SwapPair::BTC, SwapPair::LTC, SwapPair::ETH}) {
+    const std::string name = swapPairToString(pair);
+    uint64_t minimum = 0;
+    expect(minimumCounterpartyWindowBlocks(pair, confirmations, minimum), name + " has a claim window");
+    const uint64_t counter = defaultCounterLockBlocks(pair, NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS, minimum);
+    const uint64_t blockMs = CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
+    const uint64_t counterAsXfg = (counter * maxMsPerBlock(pair) + blockMs - 1) / blockMs;
+    const auto refusal = [&](uint64_t xfgBlocks, uint64_t counterBlocks, uint32_t lead) {
+      return noteTimelockRefusal(pair, confirmations, xfgNow, xfgNow + xfgBlocks, ctrNow, ctrNow + counterBlocks, lead);
+    };
+    expect(refusal(counterAsXfg + 120, counter, 0).empty(), name + ": 120 blocks past the counter timeout is enough");
+    expect(refusal(counterAsXfg + 119, counter, 0) == "not enough time is left for a lock",
+           name + ": 119 blocks past the counter timeout is not");
+    expect(refusal(counterAsXfg + 134, counter, 14).empty(), name + ": the funding lead comes on top");
+    expect(!refusal(counterAsXfg + 133, counter, 14).empty(), name + ": the funding lead is not part of the margin");
+    expect(refusal(NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS, counter, 0).empty(), name + ": the default offer can be taken");
+    expect(refusal(NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS, counter, 14).empty(), name + ": the default offer can be funded");
+  }
+}
+
 int main() {
+  testTheNoteLockMargin();
   testLegacyIdsAreStable();
   testCatalogIsContiguousAndUnique();
   testActivationAndNames();

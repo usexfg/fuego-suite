@@ -2,6 +2,7 @@
 
 #include "SwapTimelock.h"
 #include "CryptoNoteConfig.h"
+#include <algorithm>
 #include <limits>
 
 namespace XfgSwap {
@@ -70,6 +71,14 @@ bool timelockOrderingOk(SwapPair pair,
   if (ctrDeadlineMs > max - marginMs) return false;
 
   return xfgDeadlineMs >= ctrDeadlineMs + marginMs;
+}
+
+uint64_t defaultCounterLockBlocks(SwapPair pair, uint64_t xfgBlocks, uint64_t minimumBlocks) {
+  const uint64_t xfgBlockMs = CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
+  const uint64_t slowMs = maxMsPerBlock(pair);
+  if (slowMs == 0 || xfgBlocks > std::numeric_limits<uint64_t>::max() / xfgBlockMs) return 0;
+  const uint64_t windowMs = std::min<uint64_t>(xfgBlocks * xfgBlockMs / 2, NOTE_DEFAULT_COUNTER_LOCK_MS);
+  return std::max<uint64_t>(windowMs / slowMs, minimumBlocks);
 }
 
 bool noteLockWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uint64_t& out) {

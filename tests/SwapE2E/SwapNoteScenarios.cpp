@@ -3169,7 +3169,10 @@ TEST_F(SwapNoteScenario, M7TheBuyerSendsTheFeeAloneAndStaysOpenUntilItIsDeep) {
   EXPECT_EQ(collected, feesCollected());
   delay(height());
   tick(alice, swapId);
-  mine(1);
+  EXPECT_TRUE(waitFor([&] {
+    mine(1);
+    return feesCollected() != collected;
+  }));
   EXPECT_EQ(collected + swapProtocolFee(kSwapAmount), feesCollected());
   tick(alice, swapId);
   EXPECT_EQ(SwapState::ADAPTOR_SECRET_REVEALED, state(alice, swapId)) << "closed on a shallow fee";

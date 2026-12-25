@@ -2,7 +2,7 @@
 
 **Started**: 2026-12-25
 **Agent**: Claude Sonnet 5.6 (Thread FB)
-**Status**: IN PROGRESS (local commits, not pushed)
+**Status**: DONE (local commits, not pushed)
 **Scope**: `Blockchain.{h,cpp}`, `FuegoCostIndex.{h,cpp}`, `MinerConfig.cpp`, `CryptoNoteConfig.h` comment, `tools/fci-oracle/`, tests, FCI documents
 
 Consensus changes: coinbase votes count from the first v11 block; the index and the re-base target are rounded to nearest from the exact basket value.
@@ -18,9 +18,9 @@ Consensus changes: coinbase votes count from the first v11 block; the index and 
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
-| Tests pass | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
-| All tasks done | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Build compiles | PASS, full `ninja` in `build/` | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Tests pass | PASS, ctest 103 of 103 (same three live targets excluded), core_tests 2606 of 2606, FCI targets 24 and 17, go vet and go test | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| All tasks done | PASS | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 
 ---
 ## FCI basket: beef replaces eggs, November 2026 starting prices

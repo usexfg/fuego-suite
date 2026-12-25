@@ -176,6 +176,18 @@ size_t core::get_alternative_blocks_count() {
   return m_blockchain.getAlternativeBlocksCount();
 }
 
+bool core::setFciPrices(const std::vector<std::string>& args, std::string& message) {
+  if (!m_fciVoteSource) {
+    message = "Nothing changed: the daemon is still starting";
+    return false;
+  }
+  return m_fciVoteSource->setPrices(args, message);
+}
+
+std::string core::describeFciVote() {
+  return m_fciVoteSource ? m_fciVoteSource->describe() : std::string("The daemon is still starting\n");
+}
+
 std::time_t core::getStartTime() const {
   return start_time;
 }
@@ -197,7 +209,8 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
 
   dropRefusedTransactionsFromPool();
 
-  m_fciVoteSource.reset(new FciVoteSource(minerConfig, logger.getLogger()));
+  m_fciVoteSource.reset(new FciVoteSource(minerConfig, logger.getLogger(),
+      m_config_folder.empty() ? std::string() : m_config_folder + "/fci_prices.json"));
 
   r = m_miner->init(minerConfig);
   if (!(r)) {
@@ -817,7 +830,10 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
   const auto constructCoinbase = [&](size_t currentBlockSize) {
     if (!m_currency.constructMinerTx(b.majorVersion, height, median_size, already_generated_coins, currentBlockSize, fee, adr, b.baseTransaction, ex_nonce, maxCoinbaseOuts, burnedCoins, bankingFeesInBlock, remint))
       return false;
-    if (b.majorVersion < BLOCK_MAJOR_VERSION_11 || fciVote.present_mask == 0)
+    if (b.majorVersion < BLOCK_MAJOR_VERSION_11)
+      return true;
+    if (m_fciVoteSource) m_fciVoteSource->remindIfEmpty(fciVote);
+    if (fciVote.present_mask == 0)
       return true;
     return addMinerBasketVoteToExtra(b.baseTransaction.extra, fciVote);
   };

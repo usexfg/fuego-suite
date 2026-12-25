@@ -105,6 +105,8 @@ namespace CryptoNote {
      virtual bool removeMessageQueue(MessageQueue<BlockchainMessage>& messageQueue) override;
 
      virtual std::time_t getStartTime() const;
+     bool setFciPrices(const std::vector<std::string>& args, std::string& message);
+     std::string describeFciVote();
      uint8_t getCurrentBlockMajorVersion() override;
      uint32_t get_current_blockchain_height();
      bool have_block(const Crypto::Hash& id) override;

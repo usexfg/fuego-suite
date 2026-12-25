@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
+#include <iterator>
+#include <memory>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -448,4 +451,188 @@ TEST(FciRelativePriceTest, TheTwentyTimesGuardAppliesToTheResultingVote) {
   FciVoteSource source(parseConfig(yen({"--fci-gas=2100", "--fci-gas-start=100"})), log);
   EXPECT_EQ(0, source.vote().present_mask);
   EXPECT_EQ(1u, log.count("Refused gas price 86.31 USD/gal"));
+}
+
+namespace {
+
+struct Daemon {
+  explicit Daemon(const std::string& name, const std::vector<std::string>& args = {},
+                  bool fresh = true)
+      : path(::testing::TempDir() + name) {
+    if (fresh) std::filesystem::remove_all(path);
+    source.reset(new FciVoteSource(parseConfig(args), log, path, [this] { return now; }));
+  }
+
+  bool set(const std::vector<std::string>& args) { return source->setPrices(args, message); }
+
+  std::string file() const {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+
+  std::string path;
+  RecordingLogger log;
+  std::time_t now = std::time(nullptr);
+  std::unique_ptr<FciVoteSource> source;
+  std::string message;
+};
+
+constexpr std::time_t DAY = 24 * 60 * 60;
+
+std::string dateOf(std::time_t time) {
+  char text[16];
+  std::strftime(text, sizeof(text), "%Y-%m-%d", std::gmtime(&time));
+  return text;
+}
+
+}  // namespace
+
+TEST(FciSetPricesTest, ASubsetKeepsTheOtherPricesAndTheirDates) {
+  Daemon daemon("fci_set_subset.json");
+  EXPECT_EQ(0u, daemon.log.count("cannot be read"));
+  ASSERT_TRUE(daemon.set({"gas=4.10", "milk=4.50"})) << daemon.message;
+  EXPECT_EQ(410u, daemon.source->vote().gas);
+  EXPECT_EQ(450u, daemon.source->vote().milk);
+
+  const std::string first = dateOf(daemon.now);
+  daemon.now += 10 * DAY;
+  ASSERT_TRUE(daemon.set({"milk=4.60"})) << daemon.message;
+  EXPECT_EQ(410u, daemon.source->vote().gas);
+  EXPECT_EQ(460u, daemon.source->vote().milk);
+  EXPECT_NE(std::string::npos, daemon.file().find("\"gas_date\": \"" + first + "\""));
+  EXPECT_NE(std::string::npos, daemon.file().find("\"milk_date\": \"" + dateOf(daemon.now) + "\""));
+}
+
+TEST(FciSetPricesTest, OneBadKeyOrValueChangesNothing) {
+  Daemon daemon("fci_set_bad.json");
+  ASSERT_TRUE(daemon.set({"gas=4.10"}));
+  const std::string before = daemon.file();
+  for (const char* bad : {"mlik=4.5", "milk", "milk=", "milk=0", "milk=-1", "milk=nan",
+                          "milk=inf", "milk=4.5x", "milk=450", "gas=4.2", "milk_date=2026-01-01",
+                          "usd_rate=1.1", "usd_rate_start=1.1"}) {
+    EXPECT_FALSE(daemon.set({"gas=4.20", bad})) << bad;
+    EXPECT_EQ(before, daemon.file()) << bad;
+    EXPECT_EQ(410u, daemon.source->vote().gas) << bad;
+  }
+  EXPECT_FALSE(daemon.set({}));
+}
+
+TEST(FciSetPricesTest, TheFileRulesApplyToTheLine) {
+  Daemon foreign("fci_set_foreign.json", {"--fci-currency=XTS"});
+  EXPECT_FALSE(foreign.set({"gas=250"}));
+  EXPECT_FALSE(foreign.set({"gas=250", "usd_rate=0.009", "usd_rate_start=0.01"})) << "no start";
+  ASSERT_TRUE(foreign.set({"gas=250", "gas_start=200", "usd_rate=0.009", "usd_rate_start=0.01"}))
+      << foreign.message;
+  EXPECT_EQ(462u, foreign.source->vote().gas);
+  ASSERT_TRUE(foreign.set({"usd_rate=0.01"})) << foreign.message;
+  EXPECT_EQ(514u, foreign.source->vote().gas);
+  EXPECT_FALSE(foreign.set({"usd_rate=1000"}));
+  EXPECT_EQ(514u, foreign.source->vote().gas);
+
+  Daemon startFirst("fci_set_start.json");
+  ASSERT_TRUE(startFirst.set({"gas_start=5"})) << startFirst.message;
+  ASSERT_TRUE(startFirst.set({"gas=5.5"}));
+  EXPECT_EQ(452u, startFirst.source->vote().gas);
+}
+
+TEST(FciSetPricesTest, EachItemExpiresOnItsOwnDate) {
+  Daemon daemon("fci_set_expiry.json");
+  ASSERT_TRUE(daemon.set({"gas=4.10"}));
+  daemon.now += 20 * DAY;
+  ASSERT_TRUE(daemon.set({"milk=4.50"}));
+  daemon.now += 15 * DAY;
+  EXPECT_EQ(0x02, daemon.source->vote().present_mask);
+  daemon.now += 20 * DAY;
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+  EXPECT_EQ(1u, daemon.log.count("gas price is older than 30 days"));
+}
+
+TEST(FciSetPricesTest, ARewriteDoesNotRenewAHandWrittenPrice) {
+  const auto path = writeOracle("fci_set_undated.json", R"({"gas": 4.10})");
+  age(path, 24 * 29);
+  Daemon daemon("fci_set_undated.json", {}, false);
+  ASSERT_TRUE(daemon.set({"milk=4.50"})) << daemon.message;
+  EXPECT_EQ(0x12, daemon.source->vote().present_mask);
+  daemon.now += 3 * DAY;
+  EXPECT_EQ(0x02, daemon.source->vote().present_mask);
+}
+
+TEST(FciSetPricesTest, ADateInTheFutureOrMalformedIsNotVoted) {
+  const std::string later = dateOf(std::time(nullptr) + 3 * DAY);
+  writeOracle("fci_set_dates.json", "{\"gas\": 4.1, \"gas_date\": \"" + later +
+                  "\", \"milk\": 4.5, \"milk_date\": \"2026-13-40\", \"rice\": 2.5}");
+  Daemon daemon("fci_set_dates.json", {}, false);
+  EXPECT_EQ(0x20, daemon.source->vote().present_mask);
+  EXPECT_NE(std::string::npos, daemon.source->describe().find("its date is in the future"));
+  EXPECT_EQ(1u, daemon.log.count("milk_date is not a YYYY-MM-DD date"));
+}
+
+TEST(FciSetPricesTest, ARestartReadsTheFileBack) {
+  {
+    Daemon daemon("fci_set_restart.json");
+    ASSERT_TRUE(daemon.set({"gas=4.10", "power=0.21", "beef=31.5"}));
+  }
+  Daemon again("fci_set_restart.json", {}, false);
+  const auto vote = again.source->vote();
+  EXPECT_EQ(410u, vote.gas);
+  EXPECT_EQ(210u, vote.power);
+  EXPECT_EQ(3150u, vote.beef);
+}
+
+TEST(FciSetPricesTest, AFailedWriteKeepsTheOldFileAndVotes) {
+  Daemon daemon("fci_set_write.json");
+  ASSERT_TRUE(daemon.set({"gas=4.10"}));
+  const std::string before = daemon.file();
+  std::filesystem::create_directory(daemon.path + ".tmp");
+  EXPECT_FALSE(daemon.set({"gas=4.20"}));
+  EXPECT_NE(std::string::npos, daemon.message.find("could not write"));
+  EXPECT_EQ(before, daemon.file());
+  EXPECT_EQ(410u, daemon.source->vote().gas);
+  std::filesystem::remove(daemon.path + ".tmp");
+}
+
+TEST(FciSetPricesTest, CommandLinePricesExpireAndStillWinUntilThen) {
+  Daemon daemon("fci_set_cli.json", {"--fci-gas=4.00"});
+  ASSERT_TRUE(daemon.set({"gas=4.50"}));
+  EXPECT_NE(std::string::npos, daemon.message.find("command line price is still the one voted"));
+  EXPECT_EQ(400u, daemon.source->vote().gas);
+  daemon.now += 20 * DAY;
+  ASSERT_TRUE(daemon.set({"gas=4.60"}));
+  daemon.now += 11 * DAY;
+  EXPECT_EQ(460u, daemon.source->vote().gas);
+  daemon.now += 30 * DAY;
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+}
+
+TEST(FciSetPricesTest, ShowSaysWhatIsVotedAndWhyNotWithoutStartingPrices) {
+  Daemon daemon("fci_set_show.json", {"--fci-rice=900"});
+  ASSERT_TRUE(daemon.set({"gas=4.50"}));
+  daemon.now += 2 * DAY;
+  const std::string shown = daemon.source->describe();
+  EXPECT_NE(std::string::npos, shown.find("gas: voting 4.5 USD/gal (price file, ")) << shown;
+  EXPECT_NE(std::string::npos, shown.find("days old")) << shown;
+  EXPECT_NE(std::string::npos, shown.find("milk: not voted (no price entered)")) << shown;
+  EXPECT_NE(std::string::npos, shown.find("rice: not voted (command line: Refused rice")) << shown;
+  for (const char* startingPrice : {"2.46", "4.19", "4.11", "30.72", "0.194"}) {
+    EXPECT_EQ(std::string::npos, shown.find(startingPrice)) << startingPrice;
+    EXPECT_EQ(0u, daemon.log.count(startingPrice)) << startingPrice;
+  }
+}
+
+TEST(FciSetPricesTest, ADaemonWithNoPriceIsRemindedOnceADay) {
+  Daemon daemon("fci_set_remind.json");
+  const auto remind = [&] { daemon.source->remindIfEmpty(daemon.source->vote()); };
+  const char* text = "Your blocks carry no price vote";
+  remind();
+  remind();
+  daemon.now += DAY - 1;
+  remind();
+  EXPECT_EQ(1u, daemon.log.count(text));
+  daemon.now += 1;
+  remind();
+  EXPECT_EQ(2u, daemon.log.count(text));
+  ASSERT_TRUE(daemon.set({"gas=4.10"}));
+  daemon.now += 2 * DAY;
+  remind();
+  EXPECT_EQ(2u, daemon.log.count(text));
 }

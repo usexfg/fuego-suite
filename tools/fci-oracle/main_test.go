@@ -107,38 +107,21 @@ func readPrices(t *testing.T, path string) map[string]any {
 	return report
 }
 
-func TestLoopKeepsTheOldFileThroughAFailedFetch(t *testing.T) {
-	bls := november2026()
-	failing := false
-	transport := roundTrip(func(r *http.Request) (*http.Response, error) {
-		if failing {
-			return nil, errors.New("network down")
-		}
-		return bls.RoundTrip(r)
-	})
+func TestOnceReplacesTheFileAndAFailureKeepsIt(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "sub", "fci_oracle.json")
-	var waits []time.Duration
-	var gas []any
-	clock := christmas2026
-	f := fetcher{client: &http.Client{Transport: transport}, out: out, log: io.Discard,
-		now: func() time.Time { return clock }}
-	f.wait = func(d time.Duration) bool {
-		waits = append(waits, d)
-		clock = clock.Add(d)
-		gas = append(gas, readPrices(t, out)["gas"])
-		failing = len(waits) == 1
-		bls["APU00007471A"] = "4.500"
-		return len(waits) < 3
-	}
-
-	if err := f.run(24 * time.Hour); err != nil {
+	f := fetcher{client: &http.Client{Transport: november2026()}, out: out, log: io.Discard,
+		now: func() time.Time { return christmas2026 }}
+	if err := f.once(); err != nil {
 		t.Fatal(err)
 	}
-	if len(waits) != 3 || waits[0] != 24*time.Hour {
-		t.Fatalf("waits = %v", waits)
+	f.client = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("network down")
+	})}
+	if err := f.once(); err == nil {
+		t.Error("no error")
 	}
-	if gas[0] != 4.107 || gas[1] != 4.107 || gas[2] != 4.5 {
-		t.Errorf("gas after each round = %v", gas)
+	if readPrices(t, out)["gas"] != 4.107 {
+		t.Errorf("old file lost")
 	}
 	entries, err := os.ReadDir(filepath.Dir(out))
 	if err != nil || len(entries) != 1 {
@@ -147,25 +130,6 @@ func TestLoopKeepsTheOldFileThroughAFailedFetch(t *testing.T) {
 	info, err := os.Stat(out)
 	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o644) {
 		t.Errorf("mode %v, %v", info.Mode(), err)
-	}
-}
-
-func TestOneRunReportsItsFailure(t *testing.T) {
-	transport := roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("network down") })
-	f := fetcher{client: &http.Client{Transport: transport}, out: filepath.Join(t.TempDir(), "o.json"),
-		log: io.Discard, now: func() time.Time { return christmas2026 },
-		wait: func(time.Duration) bool { t.Fatal("waited without -every"); return false }}
-	if err := f.run(0); err == nil {
-		t.Error("no error")
-	}
-}
-
-func TestEveryBelowAnHourIsRefused(t *testing.T) {
-	for _, every := range []time.Duration{time.Minute, 59 * time.Minute, -time.Hour} {
-		f := fetcher{log: io.Discard}
-		if err := f.run(every); err == nil || !strings.Contains(err.Error(), "-every") {
-			t.Errorf("%v: %v", every, err)
-		}
 	}
 }
 

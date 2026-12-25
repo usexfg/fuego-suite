@@ -13,9 +13,10 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | B | Gate: one fresh energy item and one fresh food item | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | C | Vote carried by every v11 block template; getblocktemplate reserved_offset corrected | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | D | FciVoteSource: reread on change, expiry (--fci-stale-days), 20x band, 64 KiB limit, thread safe | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
-| E | fci-oracle: -every loop, atomic replace, four-month limit, response cap | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| E | fci-oracle: atomic replace, four-month limit, response cap (refetch loop removed by H) | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | G | Vote the price change since November 2026 in USD; built-in exchange rate table removed | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
-| F | fci-oracle in release archives and Makefile; FCI docs, release notes, AGENTS.md, config comments | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| F | Packaging of fci-oracle removed by H (release.yml, Makefile, .gitignore restored) | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| H | set_fci and show_fci console commands, per-item dates and expiry, daily reminder; fetcher not offered | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 
 ---
 ## FCI guardian findings on the beef change

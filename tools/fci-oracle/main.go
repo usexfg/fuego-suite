@@ -1,11 +1,13 @@
+// fci-oracle is not part of the v11 release: miners enter their prices by hand.
+//
 // fci-oracle runs on the miner's own machine and asks the public BLS API
 // directly. It produces the fci_oracle.json that a Fuego node operator points
 // --fci-oracle at. It runs outside consensus: it reads the public BLS data API,
 // writes the basket prices plus the headline CPI, and produces a file a
 // human can read before the daemon picks it up.
 //
-// The daemon side is FciVoteSource.cpp::parseOracle, which scans the file
-// for "key": number pairs. Seven price keys matter, in USD per FCI basket unit:
+// The daemon side is FciVoteSource.cpp::parseFile, which reads the file
+// for "key": number members. Seven price keys matter, in USD per FCI basket unit:
 //
 //	power  USD per kWh
 //	milk   USD per gallon
@@ -42,7 +44,6 @@ import (
 const poundsPerKilogram = 2.20462262
 
 const (
-	minimumInterval  = time.Hour
 	maxAgeMonths     = 4
 	maxResponseBytes = 4 << 20
 )
@@ -100,7 +101,6 @@ type fetcher struct {
 	out    string
 	log    io.Writer
 	now    func() time.Time
-	wait   func(time.Duration) bool
 }
 
 func (f fetcher) once() error {
@@ -113,23 +113,6 @@ func (f fetcher) once() error {
 	}
 	fmt.Fprintf(f.log, "fci-oracle: wrote %s\n", f.out)
 	return nil
-}
-
-func (f fetcher) run(every time.Duration) error {
-	if every == 0 {
-		return f.once()
-	}
-	if every < minimumInterval {
-		return fmt.Errorf("-every must be at least %v", minimumInterval)
-	}
-	for {
-		if err := f.once(); err != nil {
-			fmt.Fprintf(f.log, "fci-oracle: %v; the old file is kept\n", err)
-		}
-		if !f.wait(every) {
-			return nil
-		}
-	}
 }
 
 // Renaming over the old file means the daemon never reads a partial one.
@@ -155,7 +138,6 @@ func main() {
 	out := flag.String("out", "fci_oracle.json", "path to write")
 	blsKey := flag.String("bls-key", os.Getenv("BLS_REGISTRATION_KEY"), "BLS registration key; unregistered access is sufficient at this volume")
 	timeout := flag.Duration("timeout", 30*time.Second, "per-request timeout")
-	every := flag.Duration("every", 0, "keep running and fetch again at this interval, for example 24h (minimum 1h)")
 	flag.Parse()
 
 	f := fetcher{
@@ -164,12 +146,8 @@ func main() {
 		out:    *out,
 		log:    os.Stderr,
 		now:    time.Now,
-		wait: func(d time.Duration) bool {
-			time.Sleep(d)
-			return true
-		},
 	}
-	if err := f.run(*every); err != nil {
+	if err := f.once(); err != nil {
 		fmt.Fprintln(os.Stderr, "fci-oracle:", err)
 		os.Exit(1)
 	}

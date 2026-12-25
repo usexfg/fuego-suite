@@ -137,7 +137,9 @@ void forgetRefundRound(NoteEscrowRecord& record) {
 // Saves each note's signed transaction with the height from which it is sent:
 // one now, the others within the spread.
 void scheduleNoteSpends(NoteEscrowRecord& record, const std::vector<CryptoNote::Transaction>& txs, uint32_t height) {
-  const size_t first = Crypto::rand<uint32_t>() % txs.size();
+  const size_t escrow = std::count_if(record.notes.begin(), record.notes.end(),
+                                      [](const NoteEscrowNote& entry) { return !entry.fee; });
+  const size_t first = Crypto::rand<uint32_t>() % escrow;
   for (size_t i = 0; i < txs.size(); ++i) {
     NoteEscrowNote& entry = record.notes[i];
     entry.spendTxHex = Common::toHex(CryptoNote::toBinaryArray(txs[i]));

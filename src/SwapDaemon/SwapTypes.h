@@ -206,9 +206,9 @@ struct Musig2State {
 
 struct SwapParams {
   std::string swapId;           // unique swap identifier (hex hash)
-  SwapPair pair;
-  SwapRole role;
-  uint64_t xfgAmount;           // atomic units
+  SwapPair pair{};
+  SwapRole role{};
+  uint64_t xfgAmount{};           // atomic units
   AtomicAmount ctrAmount;       // counterparty amount in native atomic units
   // Version 1 records predate full-width counterparty amounts. New swaps use
   // version 2 and bind the amount in the signed key exchange before funding.
@@ -223,21 +223,21 @@ struct SwapParams {
   }
 
   // Keys
-  Crypto::PublicKey aliceXfgPubKey;
-  Crypto::PublicKey bobXfgPubKey;
+  Crypto::PublicKey aliceXfgPubKey{};
+  Crypto::PublicKey bobXfgPubKey{};
 
   // ── Adaptor signature fields ──
-  Crypto::SecretKey ourSwapSecKey;     // our secret key for this swap
-  Crypto::PublicKey ourSwapPubKey;     // our public key
-  Crypto::PublicKey peerSwapPubKey;    // counterparty's public key
-  Crypto::PublicKey expectedPeerSwapPubKey; // anti-griefing: expected peer key, bound on first KEY_EXCHANGE
-  Crypto::PublicKey escrowPubKey;      // Musig2 aggregated key (joint address)
+  Crypto::SecretKey ourSwapSecKey{};     // our secret key for this swap
+  Crypto::PublicKey ourSwapPubKey{};     // our public key
+  Crypto::PublicKey peerSwapPubKey{};    // counterparty's public key
+  Crypto::PublicKey expectedPeerSwapPubKey{}; // anti-griefing: expected peer key, bound on first KEY_EXCHANGE
+  Crypto::PublicKey escrowPubKey{};      // Musig2 aggregated key (joint address)
 
   // Adaptor point: T = t*G (Bob generates, Alice verifies)
-  Crypto::PublicKey adaptorPoint;
-  Crypto::SecretKey adaptorSecret;     // t — known by Bob, revealed via ctr chain
-  Crypto::PublicKey adaptorDleqQ;      // Q = t*escrowPubKey (second DLEQ point)
-  Crypto::DLEQProof adaptorDleqProof; // proves T and Q share the same t
+  Crypto::PublicKey adaptorPoint{};
+  Crypto::SecretKey adaptorSecret{};     // t — known by Bob, revealed via ctr chain
+  Crypto::PublicKey adaptorDleqQ{};      // Q = t*escrowPubKey (second DLEQ point)
+  Crypto::DLEQProof adaptorDleqProof{}; // proves T and Q share the same t
 
   // ── PTLC / fallback ──
   SwapLockType lockType = SwapLockType::HTLC; // negotiated per swap
@@ -262,8 +262,8 @@ struct SwapParams {
                                        // adaptor_aggregate zeroes adaptorSecret)
 
   // ── Legacy HTLC fields (kept for backward compat) ──
-  Crypto::Hash hashLock;
-  Crypto::Hash preimage;        // known only by initiator until claim
+  Crypto::Hash hashLock{};
+  Crypto::Hash preimage{};        // known only by initiator until claim
   uint32_t xfgTimeoutHeight = 0;
   uint64_t ctrTimeoutBlock = 0; // counterparty chain timeout
 
@@ -367,14 +367,14 @@ struct SwapParams {
   // and receive the peer's only via XMR_SHARE_REVEAL (Alice reveals after
   // the XFG claim confirms; Bob reveals after the timeout). The VIEW secret
   // is shared in XMR_KEYS — read-only, required for scanning.
-  Crypto::SecretKey xmrSpendSec;
-  Crypto::PublicKey xmrSpendPub;
-  Crypto::SecretKey xmrViewSec;
-  Crypto::PublicKey xmrViewPub;
-  Crypto::PublicKey peerXmrSpendPub;
-  Crypto::PublicKey peerXmrViewPub;
-  Crypto::SecretKey peerXmrViewSec;
-  Crypto::SecretKey peerXmrSpendShare;   // revealed by the peer (spend secret)
+  Crypto::SecretKey xmrSpendSec{};
+  Crypto::PublicKey xmrSpendPub{};
+  Crypto::SecretKey xmrViewSec{};
+  Crypto::PublicKey xmrViewPub{};
+  Crypto::PublicKey peerXmrSpendPub{};
+  Crypto::PublicKey peerXmrViewPub{};
+  Crypto::SecretKey peerXmrViewSec{};
+  Crypto::SecretKey peerXmrSpendShare{};   // revealed by the peer (spend secret)
   bool xmrKeysGenerated = false;
   bool xmrKeysSent = false;
   bool peerXmrKeysReceived = false;

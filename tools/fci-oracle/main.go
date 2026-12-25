@@ -1,19 +1,21 @@
 // fci-oracle produces the fci_oracle.json that a Fuego node operator points
 // --fci-oracle at. It runs outside consensus: it reads the public BLS data API,
-// writes the six basket prices plus the headline CPI, and produces a file a
+// writes the basket prices plus the headline CPI, and produces a file a
 // human can read before the daemon picks it up.
 //
 // The daemon side is MinerConfig.cpp::tryLoadOracleJson, which scans the file
-// for "key": number pairs. Six keys matter, in USD per FCI basket unit:
+// for "key": number pairs. Seven price keys matter, for six basket items (beef
+// takes two), in USD per FCI basket unit:
 //
 //	power  USD per kWh
 //	milk   USD per gallon
 //	bread  USD per kg of loaf
-//	eggs   USD per dozen
 //	gas    USD per gallon
 //	rice   USD per kg uncooked
+//	beef_ground   USD per kg of 100% ground beef
+//	beef_sirloin  USD per kg of boneless sirloin steak
 //
-// Those six must stay unquoted numbers or the daemon's flat scanner skips
+// Those seven must stay unquoted numbers or the daemon's flat scanner skips
 // them. Everything else in the file is metadata the daemon ignores.
 //
 // Sources are BLS only. A second vendor was considered and rejected: the
@@ -48,13 +50,14 @@ var categories = []category{
 	{key: "power", unit: "USD/kWh", blsSeries: "APU000072610"},
 	{key: "milk", unit: "USD/gal", blsSeries: "APU0000709112"},
 	{key: "bread", unit: "USD/kg", blsSeries: "APU0000702111", perPound: true},
-	{key: "eggs", unit: "USD/dozen", blsSeries: "APU0000708111"},
 	{key: "gas", unit: "USD/gal", blsSeries: "APU00007471A"},
 	{key: "rice", unit: "USD/kg", blsSeries: "APU0000701312", perPound: true},
+	{key: "beef_ground", unit: "USD/kg", blsSeries: "APU0000703112", perPound: true},
+	{key: "beef_sirloin", unit: "USD/kg", blsSeries: "APU0000703613", perPound: true},
 }
 
 // headlineCPISeries is the US CPI-U all-items NSA index — the single total
-// inflation measure the Hearthstone tracks. The six basket series exist so
+// inflation measure the Hearthstone tracks. The basket series exist so
 // miners can vote on the physical cost of living, not to measure inflation.
 const headlineCPISeries = "CUUR0000SA0"
 
@@ -151,6 +154,19 @@ func build(client *http.Client, blsKey string) ([]byte, error) {
 		provenance[c.key+"_bls_period"] = now.period
 		provenance[c.key+"_bls_value"] = now.value
 		provenance[c.key+"_unit"] = c.unit
+	}
+
+	_, hasGround := prices["beef_ground"]
+	_, hasSirloin := prices["beef_sirloin"]
+	if hasGround != hasSirloin {
+		for _, key := range []string{"beef_ground", "beef_sirloin"} {
+			delete(prices, key)
+			delete(notes, key)
+			for _, suffix := range []string{"_bls_series", "_bls_period", "_bls_value", "_unit"} {
+				delete(provenance, key+suffix)
+			}
+		}
+		notes["beef"] = "needs both ground beef and sirloin; BLS returned only one on or before " + latest
 	}
 
 	cpi, hasCPI := observation{}, false

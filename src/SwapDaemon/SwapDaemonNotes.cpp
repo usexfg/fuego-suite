@@ -181,8 +181,10 @@ bool ringsMatch(const NoteEscrowRecord& record, const MsgNoteRings& message, boo
 }
 
 bool sameTerms(const NoteEscrowRecord& record, const MsgNoteTerms& terms) {
-  if (terms.refundHeight != record.refundHeight || terms.noteKeys.size() != record.notes.size()) return false;
-  for (size_t i = 0; i < record.notes.size(); ++i) {
+  const size_t escrow = std::count_if(record.notes.begin(), record.notes.end(),
+                                      [](const NoteEscrowNote& entry) { return !entry.fee; });
+  if (terms.refundHeight != record.refundHeight || terms.noteKeys.size() != escrow) return false;
+  for (size_t i = 0; i < escrow; ++i) {
     if (std::memcmp(&terms.noteKeys[i], &record.notes[i].note.key, sizeof(Crypto::PublicKey)) != 0) return false;
   }
   return true;
@@ -605,6 +607,7 @@ bool SwapDaemon::setUpNoteSwap(SwapStateMachine& sm) {
     terms.noteTerms.refundKey = record.refundKey;
     terms.noteTerms.refundHeight = record.refundHeight;
     for (const NoteEscrowNote& entry : record.notes) {
+      if (entry.fee) continue;
       terms.noteTerms.amounts.push_back(entry.note.terms.amount);
       terms.noteTerms.noteKeys.push_back(entry.note.key);
     }

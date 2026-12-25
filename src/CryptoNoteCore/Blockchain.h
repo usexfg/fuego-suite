@@ -154,6 +154,7 @@ namespace CryptoNote {
       return m_vault.partitionBalance(VaultPartition::BONUS_VAULT, AssetType::HEAT);
     }
     uint64_t getCurrentEpochAuntPolFees() const { return m_currentEpochAuntPolFees; }
+    uint64_t getTotalAuntPolFeesCollected() const { return m_totalAuntPolFeesCollected; }
     uint64_t getTotalCdLocked() const { return m_totalCdLocked; }
     uint64_t getHeatSupply() const { return m_heatSupply; }
     uint64_t getRemintBurnedXfg() const { return m_remintBurnedXfg; }

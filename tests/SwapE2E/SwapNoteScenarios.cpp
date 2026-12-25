@@ -3075,10 +3075,15 @@ TEST_F(SwapNoteScenario, M3TheFeeNotesAreSignedOnlyForTheFeeOrTheFundersRefund) 
   Crypto::SecretKey unused;
   Crypto::generate_keys(target.key, unused);
   diverted.outputs.push_back({1000, target});
-  EXPECT_FALSE(submit(diverted)) << "the signatures hold with an added output";
+  diverted.extra.clear();
+  ASSERT_TRUE(addAuntPolFeeToExtra(diverted.extra, swapProtocolFee(kSwapAmount) - 1000, Crypto::Hash{}));
+  EXPECT_FALSE(submit(diverted)) << "the signatures hold with part of the fee paid out";
   EXPECT_EQ(collected, feesCollected());
   EXPECT_TRUE(submit(fee));
-  mine(1);
+  EXPECT_TRUE(waitFor([&] {
+    mine(1);
+    return feesCollected() != collected;
+  }));
   EXPECT_EQ(collected + swapProtocolFee(kSwapAmount), feesCollected());
 }
 

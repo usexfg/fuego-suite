@@ -127,7 +127,7 @@ It fetches the BLS series for the six items (seven prices, two of them beef) plu
 
 - Each block, miners with a configured basket include their vote in the coinbase transaction.
 - Per epoch (900 blocks mainnet, 10 testnet), votes are aggregated: per category a trimmed median (25% tail trimmed), requiring a price in at least 351 of the 900 blocks in an epoch (39%).
-- A category counts as "fresh" for the quarter only if at least 3 of the 6 categories cleared their quorum that epoch.
+- A category counts as "fresh" for the quarter if it cleared its quorum in at least one of the last 18 epochs. A category without quorum keeps its previous median.
 - From v12, quarterly (18 epochs), the index re-bases HEAT's hearthstone, but only if at least 3 of the 6 categories were fresh in the quarter. The drift per quarter is capped at 5.04%. Under v11 the quarter boundary is reached and the gate is evaluated, but the hearthstone stays at 158¢.
 - DIGM rewards to blocks that carry an FCI vote are reserved for v12; v11 pays none.
 - The hearthstone is anchored to the Day-0 basket, not compounded: `hearthstone = 158¢ × index ÷ 100`.
@@ -142,7 +142,7 @@ It fetches the BLS series for the six items (seven prices, two of them beef) plu
 | Entering beef per lb | Vote reads less than half the real price | Convert to per kg (per lb × 2.2046) |
 | Mixing currencies without `--fci-usd-rate` | Foreign price treated as USD | Set `--fci-currency` and `--fci-usd-rate` |
 | Expecting the oracle to hot-reload | Vote stays stale until restart | Restart `fuegod` after updating the file |
-| Editing only 5 of 6 categories | Vote carries `mask=0x3e`; index still computes from 5 | Either accept partial votes or supply all 6 |
+| Editing only 5 of 6 categories | Your vote carries `mask=0x3e` and adds nothing to the missing category, which keeps its previous median unless enough other blocks price it | Either accept partial votes or supply all 6 |
 
 ## Where the numbers live
 

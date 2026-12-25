@@ -15,6 +15,7 @@ Consensus change: the six `FCI_BASELINE_*` values. The vote's byte format is unc
 | 3 | fci-oracle beef series and `main_test.go` | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | 4 | FCI page, release notes, AGENTS.md, launch to-do | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | 5 | Full build, test runs, mutations, daemon log check | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 6 | FCI page: freshness and partial-vote lines corrected to match `FuegoCostIndex.cpp` | Claude Opus 5.6 | 2026-12-25 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|

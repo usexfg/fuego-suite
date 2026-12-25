@@ -1,3 +1,28 @@
+## FCI basket: beef replaces eggs, November 2026 starting prices
+
+**Started**: 2026-12-25
+**Agent**: Claude Sonnet 5.6 (Thread FB)
+**Status**: DONE (local commits, not pushed; guardian review pending)
+**Scope**: `CryptoNoteConfig.h`, `FuegoCostIndex.cpp`, `TransactionExtra.{h,cpp}`, `Miner.cpp`, `MinerConfig.{h,cpp}`, `tools/fci-oracle/`, FCI tests and documents
+**Owner decision**: 2026-12-25, beef replaces eggs, and a choice steak cut is counted with ground beef.
+
+Consensus change: the six `FCI_BASELINE_*` values. The vote's byte format is unchanged (beef takes eggs' mask bit 3).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Pin the six-item vote bytes on the unchanged code | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 2 | Baselines, beef field and weight, `--fci-beef-ground` and `--fci-beef-sirloin`, oracle keys, tests | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 3 | fci-oracle beef series and `main_test.go` | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 4 | FCI page, release notes, AGENTS.md, launch to-do | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 5 | Full build, test runs, mutations, daemon log check | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | IN PROGRESS |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Tests pass | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| All tasks done | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+
+---
 ## v12 CD start schedule recorded: every 6 epochs
 
 **Started**: 2026-12-22

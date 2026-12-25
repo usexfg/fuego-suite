@@ -19,14 +19,36 @@ The vote carries integers. The unit differs by category:
 
 | Category | Unit you type (per natural unit) | What the vote stores | Example |
 |---|---|---|---|
-| Power | USD per kWh | milli-USD per kWh (3 decimals) | `$0.196/kWh` → `196` |
-| Gas | USD per gallon | cents per gallon | `$4.631/gal` → `463` |
-| Milk | USD per gallon | cents per gallon | `$4.106/gal` → `411` |
-| Bread | USD per kg | cents per kg | `$4.034/kg` → `403` |
-| Eggs | USD per dozen | cents per dozen | `$2.272/doz` → `227` |
-| Rice | USD per kg | cents per kg | `$2.465/kg` → `246` |
+| Power | USD per kWh | milli-USD per kWh (3 decimals) | `$0.194/kWh` → `194` |
+| Gas | USD per gallon | cents per gallon | `$4.107/gal` → `411` |
+| Milk | USD per gallon | cents per gallon | `$4.187/gal` → `419` |
+| Bread | USD per kg | cents per kg | `$4.134/kg` → `413` |
+| Beef | USD per kg, two prices | cents per kg, mean of the two | `$14.905` and `$30.719/kg` → `2281` |
+| Rice | USD per kg | cents per kg | `$2.458/kg` → `246` |
 
 Power is the only category on a milli-USD grid. Electricity is quoted to three decimals everywhere (`$0.788/kWh`), and one cent is a 5% step at US prices — too coarse for a component that carries 30% of the index. Every other category is quoted to two decimals, so cents are exact. The index math is a ratio (price ÷ baseline), so the mixed grids cancel out and never distort the result.
+
+## What counts as beef
+
+One kilogram of beef is half regular 100% ground beef and half boneless sirloin steak, USDA Choice or the nearest local grade. The mix is fixed so that every miner prices the same thing: a free choice between ground beef and steak would let the median move by a factor of two. You enter both prices per kg and the daemon takes the mean. One price alone casts no beef vote.
+
+There is no filet price: we could find no BLS average price series for filet.
+
+## Starting prices
+
+The baselines are US city average prices for November 2026 from BLS average price data, converted to the vote units.
+
+| Item | BLS series | Published |
+|---|---|---|
+| Power | `APU000072610` | $0.194 per kWh |
+| Gas | `APU00007471A` | $4.107 per gallon |
+| Milk | `APU0000709112` | $4.187 per gallon |
+| Bread | `APU0000702111` | $1.875 per lb |
+| Rice | `APU0000701312` | $1.115 per lb |
+| Ground beef | `APU0000703112` | $6.761 per lb |
+| Sirloin steak | `APU0000703613` | $13.934 per lb |
+
+The basket baselines and the $1.58 reference must describe the same period. If one is ever re-dated, the other must be too.
 
 ## How to vote
 
@@ -34,12 +56,13 @@ Power is the only category on a milli-USD grid. Electricity is quoted to three d
 
 ```
 fuegod ... \
-  --fci-power 0.196 \
-  --fci-gas 4.631 \
-  --fci-milk 4.106 \
-  --fci-bread 4.034 \
-  --fci-eggs 2.272 \
-  --fci-rice 2.465
+  --fci-power 0.194 \
+  --fci-gas 4.107 \
+  --fci-milk 4.187 \
+  --fci-bread 4.134 \
+  --fci-beef-ground 14.905 \
+  --fci-beef-sirloin 30.719 \
+  --fci-rice 2.458
 ```
 
 Prices are in your local currency's USD equivalent. If your prices are in another currency, set `--fci-currency EUR --fci-usd-rate 1.08` and type the local amounts; the daemon converts.
@@ -50,18 +73,19 @@ Prices are in your local currency's USD equivalent. If your prices are in anothe
 fuegod ... --fci-oracle /path/to/fci_oracle.json
 ```
 
-The daemon reads the file once at startup. CLI flags take priority over the oracle for any category you set explicitly; the oracle fills the rest.
+The daemon reads the file once at startup. CLI flags take priority over the oracle for any category you set explicitly; the oracle fills the rest. Beef is one category with two prices: both must come from the command line, or both from the file. If you pass only one beef flag, the daemon says so and uses the file's pair when it has both.
 
-The oracle file is plain JSON with one key per category, value in USD per natural unit:
+The oracle file is plain JSON with one key per price (two for beef), value in USD per natural unit:
 
 ```json
 {
-  "power": 0.196,
-  "gas": 4.631,
-  "milk": 4.106,
-  "bread": 4.0345,
-  "eggs": 2.272,
-  "rice": 2.4648
+  "power": 0.194,
+  "gas": 4.107,
+  "milk": 4.187,
+  "bread": 4.1337,
+  "beef_ground": 14.9055,
+  "beef_sirloin": 30.7192,
+  "rice": 2.4582
 }
 ```
 
@@ -72,7 +96,7 @@ Keys starting with `_` (metadata, provenance) are ignored. Missing categories ar
 At startup the daemon logs one line:
 
 ```
-[FCI] Basket vote active: mask=0x3f power=196 milk=411 bread=403 eggs=227 gas=463 rice=246 (power in milli-USD/kWh, rest in cents)
+[FCI] Basket vote active: mask=0x3f power=194 milk=419 bread=413 beef=2281 gas=411 rice=246 (power in milli-USD/kWh, rest in cents)
 ```
 
 `mask=0x3f` means all six categories are present. A missing category clears its bit (e.g. `0x3e` means power is absent). If you see `No basket prices configured`, none of the inputs resolved to a non-zero value — check your units and currency rate.
@@ -97,12 +121,12 @@ go build -o fci-oracle .
 ./fci-oracle -out /path/to/fci_oracle.json
 ```
 
-It fetches the BLS headline series for all six commodities plus the headline CPI, and writes USD-per-natural-unit values with a `_provenance` block naming the series and period used. Run it on a cron (weekly is plenty — BLS publishes monthly) and point your miners at the output.
+It fetches the BLS series for the six items (seven prices, two of them beef) plus the headline CPI, and writes USD-per-natural-unit values with a `_provenance` block naming the series and period used. Run it on a cron (weekly is plenty — BLS publishes monthly) and point your miners at the output.
 
 ## How the vote is used
 
 - Each block, miners with a configured basket include their vote in the coinbase transaction.
-- Per epoch (900 blocks mainnet, 10 testnet), votes are aggregated: per category a trimmed median (25% tail trimmed), requiring at least 351 miners.
+- Per epoch (900 blocks mainnet, 10 testnet), votes are aggregated: per category a trimmed median (25% tail trimmed), requiring a price in at least 351 of the 900 blocks in an epoch (39%).
 - A category counts as "fresh" for the quarter only if at least 3 of the 6 categories cleared their quorum that epoch.
 - From v12, quarterly (18 epochs), the index re-bases HEAT's hearthstone, but only if at least 3 of the 6 categories were fresh in the quarter. The drift per quarter is capped at 5.04%. Under v11 the quarter boundary is reached and the gate is evaluated, but the hearthstone stays at 158¢.
 - DIGM rewards to blocks that carry an FCI vote are reserved for v12; v11 pays none.
@@ -112,8 +136,10 @@ It fetches the BLS headline series for all six commodities plus the headline CPI
 
 | Mistake | What happens | Fix |
 |---|---|---|
-| Typing power as cents (`--fci-power 19.6`) | Vote stores `1960` milli-USD → reads as $1.96/kWh, ten times reality | Type the decimal dollars: `0.196` |
+| Typing power as cents (`--fci-power 19.4`) | Vote stores `19400` milli-USD → reads as $19.40/kWh, a hundred times reality | Type the decimal dollars: `0.194` |
 | Typing groceries as dollars (`--fci-milk 4.1`) | Vote stores `410` cents → $4.10, close but truncated | Type the full decimal; the daemon rounds |
+| Only one of the two beef prices | No beef vote (`0x37` when the other five are present) | Supply both, from the same source |
+| Entering beef per lb | Vote reads less than half the real price | Convert to per kg (per lb × 2.2046) |
 | Mixing currencies without `--fci-usd-rate` | Foreign price treated as USD | Set `--fci-currency` and `--fci-usd-rate` |
 | Expecting the oracle to hot-reload | Vote stays stale until restart | Restart `fuegod` after updating the file |
 | Editing only 5 of 6 categories | Vote carries `mask=0x3e`; index still computes from 5 | Either accept partial votes or supply all 6 |

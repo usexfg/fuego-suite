@@ -53,16 +53,15 @@ vault drain primitive.
 
 Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
-- Six categories: power, gas, rice, milk, bread, eggs.
-- Weights: power 30, gas 25, rice 15, milk 10, bread 10, eggs 10 (sum 100).
-- Baselines (cents): power 120 milli-USD/kWh, gas 350, rice 50, milk 100, bread 250, eggs 300.
+- Six categories: power, gas, rice, milk, bread, beef.
+- Weights: power 30, gas 25, rice 15, milk 10, bread 10, beef 10 (sum 100).
+- Beef is 1 kg, half 100% ground beef and half boneless sirloin steak.
+- Baselines (US averages, November 2026): power 194 milli-USD/kWh; in cents, gas 411 per gallon, rice 246 per kg, milk 419 per gallon, bread 413 per kg, beef 2281 per kg.
 - Miners vote via `TX_EXTRA_MINER_BASKET_VOTE`; trimmed median per category.
 - Quarterly re-base gate (applied from v12): 3 of 6 categories must clear quorum within the trailing
   quarter (`FCI_MIN_FRESH_QUORUM = 3`); 5.04% max quarterly move.
 - Under v11 the FCI records miner votes and runs every step (epoch close, trimmed medians, quorum, freshness, the index) but does not change the hearthstone and pays no DIGM rewards to FCI-voting blocks; both are reserved for v12.
 - Per-category last-quorum epochs carried in the reorg snapshot.
-- Rice appended as mask bit 5 (bits 0–4 unchanged; five-category votes serialize
-  byte-identically to pre-rice format).
 - Oracle tool: `tools/fci-oracle/` (BLS public API only).
 - Miner how-to: `docs/developer/fuego-cost-index.mdx`.
 

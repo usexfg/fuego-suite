@@ -8,10 +8,12 @@ keywords: ["swap fees", "timeout", "refund", "swapXFG", "fuego"]
 
 The protocol fee is 2% of the XFG amount. The two sides share it, but only one of them pays the chain:
 
-- The XFG seller pays the whole 2% in XFG, in a fee payment that can cover several swaps at once.
+- The fee is paid only when the swap completes. The XFG seller sets it aside in fee notes beside the escrow; when the seller claims the counterparty lock, the secret that claim shows also completes one transaction that pays the fee. A swap that does not complete pays no fee, and the fee notes go back to the seller.
 - The XFG buyer repays half on the counterparty chain: the lock there is the quoted amount `C` plus 1% of `C`, rounded up. It reads as one ordinary amount.
 
-A quote shows `C`, the fee part and the total to lock. The buyer locks only after checking that the seller's fee payment is on the Fuego chain.
+A quote shows `C`, the fee part and the total to lock. The buyer locks only after the escrow notes and the fee notes are confirmed and the fee transaction carries the seller's signatures, lacking only the secret.
+
+The fee transaction is sent 1 to 24 blocks after the secret is known, at a height both daemons derive the same way, earlier when the refund height is near. Both daemons keep the swap open until it is confirmed, and the buyer's daemon sends it if the seller's is gone.
 
 | Destination | v11+ share |
 |-------------|------------|
@@ -35,7 +37,7 @@ Swaps start at block major version 11. No new swap starts before it.
 
 ## What you need
 
-Run `xfg-swapd` with a wallet RPC (`--wallet-rpc-host`, `--wallet-rpc-port`, `--wallet-rpc-user`, password in `XFG_SWAPD_WALLET_RPC_PASSWORD`) and an encryption key. The seller's wallet funds the notes and pays the fee.
+Run `xfg-swapd` with a wallet RPC (`--wallet-rpc-host`, `--wallet-rpc-port`, `--wallet-rpc-user`, password in `XFG_SWAPD_WALLET_RPC_PASSWORD`) and an encryption key. The seller's wallet funds the escrow notes and the fee notes, in two transactions that share no input, so it needs at least two spendable outputs.
 
 ## Starting a swap
 
@@ -46,11 +48,11 @@ The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TU
 ## Limits
 
 - Consensus does not enforce swap fees. Two people who run changed software can skip them.
-- If the buyer stops after the fee is paid, the seller loses the 2%.
-- A fee payment that covers one swap still shows that swap's size. Round amounts make the size common, not secret.
-- Each buyer sees partial sums of the other swaps in the same fee payment, without which swaps they belong to.
+- A swap that does not complete costs the seller only network fees.
+- The fee amount is public, and it is 2% of the swap, so it shows the swap's size. Someone who reads the chain can look for fundings of that size shortly before it. Round amounts make the size common, not secret.
+- The fee transaction has no outputs, only the fee, so it is recognisable as a swap fee. The two fundings are sent one after the other.
 - Before the lock, the seller can have the notes back early only if the buyer gives the swap up (`refund`) and both daemons are online to co-sign. Otherwise the seller waits for the refund height. A refund made alone is visible on chain as a refund.
-- The counterparty lock may have at most 12 hours left to run when it is made, and the XFG refund height must come at least 120 Fuego blocks (about 16 hours) after its timeout. Both daemons check this when the swap starts, before the seller funds, before the fee is paid and before the buyer locks. The counterparty lock must also still have the pair's claim window plus its own confirmations left to run. The seller funds only if all of this would still hold 14 Fuego blocks later, and pays the fee only if it would hold by the time the funding has its 10 confirmations. A seller who names no counterparty timeout gets 10 hours. With the 210-block refund height (about 28 hours) the daemon sets by default, there is little to spare: if Fuego blocks arrive faster than usual, or counterparty blocks slower, before the seller has funded, the daemon does not fund and nothing is paid. Name a later refund height or an earlier counterparty timeout for more room.
+- The counterparty lock may have at most 12 hours left to run when it is made, and the XFG refund height must come at least 120 Fuego blocks (about 16 hours) after its timeout. Both daemons check this when the swap starts, before the seller funds and before the buyer locks. The counterparty lock must also still have the pair's claim window plus its own confirmations left to run. The seller funds only if all of this would still hold 14 Fuego blocks later. A seller who names no counterparty timeout gets 10 hours. With the 210-block refund height (about 28 hours) the daemon sets by default, there is little to spare: if Fuego blocks arrive faster than usual, or counterparty blocks slower, before the seller has funded, the daemon does not fund and nothing is paid. Name a later refund height or an earlier counterparty timeout for more room.
 - Doma and Scroll cannot be swapped under these limits: their shortest lock can run for more than 12 hours at their slowest block time.
 - The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 120 Fuego blocks (about 16 hours) or less before the refund height.
 - If the seller's claim never confirms and the counterparty chain shows the lock went back to the buyer at the required depth, the seller's daemon takes the notes back from the refund height. BTC, LTC and EVM chains can show this. On other chains the notes stay where they are.
@@ -95,7 +97,7 @@ The protocol cannot repair these. Keep your daemon running while a swap is open.
 
 - Before the buyer has locked: nothing to do. The daemons sign again.
 - After the buyer has locked, before the seller has claimed: the buyer's prepared claim may no longer fit the notes. Buyer: do not count on receiving XFG. Ask the seller not to claim, and refund your counterparty lock after its timeout. Seller: refund your XFG after the refund height.
-- After the seller has claimed: if a claim of the buyer's no longer fits its note, the daemon cannot make a new one and there is no command for it. That note stays in escrow. The two of you have to settle it between yourselves.
+- After the seller has claimed: if a claim of the buyer's no longer fits its note, the daemon cannot make a new one and there is no command for it. That note stays in escrow. The same holds for the fee notes: the fee is then not paid, and the seller can take those notes back from the refund height. The two of you have to settle it between yourselves.
 - After the buyer's claims were confirmed: check your wallet. If XFG is missing, send the saved claims again. Each is the `spendTxHex` field of a note in the swap record in the daemon's data directory; post each to fuegod's `/sendrawtransaction` before the seller refunds.
 
 **The counterparty chain reorganises deeper than the confirmations.**

@@ -101,6 +101,9 @@ int64_t daysFromCivil(int64_t year, unsigned month, unsigned day) {
   return era * 146097 + static_cast<int64_t>(dayOfEra) - 719468;
 }
 
+// Never parses, so the price it belongs to stays unvoted until entered again.
+const char UNUSABLE_DATE[] = "\"invalid\"";
+
 std::string formatDate(std::time_t time) {
   std::tm utc{};
 #ifdef _WIN32
@@ -506,13 +509,16 @@ bool FciVoteSource::writeFile(const PriceFile& file, std::string& problem) const
   };
   number("usd_rate", file.inputs.usdRate);
   number("usd_rate_start", file.inputs.usdRateStart);
-  // A date that does not parse is written back as it was, so its price stays unvoted.
-  if (file.rateDate) member("usd_rate_date", "\"" + *file.rateDate + "\"");
+  const auto date = [&](const std::string& key, const std::string& text) {
+    std::time_t parsed;
+    member(key, parseDate(text, parsed) ? "\"" + text + "\"" : UNUSABLE_DATE);
+  };
+  if (file.rateDate) date("usd_rate_date", *file.rateDate);
   for (size_t i = 0; i < ITEMS.size(); ++i) {
     const std::string item = ITEMS[i].key;
     number(item, file.inputs.now[i]);
     number(item + "_start", file.inputs.start[i]);
-    if (file.dates[i]) member(item + "_date", "\"" + *file.dates[i] + "\"");
+    if (file.dates[i]) date(item + "_date", *file.dates[i]);
   }
   out << "\n}\n";
 

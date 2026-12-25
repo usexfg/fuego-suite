@@ -693,14 +693,15 @@ TEST(FciRateTest, ADateOneDayAheadOfUtcIsAcceptedAndTwoAreNot) {
 }
 
 TEST(FciSetPricesTest, SetDoesNotReviveAPriceOrRateWithABadDate) {
-  writeOracle("fci_bad_date.json", R"({"beef": 30, "beef_date": "2020-1-1", "gas": 5,
+  writeOracle("fci_bad_date.json", R"({"beef": 30, "beef_date": "2020-1-1\", \"rice\": \"9", "gas": 5,
       "gas_start": 5, "usd_rate": 0.01, "usd_rate_start": 0.01, "usd_rate_date": "01.01.2020",
       "beef_start": 30})");
   Daemon daemon("fci_bad_date.json", {}, false);
   ASSERT_TRUE(daemon.set({"milk=4.50", "milk_start=4.50"})) << daemon.message;
   EXPECT_EQ(0, daemon.source->vote().present_mask);
-  EXPECT_NE(std::string::npos, daemon.file().find("\"beef_date\": \"2020-1-1\""));
-  EXPECT_NE(std::string::npos, daemon.file().find("\"usd_rate_date\": \"01.01.2020\""));
+  EXPECT_NE(std::string::npos, daemon.file().find("\"beef_date\": \"invalid\""));
+  EXPECT_NE(std::string::npos, daemon.file().find("\"usd_rate_date\": \"invalid\""));
+  EXPECT_EQ(std::string::npos, daemon.file().find("rice"));
 
   ASSERT_TRUE(daemon.set({"usd_rate=0.01"}));
   EXPECT_EQ(0x12, daemon.source->vote().present_mask) << "beef still has its bad date";

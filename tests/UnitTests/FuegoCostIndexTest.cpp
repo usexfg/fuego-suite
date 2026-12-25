@@ -357,3 +357,11 @@ TEST(FuegoCostIndexTest, SnapshotRestoreAlsoRewindsTheQuorumWindow) {
                              BLOCK_MAJOR_VERSION_12, 10);
   EXPECT_TRUE(tallied.referenceUpdated);
 }
+
+TEST(FuegoCostIndexTest, SixItemVoteWireBytesArePinned) {
+  const Basket prices = {196, 411, 403, 2281, 463, 246};
+  const std::vector<uint8_t> expected = {
+      0x38, 0x3f, 0xc4, 0x01, 0x9b, 0x03, 0x93, 0x03,
+      0xe9, 0x11, 0xcf, 0x03, 0xf6, 0x01};
+  EXPECT_EQ(expected, makeVote(ALL, prices));
+}

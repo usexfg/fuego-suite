@@ -141,12 +141,13 @@ uint32_t toVoteUnits(double localPrice, double usdRate, double scale) {
   return static_cast<uint32_t>(raw);
 }
 
-bool isUsablePrice(double localPrice) {
-  return std::isfinite(localPrice) && localPrice > 0.0;
+bool isUsableBeefPrice(double localPrice, double usdRate) {
+  return toVoteUnits(localPrice, usdRate, FCI_SCALE_CENTS) > 0;
 }
 
 uint32_t beefVoteUnits(double ground, double sirloin, double usdRate) {
-  if (!isUsablePrice(ground) || !isUsablePrice(sirloin)) return 0;
+  if (!isUsableBeefPrice(ground, usdRate) || !isUsableBeefPrice(sirloin, usdRate))
+    return 0;
   return toVoteUnits((ground + sirloin) / 2.0, usdRate, FCI_SCALE_CENTS);
 }
 
@@ -212,8 +213,10 @@ bool tryLoadOracleJson(const std::string& path, double usdRate,
       {"gas",   1 << 4, FCI_SCALE_CENTS, gas},
       {"rice",  1 << 5, FCI_SCALE_CENTS, rice},
     };
-    if (key == "beef_ground" && !isUsablePrice(beefGround)) beefGround = val;
-    if (key == "beef_sirloin" && !isUsablePrice(beefSirloin)) beefSirloin = val;
+    if (key == "beef_ground" && !isUsableBeefPrice(beefGround, usdRate))
+      beefGround = val;
+    if (key == "beef_sirloin" && !isUsableBeefPrice(beefSirloin, usdRate))
+      beefSirloin = val;
     for (auto& f : fields) {
       if (key == f.name && !(mask & f.bit)) {
         uint32_t u = toVoteUnits(val, usdRate, f.scale);

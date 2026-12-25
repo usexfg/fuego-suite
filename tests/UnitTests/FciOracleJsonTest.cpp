@@ -227,3 +227,21 @@ TEST(FciOracleJsonTest, UnusableBeefPricesNeverVote) {
     EXPECT_EQ(0, loadOracle(path).fciPresentMask) << bad;
   }
 }
+
+TEST(FciOracleJsonTest, BeefPriceBelowOneCentIsNotUsable) {
+  EXPECT_EQ(0, loadConfig({"--fci-beef-ground=0.004",
+                           "--fci-beef-sirloin=30.72"}).fciPresentMask);
+  const auto config = loadOracle(writeOracle(
+      "fci_beef_tiny.json",
+      R"({"beef_ground": 0.004, "beef_sirloin": 30.72})"));
+  EXPECT_EQ(0, config.fciPresentMask);
+}
+
+TEST(FciOracleJsonTest, UnrepresentableFirstBeefKeyGivesWayToALaterOne) {
+  for (const char* first : {"1e300", "0.001"}) {
+    const auto config = loadOracle(writeOracle(
+        "fci_beef_retry.json", std::string("{\"beef_ground\": ") + first +
+                                   ", \"beef_ground\": 15, \"beef_sirloin\": 15}"));
+    EXPECT_EQ(1500u, config.fciBeef) << first;
+  }
+}

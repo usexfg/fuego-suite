@@ -82,9 +82,9 @@ const std::array<const char*, 7> FCI_START_ARGS = {
   "fci-power-start", "fci-milk-start", "fci-bread-start", "fci-eggs-start",
   "fci-gas-start", "fci-rice-start", "fci-beef-start"};
 const command_line::arg_descriptor<std::string> arg_fci_oracle_path = {
-  "fci-oracle",   "Path to an operator-updated fci_oracle.json file", "", true};
+  "fci-oracle",   "Path to the price file (default: fci_prices.json in the data folder)", "", true};
 const command_line::arg_descriptor<uint32_t>    arg_fci_stale_days = {
-  "fci-stale-days", "Oracle file prices older than this many days are not voted", 30, true};
+  "fci-stale-days", "Prices older than this many days are not voted", 30, true};
 
 // ── Paradio vote arg ──────────────────────────────────────────────────────
 // Future DIGM feature: block-level song-title vote for the Paradio radio stream.

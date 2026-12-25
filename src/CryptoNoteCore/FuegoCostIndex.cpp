@@ -61,11 +61,8 @@ static_assert(parameters::FCI_INDEX_SCALE == 100,
               "FCI index par must equal the weight total");
 static_assert(parameters::FCI_EPOCHS_PER_QUARTER > 0,
               "FCI quarter must include at least one epoch");
-static_assert(parameters::FCI_MIN_FRESH_QUORUM > 0 &&
-                  parameters::FCI_MIN_FRESH_QUORUM <= FuegoCostIndex::COMMODITY_COUNT,
-              "FCI fresh-quorum threshold must be within the basket size");
-static_assert(parameters::FCI_MIN_FRESH_QUORUM < FuegoCostIndex::COMMODITY_COUNT,
-              "A unanimous fresh-quorum gate reintroduces the all_of rule");
+constexpr uint8_t ENERGY_MASK = (1u << 0) | (1u << 4);
+constexpr uint8_t FOOD_MASK = ALL_COMMODITIES_MASK & ~ENERGY_MASK;
 
 }
 
@@ -171,13 +168,14 @@ FuegoCostIndex::Fraction FuegoCostIndex::exactIndex() const {
   return index;
 }
 
-size_t FuegoCostIndex::freshQuorumsInQuarter(uint64_t completedEpochs) const {
+uint8_t FuegoCostIndex::freshMaskInQuarter(uint64_t completedEpochs) const {
   if (completedEpochs < parameters::FCI_EPOCHS_PER_QUARTER) return 0;
   const uint64_t windowFloor =
       completedEpochs - parameters::FCI_EPOCHS_PER_QUARTER;
-  return static_cast<size_t>(std::count_if(
-      m_lastQuorumEpochs.begin(), m_lastQuorumEpochs.end(),
-      [windowFloor](uint64_t quorumEpoch) { return quorumEpoch > windowFloor; }));
+  uint8_t fresh = 0;
+  for (size_t i = 0; i < COMMODITY_COUNT; ++i)
+    if (m_lastQuorumEpochs[i] > windowFloor) fresh |= static_cast<uint8_t>(1u << i);
+  return fresh;
 }
 
 void FuegoCostIndex::clearEpochVotes() {
@@ -210,13 +208,8 @@ FuegoCostIndex::EpochTally FuegoCostIndex::closeEpoch(
       completedEpochs % parameters::FCI_EPOCHS_PER_QUARTER == 0 &&
       blockMajorVersion >= BLOCK_MAJOR_VERSION_12;
 
-  // The basket only re-bases when enough categories were actually re-priced
-  // inside the trailing quarter. Categories carried forward at their previous
-  // median are excluded from the count, so a thin quarter cannot drag the
-  // reference on stale data.
-  if (quarterBoundary &&
-      freshQuorumsInQuarter(completedEpochs) >=
-          parameters::FCI_MIN_FRESH_QUORUM) {
+  const uint8_t fresh = freshMaskInQuarter(completedEpochs);
+  if (quarterBoundary && (fresh & ENERGY_MASK) != 0 && (fresh & FOOD_MASK) != 0) {
     const uint64_t targetReference = roundHalfUp(
         uint128_t(parameters::FCI_HEARTHSTONE_INITIAL_CENTS) * index.numerator,
         index.denominator * parameters::FCI_INDEX_SCALE);

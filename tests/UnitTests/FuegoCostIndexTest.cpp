@@ -120,7 +120,6 @@ TEST(FuegoCostIndexTest, WeightsCoverSevenCategoriesAndTotalOneHundred) {
                       parameters::FCI_WEIGHT_BREAD +
                       parameters::FCI_WEIGHT_EGGS +
                       parameters::FCI_WEIGHT_BEEF);
-  EXPECT_EQ(3u, parameters::FCI_MIN_FRESH_QUORUM);
 }
 
 TEST(FuegoCostIndexTest, DoublingOnlyBeefMovesTheIndexByItsWeight) {
@@ -250,40 +249,74 @@ TEST(FuegoCostIndexTest, ChangesTheReferenceOnlyAtV12QuarterBoundaries) {
             tally.hearthstoneCents);
 }
 
-// The quarterly gate needs three categories that actually cleared quorum in
-// the trailing quarter. Two is not enough.
-TEST(FuegoCostIndexTest, TwoFreshCategoriesStayBelowTheQuarterlyGate) {
-  FuegoCostIndex index;
+namespace {
 
-  addRepeatedVotes(index, 4, 0x11u,
-                   onlyAt({{POWER, parameters::FCI_BASELINE_POWER * 2},
-                           {GAS, parameters::FCI_BASELINE_GAS * 2}}));
-  index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER - 1,
-                   BLOCK_MAJOR_VERSION_12, 10);
-
-  const auto tally = index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
-                                      BLOCK_MAJOR_VERSION_12, 10);
-  EXPECT_EQ(2u, parameters::FCI_MIN_FRESH_QUORUM - 1);
-  EXPECT_FALSE(tally.referenceUpdated);
-  EXPECT_EQ(parameters::FCI_HEARTHSTONE_INITIAL_CENTS,
-            tally.hearthstoneCents);
+uint8_t bits(std::initializer_list<size_t> categories) {
+  uint8_t mask = 0;
+  for (size_t category : categories) mask |= static_cast<uint8_t>(1u << category);
+  return mask;
 }
 
-TEST(FuegoCostIndexTest, ThreeFreshCategoriesOpenTheQuarterlyGate) {
+bool doubledVotesOpenTheGate(uint8_t mask) {
   FuegoCostIndex index;
+  addRepeatedVotes(index, 4, mask, doubledPrices());
+  return index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
+                          BLOCK_MAJOR_VERSION_12, 10).referenceUpdated;
+}
 
-  addRepeatedVotes(index, 4, 0x13u,
-                   onlyAt({{POWER, parameters::FCI_BASELINE_POWER * 2},
-                           {MILK, parameters::FCI_BASELINE_MILK * 2},
-                           {GAS, parameters::FCI_BASELINE_GAS * 2}}));
-  index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER - 1,
-                   BLOCK_MAJOR_VERSION_12, 10);
+bool gateWithMilkAt(uint64_t milkEpoch) {
+  FuegoCostIndex index;
+  addRepeatedVotes(index, 4, bits({MILK}), doubledPrices());
+  index.closeEpoch(milkEpoch, BLOCK_MAJOR_VERSION_12, 10);
+  addRepeatedVotes(index, 4, bits({GAS}), doubledPrices());
+  return index.closeEpoch(2 * parameters::FCI_EPOCHS_PER_QUARTER,
+                          BLOCK_MAJOR_VERSION_12, 10).referenceUpdated;
+}
+
+}  // namespace
+
+TEST(FuegoCostIndexTest, OneEnergyAndOneFoodOpenTheGate) {
+  EXPECT_TRUE(doubledVotesOpenTheGate(bits({GAS, MILK})));
+  EXPECT_TRUE(doubledVotesOpenTheGate(bits({POWER, BEEF})));
+  for (size_t food : {MILK, BREAD, EGGS, RICE, BEEF}) {
+    EXPECT_TRUE(doubledVotesOpenTheGate(bits({POWER, food}))) << food;
+    EXPECT_TRUE(doubledVotesOpenTheGate(bits({GAS, food}))) << food;
+  }
+}
+
+TEST(FuegoCostIndexTest, OneGroupAloneLeavesTheGateShut) {
+  EXPECT_FALSE(doubledVotesOpenTheGate(bits({POWER, GAS})));
+  EXPECT_FALSE(doubledVotesOpenTheGate(bits({MILK, BREAD, EGGS, RICE, BEEF})));
+}
+
+TEST(FuegoCostIndexTest, AFoodOneEpochTooOldDoesNotCount) {
+  EXPECT_FALSE(gateWithMilkAt(parameters::FCI_EPOCHS_PER_QUARTER));
+  EXPECT_TRUE(gateWithMilkAt(parameters::FCI_EPOCHS_PER_QUARTER + 1));
+}
+
+TEST(FuegoCostIndexTest, AnUnvotedItemKeepsItsLastVotedPrice) {
+  FuegoCostIndex index;
+  addRepeatedVotes(index, 4, bits({BEEF}), doubledPrices());
+  index.closeEpoch(1, BLOCK_MAJOR_VERSION_12, 10);
+
+  const auto tally = index.closeEpoch(2, BLOCK_MAJOR_VERSION_12, 10);
+  EXPECT_EQ(2 * parameters::FCI_BASELINE_BEEF, tally.medianPrices[BEEF]);
+  EXPECT_EQ(105u, tally.indexCents);
+}
+
+// Gas 453 and milk 461 are the first whole vote units at least 10% up: the
+// basket is 65 + 25*453/411 + 10*461/419 = 103.557, the target 163.62.
+TEST(FuegoCostIndexTest, GasAndMilkTenPercentUpMoveTheWholeBasket) {
+  FuegoCostIndex index;
+  Basket prices = baselinePrices();
+  prices[GAS] = 453;
+  prices[MILK] = 461;
+  addRepeatedVotes(index, 4, bits({GAS, MILK}), prices);
 
   const auto tally = index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
                                       BLOCK_MAJOR_VERSION_12, 10);
-  EXPECT_TRUE(tally.referenceUpdated);
-  EXPECT_GT(tally.hearthstoneCents,
-            parameters::FCI_HEARTHSTONE_INITIAL_CENTS);
+  EXPECT_EQ(104u, tally.indexCents);
+  EXPECT_EQ(164u, tally.hearthstoneCents);
 }
 
 // A category that stopped reporting must age out of the window rather than

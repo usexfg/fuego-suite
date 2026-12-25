@@ -64,7 +64,7 @@ private:
     uint128_t denominator;
   };
   Fraction exactIndex() const;
-  size_t freshQuorumsInQuarter(uint64_t completedEpochs) const;
+  uint8_t freshMaskInQuarter(uint64_t completedEpochs) const;
   void clearEpochVotes();
 
   BasketValues m_medianPrices;

@@ -504,6 +504,10 @@ SwapDaemon::SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
   m_xfgWalletRpcPort = chainCfg.xfgWalletRpcPort;
   m_xfgWalletRpcUser = chainCfg.xfgWalletRpcUser;
   m_xfgWalletRpcPass = chainCfg.xfgWalletRpcPass;
+  if (!m_xfgWalletRpcHost.empty() && m_xfgWalletRpcPort != 0) {
+    m_rpc.setWalletRpc(m_xfgWalletRpcHost, m_xfgWalletRpcPort);
+    m_rpc.setWalletAuth(m_xfgWalletRpcUser, m_xfgWalletRpcPass);
+  }
 
   // Store view key for escrow funding derivation
   if (!chainCfg.xfgViewKeyHex.empty()) {
@@ -711,9 +715,6 @@ void SwapDaemon::refreshHearthPrice() {
   FuegoPrice livePrice;
   if (!m_rpc.getFuegoPrice(livePrice) || livePrice.xfgSpotUsd <= 0.0) return;
   m_oracle.setLiveXfgUsd(livePrice.xfgSpotUsd);
-  const uint64_t marketValueCents =
-      static_cast<uint64_t>(livePrice.xfgSpotUsd * 100.0);
-  if (marketValueCents > 0) m_rpc.setXfgMarketValue(marketValueCents);
 }
 
 PairQuote SwapDaemon::currentPairQuote(SwapPair pair, bool refresh) {

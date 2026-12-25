@@ -15,16 +15,15 @@
 // Gate A tests: local escrow funding sufficiency.
 //
 // The single property that matters is that this gate FAILS CLOSED. A wallet RPC that is
-// unreachable, returns a non-object, omits `available`, or reports a negative value must
+// unreachable, returns a non-object, omits `available_balance`, or reports a negative value must
 // all be treated as "cannot prove the funds are there" -- never as funded. Defaulting the
 // other way is what would let a node advertise swaps it cannot honour.
 
-#include "Common/JsonValue.h"
+#include "SwapDaemon/FuegoRpcWire.h"
 #include <cstdio>
 #include <string>
 #include <vector>
 
-using namespace Common;
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -34,19 +33,10 @@ static void check(bool cond, const std::string& what) {
   if (!cond) { ++g_failures; std::printf("FAIL  %s\n", what.c_str()); }
 }
 
-// Mirrors FuegoRpcClient::getSpendableBalance's parsing, which is what is under test:
-// the RPC transport itself is not reachable from a unit test.
-static bool parseBalance(const std::string& body, uint64_t& atomic) {
-  try {
-    const JsonValue json = JsonValue::fromString(body);
-    if (!json.isObject() || !json.contains("available")) return false;
-    const int64_t value = json("available").getInteger();
-    if (value <= 0) { atomic = 0; return true; }
-    atomic = static_cast<uint64_t>(value);
-    return true;
-  } catch (const std::exception&) {
-    return false;
-  }
+using XfgSwap::FuegoRpcWire::parseWalletSpendableBalance;
+
+static std::string walletReply(const std::string& result) {
+  return "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":" + result + "}";
 }
 
 // The decision, separated from the transport so it can be exercised exhaustively.
@@ -68,11 +58,11 @@ int main() {
   // ---- fail-closed on every malformed transport outcome
   {
     uint64_t a = 0;
-    check(!parseBalance("", a), "empty body is a failure");
-    check(!parseBalance("{not json", a), "malformed JSON is a failure");
-    check(!parseBalance("[]", a), "top-level array is a failure");
-    check(!parseBalance("{\"locked\":5}", a), "a body without `available` is a failure");
-    check(!parseBalance("{\"available\":\"lots\"}", a), "a non-integer available is a failure");
+    check(!parseWalletSpendableBalance("", a), "empty body is a failure");
+    check(!parseWalletSpendableBalance("{not json", a), "malformed JSON is a failure");
+    check(!parseWalletSpendableBalance("[]", a), "top-level array is a failure");
+    check(!parseWalletSpendableBalance(walletReply("{\"locked_amount\":5}"), a), "a body without available_balance is a failure");
+    check(!parseWalletSpendableBalance(walletReply("{\"available_balance\":\"lots\"}"), a), "a non-integer available is a failure");
 
     std::string err;
     check(!fundedGiven(false, 0, kRequired, err),
@@ -84,7 +74,7 @@ int main() {
   // ---- a negative available must not wrap into a huge uint64
   {
     uint64_t a = 12345;
-    check(parseBalance("{\"available\":-5000}", a), "a negative balance parses");
+    check(parseWalletSpendableBalance(walletReply("{\"available_balance\":-5000}"), a), "a negative balance parses");
     check(a == 0, "but clamps to zero, so it can never look like a huge spendable balance");
     std::string err;
     check(!fundedGiven(true, a, kRequired, err), "and a clamped zero is not funded");
@@ -129,21 +119,19 @@ int main() {
     check(refusedAdd, "an escrow whose total overflows is refused at the addition");
   }
 
-  // ---- real fuegod /getbalance shapes
+  // ---- wallet getbalance shapes
   {
     uint64_t a = 0;
-    const std::string realBody =
-      "{\"available\":52348175521,\"locked\":0,\"pending\":0,\"total\":52348175521,"
-      "\"unlocked_balance\":52348175521,\"balance\":52348175521}";
-    check(parseBalance(realBody, a), "a real /getbalance body parses");
-    check(a == 52348175521ULL, "and `available` is read, not `locked` or `total`");
-
-    // Locked-heavy wallet: available is small, total is large. Must judge on available,
-    // because locked and pending coins cannot fund a new escrow.
-    const std::string lockedHeavy =
-      "{\"available\":0,\"locked\":900000000000,\"total\":900000000000}";
-    check(parseBalance(lockedHeavy, a) && a == 0,
+    check(parseWalletSpendableBalance(walletReply("{\"locked_amount\":7,\"available_balance\":52348175521,"
+                                                  "\"balance\":60000000000,\"unlocked_balance\":60000000000}"), a) &&
+              a == 52348175521ULL,
+          "available_balance is read, not the locked amount or the total");
+    check(parseWalletSpendableBalance(walletReply("{\"available_balance\":0,\"locked_amount\":900000000000}"), a) && a == 0,
           "a wallet whose coins are all locked reports zero spendable");
+    check(!parseWalletSpendableBalance("{\"available\":52348175521,\"balance\":52348175521}", a),
+          "the node's own /getbalance shape is not a wallet reply");
+    check(!parseWalletSpendableBalance("{\"error\":{\"code\":-1},\"result\":{\"available_balance\":5}}", a),
+          "a JSON-RPC error is a failure");
   }
 
   // ---- the cache must short-circuit BOTH outcomes (regression: failure was write-only)

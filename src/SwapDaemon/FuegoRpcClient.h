@@ -20,6 +20,7 @@
 #include <vector>
 #include "crypto/hash.h"
 #include "crypto/crypto.h"
+#include "FuegoRpcWire.h"
 
 namespace XfgSwap {
 
@@ -58,13 +59,19 @@ struct TransferResult {
 
 // Minimal parsed output from a fetched transaction.
 struct TxOutputInfo {
-  uint64_t amount;
-  Crypto::PublicKey targetKey;  // KeyOutput target public key
+  uint64_t amount = 0;
+  uint32_t outputIndex = 0;       // position in the transaction
+  Crypto::PublicKey targetKey{};  // KeyOutput target public key
   bool isSwapEscrow = false;    // TransactionOutputSwapEscrow
-  Crypto::PublicKey escrowClaimKey;
-  Crypto::PublicKey escrowRefundKey;
-  Crypto::PublicKey escrowAdaptorPoint;
+  Crypto::PublicKey escrowClaimKey{};
+  Crypto::PublicKey escrowRefundKey{};
+  Crypto::PublicKey escrowAdaptorPoint{};
   uint32_t escrowRefundTimeout = 0;
+};
+
+struct TransactionLookup {
+  uint64_t unlockTime = 0;
+  std::vector<TxOutputInfo> outputs;
 };
 
 // Decoy output for ring signature construction.
@@ -93,30 +100,30 @@ public:
   // Returns tx_hash + tx_secret_key in TransferResult.
   bool optimizeWallet(uint64_t threshold, TransferResult& result);
 
+  // Body cap in bytes and one wall-clock deadline for the whole exchange.
+  void setResponseLimits(uint64_t maxBodyBytes, uint64_t totalTimeoutMs) {
+    m_maxResponseBodyBytes = maxBodyBytes;
+    m_totalTimeoutMs = totalTimeoutMs;
+  }
+
   // Convenience: POST to fuegod
   std::string daemonPost(const std::string& path, const std::string& body);
 
   // Query /getheight
   bool getHeight(uint32_t& height);
-  // Unlocked, spendable XFG in atomic units, from the wallet's /getbalance `available`
-  // field. Returns false on any failure so callers can fail closed rather than assume
+  // Unlocked, spendable XFG in atomic units: the wallet RPC getbalance available_balance.
+  // Returns false on any failure so callers can fail closed rather than assume
   // the wallet is funded.
   bool getSpendableBalance(uint64_t& atomic);
 
   // Relay via /sendrawtransaction
   bool sendRawTransaction(const std::string& txHex);
 
-  // Query /getcurrencyid — returns genesis block hash 
-  bool getCurrencyId(std::string& genesisHashHex);
-
   // Query /getinfo
   bool getInfo(NodeInfo& info);
 
   // Query /get_fuego_price — live Hearth pool XFG/USD price
   bool getFuegoPrice(FuegoPrice& price);
-
-  // Feed XFG/USD market value back to fuegod (PI controller removed — value is ignored)
-  bool setXfgMarketValue(uint64_t val);
 
   // ── Wallet RPC (talks to fire_wallet --rpc-bind-port) ──
 
@@ -161,6 +168,14 @@ public:
   NodeLookup lookupTransactionOutputs(const std::string& txHashHex,
                                       std::vector<TxOutputInfo>& outputs);
 
+  NodeLookup lookupTransaction(const std::string& txHashHex, TransactionLookup& found);
+
+  // Per-amount global index of every output, in output order.
+  bool getTransactionGlobalIndexes(const std::string& txHashHex, std::vector<uint64_t>& indexes);
+
+  // Confirmed transactions this wallet sent.
+  bool getConfirmedOutgoingTransfers(std::vector<FuegoRpcWire::WalletTransferRef>& transfers);
+
   SpentState keyImageSpentState(const Crypto::KeyImage& keyImage);
 
   // Main-chain confirmations for a transaction. Pool transactions return zero.
@@ -187,7 +202,8 @@ public:
 private:
   // Synchronous HTTP POST to an arbitrary host:port
   std::string httpPost(const std::string& host, uint16_t port,
-                       const std::string& path, const std::string& body);
+                       const std::string& path, const std::string& body,
+                       const std::string& basicCredentials = "", bool sendSwapToken = false);
 
   // Convenience: JSON-RPC call to wallet RPC
   std::string walletJsonRpc(const std::string& method, const std::string& params);
@@ -201,6 +217,8 @@ private:
   std::string m_walletUser;
   std::string m_walletPass;
   std::string m_swapToken;
+  uint64_t m_maxResponseBodyBytes = 64ull * 1024 * 1024;
+  uint64_t m_totalTimeoutMs = 30000;
 };
 
 } // namespace XfgSwap

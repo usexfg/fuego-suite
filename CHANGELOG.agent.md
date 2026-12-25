@@ -1,3 +1,27 @@
+## swapd drives the v11 note escrow (SE2 task 13)
+
+**Started**: 2026-12-25
+**Agent**: Claude Opus 5.6
+**Status**: IN PROGRESS
+**Scope**: `src/SwapDaemon`, `src/CMakeLists.txt`, `scripts/testnet-note-escrow.sh`. No change in `src/CryptoNoteCore`, `src/crypto` or `CryptoNoteConfig.h`.
+**Base**: `claude/v11-pq-package` at 8ae66fd3. Baseline: full build passes, 103 of 103 tests pass (`ctest -LE manual`).
+
+Assumptions:
+- Bob sells XFG, funds the notes and knows t. Alice locks the counterparty coin and claims the notes.
+- Defaults from the task: XFG lock depth 10, `ctr_claim_lost` included, refund windows of BTC and BCH 505, LTC 270, EVM and SOL 180 blocks at 6 confirmations.
+- The 2% swap fee is not built. `swapFeeSatisfied` stays always true.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `FuegoRpcClient`: one table of node and wallet RPC names (`FuegoRpcWire.h`); HTTP replies read to their length under one deadline, 16 MiB cap; wallet balance from `getbalance`, address from `get_address`; wallet host and credentials set in the `SwapDaemon` constructor; `outputIndex` is the position in the transaction, the lookup returns `unlockTime` and checks the hash; `getTransactionGlobalIndexes`, `getConfirmedOutgoingTransfers` | Claude Opus 5.6 | 2026-12-25 | DONE |
+<!--rows-->
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Task 1: build, tests | PASS. Full suite 105 of 105; `test_http_post` 56 checks, `test_rpc_method_names` 28 checks | Claude Opus 5.6, 2026-12-25 |
+| Task 1: mutation | 7 of 7 caught (unlock time dropped, wrong output position, hash not compared, wrong balance method, incoming transfers kept, wrong wallet method name, wallet host not set in the constructor) | Claude Opus 5.6, 2026-12-25 |
+| Task 1: not proven | Not run against a live fuegod or fire_wallet; the live script is task 10 | Claude Opus 5.6, 2026-12-25 |
+<!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25

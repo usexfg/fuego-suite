@@ -9,47 +9,46 @@ The FCI is the basket that re-bases HEAT's hearthstone quarterly. Miners vote se
 
 ## Shortest setup
 
+In the running daemon's console, type the prices you pay:
+
 ```
-fci-oracle -every 24h -out fci_oracle.json
-fuegod --fci-oracle fci_oracle.json
+set_fci power=0.21 milk=4.50 gas=3.80
 ```
 
-`fci-oracle` is in the release archive next to `fuegod`. Keep it running in its own terminal or service. It fetches again every 24 hours (the minimum is `1h`), and the daemon reads the new file without a restart. Without `-every` it runs once. To build it yourself: `make build-fci-oracle`.
+Use a price you paid or saw in a local shop or on a bill, and enter it again about once a month. Any subset of the items will do. The daemon saves them and votes them from the next block template.
 
-## Where prices come from
-
-The chain never fetches prices. The index is the trimmed median of miners' votes. There is no project price server, the fetcher is off unless you run it, and the daemon never starts it.
-
-The fetcher uses one publisher, the US Bureau of Labor Statistics (BLS), so if most miners use it, BLS is in practice the source. Entering your own prices is what makes the index independent.
+The chain never fetches prices and no price is filled in for you. The index is the trimmed median of miners' votes. If too few miners vote, the reference stays where it is.
 
 A vote comes from the daemon that builds the block template. Pool operators therefore vote for their pool's blocks, including templates served through `getblocktemplate`.
 
 ## The basket
 
-| Item | Weight | You enter | Vote stores | Starting price (US, November 2026) | BLS series |
-|---|---|---|---|---|---|
-| Power | 30 | per kWh | milli-USD | 194 ($0.194) | `APU000072610` |
-| Gas | 25 | per gallon | cents | 411 ($4.11) | `APU00007471A` |
-| Rice | 15 | per kg uncooked white | cents | 246 ($2.46) | `APU0000701312` |
-| Milk | 10 | per gallon, whole | cents | 419 ($4.19) | `APU0000709112` |
-| Bread | 10 | per kg | cents | 413 ($4.13) | `APU0000702111` |
-| Eggs | 5 | per dozen, Grade A large | cents | 230 ($2.30) | `APU0000708111` |
-| Beef | 5 | per kg, boneless sirloin steak, USDA Choice or nearest | cents | 3072 ($30.72) | `APU0000703613` |
+| Item | Key | Weight | You enter |
+|---|---|---|---|
+| Power | `power` | 30 | per kWh |
+| Gas | `gas` | 25 | per gallon |
+| Rice | `rice` | 15 | per kg, uncooked white |
+| Milk | `milk` | 10 | per gallon, whole |
+| Bread | `bread` | 10 | per kg |
+| Eggs | `eggs` | 5 | per dozen, Grade A large |
+| Beef | `beef` | 5 | per kg, boneless sirloin steak, USDA Choice or nearest |
 
-Power is on a milli-USD grid because electricity is quoted to three decimals and one cent is a 5% step at US prices. The index is a ratio of each price to its starting price, so the two grids do not mix.
+The index compares each voted price with a fixed November 2026 starting price. The starting prices, weights and the $1.58 reference are consensus values: every block header from v11 carries the index and the hearthstone, so changing any of them after 1.11.00 is a hard fork.
 
-The basket starting prices and the $1.58 reference must describe the same period. The starting prices, weights and reference are consensus values: every block header from v11 carries the index and the hearthstone, so changing any of them after 1.11.00 is a hard fork.
+## Entering prices
 
-## Entering your own prices
-
-US prices, in USD per the unit above:
+In USD, per the unit above:
 
 ```
-fuegod ... --fci-power 0.194 --fci-gas 4.11 --fci-milk 4.19 --fci-bread 4.13 \
-  --fci-eggs 2.30 --fci-rice 2.46 --fci-beef 30.72
+set_fci power=0.21 gas=3.80 milk=4.50 bread=4.40 eggs=2.60 rice=2.70 beef=29
+show_fci
 ```
 
-Command line prices do not expire and win over the file, item by item.
+`show_fci` lists, per item, what your blocks vote, how old the price is, and why an item is not voted.
+
+`set_fci` changes only the items you name; the others keep their price and date. If any key or value on the line is bad, nothing changes. There is no RPC method for it, so nobody can change your votes over the network.
+
+Each price expires 30 days after you entered it (`--fci-stale-days`).
 
 ### Outside the US
 
@@ -64,50 +63,38 @@ A rate is how many USD one unit of your currency buys. Both sides are converted,
 Example, with invented round numbers. Your currency is XYZ. Petrol cost 200 XYZ per litre in November 2026, when 1 XYZ bought 0.010 USD. Today it costs 250 XYZ and 1 XYZ buys 0.009 USD:
 
 ```
-fuegod ... --fci-currency XYZ --fci-usd-rate 0.009 --fci-usd-rate-start 0.010 \
-  --fci-gas 250 --fci-gas-start 200
+set_fci gas=250 gas_start=200 usd_rate=0.009 usd_rate_start=0.010
 ```
 
-The change is (250 * 0.009) / (200 * 0.010) = 1.125, so the vote is 411 * 1.125 = 462 cents.
+The change is (250 * 0.009) / (200 * 0.010) = 1.125, so your vote is the gas starting price times 1.125.
 
-For a November 2026 price, use your own bill or receipt from that month, or the average retail prices published by your country's statistics office. Take the November 2026 monthly average exchange rate for `--fci-usd-rate-start`.
+For a November 2026 price, use your own bill or receipt from that month, or the average retail prices published by your country's statistics office. Use the November 2026 monthly average exchange rate for `usd_rate_start`.
 
-There is no built-in exchange rate table. In a currency other than USD, an item without its start price, or a missing rate, is not voted and the daemon logs what is missing. In USD, an item with no start price is voted as entered; with `--fci-<item>-start` the change is voted.
+There is no built-in exchange rate table. In a currency other than USD, an item without its start price, or a missing rate, is not voted and the daemon says what is missing. In USD, an item with no start price is voted as entered; with `<item>_start` the change is voted. If you start the daemon with `--fci-currency`, give both rates the first time you use `set_fci`.
 
 ## The price file
 
-A flat JSON object. Without rates it is read as USD, which is what `fci-oracle` writes:
+`set_fci` writes `fci_prices.json` in the data folder, and the daemon reads it at start. You can also fill it in by hand, for example for a daemon run as a service with no console. `--fci-oracle <path>` names a different price file; `set_fci` then writes that one.
 
 ```json
-{ "power": 0.194, "gas": 4.11, "milk": 4.19, "bread": 4.13, "eggs": 2.30, "rice": 2.46, "beef": 30.72 }
+{ "gas": 3.80, "gas_date": "2026-12-20", "milk": 4.50 }
 ```
 
-For another currency, put both rates and the start prices in the file. This also lets you update the current rate without a restart:
+- Without `usd_rate` and `usd_rate_start` the file is in USD. With only one of the two, nothing is voted from it.
+- `<item>_date` (YYYY-MM-DD) is when the price was seen. Without it, the file's modification time counts. A date in the future is not voted.
+- The file is read again when it changes. A file that is unreadable, not a complete JSON object, or over 64 KiB keeps the last good prices.
 
-```json
-{ "usd_rate": 0.009, "usd_rate_start": 0.010, "gas": 250, "gas_start": 200 }
-```
+## Command line prices
 
-- With only one of `usd_rate` and `usd_rate_start`, nothing is voted from the file.
-- A price and its start price must both come from the command line, or both from the file.
-- Keys starting with `_` are ignored.
-- The file is read again when its modification time or size changes. A file that is unreadable, not a complete JSON object, or over 64 KiB keeps the last good prices.
-- A file last modified more than `--fci-stale-days` days ago (default 30) is not voted until it is updated.
-- `fci-oracle` replaces the whole file, so keep your own prices on the command line or in a file it does not write.
+`--fci-power`, `--fci-gas` and the other items, with `--fci-<item>-start`, `--fci-currency`, `--fci-usd-rate` and `--fci-usd-rate-start`, set prices at start. They win over the price file, item by item, and expire 30 days after the daemon started. A price and its start price must both come from the command line, or both from the file.
 
-The fetcher leaves out any price whose BLS month is more than 4 months old and says so under `_notes`. A failed fetch keeps the old file.
+## Reminders and checks
 
-## Checking your vote
+A daemon building v11 block templates with no current price logs a reminder once a day.
 
-The daemon logs a line at startup and whenever the vote changes:
+The daemon logs a line whenever its vote changes, with `mask=0x7f` when all seven items are voted: power 0x01, milk 0x02, bread 0x04, eggs 0x08, gas 0x10, rice 0x20, beef 0x40.
 
-```
-[FCI] Basket vote active: mask=0x7f power=194 milk=419 bread=413 eggs=230 gas=411 rice=246 beef=3072 (power in milli-USD/kWh, rest in cents)
-```
-
-`0x7f` means all seven. A missing item clears its bit: power 0x01, milk 0x02, bread 0x04, eggs 0x08, gas 0x10, rice 0x20, beef 0x40.
-
-A price more than 20 times above or below its starting price is refused with a log line naming the item, the value and the unit. This catches cents typed as dollars (`--fci-milk 419`). It does not catch smaller mistakes, such as a price per pound entered as per kg in USD.
+A price more than 20 times above or below the starting price is refused. This catches cents typed as dollars (`milk=450`). It does not catch smaller mistakes, such as a price per pound entered as per kg.
 
 ## How the vote is used
 

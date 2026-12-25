@@ -66,9 +66,8 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 - Under v11 the FCI records miner votes and runs every step (epoch close, trimmed medians, quorum, freshness, the index) but does not change the hearthstone and pays no DIGM rewards to FCI-voting blocks; both are reserved for v12.
 - Per-category last-quorum epochs carried in the reorg snapshot.
 - Every v11 block template carries the daemon's vote, including templates from `getblocktemplate`.
-- Prices outside the US can be voted as the change since November 2026, measured in USD (`--fci-<item>-start`, `--fci-usd-rate`, `--fci-usd-rate-start`).
-- `--fci-oracle` is read again when the file changes; file prices expire after `--fci-stale-days` (default 30).
-- Price fetcher `fci-oracle`, shipped in the release archives, runs on the miner's machine and asks US BLS directly. The daemon never starts it and the chain never fetches prices.
+- Miners enter prices by hand with the daemon console commands `set_fci` and `show_fci`; no price fetcher is offered and the chain never fetches prices. Each price expires after 30 days (`--fci-stale-days`).
+- Prices outside the US can be voted as the change since November 2026, measured in USD (`<item>_start`, `usd_rate`, `usd_rate_start`).
 - Miner how-to: `docs/developer/fuego-cost-index.mdx`.
 
 ---
@@ -189,7 +188,7 @@ A build without seed support does not open a seed wallet file. walletd reports a
 ## Infrastructure & tooling
 
 - `IndexManager` delegates blockchain indices; async `rebuildCache`.
-- FCI oracle tool (`tools/fci-oracle/`, BLS public API only).
+- FCI prices entered by hand (`set_fci`, `show_fci`).
 - MCP server (`mcp/fuego-mcp-server/`) for AI-agent integration.
 - Solidity `PointTimelock` contract (15/15 tests pass).
 - Docs: FCI reference + miner how-to (`docs/developer/fuego-cost-index.mdx`).
@@ -212,7 +211,7 @@ Major areas since v1.10.02: HEAT + Hearth AMM, FCI (seven items, quarterly gate)
 AuntPoLHearth, fee-routing rework (1% mint premium funds both AuntPoL legs,
 80/20 atomic swap split, versioned Hearth 30/70 split,
 CD creation fee in XFG to the AuntPoLHearth XFG leg from v12), public audit API, R2-1 vault fix, swap TUI
-dynamic catalog, FCI oracle, MCP server, security audit remediation.
+dynamic catalog, FCI price entry, MCP server, security audit remediation.
 
 *Previous: v1.10.02 Wildfire (height 1,003,000)*
 *Next: v1.12.00 SILENTFIRE (height 2,000,000) — HEAT CDs + unified outputs + hidden amounts*

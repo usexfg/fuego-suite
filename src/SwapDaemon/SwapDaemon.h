@@ -32,6 +32,7 @@
 #include "../Logging/ILogger.h"
 #include "../Logging/LoggerRef.h"
 #include "ChainRegistry.h"
+#include "NoteEscrowPorts.h"
 
 namespace CryptoNote {
   class SwapOfferRelay;
@@ -400,6 +401,11 @@ public:
   // Returns true on success.
   bool fundEscrow(SwapParams& params);
 
+  bool processNoteSwap(SwapStateMachine& sm);
+  std::string noteFundingRefusal(const SwapParams& params);
+  // Alice's checks before any counterparty lock: T, H(t) and the cross-curve proof.
+  std::string counterpartyLockTermsRefusal(const SwapParams& params) const;
+
   // Per-state handlers extracted from processSwap for readability
   bool handlePreSigsReady(SwapStateMachine& sm);
   bool handleSecretRevealed(SwapStateMachine& sm);
@@ -555,6 +561,11 @@ public:
   PriceWorker   m_priceWorker;
    Logging::LoggerRef m_logger;
    ChainRegistry m_chainRegistry;
+  NoteEscrowPorts m_notePorts{m_rpc, m_chainRegistry, m_db,
+                              [this](const PeerMessage& message) { deliverPeerMessage(message); },
+                              [this](const SwapParams& params) { return noteFundingRefusal(params); }};
+  std::unique_ptr<NoteEscrowDriver> m_noteEscrow = std::make_unique<NoteEscrowDriver>(
+      m_notePorts, m_notePorts, m_notePorts, m_notePorts, m_logger.getLogger());
    struct ReadinessCacheEntry {
      ChainReadiness value;
      std::chrono::steady_clock::time_point checkedAt;

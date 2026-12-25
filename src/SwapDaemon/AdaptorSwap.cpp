@@ -77,6 +77,21 @@ bool adaptor_key_aggregate(SwapParams& params) {
   return true;
 }
 
+// The digest must be the one the counterparty program computes (not T = t*G): SHA-256 for
+// Bitcoin-family scripts and TON, Keccak-256 for EVM and Solana, Blake2b-256 for Sia.
+void adaptor_hash_lock(SwapPair pair, const Crypto::SecretKey& secret, Crypto::Hash& hashLock) {
+  const uint8_t* preimage = reinterpret_cast<const uint8_t*>(&secret);
+  if (pair == SwapPair::SIA) {
+    const auto digest = SiaHtlcScript::blake2b256(preimage, sizeof(secret));
+    std::memcpy(&hashLock, digest.data(), sizeof(hashLock));
+  } else if (isLegacyUtxoPair(pair)) {
+    const auto digest = BchHtlcScript::sha256(std::vector<uint8_t>(preimage, preimage + sizeof(secret)));
+    std::memcpy(&hashLock, digest.data(), sizeof(hashLock));
+  } else {
+    keccak(preimage, sizeof(secret), reinterpret_cast<uint8_t*>(&hashLock), sizeof(hashLock));
+  }
+}
+
 namespace {
 // AUDIT 1.8: bind each DLEQ proof to its swap. Without this a proof over
 // (P, A, B) verifies in any session reusing those points, so a captured proof
@@ -108,25 +123,8 @@ bool adaptor_generate_adaptor(SwapParams& params,
   }
   params.secpPubHex = Crypto::secpPubKeyToHex(secpPub);
 
-  // HTLC hashlock H(t) so Alice can lock without learning t (Alice-locks model).
-  // Match the counterparty program's hash: SHA-256 for UTXO, keccak for EVM/SOL.
-  // Hashlock MUST match the counterparty HTLC program (not T = t*G).
-  // SHA-256: Bitcoin-family UTXO scripts (OP_SHA256) + TON cell-hash.
-  // Keccak-256: EVM HashedTimelock + Solana xfg_htlc (GLEEC included — EVM).
-  // Sia is the third family: Blake2b-256(preimage).
-  if (params.pair == SwapPair::SIA) {
-    auto md = SiaHtlcScript::blake2b256(
-        reinterpret_cast<const uint8_t*>(&params.adaptorSecret), 32);
-    std::memcpy(&params.hashLock, md.data(), 32);
-  } else if (isLegacyUtxoPair(params.pair)) {
-    std::vector<uint8_t> in(reinterpret_cast<const uint8_t*>(&params.adaptorSecret),
-                            reinterpret_cast<const uint8_t*>(&params.adaptorSecret) + 32);
-    auto md = BchHtlcScript::sha256(in);
-    std::memcpy(&params.hashLock, md.data(), 32);
-  } else {
-    keccak(reinterpret_cast<const uint8_t*>(&params.adaptorSecret), 32,
-           reinterpret_cast<uint8_t*>(&params.hashLock), 32);
-  }
+  // H(t) lets Alice lock without learning t.
+  adaptor_hash_lock(params.pair, params.adaptorSecret, params.hashLock);
 
   // Compute Q = t * base_point (for DLEQ proof)
   ge_p3 P_p3;

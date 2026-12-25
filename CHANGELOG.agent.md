@@ -19,6 +19,7 @@ Assumptions:
 | 4 | Session numbers in `NOTE_NONCE_COMMIT`, `NOTE_NONCE_REVEAL` and `NOTE_PRESIG` (digest, JSON, record): lower ignored, equal must match, a higher commitment restarts and is adopted unless the peer presignatures are held; agreed rings repeat without a restart; peer protocol 4 | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 5 | Handshake: `KEY_EXCHANGE` leaves the swap in INITIATED until `accept`; `accept` refuses a zero peer key and an unknown fuegod height; both exchanges are sent again each tick until answered, identical repeats succeed without a write; the DLEQ proof of T is stored so a resend after a reload verifies | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 6 | `NoteEscrowDriver` behind node, wallet, counterparty and host interfaces. A tick changes a copy, saves it, and sends only then; what the peer lacks is rebuilt from the saved record. Terms and key images go both ways before funding. One funding call per swap: `fundingAttemptHeight` is saved before it, any other result than a hash is unknown and searched for in the wallet, and only the operator can mark it FAILED after 180 blocks. The class also holds the rules tasks 7 and 8 connect to the daemon (funding check, rings, signing, lock gate, claim, refund). Swap records are flushed to disk before and after the rename | Claude Opus 5.6 | 2026-12-25 | DONE |
+| 7 | Confirm and sign in the daemon. `NoteEscrowPorts` connects the driver to fuegod, the wallet, the counterparty adapters and the records. `processSwap`, the peer handler and Alice's lock go through the driver for note swaps; joint-key signing messages are refused there. The record now keeps `hashLock`: it was dropped at every save, so a hash-locked swap could not reach the lock after a reload. `adaptor_hash_lock` is the one digest rule for making and checking H(t); two of the three checks used the wrong digest for SIA | Claude Opus 5.6 | 2026-12-25 | DONE |
 <!--rows-->
 
 | Gate | Status | Signed |
@@ -41,6 +42,9 @@ Assumptions:
 | Task 6: build, tests | PASS. `test_note_escrow_driver`: fake chain, wallet and counterparty chain with the real note crypto; a crash before and after each of 88 effects, alone and with either party silent afterwards, 159 failed reads, reorganizations at every round, either party leaving at every round. `test_note_swap_session`: repeated terms and images succeed, different ones are refused | Claude Opus 5.6, 2026-12-25 |
 | Task 6: mutation | 47 of 49 mutations caught. The two that survive are redundant checks: the funding gate's own image check, and Bob's refusal to follow moved notes after Alice's presignatures, where Alice's lock gate also refuses | Claude Opus 5.6, 2026-12-25 |
 | Task 6: not proven | A crash between Alice's counterparty lock and its save leaves the lock id unsaved: the lock is never repeated, and the operator must recover it. The disk flush was not tested against a power loss | Claude Opus 5.6, 2026-12-25 |
+| Task 7: build, tests | PASS. `test_note_swap_daemon` (two daemons, signed messages over loopback, fake chain): lock, gates, refusals. 68 of 68 swap tests | Claude Opus 5.6, 2026-12-25 |
+| Task 7: mutation | 8 of 9 mutations caught. Not caught: the announcement in the lock's own tick, because the next tick repeats it | Claude Opus 5.6, 2026-12-25 |
+| Task 7: not proven | The adapters over a real fuegod, wallet and counterparty node: task 10 | Claude Opus 5.6, 2026-12-25 |
 <!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

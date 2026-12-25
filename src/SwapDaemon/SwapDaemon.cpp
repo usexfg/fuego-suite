@@ -60,7 +60,6 @@
 #include "Sia/SiaChainClient.h"
 #include "Sia/SiaRpcClient.h"
 #include "Polkadot/PolkadotChainClient.h"
-#include "Sia/SiaHtlcScript.h"
 // Extra EVM/UTXO chain clients (Robinhood, Plasma, Bob, etc.) are staged
 // under SwapDaemon/*/ and chains-staging/; they are not registered until
 // ChainClientConfig fields and SwapDaemonLib sources are complete.
@@ -136,6 +135,14 @@ void applyPtlcConfig(XfgSwap::EthRpcClient& rpc, const std::string& ptlcRegistry
 namespace XfgSwap {
 
 namespace {
+bool opensHashLock(const SwapParams& params, const Crypto::SecretKey& secret) {
+  static const Crypto::Hash NO_HASH_LOCK{};
+  if (std::memcmp(&params.hashLock, &NO_HASH_LOCK, sizeof(NO_HASH_LOCK)) == 0) return true;
+  Crypto::Hash computed{};
+  adaptor_hash_lock(params.pair, secret, computed);
+  return std::memcmp(&computed, &params.hashLock, sizeof(computed)) == 0;
+}
+
 // ChainClientConfig validation already rejected unknown names.
 UtxoNetwork utxoNetworkFromConfig(const std::string& name) {
   UtxoNetwork network = UtxoNetwork::MAINNET;
@@ -2095,6 +2102,31 @@ bool SwapDaemon::handleEscrowFunded(SwapStateMachine& sm, uint32_t currentHeight
   return true;
 }
 
+std::string SwapDaemon::counterpartyLockTermsRefusal(const SwapParams& params) const {
+  static const Crypto::PublicKey ZERO_PK{};
+  static const Crypto::Hash ZERO_H{};
+  if (std::memcmp(&params.adaptorPoint, &ZERO_PK, sizeof(ZERO_PK)) == 0)
+    return "adaptor point not set (DLEQ exchange incomplete)";
+  const bool pointLocked = params.lockType == SwapLockType::PTLC && !isPtlcNativePair(params.pair);
+  if (pointLocked && !params.crossCurveProofVerified) return "the cross-curve proof for T_secp has not been verified";
+  // XMR locks to a shared address and has no hash lock.
+  if (!pointLocked && params.pair != SwapPair::XMR && std::memcmp(&params.hashLock, &ZERO_H, sizeof(ZERO_H)) == 0)
+    return "hashLock not set (DLEQ exchange incomplete)";
+  return "";
+}
+
+std::string SwapDaemon::noteFundingRefusal(const SwapParams& params) {
+  std::string reason;
+  if (canStartNewSwap(params.pair, SwapRole::BOB, &reason, true)) return "";
+  return reason.empty() ? "the chains are not ready for a new swap" : reason;
+}
+
+bool SwapDaemon::processNoteSwap(SwapStateMachine& sm) {
+  m_noteEscrow->tick(sm);
+  if (sm.currentState() == SwapState::ADAPTOR_PRESIGS_READY) return handlePreSigsReady(sm);
+  return true;
+}
+
 bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
 
@@ -2105,29 +2137,15 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
     m_logger(Logging::INFO) << "  Pre-sigs ready. Alice locking counterparty ("
       << swapPairToString(params.pair) << ") with H(t)...";
 
-    // Hard-gate: must have verified adaptor point + H(t) before locking value.
-    // XMR is adaptor-only (shared-address escrow): no on-chain hashlock, so
-    // only the adaptor point gate applies.
-    {
-      static const Crypto::PublicKey ZERO_PK{};
-      static const Crypto::Hash ZERO_H{};
-      if (std::memcmp(&params.adaptorPoint, &ZERO_PK, sizeof(ZERO_PK)) == 0) {
-        m_logger(Logging::ERROR)
-          << "  Refusing CTR lock: adaptor point not set (DLEQ exchange incomplete)";
-        return false;
-      }
-      const bool pointLocked = params.lockType == SwapLockType::PTLC && !isPtlcNativePair(params.pair);
-      if (pointLocked && !params.crossCurveProofVerified) {
-        m_logger(Logging::ERROR)
-          << "  Refusing CTR lock: the cross-curve proof for T_secp has not been verified";
-        return false;
-      }
-      if (!pointLocked && params.pair != SwapPair::XMR &&
-          std::memcmp(&params.hashLock, &ZERO_H, sizeof(ZERO_H)) == 0) {
-        m_logger(Logging::ERROR)
-          << "  Refusing CTR lock: hashLock not set (DLEQ exchange incomplete)";
-        return false;
-      }
+    const std::string termsRefusal = counterpartyLockTermsRefusal(params);
+    if (!termsRefusal.empty()) {
+      m_logger(Logging::ERROR) << "  Refusing CTR lock: " << termsRefusal;
+      return false;
+    }
+    if (NoteEscrowDriver::usesNotes(params)) {
+      if (!m_noteEscrow->lockCounterparty(sm)) return false;
+      announceCounterpartyLock(sm.params());
+      return true;
     }
 
     auto* client = m_chainRegistry.getClient(params.pair);
@@ -2425,29 +2443,9 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     m_logger(Logging::ERROR) << "  Extracted preimage does not match adaptorPoint T — rejecting";
     return false;
   }
-  {
-    Crypto::Hash expectedH = params.hashLock;
-    bool hashSet = false;
-    for (size_t i = 0; i < sizeof(expectedH); ++i)
-      if (reinterpret_cast<const uint8_t*>(&expectedH)[i]) { hashSet = true; break; }
-    if (hashSet) {
-      Crypto::Hash computed{};
-      if (params.pair == SwapPair::SIA) {
-        auto md = SiaHtlcScript::blake2b256(
-            reinterpret_cast<const uint8_t*>(&claimed), 32);
-        std::memcpy(&computed, md.data(), 32);
-      } else if (isLegacyUtxoPair(params.pair)) {
-        std::string hex = bchHashLockHex(claimed);
-        Common::podFromHex(hex, computed);
-      } else {
-        std::string hex = solHashLockHex(claimed);
-        Common::podFromHex(hex, computed);
-      }
-      if (std::memcmp(&computed, &expectedH, sizeof(expectedH)) != 0) {
-        m_logger(Logging::ERROR) << "  Extracted preimage H(t) does not match hashLock — rejecting";
-        return false;
-      }
-    }
+  if (!opensHashLock(params, claimed)) {
+    m_logger(Logging::ERROR) << "  Extracted preimage H(t) does not match hashLock — rejecting";
+    return false;
   }
 
   if (!hasConfirmedCounterpartyClaim(params, client)) {
@@ -2732,16 +2730,9 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
       m_logger(Logging::ERROR) << "  SPV claim preimage does not match adaptor point";
       return false;
     }
-    static const Crypto::Hash ZERO_HASH{};
-    if (std::memcmp(&params.hashLock, &ZERO_HASH, sizeof(ZERO_HASH)) != 0) {
-      Crypto::Hash computed{};
-      const std::string hashHex = isLegacyUtxoPair(params.pair)
-          ? bchHashLockHex(sec) : solHashLockHex(sec);
-      if (!Common::podFromHex(hashHex, computed) ||
-          std::memcmp(&computed, &params.hashLock, sizeof(computed)) != 0) {
-        m_logger(Logging::ERROR) << "  SPV claim preimage does not match hash lock";
-        return false;
-      }
+    if (!opensHashLock(params, sec)) {
+      m_logger(Logging::ERROR) << "  SPV claim preimage does not match hash lock";
+      return false;
     }
     params.adaptorSecret = sec;
     params.adaptorSecretReceived = true;
@@ -2982,6 +2973,12 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
   m_logger(Logging::INFO) << "Processing swap " << swapId
     << " state=" << swapStateToString(current)
     << " height=" << currentHeight;
+
+  const bool agreesOnNotes = current == SwapState::ADAPTOR_KEYS_EXCHANGED &&
+                             (NoteEscrowDriver::usesNotes(params) || NoteEscrowDriver::canStartWithNotes(params));
+  const bool signsNotes = NoteEscrowDriver::usesNotes(params) && (current == SwapState::ADAPTOR_ESCROW_FUNDED ||
+                                                                  current == SwapState::ADAPTOR_PRESIGS_READY);
+  if (agreesOnNotes || signsNotes) return processNoteSwap(sm);
 
   switch (current) {
     case SwapState::INITIATED:
@@ -3442,15 +3439,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
          !hasConfirmedCounterpartyClaim(sm.params(), client)) ||
         (sm.params().useSpvVerification && !sm.params().ctrClaimTxId.empty() &&
          !hasConfirmedCounterpartyClaim(sm.params(), client))) return false;
-    Crypto::Hash expected = sm.params().hashLock;
-    static const Crypto::Hash ZERO_HASH{};
-    if (std::memcmp(&expected, &ZERO_HASH, sizeof(expected)) != 0) {
-      const std::string hashHex = isLegacyUtxoPair(sm.params().pair)
-          ? bchHashLockHex(secret) : solHashLockHex(secret);
-      Crypto::Hash actual{};
-      if (!Common::podFromHex(hashHex, actual) ||
-          std::memcmp(&actual, &expected, sizeof(actual)) != 0) return false;
-    }
+    if (!opensHashLock(sm.params(), secret)) return false;
     sm.params().adaptorSecret = secret;
     sm.params().adaptorSecretReceived = true;
     if (sm.params().ctrRefundSubmitted) sm.params().ctrRefundSubmitted = false;
@@ -3979,6 +3968,17 @@ bool samePeerRoundOne(const SwapParams& params, const MsgRingRound1& roundOne) {
 
 namespace {
 
+bool isJointKeySigningMessage(PeerMessageType type) {
+  return type == PeerMessageType::NONCE_EXCHANGE || type == PeerMessageType::PARTIAL_SIG ||
+         type == PeerMessageType::RING_ROUND1 || type == PeerMessageType::RING_ROUND2;
+}
+
+bool isNoteEscrowMessage(PeerMessageType type) {
+  return type == PeerMessageType::NOTE_TERMS || type == PeerMessageType::NOTE_KEY_IMAGES ||
+         type == PeerMessageType::NOTE_RINGS || type == PeerMessageType::NOTE_NONCE_COMMIT ||
+         type == PeerMessageType::NOTE_NONCE_REVEAL || type == PeerMessageType::NOTE_PRESIG;
+}
+
 bool isLockReference(const std::string& ref) {
   return !ref.empty() && std::all_of(ref.begin(), ref.end(), [](unsigned char c) {
     return std::isalnum(c) != 0;
@@ -4139,6 +4139,20 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
     if (!verifyPeerMessage(msg, params.peerSwapPubKey)) {
       m_logger(Logging::WARNING) << "Peer message signature invalid: type="
         << static_cast<int>(msg.type) << " swap=" << msg.swapId;
+      return false;
+    }
+
+    const bool belongsToNotes = NoteEscrowDriver::usesNotes(params) || NoteEscrowDriver::canStartWithNotes(params);
+    if (belongsToNotes && isJointKeySigningMessage(msg.type)) {
+      m_logger(Logging::WARNING) << "Joint-key signing message refused for note swap " << msg.swapId;
+      return false;
+    }
+    if (isNoteEscrowMessage(msg.type) || (belongsToNotes && msg.type == PeerMessageType::ESCROW_FUNDED)) {
+      bool changed = false;
+      const std::string refusal = m_noteEscrow->handleMessage(sm, msg, changed);
+      if (refusal.empty()) return changed || repeatOfWhatWeHold();
+      m_logger(Logging::WARNING) << "Note message type " << static_cast<int>(msg.type) << " refused for swap "
+                                 << msg.swapId << ": " << refusal;
       return false;
     }
 

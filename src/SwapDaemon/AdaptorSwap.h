@@ -53,6 +53,9 @@ void adaptor_generate_keys(SwapParams& params);
 // Returns false if either key is invalid.
 bool adaptor_key_aggregate(SwapParams& params);
 
+// H(t) in the digest of the pair's counterparty program.
+void adaptor_hash_lock(SwapPair pair, const Crypto::SecretKey& secret, Crypto::Hash& hashLock);
+
 // ─── Step 3: Adaptor point (Bob only) ────────────────────────────────
 //
 // Bob generates adaptor secret t, publishes T = t*G with DLEQ proof.

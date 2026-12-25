@@ -296,6 +296,7 @@ std::string SwapStateMachine::serialize() const {
   root.insert("adaptorPoint", Common::podToHex(m_params.adaptorPoint));
   root.insert("adaptorDleqQ", Common::podToHex(m_params.adaptorDleqQ));
   root.insert("adaptorDleqProof", Common::podToHex(m_params.adaptorDleqProof));
+  root.insert("hashLock", Common::podToHex(m_params.hashLock));
   root.insert("ptlcPoint", Common::podToHex(m_params.ptlcPoint));
   root.insert("lockType", static_cast<int64_t>(static_cast<uint8_t>(m_params.lockType)));
   root.insert("requirePtlc", static_cast<int64_t>(m_params.requirePtlc ? 1 : 0));
@@ -550,6 +551,8 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     Common::podFromHex(root("adaptorDleqQ").getString(), params.adaptorDleqQ);
   if (root.contains("adaptorDleqProof"))
     Common::podFromHex(root("adaptorDleqProof").getString(), params.adaptorDleqProof);
+  if (root.contains("hashLock"))
+    Common::podFromHex(root("hashLock").getString(), params.hashLock);
   if (root.contains("ptlcPoint"))
     Common::podFromHex(root("ptlcPoint").getString(), params.ptlcPoint);
   if (root.contains("lockType") && root("lockType").isInteger()) {

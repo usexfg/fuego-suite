@@ -674,26 +674,6 @@ bool FuegoRpcClient::resolveAlias(const std::string& alias, std::string& address
   } catch (const std::exception&) { return false; }
 }
 
-bool FuegoRpcClient::optimizeWallet(uint64_t threshold, TransferResult& result) {
-  try {
-    std::string params = "{\"threshold\":" + std::to_string(threshold) + "}";
-    std::string respBody = walletJsonRpc(FuegoRpcWire::WalletJsonRpc::kOptimize, params);
-    if (respBody.empty()) return false;
-    auto extract = [&](const std::string& key) -> std::string {
-      std::string needle = "\"" + key + "\":\"";
-      auto pos = respBody.find(needle);
-      if (pos == std::string::npos) return "";
-      pos += needle.size();
-      auto end = respBody.find("\"", pos);
-      if (end == std::string::npos) return "";
-      return respBody.substr(pos, end - pos);
-    };
-    result.txHash = extract("tx_hash");
-    result.txSecretKey = extract("tx_secret_key");
-    return !result.txHash.empty();
-  } catch (const std::exception&) { return false; }
-}
-
 bool FuegoRpcClient::createAfkLock(uint64_t amount, uint32_t timeout_hours, uint8_t pair, std::string& lockId, std::string& adaptorPoint, std::string& preSig, std::string& hashLock) {
   if (m_walletHost.empty() || m_walletPort == 0) {
     throw std::runtime_error("Wallet RPC not configured (call setWalletRpc first)");

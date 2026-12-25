@@ -168,9 +168,5 @@ int main() {
   CHECK(stage_state_machine_path(), "SM path keys→escrow→secret→XFG_SPENT");
 
   std::cout << "\nResults: " << g_pass << " passed, " << g_fail << " failed\n";
-  if (g_fail == 0) {
-    std::cout << "NOTE: On-chain fundEscrow still requires working miner/decoys;\n"
-              << "this test covers the dual-party crypto after escrow exists.\n";
-  }
   return g_fail == 0 ? 0 : 1;
 }

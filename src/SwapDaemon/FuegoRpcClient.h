@@ -96,10 +96,6 @@ public:
   // Token required by fuegod swap-control RPC (X-Swap-Token / Bearer) when configured.
   void setSwapControlToken(const std::string& token) { m_swapToken = token; }
 
-  // Run wallet optimize/fusion to consolidate dust outputs.
-  // Returns tx_hash + tx_secret_key in TransferResult.
-  bool optimizeWallet(uint64_t threshold, TransferResult& result);
-
   // Body cap in bytes and one wall-clock deadline for the whole exchange.
   void setResponseLimits(uint64_t maxBodyBytes, uint64_t totalTimeoutMs) {
     m_maxResponseBodyBytes = maxBodyBytes;

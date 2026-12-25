@@ -356,21 +356,6 @@ static bool test_note_split_swaps_start_only_on_v11_blocks() {
   return true;
 }
 
-static bool test_new_swaps_are_refused_from_two_pool_lifetimes_before_v11() {
-  std::cout << "[8] New swaps are refused from the wallet-rules margin before v11\n";
-  Logging::LoggerGroup logger;
-  const CryptoNote::Currency mainnet = CryptoNote::CurrencyBuilder(logger).currency();
-  const uint32_t fork = mainnet.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11);
-  CHECK(SwapTxBuilder::newSwapRefusal(mainnet, fork - 180).empty(), "allowed 180 blocks before the fork");
-  const std::string refusal = SwapTxBuilder::newSwapRefusal(mainnet, fork - 179);
-  CHECK(!refusal.empty(), "refused 179 blocks before the fork");
-  CHECK(refusal.find(std::to_string(fork + 1)) != std::string::npos, "the refusal names the first v11 height");
-  CHECK(!SwapTxBuilder::newSwapRefusal(mainnet, fork + 1000).empty(), "refused after the fork");
-  CHECK(SwapTxBuilder::newSwapRefusal(fork - 180).empty() && !SwapTxBuilder::newSwapRefusal(fork - 179).empty(),
-        "the daemon's default-currency overload agrees");
-  return true;
-}
-
 static bool test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow() {
   std::cout << "[9] Persisted refund rebuild decision\n";
   const NodeLookup lookups[] = {NodeLookup::Found, NodeLookup::Missing, NodeLookup::Error};
@@ -419,7 +404,6 @@ int main() {
   test_escrow_spend_outputs_are_notes_above_the_floor();
   test_peer_without_the_note_rule_is_refused_before_funding();
   test_amount_above_the_money_supply_is_not_planned();
-  test_new_swaps_are_refused_from_two_pool_lifetimes_before_v11();
   test_note_split_swaps_start_only_on_v11_blocks();
   test_persisted_refund_is_rebuilt_only_on_a_definite_miss_of_an_unspent_escrow();
   test_escrow_spend_of_several_notes_is_not_built();

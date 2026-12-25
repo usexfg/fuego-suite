@@ -28,13 +28,20 @@
 #include <sstream>
 #include <thread>
 
+static const char* const UNREACHABLE_FEED = "http://127.0.0.1:1";
+
 namespace XfgSwap {
 struct SwapDaemonTestAccess {
   static bool handle(SwapDaemon& daemon, const PeerMessage& message) { return daemon.handlePeerMessage(message); }
+  static bool canStart(SwapDaemon& daemon, SwapPair pair, SwapRole role, std::string* reason, bool refresh) {
+    return daemon.canStartNewSwap(pair, role, reason, refresh);
+  }
   static void registerChain(SwapDaemon& daemon, std::unique_ptr<IChainClient> client) {
     daemon.m_chainRegistry.registerChain(PAIR, std::move(client));
   }
   static void attach(SwapDaemon& daemon, Party& chainAndWallet) {
+    daemon.m_defiLlamaFeed.setBaseUrl(UNREACHABLE_FEED);
+    daemon.m_coinGeckoFeed.setBaseUrl(UNREACHABLE_FEED);
     daemon.m_p2p = std::make_unique<SwapP2P>(0, "127.0.0.1", daemon.m_logger);
     daemon.m_noteEscrow = std::make_unique<NoteEscrowDriver>(chainAndWallet, chainAndWallet, daemon.m_notePorts,
                                                              daemon.m_notePorts, chainAndWallet.logger);
@@ -68,9 +75,23 @@ public:
   }
   uint16_t port = 0;
   uint64_t walletBalance = 100 * COIN;
+  std::vector<std::string> requestsWithout(const std::vector<std::string>& expected) {
+    std::lock_guard<std::mutex> lock(m_requestMutex);
+    std::vector<std::string> others;
+    for (const std::string& request : m_requests)
+      if (std::none_of(expected.begin(), expected.end(),
+                       [&](const std::string& part) { return request.find(part) != std::string::npos; }))
+        others.push_back(request);
+    return others;
+  }
 
 private:
-  std::string reply(const httplib::Request& request) const {
+  std::string reply(const httplib::Request& request) {
+    {
+      std::lock_guard<std::mutex> lock(m_requestMutex);
+      m_requests.push_back(request.path + " " + request.body);
+    }
+    if (request.path == "/gettransactions") return "{\"missed_tx\":[\"x\"],\"txs_as_hex\":[],\"status\":\"OK\"}";
     if (request.body.find("getbalance") != std::string::npos)
       return "{\"jsonrpc\":\"2.0\",\"id\":\"0\",\"result\":{\"available_balance\":" + std::to_string(walletBalance) +
              ",\"locked_amount\":0,\"balance\":" + std::to_string(walletBalance) + ",\"unlocked_balance\":" + std::to_string(walletBalance) + "}}";
@@ -78,6 +99,8 @@ private:
            ",\"block_major_version\":" + std::to_string(m_chain.majorVersion) + ",\"status\":\"OK\"}";
   }
   const FakeChain& m_chain;
+  std::mutex m_requestMutex;
+  std::vector<std::string> m_requests;
   httplib::Server m_server;
   std::thread m_thread;
 };
@@ -390,6 +413,104 @@ static void testJointKeyMessagesAreRefused() {
   check(swap.bob.current().recordVersion() == version, "nothing is written");
 }
 
+static std::string logOf(DaemonParty& party, const std::function<void()>& action) {
+  std::string& text = party.chainAndWallet.logger.text;
+  text.clear();
+  action();
+  return text;
+}
+
+static SwapParams newSwapTerms(const DaemonSwap& swap, SwapRole role) {
+  SwapParams terms{};
+  terms.swapId = "newswap";
+  terms.pair = PAIR;
+  terms.role = role;
+  terms.xfgAmount = SWAP_AMOUNT;
+  terms.ctrAmount = 1000000;
+  terms.amountProtocolVersion = 2;
+  terms.peerEndpoint = swap.aliceInbox.endpoint();
+  return terms;
+}
+
+static void testNewSwapTermsAreChecked() {
+  DaemonSwap swap("terms of a new swap");
+  const auto refusalOf = [&](const SwapParams& terms) {
+    return logOf(swap.bob, [&] {
+      SwapParams copy = terms;
+      check(!swap.bob.daemon->initiate(copy), "the swap does not start");
+    });
+  };
+  const auto refusedFor = [&](const SwapParams& terms, const std::string& reason) {
+    const std::string log = refusalOf(terms);
+    check(log.find(reason) != std::string::npos, "it is refused for: " + reason + ", not: " + log);
+  };
+  const std::string PRICE = "transport: ";
+  const SwapParams seller = newSwapTerms(swap, SwapRole::BOB);
+  const SwapParams buyer = newSwapTerms(swap, SwapRole::ALICE);
+  refusedFor(seller, PRICE);
+  refusedFor(buyer, PRICE);
+
+  SwapParams terms = seller;
+  terms.pair = SwapPair::XMR;
+  refusedFor(terms, "no XMR leg");
+  terms = seller;
+  terms.peerEndpoint.clear();
+  refusedFor(terms, "endpoint");
+  terms = seller;
+  terms.xfgAmount = SWAP_AMOUNT + 1;
+  refusedFor(terms, "swap notes");
+
+  swap.world.chain.majorVersion = 10;
+  refusedFor(seller, "block version 11");
+  refusedFor(buyer, "block version 11");
+  swap.world.chain.majorVersion = 11;
+
+  swap.fuegod.walletBalance = SWAP_AMOUNT;
+  refusedFor(seller, "spendable XFG");
+  swap.fuegod.walletBalance = 0;
+  refusedFor(seller, "spendable XFG 0 ");
+  refusedFor(buyer, PRICE);
+  std::string reason;
+  check(SwapDaemonTestAccess::canStart(*swap.bob.daemon, PAIR, SwapRole::ALICE, &reason, true), "a buyer needs no XFG: " + reason);
+  check(!SwapDaemonTestAccess::canStart(*swap.bob.daemon, PAIR, SwapRole::BOB, &reason, true), "a seller without XFG is refused");
+  check(swap.bob.daemon->database().listSwaps().size() == 1, "no refused swap leaves a record");
+}
+
+static void testAcceptChecksTheTerms() {
+  DaemonSwap swap("terms of an accepted swap");
+  const auto offer = [&](const char* id, uint64_t amount) {
+    SwapParams terms = newSwapTerms(swap, SwapRole::BOB);
+    terms.swapId = id;
+    terms.xfgAmount = amount;
+    Crypto::generate_keys(terms.ourSwapPubKey, terms.ourSwapSecKey);
+    terms.peerSwapPubKey = swap.alice.current().params().ourSwapPubKey;
+    check(swap.bob.daemon->database().saveSwap(SwapStateMachine(terms)), "the offer is stored");
+  };
+  offer("uneven", SWAP_AMOUNT + 1);
+  check(swap.bob.daemon->accept("uneven").warning.find("swap notes") != std::string::npos, "an amount without notes is refused");
+  offer("early", SWAP_AMOUNT);
+  swap.world.chain.majorVersion = 10;
+  check(swap.bob.daemon->accept("early").warning.find("block version 11") != std::string::npos, "a node before v11 is refused");
+}
+
+static void testOldRecordsAreNeverFunded() {
+  DaemonSwap swap("records of the retired escrow");
+  const std::vector<std::string> READS = {"getinfo", "getheight", "gettransactions", "getbalance"};
+  swap.bob.edit([](SwapParams& params) { params.amountProtocolVersion = 1; });
+  const std::string unfunded = logOf(swap.bob, [&] { swap.bob.turn(); });
+  check(unfunded.find("no funded escrow") != std::string::npos, "a record without an escrow id counts as unfunded");
+  swap.bob.edit([](SwapParams& params) {
+    params.amountProtocolVersion = 2;
+    params.escrowTxHash = Crypto::rand<Crypto::Hash>();
+  });
+  const std::string missing = logOf(swap.bob, [&] { swap.bob.turn(); });
+  check(missing.find("no transaction with the recorded escrow id") != std::string::npos, "a missing escrow is reported");
+  check(swap.bob.state() == SwapState::ADAPTOR_KEYS_EXCHANGED, "the record does not advance");
+  check(!NoteEscrowDriver::usesNotes(swap.bob.current().params()), "it does not move to notes");
+  check(swap.world.fundingCalls == 0, "nothing is funded");
+  for (const std::string& request : swap.fuegod.requestsWithout(READS)) check(false, "only reads are expected: " + request);
+}
+
 static size_t noteSpends(const DaemonSwap& swap, bool refunds) {
   size_t count = 0;
   for (const auto& entry : swap.world.chain.spends) count += entry.second.isRefund == refunds;
@@ -545,6 +666,7 @@ int main(int argc, char** argv) {
   const std::map<std::string, std::vector<void (*)()>> parts = {
       {"lock", {testSwapReachesTheLock}},
       {"gates", {testAliceKeepsAnUnfinishedRecord, testLockTermsAreChecked, testFundingWaitsForTheHost, testFundingNoticeNeedsNotes}},
+      {"newswaps", {testNewSwapTermsAreChecked, testAcceptChecksTheTerms, testOldRecordsAreNeverFunded}},
       {"claim", {testClaim}},
       {"spv", {testClaimWithHeaderProofs}},
       {"refund", {testRefundWhenAliceIsGone, testBobStopsOnceHeRefunds}},

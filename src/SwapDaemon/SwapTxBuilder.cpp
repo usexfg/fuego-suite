@@ -125,13 +125,6 @@ bool SwapTxBuilder::buildSignedDirectRefundTx(const SwapParams& params, CryptoNo
 
 uint64_t SwapTxBuilder::minimumFee(size_t outputCount) { return minimumFeeForOutputCount(outputCount); }
 
-std::string SwapTxBuilder::newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
-  if (CryptoNote::walletRulesVersion(currency, nextBlockHeight) < CryptoNote::BLOCK_MAJOR_VERSION_11) return "";
-  return "New swaps are refused: the escrow funding transaction (one exact input, no fee) is valid only before v11, and a "
-         "transaction built now can still be mined at v11, which starts at block height " +
-         std::to_string(currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1);
-}
-
 std::string SwapTxBuilder::noteSplitSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
   const uint32_t firstV11Block = currency.upgradeHeight(CryptoNote::BLOCK_MAJOR_VERSION_11) + 1;
   if (nextBlockHeight >= firstV11Block) return "";
@@ -143,10 +136,6 @@ EscrowFormat SwapTxBuilder::escrowFormatForNewSwap(const CryptoNote::Currency& c
                                                    uint8_t amountProtocolVersion) {
   if (noteSplitSwapRefusal(currency, nextBlockHeight).empty()) return EscrowFormat::NOTE_SPLIT;
   return escrowFormatOfLegacyRecord(amountProtocolVersion);
-}
-
-std::string SwapTxBuilder::newSwapRefusal(uint32_t nextBlockHeight) {
-  return newSwapRefusal(defaultCurrency(), nextBlockHeight);
 }
 
 bool SwapTxBuilder::refundNeedsRebuild(bool persistedMeetsNoteRules, NodeLookup persistedTx, SpentState escrow) {
@@ -238,13 +227,6 @@ bool SwapTxBuilder::janusFillerExpectedAtTip(FuegoRpcClient& rpc, bool& expected
   }
   expected = CryptoNote::funsaSubaddressActivated(tip.blockMajorVersion);
   return true;
-}
-
-bool SwapTxBuilder::addJanusFillerAtChainTip(FuegoRpcClient& rpc, CryptoNote::Transaction& tx,
-                                             const Crypto::SecretKey& txSecret) {
-  bool expected = false;
-  return janusFillerExpectedAtTip(rpc, expected) &&
-         (!expected || CryptoNote::addJanusFillerWhenMissing(tx.extra, txSecret));
 }
 
 bool SwapTxBuilder::cooperativeEscrowTxKey(const SwapParams& params,

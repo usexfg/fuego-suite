@@ -396,11 +396,7 @@ public:
   // Generate a unique swap ID from the current time and random data.
   std::string generateSwapId();
 
-  // Fund the XFG escrow by sending to the Musig2 joint key address.
-  // Computes escrow address from params.escrowPubKey, sends XFG via
-  // wallet RPC, and stores the resulting tx hash in params.
-  // Returns true on success.
-  bool fundEscrow(SwapParams& params);
+  void resumeJointKeyEscrow(SwapStateMachine& sm);
 
   bool processNoteSwap(SwapStateMachine& sm);
   bool advanceNoteClaim(SwapStateMachine& sm);
@@ -450,6 +446,7 @@ public:
   SpentState escrowSpendState(const SwapParams& params);
   // Why new swaps are refused at the node's next block height; empty when allowed.
   std::string newSwapRefusalFromNode();
+  static std::string newSwapTermsRefusal(const SwapParams& params);
   bool refundFundedLeg(SwapStateMachine& sm, uint32_t currentHeight);
 
   // The deterministic claim tx prefix hash — the presig session message

@@ -164,7 +164,6 @@ constexpr const char* kCreateAfkLock = "create_afk_lock";
 constexpr const char* kClaimAfkSwap = "claim_afk_swap";
 constexpr const char* kFundSwapNotes = "fund_swap_notes";
 constexpr const char* kAuntPolFee = "auntpol_fee";
-constexpr const char* kOptimize = "optimize";
 }
 
 constexpr const char* kDaemonHttpPaths[] = {
@@ -179,7 +178,7 @@ constexpr const char* kDaemonJsonRpcMethods[] = {
 constexpr const char* kWalletJsonRpcMethods[] = {
     WalletJsonRpc::kTransfer, WalletJsonRpc::kGetBalance, WalletJsonRpc::kGetAddress,
     WalletJsonRpc::kGetTransfers, WalletJsonRpc::kCreateAfkLock, WalletJsonRpc::kClaimAfkSwap,
-    WalletJsonRpc::kFundSwapNotes, WalletJsonRpc::kAuntPolFee, WalletJsonRpc::kOptimize};
+    WalletJsonRpc::kFundSwapNotes, WalletJsonRpc::kAuntPolFee};
 
 // The wallet RPC answers a JSON-RPC envelope: {"result": {"available_balance": N, ...}}.
 // available_balance is the unlocked, spendable amount; locked and pending coins are excluded

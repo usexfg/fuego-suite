@@ -104,13 +104,6 @@ public:
   // network fee back to our swap key, signed with a plain Schnorr signature.
   static bool buildSignedDirectRefundTx(const SwapParams& params, CryptoNote::Transaction& tx);
 
-  // Empty when new swaps may start with the next block at `nextBlockHeight`;
-  // otherwise the reason, naming the first v11 height. Funding is valid only
-  // before v11, and a transaction built now can be mined up to two pool
-  // lifetimes later, so the refusal starts that early (walletRulesVersion).
-  static std::string newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
-  static std::string newSwapRefusal(uint32_t nextBlockHeight);
-
   // A note-split escrow needs the note refund input, which only a v11 block accepts:
   // "" when the next block is a v11 block, else why not.
   static std::string noteSplitSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight);
@@ -132,8 +125,6 @@ public:
   // F8: once the daemon's tip block is v11, a key-input tx carries the filler
   // 0x09 janus base of its tx secret. Fails if the daemon cannot be asked.
   static bool janusFillerExpectedAtTip(FuegoRpcClient& rpc, bool& expected);
-  static bool addJanusFillerAtChainTip(FuegoRpcClient& rpc, CryptoNote::Transaction& tx,
-                                       const Crypto::SecretKey& txSecret);
 
   // Tx key of a cooperative escrow spend: H_s(domain || 8ab*G || escrow key ||
   // destination). Both parties derive it from their own per-swap secret and the

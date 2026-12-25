@@ -14,6 +14,7 @@ Assumptions:
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | `FuegoRpcClient`: one table of node and wallet RPC names (`FuegoRpcWire.h`); HTTP replies read to their length under one deadline, 16 MiB cap; wallet balance from `getbalance`, address from `get_address`; wallet host and credentials set in the `SwapDaemon` constructor; `outputIndex` is the position in the transaction, the lookup returns `unlockTime` and checks the hash; `getTransactionGlobalIndexes`, `getConfirmedOutgoingTransfers` | Claude Opus 5.6 | 2026-12-25 | DONE |
+| 2 | `SwapTimelock`: XFG blocks count at 160 s, UTXO blocks at twice the catalog maximum; margin = max(3600 s, counterparty confirmations at the slowest interval + 10 XFG blocks); automatic windows for both chains in `initiate`; constants for lock depth, urgent claim, attempt expiry and setup allowance | Claude Opus 5.6 | 2026-12-25 | DONE |
 <!--rows-->
 
 | Gate | Status | Signed |
@@ -21,6 +22,9 @@ Assumptions:
 | Task 1: build, tests | PASS. Full suite 105 of 105; `test_http_post` 56 checks, `test_rpc_method_names` 28 checks | Claude Opus 5.6, 2026-12-25 |
 | Task 1: mutation | 7 of 7 caught (unlock time dropped, wrong output position, hash not compared, wrong balance method, incoming transfers kept, wrong wallet method name, wallet host not set in the constructor) | Claude Opus 5.6, 2026-12-25 |
 | Task 1: not proven | Not run against a live fuegod or fire_wallet; the live script is task 10 | Claude Opus 5.6, 2026-12-25 |
+| Task 2: build, tests | PASS. Full suite 106 of 106; `test_swap_timelock_windows` 44 checks (BTC 505, BCH 505, LTC 270, ETH 180, SOL 180) | Claude Opus 5.6, 2026-12-25 |
+| Task 2: mutation | 5 of 5 caught (UTXO time not doubled, XFG at 480 s, margin fixed at one hour, no setup allowance, no 180 block floor) | Claude Opus 5.6, 2026-12-25 |
+| Task 2: not proven | Block-time bounds are catalog values, not measured on the live chains | Claude Opus 5.6, 2026-12-25 |
 <!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

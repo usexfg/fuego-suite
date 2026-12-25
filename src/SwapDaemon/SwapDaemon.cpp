@@ -1001,6 +1001,10 @@ bool SwapDaemon::preparePeerIdentity(SwapParams& params) {
   return true;
 }
 
+static uint32_t requiredCounterpartyConfirmations(const SwapParams& params) {
+  return params.requiredConfirmations ? params.requiredConfirmations : 6;
+}
+
 bool SwapDaemon::initiate(SwapParams& params) {
   const auto* amountDescriptor = swapPairDescriptor(params.pair);
   if (!amountDescriptor || params.xfgAmount == 0 || params.ctrAmount == 0 ||
@@ -1086,11 +1090,6 @@ bool SwapDaemon::initiate(SwapParams& params) {
     return false;
   }
 
-  // Set default XFG timeout (cooperative refund window: ~1 day)
-  if (params.xfgTimeoutHeight == 0) {
-    params.xfgTimeoutHeight = currentHeight + 180;
-  }
-
   // Timelock ordering: wall-clock comparison with per-chain block times.
   // XFG refund window must outlast the counterparty timeout by >= safety margin.
   {
@@ -1098,7 +1097,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
     uint64_t ctrCurrentHeight = 0;
     bool ctrHeightOk = client && client->getCurrentHeight(ctrCurrentHeight) && ctrCurrentHeight > 0;
 
-    if (params.xfgTimeoutHeight <= currentHeight) {
+    if (params.xfgTimeoutHeight != 0 && params.xfgTimeoutHeight <= currentHeight) {
       m_logger(Logging::ERROR) << "XFG timeout must be above the current height";
       return false;
     }
@@ -1110,38 +1109,22 @@ bool SwapDaemon::initiate(SwapParams& params) {
         << swapPairToString(params.pair);
       return false;
     }
-    const uint64_t confirmations = params.requiredConfirmations
-        ? params.requiredConfirmations : 6;
+    const uint64_t confirmations = requiredCounterpartyConfirmations(params);
     const uint64_t maxUint64 = std::numeric_limits<uint64_t>::max();
-    uint64_t minimumCtrBlocks = 0;
-    if (!minimumCounterpartyWindowBlocks(
-            params.pair, confirmations, minimumCtrBlocks)) {
-      m_logger(Logging::ERROR) << "Invalid counterparty claim-runway calculation";
-      return false;
-    }
-
     if (params.ctrTimeoutBlock == 0) {
       // Caller didn't specify a CTR timeout — auto-derive a safe one.
-      // Start with 50% of the XFG window using the slow timing bound, then
-      // raise it if needed to preserve a full claim runway at the fast bound.
-      // The subsequent ordering check rejects catalogs whose bounds cannot
-      // satisfy both sides of the invariant.
+      // The window covers the claim's confirmations, its runway and the time the two
+      // daemons need to set the swap up before Alice locks.
       if (!ctrHeightOk) {
         m_logger(Logging::ERROR)
           << "ctrTimeoutBlock not set and counterparty chain height unavailable — cannot auto-derive";
         return false;
       }
-      const uint64_t xfgBlocks =
-          static_cast<uint64_t>(params.xfgTimeoutHeight) - currentHeight;
-      const uint64_t xfgBlockMs =
-          CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
-      if (xfgBlockMs == 0 || xfgBlocks > maxUint64 / xfgBlockMs) {
-        m_logger(Logging::ERROR) << "XFG timeout calculation overflow";
+      uint64_t ctrBlocks = 0;
+      if (!automaticCounterpartyWindowBlocks(params.pair, confirmations, ctrBlocks)) {
+        m_logger(Logging::ERROR) << "Cannot derive a counterparty timeout window";
         return false;
       }
-      const uint64_t ctrWindowMs = (xfgBlocks * xfgBlockMs) / 2;
-      uint64_t ctrBlocks = ctrWindowMs / maxCtrBlockMs;
-      ctrBlocks = std::max<uint64_t>(ctrBlocks, minimumCtrBlocks);
       if (ctrCurrentHeight > maxUint64 - ctrBlocks) {
         m_logger(Logging::ERROR) << "Counterparty timeout height overflow";
         return false;
@@ -1160,19 +1143,28 @@ bool SwapDaemon::initiate(SwapParams& params) {
         << "Cannot query counterparty chain height — refusing initiate (timelock check required)";
       return false;
     }
-    if (ctrCurrentHeight > maxUint64 - minimumCtrBlocks ||
-        params.ctrTimeoutBlock < ctrCurrentHeight + minimumCtrBlocks) {
+    if (!counterpartyWindowSufficient(params.pair, confirmations, ctrCurrentHeight, params.ctrTimeoutBlock)) {
       m_logger(Logging::ERROR)
         << "Counterparty timeout leaves less than the required confirmations plus 1h claim runway";
       return false;
     }
+    if (params.xfgTimeoutHeight == 0) {
+      uint64_t xfgBlocks = 0;
+      if (!automaticXfgWindowBlocks(params.pair, confirmations, params.ctrTimeoutBlock - ctrCurrentHeight, xfgBlocks) ||
+          xfgBlocks > std::numeric_limits<uint32_t>::max() - currentHeight) {
+        m_logger(Logging::ERROR) << "Cannot derive an XFG refund height for this counterparty timeout";
+        return false;
+      }
+      params.xfgTimeoutHeight = currentHeight + static_cast<uint32_t>(xfgBlocks);
+    }
+    const uint64_t marginSec = timelockMarginSec(params.pair, confirmations);
     if (!timelockOrderingOk(params.pair, currentHeight, params.xfgTimeoutHeight,
-                             ctrCurrentHeight, params.ctrTimeoutBlock)) {
+                             ctrCurrentHeight, params.ctrTimeoutBlock, marginSec)) {
       m_logger(Logging::ERROR)
         << "Timelock ordering violation: XFG window ("
         << (params.xfgTimeoutHeight - currentHeight) << " blocks) must outlast "
         << swapPairToString(params.pair) << " timeout by >= "
-        << (DEFAULT_SAFETY_MARGIN_SEC / 3600) << "h in wall-clock";
+        << marginSec << " s in wall-clock";
       return false;
     }
   }
@@ -1409,7 +1401,8 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
       return {false, msg};
     }
     if (!timelockOrderingOk(params.pair, currentHeight, params.xfgTimeoutHeight,
-                             ctrCurrentHeight, params.ctrTimeoutBlock)) {
+                             ctrCurrentHeight, params.ctrTimeoutBlock,
+                             timelockMarginSec(params.pair, requiredCounterpartyConfirmations(params)))) {
       const std::string msg = "Timelock ordering violation: XFG window must outlast counterparty timeout";
       m_logger(Logging::ERROR) << msg;
       return {false, msg};

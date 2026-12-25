@@ -1070,6 +1070,12 @@ target_compile_definitions(test_rpc_method_names PRIVATE FUEGO_SOURCE_DIR="${CMA
 target_link_libraries(test_rpc_method_names PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# SwapDaemon test: swap windows, margins and lock-depth constants
+add_executable(test_swap_timelock_windows
+    SwapDaemon/tests/test_swap_timelock_windows.cpp)
+target_link_libraries(test_swap_timelock_windows PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon unit test: DeFiLlama /prices/current parser (canned bodies)
 add_executable(test_defillama_feed
     SwapDaemon/tests/test_defillama_feed.cpp)
@@ -1330,6 +1336,7 @@ set(_TEST_DAEMON_TARGETS
     test_funding_gates
     test_http_post
     test_rpc_method_names
+    test_swap_timelock_windows
     test_pyth_feed
     test_swap_hashlock
     test_sol_htlc_address

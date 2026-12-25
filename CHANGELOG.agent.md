@@ -2,7 +2,7 @@
 
 **Started**: 2026-12-25
 **Agent**: Claude Sonnet 5.6 (Thread FB)
-**Status**: IN PROGRESS (local commits, not pushed)
+**Status**: DONE (local commits, not pushed)
 **Owner decision**: 2026-12-25, beef is sirloin only, eggs return, the reference moves only when energy and food are both fresh, miners get a price fetcher that is not a project server.
 
 Consensus changes: seven basket items and new weights; the re-base gate; the built-in template carries the vote from v11.
@@ -18,7 +18,15 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | F | Packaging of fci-oracle removed by H (release.yml, Makefile, .gitignore restored) | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | H | set_fci and show_fci console commands, per-item dates and expiry, daily reminder; fetcher not offered | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 
+| Gate | Result | Sign-off |
+|---|---|---|
+| Build compiles | full ninja build, exit 0 | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Tests pass | ctest 103/103 (three live-network or argument tests excluded), core_tests 2606/2606, fci-oracle go vet and go test | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| All tasks done | A to H, independent review still to come | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+
+
 ---
+
 ## FCI guardian findings on the beef change
 
 **Started**: 2026-12-25

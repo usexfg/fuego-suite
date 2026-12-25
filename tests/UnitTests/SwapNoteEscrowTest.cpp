@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "SwapDaemon/SwapFee.h"
 #include "SwapDaemon/SwapNoteEscrow.h"
 #include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/Currency.h"
@@ -413,6 +414,45 @@ void testSignerRefusesTorsionNoncesAndSigningBeforeReveal() {
 
 }  // namespace
 
+void testFeeNotesHoldTheWholeFeeAndTheNetworkFee() {
+  const uint64_t networkFee = CryptoNote::parameters::MINIMUM_FEE_8KH;
+  size_t sizes = 0, wrong = 0, mostNotes = 0;
+  for (uint64_t scale = 1; scale <= maxSwapAmount(); scale *= 10) {
+    for (uint64_t digits = 1; digits < 100; ++digits) {
+      const uint64_t amount = digits * scale;
+      if (amount < 30000 || amount > maxSwapAmount() || amount % SWAP_NOTE_UNIT != 0) continue;
+      ++sizes;
+      const uint64_t fee = swapProtocolFee(amount);
+      std::vector<uint64_t> notes;
+      uint64_t total = 0;
+      if (planSwapFeeNotes(fee, networkFee, notes)) {
+        for (uint64_t note : notes) total += note;
+      }
+      mostNotes = std::max(mostNotes, notes.size());
+      if (fee * 50 != amount || total < fee + networkFee || total >= fee + networkFee + SWAP_NOTE_UNIT) ++wrong;
+    }
+  }
+  CHECK(sizes > 400);
+  CHECK(wrong == 0);
+  CHECK(mostNotes <= MAX_SWAP_NOTES);
+  Crypto::Hash binding{};
+  binding.data[0] = 1;
+  CHECK(!same(swapFeeNoteBinding(binding), binding));
+  Crypto::EllipticCurvePoint shared{};
+  shared.data[0] = 7;
+  uint32_t lowest = UINT32_MAX, highest = 0;
+  for (uint32_t swap = 0; swap < 2000; ++swap) {
+    std::memcpy(binding.data, &swap, sizeof(swap));
+    const uint32_t due = swapFeeSendHeight(shared, binding, 1000, 2000);
+    lowest = std::min(lowest, due);
+    highest = std::max(highest, due);
+  }
+  CHECK(lowest == 1001 && highest == 1024);
+  CHECK(swapFeeSendHeight(shared, binding, 1000, 1061) == 1001);
+  CHECK(swapFeeSendHeight(shared, binding, 1000, 1060) == 1000);
+  CHECK(swapFeeSendHeight(shared, binding, 1000, 900) == 1000);
+}
+
 void testClaimPaysWhatTheWalletPaysForTheSameAmount() {
   Logging::ConsoleLogger logger(Logging::ERROR);
   const CryptoNote::Currency currency = CryptoNote::CurrencyBuilder(logger).currency();
@@ -494,6 +534,7 @@ int main() {
   testClaimIsCutLikeAPaymentAndItsChange();
   testClaimPaysWhatTheWalletPaysForTheSameAmount();
   testNotePlanning();
+  testFeeNotesHoldTheWholeFeeAndTheNetworkFee();
   testAliceRefusesBadNoteTerms();
   testNoteKeyCommitsToTheRefundScheme();
   testSignerEnforcesCommitThenRevealThenSingleUse();

@@ -9086,3 +9086,9 @@ Start date: 2026-12-24
 | F4 | An Ethereum refund's nonce, fees and hash are saved before the transaction is sent, and nothing is sent if they cannot be saved. A daemon that stops during the send finds the pending refund by that record and replaces it at its nonce, instead of queuing another behind it | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
 | F5 | At the payment search, a place that falls free in a full queue of one address is drawn among the ids turned away, one chance per id however fast it asks, so an id that keeps asking is served beside any number of others there. Same limit, no loopback exemption. The turn rule moved to Rpc/ScanTurns.h with its own tests | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
 | F6 | The swap end-to-end binary was compiled without the HTTPS definition of the HTTP library that its libraries are built with, giving two layouts of the same classes in one program. The daemon was not affected: all its files have the definition | Claude Sonnet 5.6 (Thread SE) | 2026-12-24 | DONE |
+
+## Swap fee paid only on completion, round 6
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| G1 | Spec sections 1-5 and 8; fee-note split, bindings, send height, fee transaction skeleton | Claude Sonnet 5.6 (Thread SE) | 2026-12-25 | DONE |

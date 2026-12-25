@@ -168,4 +168,21 @@ bool makeNoteRingTerms(const Crypto::Hash& prefixHash, const SwapNoteRingMembers
 bool buildSwapRefund(const std::vector<SwapNote>& notes, const Crypto::SecretKey& refundSecret,
                      const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx);
 
+constexpr uint32_t SWAP_FEE_SEND_WINDOW_BLOCKS = 24;
+constexpr uint32_t SWAP_FEE_SEND_MARGIN_BLOCKS = 60;
+
+bool planSwapFeeNotes(uint64_t protocolFee, uint64_t networkFee, std::vector<uint64_t>& amounts);
+Crypto::Hash swapFeeNoteBinding(const Crypto::Hash& binding);
+Crypto::Hash swapFeeTagBinding(const Crypto::EllipticCurvePoint& sharedPoint, const Crypto::Hash& binding);
+uint32_t swapFeeSendHeight(const Crypto::EllipticCurvePoint& sharedPoint, const Crypto::Hash& binding,
+                           uint32_t secretHeight, uint32_t refundHeight);
+// Spends every fee note and pays `protocolFee` through tag 0x1D; no outputs.
+bool buildSwapFeeSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
+                          uint64_t protocolFee, uint64_t networkFee, const Crypto::Hash& tagBinding,
+                          CryptoNote::Transaction& tx, Crypto::Hash& prefixHash);
+bool buildSwapFeeReturnSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
+                                const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx,
+                                Crypto::Hash& prefixHash);
+bool swapFeeNotesVerify(const CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings);
+
 }  // namespace XfgSwap

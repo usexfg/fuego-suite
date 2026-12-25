@@ -28,6 +28,10 @@ const char REFUND_KEY_DOMAIN[] = "fuego-swap-refund-key-v1";
 const char CLAIM_TXKEY_DOMAIN[] = "fuego-swap-note-claim-txkey-v2";
 const char CLAIM_CUT_DOMAIN[] = "fuego-swap-note-claim-cut-v1";
 
+const char FEE_NOTE_DOMAIN[] = "fuego-swap-fee-note-v1";
+const char FEE_TAG_DOMAIN[] = "fuego-swap-fee-tag-v1";
+const char FEE_DELAY_DOMAIN[] = "fuego-swap-fee-delay-v1";
+
 void append(std::vector<uint8_t>& out, const void* data, size_t size) {
   const uint8_t* bytes = static_cast<const uint8_t*>(data);
   out.insert(out.end(), bytes, bytes + size);
@@ -558,6 +562,113 @@ bool buildSwapRefund(const std::vector<SwapNote>& notes, const Crypto::SecretKey
   tx.signatures.assign(notes.size(), std::vector<Crypto::Signature>(1));
   for (size_t i = 0; i < notes.size(); ++i) {
     Crypto::generate_signature(prefixHash, refundPublic, refundSecret, tx.signatures[i][0]);
+  }
+  return true;
+}
+
+bool planSwapFeeNotes(uint64_t protocolFee, uint64_t networkFee, std::vector<uint64_t>& amounts) {
+  amounts.clear();
+  if (protocolFee == 0 || protocolFee > maxSwapAmount() || networkFee > maxSwapAmount()) return false;
+  const uint64_t total = (protocolFee + networkFee + SWAP_NOTE_UNIT - 1) / SWAP_NOTE_UNIT * SWAP_NOTE_UNIT;
+  return planSwapNotes(total, amounts);
+}
+
+Crypto::Hash swapFeeNoteBinding(const Crypto::Hash& binding) {
+  std::vector<uint8_t> preimage;
+  append(preimage, FEE_NOTE_DOMAIN, sizeof(FEE_NOTE_DOMAIN) - 1);
+  append(preimage, &binding, sizeof(binding));
+  return Crypto::cn_fast_hash(preimage.data(), preimage.size());
+}
+
+namespace {
+
+Crypto::Hash sharedSwapHash(const char* domain, size_t domainSize, const Crypto::EllipticCurvePoint& sharedPoint,
+                            const Crypto::Hash& binding) {
+  std::vector<uint8_t> preimage;
+  append(preimage, domain, domainSize);
+  append(preimage, &sharedPoint, sizeof(sharedPoint));
+  append(preimage, &binding, sizeof(binding));
+  const Crypto::Hash hash = Crypto::cn_fast_hash(preimage.data(), preimage.size());
+  OPENSSL_cleanse(preimage.data(), preimage.size());
+  return hash;
+}
+
+bool feeNoteInputs(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
+                   CryptoNote::Transaction& tx, uint64_t& total) {
+  if (notes.empty() || notes.size() > MAX_SWAP_NOTES || rings.size() != notes.size()) return false;
+  tx = CryptoNote::Transaction{};
+  tx.version = CryptoNote::TRANSACTION_VERSION_1;
+  tx.unlockTime = 0;
+  total = 0;
+  for (size_t i = 0; i < notes.size(); ++i) {
+    if (!notes[i].imagesKnown) return false;
+    CryptoNote::KeyInput input;
+    input.amount = notes[i].terms.amount;
+    input.outputIndexes = CryptoNote::absolute_output_offsets_to_relative(rings[i].globalIndices);
+    input.keyImage = notes[i].keyImage;
+    tx.inputs.push_back(input);
+    total += notes[i].terms.amount;
+  }
+  return true;
+}
+
+void finishFeeNoteSkeleton(const std::vector<SwapNoteRingMembers>& rings, CryptoNote::Transaction& tx,
+                           Crypto::Hash& prefixHash) {
+  tx.signatures.clear();
+  for (const SwapNoteRingMembers& ring : rings) tx.signatures.emplace_back(ring.keys.size(), Crypto::Signature{});
+  prefixHash = prefixHashOf(tx);
+}
+
+}  // namespace
+
+Crypto::Hash swapFeeTagBinding(const Crypto::EllipticCurvePoint& sharedPoint, const Crypto::Hash& binding) {
+  return sharedSwapHash(FEE_TAG_DOMAIN, sizeof(FEE_TAG_DOMAIN) - 1, sharedPoint, binding);
+}
+
+uint32_t swapFeeSendHeight(const Crypto::EllipticCurvePoint& sharedPoint, const Crypto::Hash& binding,
+                           uint32_t secretHeight, uint32_t refundHeight) {
+  const Crypto::Hash draw = sharedSwapHash(FEE_DELAY_DOMAIN, sizeof(FEE_DELAY_DOMAIN) - 1, sharedPoint, binding);
+  uint64_t value = 0;
+  for (size_t i = 0; i < sizeof(value); ++i) value |= static_cast<uint64_t>(draw.data[i]) << (8 * i);
+  const uint32_t delayed = secretHeight + 1 + static_cast<uint32_t>(value % SWAP_FEE_SEND_WINDOW_BLOCKS);
+  const uint32_t latest = refundHeight > SWAP_FEE_SEND_MARGIN_BLOCKS ? refundHeight - SWAP_FEE_SEND_MARGIN_BLOCKS : 0;
+  return std::max(secretHeight, std::min(delayed, latest));
+}
+
+bool buildSwapFeeSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
+                          uint64_t protocolFee, uint64_t networkFee, const Crypto::Hash& tagBinding,
+                          CryptoNote::Transaction& tx, Crypto::Hash& prefixHash) {
+  uint64_t total = 0;
+  if (!feeNoteInputs(notes, rings, tx, total) || protocolFee == 0 || total < protocolFee ||
+      total - protocolFee < networkFee || !CryptoNote::addAuntPolFeeToExtra(tx.extra, protocolFee, tagBinding))
+    return false;
+  finishFeeNoteSkeleton(rings, tx, prefixHash);
+  return true;
+}
+
+bool buildSwapFeeReturnSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
+                                const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx,
+                                Crypto::Hash& prefixHash) {
+  uint64_t total = 0;
+  std::vector<uint64_t> amounts;
+  if (!feeNoteInputs(notes, rings, tx, total) || !planSwapPayout(total, minimumFee, amounts) ||
+      !finishPayoutTransaction(tx, amounts, payout, payout.janusFiller))
+    return false;
+  finishFeeNoteSkeleton(rings, tx, prefixHash);
+  return true;
+}
+
+bool swapFeeNotesVerify(const CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings) {
+  if (tx.inputs.empty() || tx.inputs.size() != rings.size() || tx.signatures.size() != rings.size()) return false;
+  const Crypto::Hash prefixHash = prefixHashOf(tx);
+  for (size_t i = 0; i < rings.size(); ++i) {
+    if (tx.inputs[i].type() != typeid(CryptoNote::KeyInput) || tx.signatures[i].size() != rings[i].keys.size())
+      return false;
+    std::vector<const Crypto::PublicKey*> keys;
+    for (const Crypto::PublicKey& key : rings[i].keys) keys.push_back(&key);
+    if (!Crypto::check_ring_signature(prefixHash, boost::get<CryptoNote::KeyInput>(tx.inputs[i]).keyImage, keys.data(),
+                                      keys.size(), tx.signatures[i].data()))
+      return false;
   }
   return true;
 }

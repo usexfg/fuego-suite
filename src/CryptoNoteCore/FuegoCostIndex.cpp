@@ -52,6 +52,8 @@ static_assert(parameters::FCI_WEIGHT_POWER + parameters::FCI_WEIGHT_GAS +
                   parameters::FCI_WEIGHT_RICE + parameters::FCI_WEIGHT_MILK +
                   parameters::FCI_WEIGHT_BREAD + parameters::FCI_WEIGHT_BEEF == 100,
               "FCI weights must total 100");
+static_assert(parameters::FCI_INDEX_SCALE == 100,
+              "FCI index par must equal the weight total");
 static_assert(parameters::FCI_EPOCHS_PER_QUARTER > 0,
               "FCI quarter must include at least one epoch");
 static_assert(parameters::FCI_MIN_FRESH_QUORUM > 0 &&

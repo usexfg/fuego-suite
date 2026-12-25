@@ -15,6 +15,7 @@ Consensus changes: coinbase votes count from the first v11 block; the index and 
 | 4 | F4 oracle beef prices from a shared month | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | 5 | F5 oracle file read as USD | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | 6 | F6 and F7 documents and config comment | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 7 | `static_assert` that index par equals the weight total; native and emulated 128-bit builds of `FuegoCostIndex.cpp` compared on 200,000 baskets: identical | Claude Opus 5.6 | 2026-12-25 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|

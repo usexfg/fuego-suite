@@ -3116,6 +3116,7 @@ TEST_F(SwapNoteScenario, M4AFeeDroppedByAReorgIsSentAgainAndCountedOnce) {
   Crypto::Hash blockId;
   uint32_t paidAt = 0;
   ASSERT_TRUE(core_().getBlockContainingTx(getObjectHash(fee), blockId, paidAt));
+  for (Party* party : {&alice, &bob}) tick(*party, swapId);
   ASSERT_TRUE(core_().rollback_chain_to(paidAt - 1));
   EXPECT_EQ(collected, feesCollected());
   restartEveryTurn = true;

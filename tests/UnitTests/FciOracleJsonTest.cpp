@@ -13,6 +13,12 @@
 #include <iterator>
 #include <memory>
 #include <filesystem>
+#include <future>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <fstream>
 #include <string>
 #include <thread>
@@ -685,3 +691,39 @@ TEST(FciRateTest, ADateOneDayAheadOfUtcIsAcceptedAndTwoAreNot) {
   daemon.now = now;
   EXPECT_EQ(0x10, daemon.source->vote().present_mask);
 }
+
+TEST(FciSetPricesTest, SetDoesNotReviveAPriceOrRateWithABadDate) {
+  writeOracle("fci_bad_date.json", R"({"beef": 30, "beef_date": "2020-1-1", "gas": 5,
+      "gas_start": 5, "usd_rate": 0.01, "usd_rate_start": 0.01, "usd_rate_date": "01.01.2020",
+      "beef_start": 30})");
+  Daemon daemon("fci_bad_date.json", {}, false);
+  ASSERT_TRUE(daemon.set({"milk=4.50", "milk_start=4.50"})) << daemon.message;
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+  EXPECT_NE(std::string::npos, daemon.file().find("\"beef_date\": \"2020-1-1\""));
+  EXPECT_NE(std::string::npos, daemon.file().find("\"usd_rate_date\": \"01.01.2020\""));
+
+  ASSERT_TRUE(daemon.set({"usd_rate=0.01"}));
+  EXPECT_EQ(0x12, daemon.source->vote().present_mask) << "beef still has its bad date";
+  ASSERT_TRUE(daemon.set({"beef=30"}));
+  EXPECT_EQ(0x52, daemon.source->vote().present_mask);
+}
+
+#ifndef _WIN32
+TEST(FciSetPricesTest, AFifoAsPriceFileIsRefusedWithoutBlocking) {
+  const std::string path = ::testing::TempDir() + "fci_fifo.json";
+  std::filesystem::remove_all(path);
+  ASSERT_EQ(0, mkfifo(path.c_str(), 0600));
+  Daemon daemon("fci_fifo.json", {}, false);
+  auto call = std::async(std::launch::async, [&] { return daemon.set({"gas=4.10"}); });
+  const bool returned = call.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  if (!returned) {
+    const int writer = ::open(path.c_str(), O_WRONLY | O_NONBLOCK);
+    if (writer >= 0) ::close(writer);
+  }
+  EXPECT_TRUE(returned);
+  EXPECT_FALSE(call.get());
+  EXPECT_NE(std::string::npos, daemon.message.find("is not a regular file")) << daemon.message;
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+  std::filesystem::remove(path);
+}
+#endif

@@ -22,6 +22,12 @@
 #include <set>
 #include <sstream>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "Common/JsonValue.h"
 #include "CryptoNoteConfig.h"
 
@@ -96,10 +102,14 @@ int64_t daysFromCivil(int64_t year, unsigned month, unsigned day) {
 }
 
 std::string formatDate(std::time_t time) {
-  const std::tm* utc = std::gmtime(&time);
-  if (!utc) return std::string();
+  std::tm utc{};
+#ifdef _WIN32
+  if (gmtime_s(&utc, &time) != 0) return std::string();
+#else
+  if (!gmtime_r(&time, &utc)) return std::string();
+#endif
   char text[16];
-  std::strftime(text, sizeof(text), "%Y-%m-%d", utc);
+  std::strftime(text, sizeof(text), "%Y-%m-%d", &utc);
   return text;
 }
 
@@ -282,14 +292,46 @@ FciVoteSource::Loaded FciVoteSource::load(const PriceFile& file, std::time_t mod
 }
 
 bool FciVoteSource::readContent(std::string& content, std::string& problem) const {
+  content.assign(MAX_ORACLE_BYTES + 1, '\0');
+  size_t length = 0;
+#ifdef _WIN32
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(m_path, error)) {
+    problem = "is not a regular file";
+    return false;
+  }
   std::ifstream file(m_path, std::ios::binary);
   if (!file) {
     problem = "cannot be read";
     return false;
   }
-  content.assign(MAX_ORACLE_BYTES + 1, '\0');
   file.read(&content[0], content.size());
-  content.resize(static_cast<size_t>(file.gcount()));
+  length = static_cast<size_t>(file.gcount());
+#else
+  // Non-blocking, so that a FIFO cannot hold the lock that block templates need.
+  const int descriptor = ::open(m_path.c_str(), O_RDONLY | O_NONBLOCK);
+  if (descriptor < 0) {
+    problem = "cannot be read";
+    return false;
+  }
+  struct stat status;
+  if (::fstat(descriptor, &status) != 0 || !S_ISREG(status.st_mode)) {
+    ::close(descriptor);
+    problem = "is not a regular file";
+    return false;
+  }
+  ssize_t got = 0;
+  while (length < content.size() &&
+         (got = ::read(descriptor, &content[length], content.size() - length)) > 0) {
+    length += static_cast<size_t>(got);
+  }
+  ::close(descriptor);
+  if (got < 0) {
+    problem = "cannot be read";
+    return false;
+  }
+#endif
+  content.resize(length);
   if (content.size() > MAX_ORACLE_BYTES) {
     problem = "is larger than 64 KiB";
     return false;
@@ -314,7 +356,7 @@ void FciVoteSource::reloadChangedFile() {
   if (m_seen == signature) return;
 
   std::string content, problem;
-  if (!readContent(content, problem) && problem == "cannot be read") {
+  if (!readContent(content, problem) && problem != "is larger than 64 KiB") {
     reportUnusableFile(problem);
     return;
   }
@@ -464,18 +506,13 @@ bool FciVoteSource::writeFile(const PriceFile& file, std::string& problem) const
   };
   number("usd_rate", file.inputs.usdRate);
   number("usd_rate_start", file.inputs.usdRateStart);
-  std::time_t rateDated;
-  if (file.rateDate && parseDate(*file.rateDate, rateDated)) {
-    member("usd_rate_date", "\"" + *file.rateDate + "\"");
-  }
+  // A date that does not parse is written back as it was, so its price stays unvoted.
+  if (file.rateDate) member("usd_rate_date", "\"" + *file.rateDate + "\"");
   for (size_t i = 0; i < ITEMS.size(); ++i) {
     const std::string item = ITEMS[i].key;
     number(item, file.inputs.now[i]);
     number(item + "_start", file.inputs.start[i]);
-    std::time_t parsed;
-    if (file.dates[i] && parseDate(*file.dates[i], parsed)) {
-      member(item + "_date", "\"" + *file.dates[i] + "\"");
-    }
+    if (file.dates[i]) member(item + "_date", "\"" + *file.dates[i] + "\"");
   }
   out << "\n}\n";
 

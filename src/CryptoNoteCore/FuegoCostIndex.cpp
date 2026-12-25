@@ -156,7 +156,7 @@ uint32_t FuegoCostIndex::trimmedMedian(std::vector<uint32_t> values) {
 FuegoCostIndex::Fraction FuegoCostIndex::exactIndex() const {
   // Each category contributes price/baseline, so the unit of a vote cancels
   // against the unit of its baseline. That is what lets power sit on a
-  // milli-USD grid while the other five sit on a cent grid without the index
+  // milli-USD grid while the other six sit on a cent grid without the index
   // needing to know the difference.
   Fraction index{0, 1};
   for (size_t i = 0; i < COMMODITY_COUNT; ++i)

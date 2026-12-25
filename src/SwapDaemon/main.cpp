@@ -138,7 +138,9 @@ void printUsage() {
     "  initiate <pair> <xfg_amount> <ctr_amount> <peer>  -- start a swap\n"
     "  accept <swap_id>                                    -- accept incoming swap\n"
     "  status [swap_id]                                    -- show swap(s) status\n"
-    "  refund <swap_id>                                    -- force refund (if timeout elapsed)\n"
+    "  refund <swap_id> [--ctr-claim-lost]                 -- force refund (if timeout elapsed)\n"
+    "       --ctr-claim-lost: refund the XFG notes although our counterparty claim was sent;\n"
+    "       refused unless that claim is unconfirmed after the counterparty timeout\n"
     "  list                                                -- list all swaps\n"
     "  check-timeouts                                      -- scan and refund expired swaps\n"
     "\n"
@@ -797,11 +799,16 @@ int main(int argc, char* argv[]) {
 
     } else if (command == "refund") {
       if (argIdx >= argc) {
-        std::cerr << "Usage: xfg-swapd refund <swap_id>" << std::endl;
+        std::cerr << "Usage: xfg-swapd refund <swap_id> [--ctr-claim-lost]" << std::endl;
         return 1;
       }
       std::string swapId = argv[argIdx++];
-      if (!daemon.refund(swapId)) {
+      const bool counterpartyClaimLost = argIdx < argc && std::string(argv[argIdx]) == "--ctr-claim-lost";
+      if (argIdx < argc && !counterpartyClaimLost) {
+        std::cerr << "Error: unknown refund option " << argv[argIdx] << std::endl;
+        return 1;
+      }
+      if (!daemon.refund(swapId, counterpartyClaimLost)) {
         return 1;
       }
 

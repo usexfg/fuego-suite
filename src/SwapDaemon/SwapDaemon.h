@@ -361,8 +361,9 @@ public:
   // Print detailed info about a specific swap.
   void showSwap(const std::string& swapId);
 
-   // Attempt to refund a specific swap (if timeout has elapsed).
-   bool refund(const std::string& swapId);
+   // Attempt to refund a specific swap (if timeout has elapsed). counterpartyClaimLost
+   // lifts the hold on a note escrow whose counterparty claim never confirmed.
+   bool refund(const std::string& swapId, bool counterpartyClaimLost = false);
 
   // Access the price oracle for configuration.
   PriceOracle& priceOracle();
@@ -402,6 +403,12 @@ public:
   bool fundEscrow(SwapParams& params);
 
   bool processNoteSwap(SwapStateMachine& sm);
+  bool advanceNoteClaim(SwapStateMachine& sm);
+  bool claimNotesUrgently(SwapStateMachine& sm, uint32_t currentHeight);
+  bool refundNotes(SwapStateMachine& sm, uint32_t currentHeight, bool counterpartyClaimLost);
+  bool closeUnlockedNoteSwap(SwapStateMachine& sm, uint32_t currentHeight);
+  bool completeEscrowClaim(SwapStateMachine& sm);
+  bool counterpartyClaimStillProven(const SwapParams& params);
   std::string noteFundingRefusal(const SwapParams& params);
   // Alice's checks before any counterparty lock: T, H(t) and the cross-curve proof.
   std::string counterpartyLockTermsRefusal(const SwapParams& params) const;
@@ -502,7 +509,7 @@ public:
   // Legacy 2-of-2 KeyOutput escrows (funded before v11 escrow outputs) are
   // spent only by the collaborative ring signature. The owner of the
   // destination leads: it picks the ring and the 0x09 decision.
-  enum class EscrowRoute { Direct, Cooperative, Unresolved };
+  enum class EscrowRoute { NoteSplit, Direct, Cooperative, Unresolved };
   enum class CooperativeProgress { Failed, Waiting, Broadcast };
   struct CooperativeEscrowSpend {
     std::string txType;  // "spend" (claim to Alice) or "refund" (to Bob)

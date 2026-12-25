@@ -108,6 +108,7 @@ public:
   bool lockCounterparty(SwapStateMachine& sm);
 
   NoteSpendProgress claim(SwapStateMachine& sm);
+  bool claimIsConfirmed(const SwapParams& params);
   NoteSpendProgress refund(SwapStateMachine& sm, bool counterpartyClaimLost);
   // Bob: gives up on a funding attempt that left no trace for FUNDING_ATTEMPT_EXPIRY_BLOCKS.
   bool abandonFunding(SwapStateMachine& sm);

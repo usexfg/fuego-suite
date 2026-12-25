@@ -737,6 +737,12 @@ NoteSpendProgress NoteEscrowDriver::relaySaved(const std::string& txHex, const s
   return NoteSpendProgress::Pending;
 }
 
+bool NoteEscrowDriver::claimIsConfirmed(const SwapParams& params) {
+  uint32_t confirmations = 0;
+  return !params.escrowClaimTxId.empty() && m_node.confirmations(params.escrowClaimTxId, confirmations) &&
+         confirmations >= SPEND_CONFIRMATIONS;
+}
+
 NoteSpendProgress NoteEscrowDriver::claim(SwapStateMachine& sm) {
   if (sm.params().escrowClaimTxHex.empty()) {
     SwapStateMachine next = sm;

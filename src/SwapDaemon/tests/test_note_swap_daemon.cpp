@@ -16,6 +16,7 @@
 // height comes over HTTP; the note driver sees the chain and the wallet of FakeNoteChain.h.
 
 #include "FakeNoteChain.h"
+#include "SwapDaemon/RpcServer.h"
 #include "SwapDaemon/SwapDaemon.h"
 #include "SwapDaemon/SwapP2P.h"
 #include "SwapDaemon/AdaptorSwap.h"
@@ -38,6 +39,9 @@ struct SwapDaemonTestAccess {
     daemon.m_noteEscrow = std::make_unique<NoteEscrowDriver>(chainAndWallet, chainAndWallet, daemon.m_notePorts,
                                                              daemon.m_notePorts, chainAndWallet.logger);
   }
+};
+struct RpcServerTestAccess {
+  static std::string dispatch(RpcServer& server, const std::string& request) { return server.dispatch(request); }
 };
 }  // namespace XfgSwap
 
@@ -386,10 +390,167 @@ static void testJointKeyMessagesAreRefused() {
   check(swap.bob.current().recordVersion() == version, "nothing is written");
 }
 
+static size_t noteSpends(const DaemonSwap& swap, bool refunds) {
+  size_t count = 0;
+  for (const auto& entry : swap.world.chain.spends) count += entry.second.isRefund == refunds;
+  return count;
+}
+
+static void runToTheClaim(DaemonSwap& swap) {
+  check(swap.runUntil([&] { return swap.alice.state() == SwapState::ADAPTOR_XFG_SPENT; }), "Alice ends with the notes");
+  check(swap.runUntil([&] { return swap.bob.state() == SwapState::ADAPTOR_XFG_SPENT; }), "Bob's record completes");
+  check(swap.ledger.claims == 1 && noteSpends(swap, false) == 1 && noteSpends(swap, true) == 0, "one claim on each chain");
+  check(!swap.alice.current().params().ringTxBroadcast && !swap.bob.current().params().ringTxBroadcast,
+        "no joint-key spend was tried");
+}
+
+static void testClaim() {
+  DaemonSwap swap("a full swap");
+  runToTheClaim(swap);
+}
+
+static void testClaimWithHeaderProofs() {
+  DaemonSwap swap("a full swap with SPV", true);
+  runToTheClaim(swap);
+}
+
+static void mineTo(DaemonSwap& swap, uint32_t height) {
+  if (height > swap.world.chain.height) swap.world.chain.mine(height - swap.world.chain.height);
+}
+
+static void testRefundWhenAliceIsGone() {
+  DaemonSwap swap("Alice leaves after the funding");
+  check(swap.runUntilAlice(SwapState::ADAPTOR_ESCROW_FUNDED), "the escrow is funded");
+  swap.alice.silent = true;
+  swap.bob.watchesTimeouts = true;
+  const uint32_t refundHeight = swap.bob.current().params().noteEscrow.refundHeight;
+  mineTo(swap, refundHeight - 1);
+  swap.bob.turn();
+  check(!swap.bob.daemon->refund(SWAP_ID), "a refund before its height is refused");
+  check(!swap.alice.daemon->refund(SWAP_ID), "Alice's record stays open while the swap can proceed");
+  check(swap.world.chain.spends.empty(), "nothing is spent early");
+  mineTo(swap, refundHeight);
+  swap.bob.turn();
+  check(noteSpends(swap, true) == 1, "the timeout check refunds the notes");
+  swap.bob.restart();
+  check(swap.runUntil([&] { return swap.bob.state() == SwapState::ADAPTOR_REFUNDED; }, 6), "Bob's record closes");
+  check(noteSpends(swap, false) == 0 && swap.world.chain.spends.size() == 1, "the notes are spent once");
+  check(swap.alice.daemon->refund(SWAP_ID) && swap.alice.state() == SwapState::ADAPTOR_REFUNDED,
+        "Alice, who locked nothing, can close her record");
+}
+
+static void testAliceClaimsWithoutConfirmations() {
+  DaemonSwap swap("an unconfirmed counterparty claim near the refund height");
+  check(swap.runUntil([&] { return swap.ledger.claimedAt != 0; }), "Bob claims the counterparty coin");
+  swap.bob.silent = true;
+  swap.alice.watchesTimeouts = true;
+  const auto keepUnconfirmed = [&] { swap.ledger.claimedAt = swap.world.chain.counterpartyHeight; };
+  const uint32_t refundHeight = swap.alice.current().params().noteEscrow.refundHeight;
+  mineTo(swap, refundHeight - XFG_URGENT_CLAIM_BLOCKS - 1);
+  keepUnconfirmed();
+  swap.alice.turn();
+  check(swap.world.chain.spends.empty(), "Alice waits while there is time");
+  mineTo(swap, refundHeight - XFG_URGENT_CLAIM_BLOCKS);
+  keepUnconfirmed();
+  swap.alice.turn();
+  check(noteSpends(swap, false) == 1, "twelve blocks before the refund height she claims on t alone");
+  check(swap.alice.state() == SwapState::ADAPTOR_CTR_LOCKED, "a sent claim is not a confirmed one");
+  mineTo(swap, refundHeight);
+  keepUnconfirmed();
+  swap.alice.turn();
+  check(swap.alice.state() == SwapState::ADAPTOR_XFG_SPENT, "her record completes without counterparty confirmations");
+}
+
+static void testBobStopsOnceHeRefunds() {
+  DaemonSwap swap("a refund with a counterparty lock in place");
+  check(swap.runUntil([&] { return swap.bob.state() == SwapState::ADAPTOR_CTR_LOCKED; }), "Bob knows the lock");
+  swap.bob.watchesTimeouts = true;
+  mineTo(swap, swap.bob.current().params().noteEscrow.refundHeight);
+  swap.bob.turn();
+  check(noteSpends(swap, true) == 1 && swap.ledger.claims == 0, "Bob takes one leg only");
+}
+
+static void testAliceKeepsAnUnfinishedRecord() {
+  DaemonSwap swap("an operator closes Alice's record");
+  check(swap.runUntil([&] { return NoteEscrowDriver::usesNotes(swap.alice.current().params()); }), "Alice holds the terms");
+  check(!swap.alice.daemon->refund(SWAP_ID) && swap.alice.state() == SwapState::ADAPTOR_KEYS_EXCHANGED,
+        "it stays open before the refund height");
+  mineTo(swap, swap.alice.current().params().noteEscrow.refundHeight);
+  swap.alice.edit([](SwapParams& params) { params.ctrLockAttempted = true; });
+  check(!swap.alice.daemon->refund(SWAP_ID) && swap.alice.state() == SwapState::ADAPTOR_KEYS_EXCHANGED,
+        "it stays open while a lock may exist");
+  swap.alice.edit([](SwapParams& params) { params.ctrLockAttempted = false; });
+  check(swap.alice.daemon->refund(SWAP_ID) && swap.alice.state() == SwapState::FAILED, "it closes when nothing was locked");
+}
+
+static void testReorganizedCounterpartyClaimHoldsTheNotes() {
+  DaemonSwap swap("the counterparty claim loses its confirmations");
+  check(swap.runUntilAlice(SwapState::ADAPTOR_SECRET_REVEALED), "Alice learns t");
+  swap.ledger.claimedAt = swap.world.chain.counterpartyHeight;
+  swap.alice.turn();
+  check(swap.world.chain.spends.empty(), "she waits for the claim to confirm again");
+}
+
+static void testAliceClaimsWithTheRevealedSecret() {
+  DaemonSwap swap("t arrives from the peer while the counterparty node is down");
+  check(swap.runUntilAlice(SwapState::ADAPTOR_CTR_LOCKED), "Alice locks");
+  const SwapParams bob = swap.bob.withSecrets().params();
+  PeerMessage reveal;
+  reveal.type = PeerMessageType::SECRET_REVEAL;
+  reveal.swapId = SWAP_ID;
+  reveal.secretReveal.adaptorSecret = bob.adaptorSecret;
+  check(signPeerMessage(reveal, bob.ourSwapPubKey, bob.ourSwapSecKey), "the reveal is signed");
+  check(SwapDaemonTestAccess::handle(*swap.alice.daemon, reveal), "Alice takes t, which opens T");
+  swap.ledger.answers = false;
+  mineTo(swap, swap.alice.current().params().noteEscrow.refundHeight - XFG_URGENT_CLAIM_BLOCKS);
+  swap.alice.turn();
+  check(noteSpends(swap, false) == 1, "she claims the notes");
+}
+
+static bool refundCommand(DaemonParty& party, const std::string& flag) {
+  RpcServer server(*party.daemon, party.chainAndWallet.logger, std::string(64, 'a'));
+  const std::string request = std::string("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"refund\",\"params\":{\"swap_id\":\"") +
+                              SWAP_ID + "\"" + flag + "}}";
+  return !Common::JsonValue::fromString(RpcServerTestAccess::dispatch(server, request)).contains("error");
+}
+
+static void testLostCounterpartyClaim() {
+  DaemonSwap swap("Bob's counterparty claim never confirms");
+  check(swap.runUntil([&] { return swap.ledger.claimedAt != 0; }), "Bob claims the counterparty coin");
+  swap.alice.silent = true;
+  swap.bob.watchesTimeouts = true;
+  swap.ledger.claimedAt = 0;
+  const SwapParams params = swap.bob.current().params();
+  mineTo(swap, params.noteEscrow.refundHeight);
+  swap.bob.turn();
+  check(swap.world.chain.spends.empty() && !swap.bob.daemon->refund(SWAP_ID), "a sent claim holds the refund");
+  swap.world.chain.counterpartyHeight = params.ctrTimeoutBlock + CONFIRMATIONS;
+  check(!swap.bob.daemon->refund(SWAP_ID, true), "the counterparty timeout must be buried");
+  swap.world.chain.counterpartyHeight = params.ctrTimeoutBlock + CONFIRMATIONS + 1;
+  swap.ledger.claimedAt = swap.world.chain.counterpartyHeight - 1;
+  check(!swap.bob.daemon->refund(SWAP_ID, true), "a claim with a confirmation holds the refund");
+  swap.ledger.claimedAt = 0;
+  swap.ledger.answers = false;
+  check(!swap.bob.daemon->refund(SWAP_ID, true), "a silent counterparty node holds the refund");
+  swap.ledger.answers = true;
+  check(swap.world.chain.spends.empty(), "nothing was spent so far");
+  for (const char* flag : {"", ",\"ctr_claim_lost\":false", ",\"ctr_claim_lost\":\"true\"", ",\"ctr_claim_lost\":1"})
+    check(!refundCommand(swap.bob, flag) && swap.world.chain.spends.empty(), "only an explicit true lifts the hold");
+  check(refundCommand(swap.bob, ",\"ctr_claim_lost\":true") && noteSpends(swap, true) == 1, "the operator lifts the hold");
+  check(swap.runUntil([&] { return swap.bob.state() == SwapState::ADAPTOR_REFUNDED; }, 6), "the refund completes by itself");
+  check(swap.ledger.claims == 1, "Bob does not claim the counterparty coin again");
+}
+
 int main(int argc, char** argv) {
   const std::map<std::string, std::vector<void (*)()>> parts = {
       {"lock", {testSwapReachesTheLock}},
-      {"gates", {testLockTermsAreChecked, testFundingWaitsForTheHost, testFundingNoticeNeedsNotes}},
+      {"gates", {testAliceKeepsAnUnfinishedRecord, testLockTermsAreChecked, testFundingWaitsForTheHost, testFundingNoticeNeedsNotes}},
+      {"claim", {testClaim}},
+      {"spv", {testClaimWithHeaderProofs}},
+      {"refund", {testRefundWhenAliceIsGone, testBobStopsOnceHeRefunds}},
+      {"urgent", {testAliceClaimsWithoutConfirmations}},
+      {"revealed", {testAliceClaimsWithTheRevealedSecret, testReorganizedCounterpartyClaimHoldsTheNotes}},
+      {"lost", {testLostCounterpartyClaim}},
       {"refusals", {testLockWaitsForTheDriverGate, testJointKeyMessagesAreRefused}},
   };
   const std::string chosen = argc > 1 ? argv[1] : "lock";

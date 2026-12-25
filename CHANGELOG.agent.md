@@ -20,6 +20,7 @@ Assumptions:
 | 5 | Handshake: `KEY_EXCHANGE` leaves the swap in INITIATED until `accept`; `accept` refuses a zero peer key and an unknown fuegod height; both exchanges are sent again each tick until answered, identical repeats succeed without a write; the DLEQ proof of T is stored so a resend after a reload verifies | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 6 | `NoteEscrowDriver` behind node, wallet, counterparty and host interfaces. A tick changes a copy, saves it, and sends only then; what the peer lacks is rebuilt from the saved record. Terms and key images go both ways before funding. One funding call per swap: `fundingAttemptHeight` is saved before it, any other result than a hash is unknown and searched for in the wallet, and only the operator can mark it FAILED after 180 blocks. The class also holds the rules tasks 7 and 8 connect to the daemon (funding check, rings, signing, lock gate, claim, refund). Swap records are flushed to disk before and after the rename | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 7 | Confirm and sign in the daemon. `NoteEscrowPorts` connects the driver to fuegod, the wallet, the counterparty adapters and the records. `processSwap`, the peer handler and Alice's lock go through the driver for note swaps; joint-key signing messages are refused there. The record now keeps `hashLock`: it was dropped at every save, so a hash-locked swap could not reach the lock after a reload. `adaptor_hash_lock` is the one digest rule for making and checking H(t); two of the three checks used the wrong digest for SIA | Claude Opus 5.6 | 2026-12-25 | DONE |
+| 8 | Claim and refund. `EscrowRoute::NoteSplit` from `escrowFormat` comes first in processing, claim and refund. A record completes at 6 confirmations of its own saved transaction. Alice claims on t alone from 12 blocks before the refund height, with t from the chain or from the peer. Bob stops once his refund is saved. RPC `refund` takes `ctr_claim_lost`, the command line `--ctr-claim-lost`. Alice can close a record in which she locked nothing. Alice repeats her lock notice in SPV mode | Claude Opus 5.6 | 2026-12-25 | DONE |
 <!--rows-->
 
 | Gate | Status | Signed |
@@ -45,6 +46,9 @@ Assumptions:
 | Task 7: build, tests | PASS. `test_note_swap_daemon` (two daemons, signed messages over loopback, fake chain): lock, gates, refusals. 68 of 68 swap tests | Claude Opus 5.6, 2026-12-25 |
 | Task 7: mutation | 8 of 9 mutations caught. Not caught: the announcement in the lock's own tick, because the next tick repeats it | Claude Opus 5.6, 2026-12-25 |
 | Task 7: not proven | The adapters over a real fuegod, wallet and counterparty node: task 10 | Claude Opus 5.6, 2026-12-25 |
+| Task 8: build, tests | PASS. `test_note_swap_daemon`: claim, spv, refund, urgent, revealed, lost. 80 of 80 swap tests | Claude Opus 5.6, 2026-12-25 |
+| Task 8: mutation | 13 of 14 mutations caught. Not caught: the `NoteSplit` case of `escrowSpendRoute`, a second check behind the first one | Claude Opus 5.6, 2026-12-25 |
+| Task 8: not proven | Real broadcast and wallet refund address: task 10 | Claude Opus 5.6, 2026-12-25 |
 <!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

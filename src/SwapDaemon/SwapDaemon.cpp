@@ -2444,7 +2444,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     return false;
   }
   if (!opensHashLock(params, claimed)) {
-    m_logger(Logging::ERROR) << "  Extracted preimage H(t) does not match hashLock — rejecting";
+    m_logger(Logging::ERROR) << "  Extracted preimage H(t) does not match hashLock; rejecting";
     return false;
   }
 
@@ -2481,29 +2481,7 @@ bool SwapDaemon::handleSecretConfirmedSpv(SwapStateMachine& sm) {
   return finalizeEscrowSpend(sm, "SPV confirmed");
 }
 
-bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& logContext) {
-  SwapParams& params = sm.params();
-  const std::string swapId = params.swapId;
-
-  m_logger(Logging::INFO) << "  " << logContext << ". Building adapted escrow spend tx...";
-
-  // Broadcast acceptance is not inclusion. Keep the active swap and retry
-  // the exact saved transaction until Fuego reports six confirmations.
-  const bool claimAlreadyPrepared =
-      params.ringTxBroadcast || !params.escrowClaimTxHex.empty();
-  if (claimAlreadyPrepared) {
-    uint32_t confirmations = 0;
-    if (!params.escrowClaimTxId.empty() &&
-        m_rpc.getTransactionConfirmations(params.escrowClaimTxId, confirmations) &&
-        confirmations >= 6) {
-      if (!sm.transition(SwapState::ADAPTOR_XFG_SPENT) || !m_db.saveSwap(sm))
-        return false;
-      m_logger(Logging::INFO) << "  Escrow claim confirmed. Swap " << swapId << " completed.";
-      recordCompletedTrade(sm);
-      return true;
-    }
-  }
-
+bool SwapDaemon::counterpartyClaimStillProven(const SwapParams& params) {
   // Recheck both the lock and the claim immediately before spending XFG. A
   // confirmed lock alone says nothing about whether Bob's claim survived a
   // reorg. Alice's extraction path must prove the lock outpoint was spent.
@@ -2555,6 +2533,100 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
       }
     }
   }
+  return true;
+}
+
+bool SwapDaemon::completeEscrowClaim(SwapStateMachine& sm) {
+  if (sm.currentState() == SwapState::ADAPTOR_CTR_LOCKED) sm.transition(SwapState::ADAPTOR_SECRET_REVEALED);
+  if (!sm.transition(SwapState::ADAPTOR_XFG_SPENT) || !m_db.saveSwap(sm)) return false;
+  m_logger(Logging::INFO) << "  Escrow claim confirmed. Swap " << sm.params().swapId << " completed.";
+  recordCompletedTrade(sm);
+  return true;
+}
+
+bool SwapDaemon::advanceNoteClaim(SwapStateMachine& sm) {
+  const NoteSpendProgress progress = m_noteEscrow->claim(sm);
+  if (progress == NoteSpendProgress::Confirmed) return completeEscrowClaim(sm);
+  if (progress == NoteSpendProgress::Pending)
+    m_logger(Logging::INFO) << "  Note claim " << sm.params().escrowClaimTxId << " pending confirmation";
+  return progress == NoteSpendProgress::Pending;
+}
+
+// Near refundHeight Bob's refund can overtake a claim that waits for counterparty
+// confirmations, so t alone is enough for Alice to claim.
+bool SwapDaemon::claimNotesUrgently(SwapStateMachine& sm, uint32_t currentHeight) {
+  const SwapState state = sm.currentState();
+  const bool counterpartyLocked =
+      state == SwapState::ADAPTOR_CTR_LOCKED || state == SwapState::ADAPTOR_WAITING_SPV ||
+      state == SwapState::ADAPTOR_SECRET_REVEALED || state == SwapState::ADAPTOR_SECRET_CONFIRMED_SPV;
+  if (!counterpartyLocked || sm.params().role != SwapRole::ALICE || !NoteEscrowDriver::usesNotes(sm.params())) return false;
+  if (!NoteEscrowDriver::claimIsUrgent(sm.params(), currentHeight)) {
+    IChainClient* client = m_chainRegistry.getClient(sm.params().pair);
+    Crypto::SecretKey observed{};
+    if (!client || !Common::podFromHex(client->tryExtractClaimedSecret(sm.params()), observed)) return false;
+    SwapParams informed = sm.params();
+    informed.adaptorSecret = observed;
+    if (!NoteEscrowDriver::claimIsUrgent(informed, currentHeight)) return false;
+    sm.params().adaptorSecret = observed;
+  }
+  m_logger(Logging::WARNING) << "  Claiming the notes of " << sm.params().swapId
+                             << " without waiting for counterparty confirmations: the refund height is near";
+  return advanceNoteClaim(sm);
+}
+
+// Alice has locked nothing, so the end of the swap costs her nothing.
+bool SwapDaemon::closeUnlockedNoteSwap(SwapStateMachine& sm, uint32_t currentHeight) {
+  const SwapParams& params = sm.params();
+  if (params.ctrLockAttempted || !params.ctrLockTxId.empty()) {
+    m_logger(Logging::ERROR) << "  A counterparty lock was attempted but not recorded; recover it on its chain first";
+    return false;
+  }
+  if (currentHeight < params.noteEscrow.refundHeight) {
+    m_logger(Logging::ERROR) << "  The swap can still proceed until height " << params.noteEscrow.refundHeight;
+    return false;
+  }
+  const bool funded = sm.currentState() != SwapState::ADAPTOR_KEYS_EXCHANGED;
+  return sm.transition(funded ? SwapState::ADAPTOR_REFUNDED : SwapState::FAILED, currentHeight) && m_db.saveSwap(sm);
+}
+
+bool SwapDaemon::refundNotes(SwapStateMachine& sm, uint32_t currentHeight, bool counterpartyClaimLost) {
+  const SwapState state = sm.currentState();
+  const bool beforeLock = state == SwapState::ADAPTOR_KEYS_EXCHANGED || state == SwapState::ADAPTOR_ESCROW_FUNDED ||
+                          state == SwapState::ADAPTOR_PRESIGS_READY;
+  if (sm.params().role == SwapRole::ALICE)
+    return beforeLock ? closeUnlockedNoteSwap(sm, currentHeight) : refundFundedLeg(sm, currentHeight);
+  if (state == SwapState::ADAPTOR_KEYS_EXCHANGED) return m_noteEscrow->abandonFunding(sm);
+  const NoteSpendProgress progress = m_noteEscrow->refund(sm, counterpartyClaimLost);
+  if (progress != NoteSpendProgress::Confirmed) return progress == NoteSpendProgress::Pending;
+  if (state == SwapState::ADAPTOR_SECRET_REVEALED) sm.transition(SwapState::ADAPTOR_WAITING_SPV);
+  if (!sm.transition(SwapState::ADAPTOR_REFUNDED, currentHeight) || !m_db.saveSwap(sm)) return false;
+  m_logger(Logging::INFO) << "  Note refund confirmed; swap refunded";
+  return true;
+}
+
+bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& logContext) {
+  SwapParams& params = sm.params();
+  const std::string swapId = params.swapId;
+
+  m_logger(Logging::INFO) << "  " << logContext << ". Building adapted escrow spend tx...";
+
+  if (NoteEscrowDriver::usesNotes(params) && m_noteEscrow->claimIsConfirmed(params)) return completeEscrowClaim(sm);
+
+  // Broadcast acceptance is not inclusion. Keep the active swap and retry
+  // the exact saved transaction until Fuego reports six confirmations.
+  const bool claimAlreadyPrepared =
+      params.ringTxBroadcast || !params.escrowClaimTxHex.empty();
+  if (claimAlreadyPrepared) {
+    uint32_t confirmations = 0;
+    if (!params.escrowClaimTxId.empty() &&
+        m_rpc.getTransactionConfirmations(params.escrowClaimTxId, confirmations) &&
+        confirmations >= 6) {
+      return completeEscrowClaim(sm);
+    }
+  }
+
+  if (!counterpartyClaimStillProven(params)) return false;
+  if (NoteEscrowDriver::usesNotes(params)) return advanceNoteClaim(sm);
 
   // A signed transaction is saved before the first network send. If the
   // process stopped at that point, a restart must recheck the counterparty
@@ -2572,6 +2644,8 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
   }
 
   switch (escrowSpendRoute(params)) {
+    case EscrowRoute::NoteSplit:
+      return advanceNoteClaim(sm);
     case EscrowRoute::Unresolved:
       return false;
     case EscrowRoute::Direct:
@@ -2719,6 +2793,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
   if (params.role == SwapRole::ALICE) {
     std::string claimed = client->tryExtractClaimedSecret(params);
     if (claimed.empty() || claimed.size() != 64) {
+      announceCounterpartyLock(params);
       m_logger(Logging::INFO) << "  SPV: Alice waiting for Bob's claim preimage";
       return false;
     }
@@ -2958,10 +3033,13 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   SwapState current = sm.currentState();
 
+  if (claimNotesUrgently(sm, currentHeight)) return true;
+
   // A submitted refund races the peer's claim. Until the counterparty chain
   // proves which spend won, neither side may continue the XFG claim path.
+  const bool noteRefundSaved = NoteEscrowDriver::usesNotes(params) && !params.escrowRefundTxHex.empty();
   if (params.role == SwapRole::BOB &&
-      (params.ctrRefundSubmitted || params.escrowRefundBroadcast)) {
+      (params.ctrRefundSubmitted || params.escrowRefundBroadcast || noteRefundSaved)) {
     m_logger(Logging::INFO) << "Refund recovery in progress for " << swapId;
     return true;
   }
@@ -3219,7 +3297,7 @@ void SwapDaemon::showSwap(const std::string& swapId) {
   std::cout << "  Terminal:         " << (sm.isTerminal() ? "yes" : "no") << std::endl;
 }
 
-bool SwapDaemon::refund(const std::string& swapId) {
+bool SwapDaemon::refund(const std::string& swapId, bool counterpartyClaimLost) {
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
     m_logger(Logging::ERROR) << "Swap not found: " << swapId;
@@ -3234,6 +3312,8 @@ bool SwapDaemon::refund(const std::string& swapId) {
 
   auto& params = sm.params();
   SwapState current = sm.currentState();
+
+  if (NoteEscrowDriver::usesNotes(params) && !sm.isTerminal()) return refundNotes(sm, currentHeight, counterpartyClaimLost);
 
   // AFK soft-order locks: funds are locked via wallet unlockTimestamp.
   // After the height/time deadline the outputs are spendable by the maker
@@ -3322,6 +3402,8 @@ bool SwapDaemon::refund(const std::string& swapId) {
     }
 
     switch (escrowSpendRoute(params)) {
+      case EscrowRoute::NoteSplit:
+        return refundNotes(sm, currentHeight, counterpartyClaimLost);
       case EscrowRoute::Unresolved:
         return false;
       case EscrowRoute::Direct:
@@ -3727,6 +3809,7 @@ bool SwapDaemon::broadcastEscrowRefundDirect(SwapStateMachine& sm) {
 }
 
 SwapDaemon::EscrowRoute SwapDaemon::escrowSpendRoute(const SwapParams& params) {
+  if (NoteEscrowDriver::usesNotes(params)) return EscrowRoute::NoteSplit;
   static const Crypto::Hash ZERO_HASH{};
   if (std::memcmp(&params.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {
     return EscrowRoute::Cooperative;

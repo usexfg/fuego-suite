@@ -687,7 +687,13 @@ std::string RpcServer::handleRefund(const std::string& params) {
       return rpcError(-32602, "Invalid swap_id");
     }
 
-    if (!m_daemon.refund(swapId)) {
+    bool counterpartyClaimLost = false;
+    if (root.contains("ctr_claim_lost")) {
+      if (!root("ctr_claim_lost").isBool()) return rpcError(-32602, "ctr_claim_lost must be a boolean");
+      counterpartyClaimLost = root("ctr_claim_lost").getBool();
+    }
+
+    if (!m_daemon.refund(swapId, counterpartyClaimLost)) {
       return rpcError(-32000, "Refund failed for swap: " + swapId);
     }
 

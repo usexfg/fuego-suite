@@ -15,11 +15,11 @@ namespace {
 
 using Basket = std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT>;
 
-// Index order matches the vote struct: power, milk, bread, eggs, gas, rice.
+// Index order matches the vote struct: power, milk, bread, beef, gas, rice.
 constexpr size_t POWER = 0;
 constexpr size_t MILK = 1;
 constexpr size_t BREAD = 2;
-constexpr size_t EGGS = 3;
+constexpr size_t BEEF = 3;
 constexpr size_t GAS = 4;
 constexpr size_t RICE = 5;
 
@@ -34,7 +34,7 @@ std::vector<uint8_t> makeVote(uint8_t mask, const Basket& prices) {
   vote.power = prices[POWER];
   vote.milk = prices[MILK];
   vote.bread = prices[BREAD];
-  vote.eggs = prices[EGGS];
+  vote.beef = prices[BEEF];
   vote.gas = prices[GAS];
   vote.rice = prices[RICE];
   std::vector<uint8_t> extra;
@@ -44,7 +44,7 @@ std::vector<uint8_t> makeVote(uint8_t mask, const Basket& prices) {
 
 Basket baselinePrices() {
   return {parameters::FCI_BASELINE_POWER, parameters::FCI_BASELINE_MILK,
-          parameters::FCI_BASELINE_BREAD, parameters::FCI_BASELINE_EGGS,
+          parameters::FCI_BASELINE_BREAD, parameters::FCI_BASELINE_BEEF,
           parameters::FCI_BASELINE_GAS, parameters::FCI_BASELINE_RICE};
 }
 
@@ -95,12 +95,12 @@ TEST(FuegoCostIndexTest, StartsAtTheConfiguredBasketAndReference) {
 // power ever drops back to a cent grid, a $0.196/kWh reading starts
 // quantising into 5% steps and the index inherits that noise.
 TEST(FuegoCostIndexTest, BasketBaselinesSitOnTheirIntegerGrids) {
-  EXPECT_EQ(parameters::FCI_BASELINE_POWER, 120U); // $0.12/kWh, milli-USD
-  EXPECT_EQ(parameters::FCI_BASELINE_GAS, 350U);   // $3.50/gal
-  EXPECT_EQ(parameters::FCI_BASELINE_MILK, 390U);  // $3.90/gal
-  EXPECT_EQ(parameters::FCI_BASELINE_BREAD, 250U); // $2.50/kg
-  EXPECT_EQ(parameters::FCI_BASELINE_EGGS, 300U);  // $3.00/dozen
-  EXPECT_EQ(parameters::FCI_BASELINE_RICE, 250U);  // $2.50/kg
+  EXPECT_EQ(parameters::FCI_BASELINE_POWER, 194U); // $0.194/kWh, milli-USD
+  EXPECT_EQ(parameters::FCI_BASELINE_GAS, 411U);   // $4.11/gal
+  EXPECT_EQ(parameters::FCI_BASELINE_MILK, 419U);  // $4.19/gal
+  EXPECT_EQ(parameters::FCI_BASELINE_BREAD, 413U); // $4.13/kg
+  EXPECT_EQ(parameters::FCI_BASELINE_BEEF, 2281U); // $22.81/kg
+  EXPECT_EQ(parameters::FCI_BASELINE_RICE, 246U);  // $2.46/kg
   EXPECT_EQ(parameters::FCI_HEARTHSTONE_INITIAL_CENTS, 158U);
 }
 
@@ -111,8 +111,19 @@ TEST(FuegoCostIndexTest, WeightsCoverSixCategoriesAndTotalOneHundred) {
                       parameters::FCI_WEIGHT_RICE +
                       parameters::FCI_WEIGHT_MILK +
                       parameters::FCI_WEIGHT_BREAD +
-                      parameters::FCI_WEIGHT_EGGS);
+                      parameters::FCI_WEIGHT_BEEF);
   EXPECT_EQ(3u, parameters::FCI_MIN_FRESH_QUORUM);
+}
+
+TEST(FuegoCostIndexTest, DoublingOnlyBeefMovesTheIndexToOneHundredTen) {
+  FuegoCostIndex index;
+  Basket prices = baselinePrices();
+  prices[BEEF] *= 2;
+  addRepeatedVotes(index, 4, prices);
+
+  const auto tally = index.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10);
+  EXPECT_EQ(10u, parameters::FCI_WEIGHT_BEEF);
+  EXPECT_EQ(110u, tally.indexCents);
 }
 
 TEST(FuegoCostIndexTest, ScalesQuorumToTheNetworkEpochLength) {
@@ -177,7 +188,7 @@ TEST(FuegoCostIndexTest, FiveCategoryVotesDoNotCarryRiceOnTheWire) {
   withoutRice.power = prices[POWER];
   withoutRice.milk = prices[MILK];
   withoutRice.bread = prices[BREAD];
-  withoutRice.eggs = prices[EGGS];
+  withoutRice.beef = prices[BEEF];
   withoutRice.gas = prices[GAS];
 
   TransactionExtraMinerBasketVote withRice = withoutRice;
@@ -304,7 +315,7 @@ TEST(FuegoCostIndexTest, CapsDownwardReferenceMovementAt504BasisPoints) {
 
   const auto tally = index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
                                       BLOCK_MAJOR_VERSION_12, 10);
-  EXPECT_EQ(parameters::FCI_INDEX_SCALE / 2, tally.indexCents);
+  EXPECT_EQ(49u, tally.indexCents);
   EXPECT_TRUE(tally.referenceUpdated);
 
   const uint64_t allowedChange =

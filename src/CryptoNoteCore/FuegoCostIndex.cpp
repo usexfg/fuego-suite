@@ -15,7 +15,7 @@ constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> BASELINES = {
     parameters::FCI_BASELINE_POWER,
     parameters::FCI_BASELINE_MILK,
     parameters::FCI_BASELINE_BREAD,
-    parameters::FCI_BASELINE_EGGS,
+    parameters::FCI_BASELINE_BEEF,
     parameters::FCI_BASELINE_GAS,
     parameters::FCI_BASELINE_RICE};
 
@@ -23,7 +23,7 @@ constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> WEIGHTS = {
     parameters::FCI_WEIGHT_POWER,
     parameters::FCI_WEIGHT_MILK,
     parameters::FCI_WEIGHT_BREAD,
-    parameters::FCI_WEIGHT_EGGS,
+    parameters::FCI_WEIGHT_BEEF,
     parameters::FCI_WEIGHT_GAS,
     parameters::FCI_WEIGHT_RICE};
 
@@ -32,7 +32,7 @@ constexpr uint8_t ALL_COMMODITIES_MASK =
 
 static_assert(parameters::FCI_WEIGHT_POWER + parameters::FCI_WEIGHT_GAS +
                   parameters::FCI_WEIGHT_RICE + parameters::FCI_WEIGHT_MILK +
-                  parameters::FCI_WEIGHT_BREAD + parameters::FCI_WEIGHT_EGGS == 100,
+                  parameters::FCI_WEIGHT_BREAD + parameters::FCI_WEIGHT_BEEF == 100,
               "FCI weights must total 100");
 static_assert(parameters::FCI_EPOCHS_PER_QUARTER > 0,
               "FCI quarter must include at least one epoch");
@@ -85,7 +85,7 @@ bool FuegoCostIndex::decodeVote(const std::vector<uint8_t>& extra,
   }
 
   presentMask = basket->present_mask;
-  values = {basket->power, basket->milk, basket->bread, basket->eggs,
+  values = {basket->power, basket->milk, basket->bread, basket->beef,
             basket->gas, basket->rice};
   for (size_t i = 0; i < COMMODITY_COUNT; ++i) {
     if ((presentMask & (1u << i)) != 0 && values[i] == 0) return false;

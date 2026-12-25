@@ -247,18 +247,19 @@ const uint64_t FCI_HEARTHSTONE_INITIAL_CENTS = 158ULL; // $1.58 launch reference
 // three decimals everywhere, and one cent is a 5% step at US prices — far too
 // coarse for a category carrying 30% of the index.
 //
-//   Power: 1 kWh electric     $0.12    → 120   milli-USD/kWh
-//   Gas:   1 gallon petrol    $3.50    → 350   cents/gallon
-//   Milk:  1 gallon whole     $3.90    → 390   cents/gallon
-//   Bread: 1 kg loaf          $2.50    → 250   cents/kg
-//   Eggs:  1 dozen large      $3.00    → 300   cents/dozen
-//   Rice:  1 kg uncooked      $2.50    → 250   cents/kg
-const uint32_t FCI_BASELINE_POWER = 120U; // milli-USD per kWh
-const uint32_t FCI_BASELINE_GAS = 350U;   // cents per gallon
-const uint32_t FCI_BASELINE_MILK = 390U;  // cents per gallon
-const uint32_t FCI_BASELINE_BREAD = 250U; // cents per kg loaf
-const uint32_t FCI_BASELINE_EGGS = 300U;  // cents per dozen
-const uint32_t FCI_BASELINE_RICE = 250U;  // cents per kg uncooked
+//   Power: 1 kWh electric     $0.194   → 194   milli-USD/kWh
+//   Gas:   1 gallon petrol    $4.11    → 411   cents/gallon
+//   Milk:  1 gallon whole     $4.19    → 419   cents/gallon
+//   Bread: 1 kg loaf          $4.13    → 413   cents/kg
+//   Beef:  1 kg, half ground, $22.81   → 2281  cents/kg
+//          half sirloin steak
+//   Rice:  1 kg uncooked      $2.46    → 246   cents/kg
+const uint32_t FCI_BASELINE_POWER = 194U; // milli-USD per kWh
+const uint32_t FCI_BASELINE_GAS = 411U;   // cents per gallon
+const uint32_t FCI_BASELINE_MILK = 419U;  // cents per gallon
+const uint32_t FCI_BASELINE_BREAD = 413U; // cents per kg loaf
+const uint32_t FCI_BASELINE_BEEF = 2281U; // cents per kg
+const uint32_t FCI_BASELINE_RICE = 246U;  // cents per kg uncooked
 
 // Composite weights (must sum to 100)
 const uint32_t FCI_WEIGHT_POWER = 30; // 30% — electricity
@@ -266,7 +267,7 @@ const uint32_t FCI_WEIGHT_GAS = 25;   // 25% — gasoline/gallon
 const uint32_t FCI_WEIGHT_RICE = 15;  // 15% — rice/kg (staple)
 const uint32_t FCI_WEIGHT_MILK = 10;  // 10% — milk/gallon
 const uint32_t FCI_WEIGHT_BREAD = 10; // 10% — bread/kg
-const uint32_t FCI_WEIGHT_EGGS = 10;  // 10% — eggs/dozen
+const uint32_t FCI_WEIGHT_BEEF = 10;  // 10% — beef/kg
 
 // Categories that must have cleared quorum inside the trailing quarter
 // before a quarterly re-base is allowed. 3 of 6.

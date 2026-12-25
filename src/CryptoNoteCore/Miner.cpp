@@ -229,7 +229,7 @@ namespace CryptoNote
     m_fci_basket.power        = config.fciPower;
     m_fci_basket.milk         = config.fciMilk;
     m_fci_basket.bread        = config.fciBread;
-    m_fci_basket.eggs         = config.fciEggs;
+    m_fci_basket.beef         = config.fciBeef;
     m_fci_basket.gas          = config.fciGas;
     m_fci_basket.rice         = config.fciRice;
     m_paradio_vote            = config.paradioVote;
@@ -240,12 +240,12 @@ namespace CryptoNote
         << " power=" << m_fci_basket.power
         << " milk=" << m_fci_basket.milk
         << " bread=" << m_fci_basket.bread
-        << " eggs=" << m_fci_basket.eggs
+        << " beef=" << m_fci_basket.beef
         << " gas=" << m_fci_basket.gas
         << " rice=" << m_fci_basket.rice
         << " (power in milli-USD/kWh, rest in cents)";
     } else {
-      logger(INFO) << "[FCI] No basket prices configured. Use --fci-power/milk/gas/bread/eggs/rice or --fci-oracle to participate.";
+      logger(INFO) << "[FCI] No basket prices configured. Use --fci-power/milk/gas/bread/beef-ground/beef-sirloin/rice or --fci-oracle to participate.";
     }
     if (!m_paradio_vote.empty()) {
       logger(INFO) << "[Paradio] Block vote: '" << m_paradio_vote << "'";

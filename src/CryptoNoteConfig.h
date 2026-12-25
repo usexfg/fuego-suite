@@ -217,9 +217,9 @@ const uint64_t HEARTH_MAX_BLOCK_PRICE_MOVE_PCT = 100;
 
 // ─── Fuego Cost Index (FCI) — on-chain miner inflation oracle ────────────
 // Miners embed TX_EXTRA_MINER_BASKET_VOTE (0x38) in their coinbase.
-// All prices are integer cents (399 = $3.99). FX conversion is client-side
-// only; consensus never touches floats, and the miner rounds to the nearest
-// cent before sealing the vote.
+// Votes are integers in US cents (399 = $3.99), power in milli-USD. The chain
+// never fetches prices or converts currency; the daemon does both sides of a
+// conversion and rounds once before sealing the vote.
 //
 // Quorum: 39% of epoch blocks must carry a vote for a category to update.
 // Absent quorum → that commodity carries its previous epoch median forward.
@@ -241,7 +241,7 @@ const uint64_t FCI_INDEX_SCALE = 100ULL;    // index par is 100 cents
 const uint64_t FCI_HEARTHSTONE_INITIAL_CENTS = 158ULL; // $1.58 launch reference
 
 // Commodity basket — Day-0 USD baselines, in the integer units the vote
-// carries. Five categories are cents per natural retail unit (399 = $3.99).
+// carries. Six categories are cents per natural retail unit (399 = $3.99).
 // Power is milli-USD per kWh (788 = $0.788/kWh): electricity is quoted to
 // three decimals everywhere, and one cent is a 5% step at US prices — far too
 // coarse for a category carrying 30% of the index.

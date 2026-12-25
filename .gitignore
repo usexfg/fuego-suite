@@ -88,6 +88,8 @@ dashboard/fuego-dashboard.exe
 swapxfg/swapxfg
 swapxfg/swapxfg.exe
 swapxfg/build/
+tools/fci-oracle/fci-oracle
+tools/fci-oracle/fci-oracle.exe
 tui/fuego-tui
 tui/fuego-tui.exe
 tui-testnet/fuego-tui

@@ -53,18 +53,22 @@ vault drain primitive.
 
 Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 
-- Six categories: power, gas, rice, milk, bread, beef.
-- Weights: power 30, gas 25, rice 15, milk 10, bread 10, beef 10 (sum 100).
-- Beef is 1 kg, half 100% ground beef and half boneless sirloin steak.
-- Baselines (US averages, November 2026): power 194 milli-USD/kWh; in cents, gas 411 per gallon, rice 246 per kg, milk 419 per gallon, bread 413 per kg, beef 2281 per kg.
+- Seven items: power, gas, rice, milk, bread, eggs, beef.
+- Weights: power 30, gas 25, rice 15, milk 10, bread 10, eggs 5, beef 5 (sum 100).
+- Beef is 1 kg of boneless sirloin steak.
+- Baselines (US averages, November 2026): power 194 milli-USD/kWh; in cents, gas 411 per gallon, rice 246 per kg, milk 419 per gallon, bread 413 per kg, eggs 230 per dozen, beef 3072 per kg.
 - Miners vote via `TX_EXTRA_MINER_BASKET_VOTE`; trimmed median per category.
 - Votes count from the first v11 block.
 - The index (whole points, 100 = par) and the re-base target are rounded to nearest; ties round up.
-- Quarterly re-base gate (applied from v12): 3 of 6 categories must clear quorum within the trailing
-  quarter (`FCI_MIN_FRESH_QUORUM = 3`); 5.04% max quarterly move.
+- Quarterly re-base gate (applied from v12): power or gas, and at least one of milk, bread, eggs,
+  rice or beef, must clear quorum within the trailing quarter. An item without quorum keeps its last
+  median at full weight. 5.04% max quarterly move.
 - Under v11 the FCI records miner votes and runs every step (epoch close, trimmed medians, quorum, freshness, the index) but does not change the hearthstone and pays no DIGM rewards to FCI-voting blocks; both are reserved for v12.
 - Per-category last-quorum epochs carried in the reorg snapshot.
-- Oracle tool: `tools/fci-oracle/` (BLS public API only).
+- Every v11 block template carries the daemon's vote, including templates from `getblocktemplate`.
+- Prices outside the US can be voted as the change since November 2026, measured in USD (`--fci-<item>-start`, `--fci-usd-rate`, `--fci-usd-rate-start`).
+- `--fci-oracle` is read again when the file changes; file prices expire after `--fci-stale-days` (default 30).
+- Price fetcher `fci-oracle`, shipped in the release archives, runs on the miner's machine and asks US BLS directly. The daemon never starts it and the chain never fetches prices.
 - Miner how-to: `docs/developer/fuego-cost-index.mdx`.
 
 ---
@@ -204,7 +208,7 @@ A build without seed support does not open a seed wallet file. walletd reports a
 
 ## Commit scope
 
-Major areas since v1.10.02: HEAT + Hearth AMM, FCI (six categories, quarterly gate),
+Major areas since v1.10.02: HEAT + Hearth AMM, FCI (seven items, quarterly gate),
 AuntPoLHearth, fee-routing rework (1% mint premium funds both AuntPoL legs,
 80/20 atomic swap split, versioned Hearth 30/70 split,
 CD creation fee in XFG to the AuntPoLHearth XFG leg from v12), public audit API, R2-1 vault fix, swap TUI

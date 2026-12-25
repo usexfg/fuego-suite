@@ -53,6 +53,7 @@ jobs:
         run: |
           cd tui && go build -o ../fuego-tui && cd ..
           cd swapxfg && go build -o ../swapxfg-bin . && cd ..
+          cd tools/fci-oracle && go build -o ../../fci-oracle-bin . && cd ../..
 
       - name: Package
         id: pkg
@@ -63,6 +64,7 @@ jobs:
           for f in build/src/*; do [[ -x $f && -f $f ]] && strip "$f" && cp "$f" "$name/"; done
           cp fuego-tui "$name/"
           cp swapxfg-bin "$name/swapxfg"
+          cp fci-oracle-bin "$name/fci-oracle"
           zip -r "$name".zip "$name"
           sha=$(shasum -a 256 "$name".zip | awk '{print toupper($1)}')
           echo "asset=$name.zip" >> $GITHUB_OUTPUT
@@ -104,6 +106,7 @@ jobs:
         run: |
           cd tui && go build -o ../fuego-tui && cd ..
           cd swapxfg && go build -o ../swapxfg-bin . && cd ..
+          cd tools/fci-oracle && go build -o ../../fci-oracle-bin . && cd ../..
 
       - name: Package
         id: pkg
@@ -114,6 +117,7 @@ jobs:
           for f in build/src/*; do [[ -x $f && -f $f ]] && strip "$f" && cp "$f" "$name/"; done
           cp fuego-tui "$name/"
           cp swapxfg-bin "$name/swapxfg"
+          cp fci-oracle-bin "$name/fci-oracle"
           tar -czf "$name".tar.gz "$name"
           sha=$(sha256sum "$name".tar.gz | awk '{print toupper($1)}')
           echo "asset=$name.tar.gz" >> $GITHUB_OUTPUT
@@ -197,6 +201,7 @@ jobs:
         run: |
           cd tui && go build -o ../fuego-tui.exe && cd ..
           cd swapxfg && go build -o ../swapxfg.exe . && cd ..
+          cd tools/fci-oracle && go build -o ../../fci-oracle.exe . && cd ../..
 
       - name: Package
         id: pkg
@@ -208,6 +213,7 @@ jobs:
           Get-ChildItem "build/src/Release/*.exe" | ForEach-Object { Copy-Item $_.FullName "$name/" }
           Copy-Item "fuego-tui.exe" "$name/"
           Copy-Item "swapxfg.exe" "$name/"
+          Copy-Item "fci-oracle.exe" "$name/"
           Compress-Archive -Path "$name/*" -DestinationPath "$name.zip"
           $sha = (Get-FileHash "$name.zip").Hash
           echo "asset=$name.zip" >> $env:GITHUB_OUTPUT
@@ -243,6 +249,7 @@ jobs:
         run: |
           cd tui && go build -o ../fuego-tui && cd ..
           cd swapxfg && go build -o ../swapxfg-bin . && cd ..
+          cd tools/fci-oracle && go build -o ../../fci-oracle-bin . && cd ../..
 
       - name: Package
         id: pkg
@@ -253,6 +260,7 @@ jobs:
           for f in build/src/*; do [[ -x $f && -f $f ]] && strip "$f" && cp "$f" "$name/"; done
           cp fuego-tui "$name/"
           cp swapxfg-bin "$name/swapxfg"
+          cp fci-oracle-bin "$name/fci-oracle"
           tar -czf "$name".tar.gz "$name"
           sha=$(sha256sum "$name".tar.gz | awk '{print toupper($1)}')
           echo "asset=$name.tar.gz" >> $GITHUB_OUTPUT
@@ -576,7 +584,7 @@ jobs:
             depends_on "secp256k1"
 
             def install
-              bin.install "fuegod", "fire_wallet", "unified", "testnetd", "test_wallet", "xfg-swapd", "fuego-tui", "swapxfg", "optimizer"
+              bin.install "fuegod", "fire_wallet", "unified", "testnetd", "test_wallet", "xfg-swapd", "fuego-tui", "swapxfg", "optimizer", "fci-oracle"
             end
 
             test do

@@ -15,6 +15,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | D | FciVoteSource: reread on change, expiry (--fci-stale-days), 20x band, 64 KiB limit, thread safe | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | E | fci-oracle: -every loop, atomic replace, four-month limit, response cap | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | G | Vote the price change since November 2026 in USD; built-in exchange rate table removed | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| F | fci-oracle in release archives and Makefile; FCI docs, release notes, AGENTS.md, config comments | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 
 ---
 ## FCI guardian findings on the beef change

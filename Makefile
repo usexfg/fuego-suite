@@ -27,7 +27,7 @@ build-static:
 test-release: build-release
 	cd build/release && $(MAKE) test
 
-all-release: build-release build-tui build-swapxfg build-dashboard
+all-release: build-release build-tui build-swapxfg build-fci-oracle build-dashboard
 
 # Build TUI separately if Go is available
 build-tui:
@@ -53,6 +53,19 @@ build-swapxfg:
 		echo "swapxfg built successfully"; \
 	else \
 		echo "Go is not installed. Skipping swapxfg build."; \
+	fi
+
+# Build the FCI price fetcher if Go is available
+build-fci-oracle:
+	@if command -v go >/dev/null 2>&1; then \
+		echo "Building fci-oracle"; \
+		cd tools/fci-oracle && go mod tidy && go build -o fci-oracle . && \
+		mkdir -p ../../build/release/bin && \
+		cp fci-oracle ../../build/release/bin/ && \
+		chmod +x ../../build/release/bin/fci-oracle && \
+		echo "fci-oracle built successfully"; \
+	else \
+		echo "Go is not installed. Skipping fci-oracle build."; \
 	fi
 
 # Build dashboard
@@ -88,4 +101,4 @@ clean:
 tags:
 	ctags -R --sort=1 --c++-kinds=+p --fields=+iaS --extra=+q --language-force=C++ src contrib tests/gtest
 
-.PHONY: all cmake-debug build-debug test-debug all-debug cmake-release build-release test-release all-release build-tui build-swapxfg build-dashboard clean tags
+.PHONY: all cmake-debug build-debug test-debug all-debug cmake-release build-release test-release all-release build-tui build-swapxfg build-fci-oracle build-dashboard clean tags

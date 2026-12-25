@@ -1302,7 +1302,9 @@ TEST_F(SavedRefund, ADroppedRefundThatConfirmsLaterEndsTheSwap) {
   createSwap(swapId, kSwapAmount, height() + 240);
   const uint64_t before = balance(*bob.wallet);
   ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
-  const std::vector<std::string> dropped = spendHexes(bob, swapId);
+  std::set<std::string> dropped;
+  const SwapParams signed_ = record(bob, swapId).params();
+  for (const NoteEscrowNote& entry : signed_.noteEscrow.notes) dropped.insert(entry.spendTxHex);
   const std::vector<std::string> droppedIds = spendIds(bob, swapId);
   Crypto::Hash blockId;
   uint32_t fundedAt = 0;
@@ -2782,7 +2784,6 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
   const std::string makerKey = started("result")("our_swap_pubkey").getString();
   EXPECT_EQ(static_cast<int64_t>(kCounterHeight + 3000), started("result")("ctr_timeout_block").getInteger())
       << "the default counterparty window is not ten hours";
-  mine(1);
 
   const std::string join = "{" + terms("alice", 0, kSwapAmount) + ",\"swap_id\":\"" + swapId +
                            "\",\"expected_peer_pubkey\":\"" + makerKey + "\"";
@@ -2799,6 +2800,13 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
     EXPECT_TRUE(accepted.contains("error")) << "nothing is left to accept: " << accepted.toString();
   }
 
+  // The default refund height leaves one block to spare before the funding, and
+  // a turn mines a block: the two agree on the notes before any is mined.
+  for (int i = 0; i < 20 && record(bob, swapId).params().escrowTxHash == Crypto::Hash{}; ++i) {
+    tick(alice, swapId);
+    tick(bob, swapId);
+  }
+  ASSERT_FALSE(record(bob, swapId).params().escrowTxHash == Crypto::Hash{}) << describe(swapId);
   EXPECT_TRUE(runUntil(swapId, [&] {
     return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
   }, 120)) << describe(swapId);

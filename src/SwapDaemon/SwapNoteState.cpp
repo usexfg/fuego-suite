@@ -160,12 +160,33 @@ Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& enc
   out.insert("ringAgreed", flagOf(entry.ringAgreed));
   out.insert("signer", signerToJson(entry.signer, encryptedNonceHex));
   out.insert("ourResponse", hexOf(entry.ourResponse));
-  out.insert("ourResponseSent", flagOf(entry.ourResponseSent));
+  out.insert("ourResponseStored", flagOf(entry.ourResponseStored));
+  out.insert("ourNonceProof", hexOf(entry.ourNonceProof));
+  out.insert("ourNonceProofStored", flagOf(entry.ourNonceProofStored));
   out.insert("peerResponse", hexOf(entry.peerResponse));
   out.insert("peerResponseReceived", flagOf(entry.peerResponseReceived));
   out.insert("claimed", flagOf(entry.claimed));
   out.insert("refunded", flagOf(entry.refunded));
   return out;
+}
+
+bool isZeroScalar(const Crypto::EllipticCurveScalar& scalar) {
+  const Crypto::EllipticCurveScalar zero{};
+  return std::memcmp(&scalar, &zero, sizeof(zero)) == 0;
+}
+
+// Records before version 8 wrote neither the nonce proof nor whether the response was kept.
+bool readStoredSigningOutputs(const Common::JsonValue& in, NoteEscrowNote& entry) {
+  if (!in.contains("ourResponseStored")) {
+    entry.ourResponseStored = in.contains("signer") && in("signer").contains("nonceConsumed") &&
+                              in("signer")("nonceConsumed").isInteger() &&
+                              in("signer")("nonceConsumed").getInteger() != 0 && !isZeroScalar(entry.ourResponse);
+    entry.ourNonceProofStored = false;
+    return true;
+  }
+  return readFlag(in, "ourResponseStored", entry.ourResponseStored) &&
+         readFlag(in, "ourNonceProofStored", entry.ourNonceProofStored) &&
+         readPod(in, "ourNonceProof", entry.ourNonceProof);
 }
 
 bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
@@ -182,7 +203,7 @@ bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
       !readPod(in, "partyBProof", note.partyBProof) || !readFlag(in, "imagesKnown", note.imagesKnown) ||
       !readPod(in, "adaptorHashed", entry.adaptorHashed) || !readPod(in, "adaptorProof", entry.adaptorProof) ||
       !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "peerImagesAccepted", entry.peerImagesAccepted) || !readFlag(in, "ringAgreed", entry.ringAgreed) ||
-      !readPod(in, "ourResponse", entry.ourResponse) || !readFlag(in, "ourResponseSent", entry.ourResponseSent) ||
+      !readPod(in, "ourResponse", entry.ourResponse) || !readStoredSigningOutputs(in, entry) ||
       !readPod(in, "peerResponse", entry.peerResponse) ||
       !readFlag(in, "peerResponseReceived", entry.peerResponseReceived) || !readFlag(in, "claimed", entry.claimed) ||
       !readFlag(in, "refunded", entry.refunded))
@@ -204,7 +225,7 @@ EscrowFormat escrowFormatOfLegacyRecord(uint8_t amountProtocolVersion) {
 }
 
 bool signingSessionIsSpent(const NoteEscrowNote& note) {
-  return note.signer.nonceConsumed && !note.peerResponseReceived;
+  return note.signer.nonceConsumed && !note.ourResponseStored;
 }
 
 void restartSigningSession(NoteEscrowNote& note) {
@@ -219,7 +240,9 @@ void restartSigningSession(NoteEscrowNote& note) {
   note.encryptedNonceSecret.clear();
   std::memset(&note.ourResponse, 0, sizeof(note.ourResponse));
   std::memset(&note.peerResponse, 0, sizeof(note.peerResponse));
-  note.ourResponseSent = false;
+  note.ourResponseStored = false;
+  std::memset(&note.ourNonceProof, 0, sizeof(note.ourNonceProof));
+  note.ourNonceProofStored = false;
   note.peerResponseReceived = false;
 }
 

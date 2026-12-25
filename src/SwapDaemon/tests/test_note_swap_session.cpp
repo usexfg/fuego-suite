@@ -310,43 +310,81 @@ static void testFullFlow(uint64_t xfgAmount, size_t expectedNotes, size_t ringSi
   check(claim.inputs.size() == expectedNotes, "the claim spends every note");
 }
 
-static void testCrashAfterSigningRestartsBothSessions() {
+static bool sameResponses(const MsgNotePresig& a, const MsgNotePresig& b) {
+  if (a.responses.size() != b.responses.size()) return false;
+  for (size_t i = 0; i < a.responses.size(); ++i) {
+    if (std::memcmp(&a.responses[i], &b.responses[i], sizeof(a.responses[i])) != 0) return false;
+  }
+  return true;
+}
+
+static bool sameReveal(const MsgNoteNonceReveal& a, const MsgNoteNonceReveal& b) {
+  if (a.points.size() != b.points.size() || a.proofs.size() != b.proofs.size()) return false;
+  for (size_t i = 0; i < a.points.size(); ++i) {
+    if (std::memcmp(&a.points[i], &b.points[i], sizeof(a.points[i])) != 0 ||
+        std::memcmp(&a.hashedPoints[i], &b.hashedPoints[i], sizeof(a.hashedPoints[i])) != 0 ||
+        std::memcmp(&a.proofs[i], &b.proofs[i], sizeof(a.proofs[i])) != 0)
+      return false;
+  }
+  return true;
+}
+
+static void testCrashAfterSigningKeepsTheSession() {
   Swap swap;
   setUp(swap, 13 * COIN);
   std::vector<SwapNoteRingMembers> rings;
-  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "session one reaches the signing step");
-  MsgNotePresig lost;
-  check(swap.alice.session().makePresig(feeFloor, lost), "the claimer signs in session one; the message is lost");
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "the session reaches the signing step");
+  MsgNoteNonceReveal revealBefore;
+  check(swap.alice.session().makeNonceReveal(revealBefore), "the claimer's reveal is known");
+  Presigs presigs;
+  check(swap.alice.session().makePresig(feeFloor, presigs.alice), "the claimer signs; the message is lost");
 
   reloadInPlace(swap.alice);
-  for (const NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) {
-    check(!entry.signer.prepared && !entry.signer.nonceConsumed, "a reloaded spent session holds fresh state");
-  }
   NoteSwapSession alice = swap.alice.session();
-  NoteSwapSession bob = swap.bob.session();
-  MsgNoteNonceCommit aliceCommit;
-  check(alice.makeNonceCommit(aliceCommit), "Alice commits to new nonces");
-  PeerMessage message;
-  PeerMessage wire;
-  message.type = PeerMessageType::NOTE_NONCE_COMMIT;
-  message.noteNonceCommit = aliceCommit;
-  bool restarted = false;
-  check(deliver(swap.alice, swap.bob, message, wire) && bob.acceptNonceCommit(wire.noteNonceCommit, restarted).empty() &&
-            restarted,
-        "Bob restarts his session on a new commitment");
-  MsgNoteNonceCommit bobCommit;
-  check(bob.makeNonceCommit(bobCommit), "Bob commits to new nonces");
-  message.noteNonceCommit = bobCommit;
-  check(deliver(swap.bob, swap.alice, message, wire) && alice.acceptNonceCommit(wire.noteNonceCommit, restarted).empty(),
-        "Alice accepts Bob's new commitment");
-  check(revealNonces(swap), "the new nonces reveal");
-  Presigs second;
-  check(signBoth(swap, second) && exchangePresigs(swap, second), "the second session signs and verifies");
+  check(alice.signedOurPresig(), "a reloaded signed session is kept");
+  MsgNoteNonceReveal revealAfter;
+  check(alice.makeNonceReveal(revealAfter) && sameReveal(revealBefore, revealAfter),
+        "the reveal is rebuilt with its first proof after signing and reloading");
+  check(swap.bob.session().acceptNonceReveal(revealAfter).empty(), "the peer takes the repeated reveal");
+  MsgNoteNonceReveal otherPoint = revealAfter;
+  otherPoint.points[0] = otherPoint.hashedPoints[0];
+  check(!swap.bob.session().acceptNonceReveal(otherPoint).empty(), "a second reveal with another nonce is refused");
+  MsgNotePresig resent;
+  check(alice.makePresig(feeFloor, resent) && sameResponses(resent, presigs.alice), "the stored responses are sent again");
+
+  check(swap.bob.session().acceptPresig(resent, feeFloor).empty() &&
+            swap.bob.session().acceptPresig(resent, feeFloor).empty(),
+        "an identical second presignature is accepted");
+  MsgNotePresig otherResponse = resent;
+  otherResponse.responses[0].data[0] ^= 1;
+  check(!swap.bob.session().acceptPresig(otherResponse, feeFloor).empty(), "a different second presignature is refused");
+  check(swap.bob.session().makePresig(feeFloor, presigs.bob), "the funder signs; the message is lost");
+  reloadInPlace(swap.bob);
+  MsgNotePresig bobResent;
+  check(swap.bob.session().makePresig(feeFloor, bobResent) && sameResponses(bobResent, presigs.bob),
+        "the funder's stored responses are sent again");
+  check(swap.alice.session().acceptPresig(bobResent, feeFloor).empty(), "the claimer accepts them");
+  reloadInPlace(swap.alice);
 
   CryptoNote::Transaction claim;
-  NoteSwapSession finalAlice = swap.alice.session();
-  check(finalAlice.claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
-        "the claim of the second session verifies");
+  check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
+        "the claim of the first session verifies after every reload");
+}
+
+static void testConsumedNonceWithoutStoredResponseNeverSigns() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "setup reaches the signing step");
+  swap.alice.params.noteEscrow.notes[0].signer.nonceConsumed = true;
+  MsgNotePresig refused;
+  check(!swap.alice.session().signedOurPresig() && !swap.alice.session().makePresig(feeFloor, refused),
+        "a used nonce without its response signs nothing");
+  reloadInPlace(swap.alice);
+  for (const NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) {
+    check(!entry.signer.prepared && !entry.signer.nonceConsumed && !entry.ourNonceProofStored,
+          "the reloaded session starts from fresh state");
+  }
 }
 
 static void testCommitmentsAreStableAndRestartIsRefusedOnceSigned() {
@@ -387,10 +425,14 @@ static void testNoSecondSignatureInOneSession() {
   check(signBoth(swap, presigs), "first signature is made");
   NoteSwapSession alice = swap.alice.session();
   MsgNotePresig again;
-  check(!alice.makePresig(feeFloor, again), "a second signature in the same session is refused");
+  check(alice.makePresig(feeFloor, again) && sameResponses(again, presigs.alice), "a second call makes no second signature");
+  const Crypto::PublicKey otherAdaptor = randomKey();
+  std::memcpy(&swap.alice.params.adaptorPoint, &otherAdaptor, sizeof(otherAdaptor));
+  check(alice.makePresig(feeFloor, again) && sameResponses(again, presigs.alice),
+        "changed terms never produce a second response for the nonce");
   reloadInPlace(swap.alice);
   NoteSwapSession reloaded = swap.alice.session();
-  check(!reloaded.makePresig(feeFloor, again), "a reloaded session cannot sign again");
+  check(reloaded.makePresig(feeFloor, again) && sameResponses(again, presigs.alice), "nor does a reloaded session");
 }
 
 static void testAdversarialInputs() {
@@ -891,7 +933,8 @@ int main() {
   testFullFlow(1444000000ULL, 7, 3, false);
   testFullFlow(13 * COIN, 2, 3, true);
   testFullFlow(1444000000ULL, 7, 1, true);
-  testCrashAfterSigningRestartsBothSessions();
+  testCrashAfterSigningKeepsTheSession();
+  testConsumedNonceWithoutStoredResponseNeverSigns();
   testCommitmentsAreStableAndRestartIsRefusedOnceSigned();
   testNoSecondSignatureInOneSession();
   testAdversarialInputs();

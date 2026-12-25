@@ -15,6 +15,7 @@ Assumptions:
 |---|------|-------|------|--------|
 | 1 | `FuegoRpcClient`: one table of node and wallet RPC names (`FuegoRpcWire.h`); HTTP replies read to their length under one deadline, 16 MiB cap; wallet balance from `getbalance`, address from `get_address`; wallet host and credentials set in the `SwapDaemon` constructor; `outputIndex` is the position in the transaction, the lookup returns `unlockTime` and checks the hash; `getTransactionGlobalIndexes`, `getConfirmedOutgoingTransfers` | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 2 | `SwapTimelock`: XFG blocks count at 160 s, UTXO blocks at twice the catalog maximum; margin = max(3600 s, counterparty confirmations at the slowest interval + 10 XFG blocks); automatic windows for both chains in `initiate`; constants for lock depth, urgent claim, attempt expiry and setup allowance | Claude Opus 5.6 | 2026-12-25 | DONE |
+| 3 | Signing sessions survive a reload: a session is spent only when its nonce is used and no response is stored; the nonce proof and the responses are stored and resent as they are; identical repeats of a reveal or presignature succeed, different ones are refused; record version 8 | Claude Opus 5.6 | 2026-12-25 | DONE |
 <!--rows-->
 
 | Gate | Status | Signed |
@@ -25,6 +26,9 @@ Assumptions:
 | Task 2: build, tests | PASS. Full suite 106 of 106; `test_swap_timelock_windows` 44 checks (BTC 505, BCH 505, LTC 270, ETH 180, SOL 180) | Claude Opus 5.6, 2026-12-25 |
 | Task 2: mutation | 5 of 5 caught (UTXO time not doubled, XFG at 480 s, margin fixed at one hour, no setup allowance, no 180 block floor) | Claude Opus 5.6, 2026-12-25 |
 | Task 2: not proven | Block-time bounds are catalog values, not measured on the live chains | Claude Opus 5.6, 2026-12-25 |
+| Task 3: build, tests | PASS. Full suite 106 of 106; `test_note_swap_session` 236 checks, `test_swap_note_state` 89 checks. `testCrashAfterSigningRestartsBothSessions` asserted the fault and is replaced by `testCrashAfterSigningKeepsTheSession` | Claude Opus 5.6, 2026-12-25 |
+| Task 3: mutation | 6 of 6 caught (old spent rule, second response for one nonce, nonce proof not stored, proof lost on reload, duplicate reveal unchecked, duplicate presignature unchecked) | Claude Opus 5.6, 2026-12-25 |
+| Task 3: not proven | Restarts were exercised through serialization, not by killing a process; that is task 10 | Claude Opus 5.6, 2026-12-25 |
 <!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

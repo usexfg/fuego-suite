@@ -143,10 +143,10 @@ static void testSpentSessionRestarts() {
   NoteEscrowNote& spent = sm.params().noteEscrow.notes[1];
   spent.signer.nonceConsumed = true;
   std::memset(&spent.signer.ourNonce.secret, 0, sizeof(spent.signer.ourNonce.secret));
-  spent.ourResponseSent = true;
+  spent.peerResponseReceived = true;
   NoteEscrowNote& answered = sm.params().noteEscrow.notes[2];
   answered.signer.nonceConsumed = true;
-  answered.peerResponseReceived = true;
+  answered.ourResponseStored = true;
 
   Common::JsonValue written = Common::JsonValue::fromString(sm.serialize());
   const Common::JsonValue& writtenNotes = written("noteEscrow")("notes");
@@ -157,8 +157,8 @@ static void testSpentSessionRestarts() {
 
   SwapStateMachine loaded = reload(sm);
   const NoteEscrowRecord& after = loaded.params().noteEscrow;
-  check(!after.notes[1].signer.prepared && !after.notes[1].signer.nonceConsumed && !after.notes[1].ourResponseSent,
-        "a consumed nonce without a peer response starts a new session");
+  check(!after.notes[1].signer.prepared && !after.notes[1].signer.nonceConsumed && !after.notes[1].peerResponseReceived,
+        "a consumed nonce without our stored response starts a new session");
   SwapNoteSigner resumed(after.notes[1].signer);
   Crypto::EllipticCurveScalar challenge{};
   Crypto::EllipticCurveScalar response;
@@ -169,8 +169,8 @@ static void testSpentSessionRestarts() {
   check(after.notes[1].note.globalIndex == sm.params().noteEscrow.notes[1].note.globalIndex &&
             same(after.notes[1].note.key, sm.params().noteEscrow.notes[1].note.key),
         "the restart keeps the note itself");
-  check(!after.notes[2].signer.nonceConsumed && !after.notes[2].peerResponseReceived,
-        "a restart takes every note with it, including one that held a peer response");
+  check(!after.notes[2].signer.nonceConsumed && !after.notes[2].ourResponseStored,
+        "a restart takes every note with it, including one whose response is stored");
   check(!after.notes[0].signer.prepared, "an untouched session restarts with the others");
 }
 
@@ -189,11 +189,11 @@ static void testRestartClearsTheFeeTable() {
   for (size_t i = 1; i <= CLAIM_FEE_TABLE_SIZE; ++i) intact.noteEscrow.claimFeeFloors.push_back(i);
   for (NoteEscrowNote& entry : intact.noteEscrow.notes) {
     entry.signer.nonceConsumed = true;
-    entry.peerResponseReceived = true;
+    entry.ourResponseStored = true;
   }
   check(restoreNoteEscrowSecrets(intact.noteEscrow, [](const std::vector<uint8_t>&, Crypto::SecretKey&) { return true; }) == 0 &&
             intact.noteEscrow.claimFeeFloors.size() == CLAIM_FEE_TABLE_SIZE,
-        "a fully answered session keeps its fee table");
+        "a signed session whose responses are stored keeps its fee table");
 }
 
 static bool floorsLoad(const std::string& first) {

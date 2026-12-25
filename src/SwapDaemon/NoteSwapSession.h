@@ -66,6 +66,7 @@ public:
   bool makeNonceReveal(MsgNoteNonceReveal& message);
   std::string acceptNonceReveal(const MsgNoteNonceReveal& message);
 
+  // Signs once per nonce; every later call returns the stored responses.
   bool makePresig(const MinimumFee& minimumFee, MsgNotePresig& message);
   std::string acceptPresig(const MsgNotePresig& message, const MinimumFee& minimumFee);
 

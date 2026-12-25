@@ -45,10 +45,12 @@ struct NoteEscrowNote {
 
   SwapNoteSignerState signer;
   std::vector<uint8_t> encryptedNonceSecret;
+  Crypto::DLEQProof ourNonceProof{};
+  bool ourNonceProofStored = false;
 
-  Crypto::EllipticCurveScalar ourResponse;
-  bool ourResponseSent = false;
-  Crypto::EllipticCurveScalar peerResponse;
+  Crypto::EllipticCurveScalar ourResponse{};
+  bool ourResponseStored = false;
+  Crypto::EllipticCurveScalar peerResponse{};
   bool peerResponseReceived = false;
 
   bool claimed = false;
@@ -68,8 +70,8 @@ struct NoteEscrowRecord {
 using NonceSecretPacker = std::function<bool(const Crypto::SecretKey& secret, std::string& hexOut)>;
 using NonceSecretUnpacker = std::function<bool(const std::vector<uint8_t>& blob, Crypto::SecretKey& secret)>;
 
-// A signing session in which our partial response may already be with the peer
-// cannot continue: the nonce behind it is spent.
+// The nonce is used up and the response it produced was never stored, so the
+// session can neither resend that response nor make another one.
 bool signingSessionIsSpent(const NoteEscrowNote& note);
 
 // Discards every per-note signing artefact so the next round starts from fresh nonces.

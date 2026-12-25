@@ -275,7 +275,7 @@ std::string SwapStateMachine::serialize() const {
   Common::JsonValue root(Common::JsonValue::OBJECT);
 
   // Serialization version — bump when adding new fields.
-  root.insert("serVersion", static_cast<int64_t>(7));
+  root.insert("serVersion", static_cast<int64_t>(8));
 
   root.insert("swapId", m_params.swapId);
   root.insert("pair", static_cast<int64_t>(static_cast<uint8_t>(m_params.pair)));
@@ -518,7 +518,7 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   params.xfgAmount = static_cast<uint64_t>(root("xfgAmount").getInteger());
   const int64_t serVersion = root.contains("serVersion")
       ? root("serVersion").getInteger() : 0;
-  if (serVersion < 0 || serVersion > 7)
+  if (serVersion < 0 || serVersion > 8)
     throw std::runtime_error("unsupported swap record serialization version");
   if (serVersion >= 6) {
     if (!root("ctrAmount").isString() ||

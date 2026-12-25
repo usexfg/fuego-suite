@@ -59,9 +59,10 @@ public:
   std::string acceptRings(const MsgNoteRings& message, size_t minimumRingSize);
 
   bool makeNonceCommit(MsgNoteNonceCommit& message);
-  // A commitment that differs from the one already held means the peer lost its
-  // session and started over; unless a full presignature is already held, our session
-  // restarts too, with fresh nonces, and `restarted` is set so the caller commits again.
+  // A commitment of an older session is ignored; one of the current session must match
+  // what is held. A newer session number means the peer started over: unless its
+  // presignatures are already held, our session restarts under that number with fresh
+  // nonces, and `restarted` is set so the caller commits again.
   std::string acceptNonceCommit(const MsgNoteNonceCommit& message, bool& restarted);
   bool makeNonceReveal(MsgNoteNonceReveal& message);
   std::string acceptNonceReveal(const MsgNoteNonceReveal& message);
@@ -91,7 +92,8 @@ private:
   Crypto::Hash binding() const;
   bool buildClaimContext(ClaimContext& context) const;
   bool anyCommitmentExists() const;
-  void restartAllSessions();
+  enum class SessionAge { Older, Current, Newer };
+  SessionAge ageOf(uint32_t sessionNumber) const;
   MinimumFee fixedMinimumFee() const;
   void fixMinimumFee(const MinimumFee& minimumFee);
   bool noteChallenge(const ClaimContext& context, size_t index, Crypto::SwapNoteRingChallenge& challenge) const;

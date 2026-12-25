@@ -98,10 +98,11 @@ enum class PeerMessageType : uint8_t {
 // Builds before this field existed sent none (version 1). Version 2 claim and
 // refund transactions carry no protocol-fee output, so peers on different
 // versions cannot agree on the signed message and must not start a swap.
-constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 3;
+constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 4;
 constexpr size_t MAX_NOTE_MESSAGE_ENTRIES = 32;
 constexpr size_t MAX_NOTE_RING_MEMBERS = 64;
 constexpr size_t MAX_NOTE_PAYOUT_ADDRESS = 256;
+constexpr uint32_t MAX_NOTE_SESSION_NUMBER = 1000000;
 
 struct MsgKeyExchange {
   Crypto::PublicKey swapPubKey;
@@ -181,16 +182,19 @@ struct MsgNoteRings {
 };
 
 struct MsgNoteNonceCommit {
+  uint32_t sessionNumber = 1;
   std::vector<Crypto::Hash> commitments;
 };
 
 struct MsgNoteNonceReveal {
+  uint32_t sessionNumber = 1;
   std::vector<Crypto::PublicKey> points;
   std::vector<Crypto::PublicKey> hashedPoints;
   std::vector<Crypto::DLEQProof> proofs;
 };
 
 struct MsgNotePresig {
+  uint32_t sessionNumber = 1;
   std::vector<Crypto::EllipticCurveScalar> responses;
 };
 

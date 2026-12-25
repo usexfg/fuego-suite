@@ -287,8 +287,8 @@ static void testMalformedMessagesAreRefused() {
   check(!deserializePeerMessage(negativeHeight, received), "negative refund height is refused");
 }
 
-static void testKeyExchangeCarriesProtocolThree() {
-  check(SWAP_PEER_PROTOCOL_VERSION == 3, "peer protocol is version 3");
+static void testKeyExchangeCarriesProtocolFour() {
+  check(SWAP_PEER_PROTOCOL_VERSION == 4, "peer protocol is version 4");
   PeerMessage a;
   a.type = PeerMessageType::KEY_EXCHANGE;
   a.swapId = "swap";
@@ -298,17 +298,50 @@ static void testKeyExchangeCarriesProtocolThree() {
   a.keyExchange.ctrAmount = 5;
   PeerMessage received;
   std::string wire = serializePeerMessage(a);
-  check(wire.find("\"swapPeerProtocol\":3") != std::string::npos, "key exchange advertises protocol 3");
-  std::string v2 = wire;
-  v2.replace(v2.find("\"swapPeerProtocol\":3"), 20, "\"swapPeerProtocol\":2");
-  check(!deserializePeerMessage(v2, received), "a protocol 2 key exchange is refused");
+  check(wire.find("\"swapPeerProtocol\":4") != std::string::npos, "key exchange advertises protocol 4");
+  for (const char* older : {"\"swapPeerProtocol\":2", "\"swapPeerProtocol\":3"}) {
+    std::string outdated = wire;
+    outdated.replace(outdated.find("\"swapPeerProtocol\":4"), 20, older);
+    check(!deserializePeerMessage(outdated, received), "a key exchange of an older protocol is refused");
+  }
+}
+
+static uint32_t& sessionNumberOf(PeerMessage& message) {
+  if (message.type == PeerMessageType::NOTE_NONCE_COMMIT) return message.noteNonceCommit.sessionNumber;
+  if (message.type == PeerMessageType::NOTE_NONCE_REVEAL) return message.noteNonceReveal.sessionNumber;
+  return message.notePresig.sessionNumber;
+}
+
+static void testSessionNumberIsSignedAndBounded() {
+  Crypto::PublicKey pub;
+  Crypto::SecretKey sec;
+  Crypto::generate_keys(pub, sec);
+  for (PeerMessageType type :
+       {PeerMessageType::NOTE_NONCE_COMMIT, PeerMessageType::NOTE_NONCE_REVEAL, PeerMessageType::NOTE_PRESIG}) {
+    PeerMessage message = noteMessage(type, 2);
+    sessionNumberOf(message) = 7;
+    signPeerMessage(message, pub, sec);
+    PeerMessage received;
+    check(deserializePeerMessage(serializePeerMessage(message), received) && sessionNumberOf(received) == 7 &&
+              verifyPeerMessage(received, pub),
+          "the session number travels under the signature");
+    sessionNumberOf(received) = 8;
+    check(!verifyPeerMessage(received, pub), "a changed session number breaks the signature");
+    const std::string wire = serializePeerMessage(message);
+    for (const char* refused : {"\"sessionNumber\":0", "\"sessionNumber\":-1", "\"sessionNumber\":1000001", "\"another\":7"}) {
+      std::string changed = wire;
+      changed.replace(changed.find("\"sessionNumber\":7"), 17, refused);
+      check(!deserializePeerMessage(changed, received), "a missing or out of range session number is refused");
+    }
+  }
 }
 
 int main() {
+  testSessionNumberIsSignedAndBounded();
   testRoundTripAndSignature();
   testTamperingBreaksTheSignature();
   testMalformedMessagesAreRefused();
-  testKeyExchangeCarriesProtocolThree();
+  testKeyExchangeCarriesProtocolFour();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

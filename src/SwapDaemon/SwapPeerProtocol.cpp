@@ -205,7 +205,7 @@ static bool decodeRingTable(const std::string& text, std::vector<std::vector<uin
 // Bound into every version-2 key exchange signature. A peer that builds claim
 // and refund outputs by another rule (before the v11 note rule) signs a digest
 // without it, so its key exchange is refused before either side funds.
-static constexpr uint8_t kNoteSettlementMarker = 0x13;
+static constexpr uint8_t kNoteSettlementMarker = 0x14;
 
 static void appendU32LE(std::vector<uint8_t>& buf, uint32_t v) {
   buf.push_back(static_cast<uint8_t>(v & 0xFF));
@@ -380,10 +380,12 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       buf.insert(buf.end(), msg.noteRings.payoutAddress.begin(), msg.noteRings.payoutAddress.end());
       break;
     case PeerMessageType::NOTE_NONCE_COMMIT:
+      appendU32LE(buf, msg.noteNonceCommit.sessionNumber);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceCommit.commitments.size()));
       for (const auto& commitment : msg.noteNonceCommit.commitments) appendPod(buf, commitment);
       break;
     case PeerMessageType::NOTE_NONCE_REVEAL:
+      appendU32LE(buf, msg.noteNonceReveal.sessionNumber);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.points.size()));
       for (const auto& point : msg.noteNonceReveal.points) appendPod(buf, point);
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.hashedPoints.size()));
@@ -392,6 +394,7 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       for (const auto& proof : msg.noteNonceReveal.proofs) appendPod(buf, proof);
       break;
     case PeerMessageType::NOTE_PRESIG:
+      appendU32LE(buf, msg.notePresig.sessionNumber);
       appendU32LE(buf, static_cast<uint32_t>(msg.notePresig.responses.size()));
       for (const auto& response : msg.notePresig.responses) appendPod(buf, response);
       break;
@@ -529,16 +532,19 @@ std::string serializePeerMessage(const PeerMessage& msg) {
       break;
 
     case PeerMessageType::NOTE_NONCE_COMMIT:
+      payload.insert("sessionNumber", static_cast<int64_t>(msg.noteNonceCommit.sessionNumber));
       payload.insert("commitments", encodePods(msg.noteNonceCommit.commitments));
       break;
 
     case PeerMessageType::NOTE_NONCE_REVEAL:
+      payload.insert("sessionNumber", static_cast<int64_t>(msg.noteNonceReveal.sessionNumber));
       payload.insert("points", encodePods(msg.noteNonceReveal.points));
       payload.insert("hashedPoints", encodePods(msg.noteNonceReveal.hashedPoints));
       payload.insert("proofs", encodePods(msg.noteNonceReveal.proofs));
       break;
 
     case PeerMessageType::NOTE_PRESIG:
+      payload.insert("sessionNumber", static_cast<int64_t>(msg.notePresig.sessionNumber));
       payload.insert("responses", encodePods(msg.notePresig.responses));
       break;
 
@@ -549,6 +555,14 @@ std::string serializePeerMessage(const PeerMessage& msg) {
   root.insert("payload", payload);
   root.insert("signature", podHex(msg.signature));
   return root.toString();
+}
+
+static bool readSessionNumber(const Common::JsonValue& payload, uint32_t& sessionNumber) {
+  if (!payload.contains("sessionNumber") || !payload("sessionNumber").isInteger()) return false;
+  const int64_t raw = payload("sessionNumber").getInteger();
+  if (raw < 1 || raw > static_cast<int64_t>(MAX_NOTE_SESSION_NUMBER)) return false;
+  sessionNumber = static_cast<uint32_t>(raw);
+  return true;
 }
 
 // ── deserialize ──────────────────────────────────────────────────────
@@ -774,14 +788,14 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::NOTE_NONCE_COMMIT:
-        if (!p.contains("commitments") || !p("commitments").isString() ||
+        if (!readSessionNumber(p, msg.noteNonceCommit.sessionNumber) || !p.contains("commitments") || !p("commitments").isString() ||
             !decodePods(p("commitments").getString(), msg.noteNonceCommit.commitments) ||
             msg.noteNonceCommit.commitments.empty())
           return false;
         break;
 
       case PeerMessageType::NOTE_NONCE_REVEAL:
-        if (!p.contains("points") || !p("points").isString() || !p.contains("hashedPoints") ||
+        if (!readSessionNumber(p, msg.noteNonceReveal.sessionNumber) || !p.contains("points") || !p("points").isString() || !p.contains("hashedPoints") ||
             !p("hashedPoints").isString() || !p.contains("proofs") || !p("proofs").isString() ||
             !decodePods(p("points").getString(), msg.noteNonceReveal.points) ||
             !decodePods(p("hashedPoints").getString(), msg.noteNonceReveal.hashedPoints) ||
@@ -793,7 +807,7 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::NOTE_PRESIG:
-        if (!p.contains("responses") || !p("responses").isString() ||
+        if (!readSessionNumber(p, msg.notePresig.sessionNumber) || !p.contains("responses") || !p("responses").isString() ||
             !decodePods(p("responses").getString(), msg.notePresig.responses) || msg.notePresig.responses.empty())
           return false;
         break;

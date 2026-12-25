@@ -246,6 +246,12 @@ void restartSigningSession(NoteEscrowNote& note) {
   note.peerResponseReceived = false;
 }
 
+void restartNoteSessions(NoteEscrowRecord& record) {
+  for (NoteEscrowNote& entry : record.notes) restartSigningSession(entry);
+  record.claimFeeFloors.clear();
+  if (record.sessionNumber < UINT32_MAX) ++record.sessionNumber;
+}
+
 bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& pack, Common::JsonValue& out) {
   if (record.notes.empty()) return false;
   out = Common::JsonValue(Common::JsonValue::OBJECT);
@@ -254,6 +260,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("refundHeight", static_cast<int64_t>(record.refundHeight));
   out.insert("refundKey", hexOf(record.refundKey));
   out.insert("payoutAddress", record.payoutAddress);
+  out.insert("sessionNumber", static_cast<int64_t>(record.sessionNumber));
   Common::JsonValue floors(Common::JsonValue::ARRAY);
   for (uint64_t floor : record.claimFeeFloors) floors.pushBack(std::to_string(floor));
   out.insert("claimFeeFloors", floors);
@@ -282,6 +289,10 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
   if (!in.contains("payoutAddress") || !in("payoutAddress").isString()) return false;
   record.payoutAddress = in("payoutAddress").getString();
   if (in("notes").size() > MAX_SWAP_NOTES) return false;
+  record.sessionNumber = 1;
+  if (in.contains("sessionNumber") &&
+      (!readUint32(in, "sessionNumber", record.sessionNumber) || record.sessionNumber == 0))
+    return false;
   record.claimFeeFloors.clear();
   if (!in.contains("claimFeeFloors") || !in("claimFeeFloors").isArray() ||
       (in("claimFeeFloors").size() != 0 && in("claimFeeFloors").size() != CLAIM_FEE_TABLE_SIZE))
@@ -318,8 +329,7 @@ size_t restoreNoteEscrowSecrets(NoteEscrowRecord& record, const NonceSecretUnpac
     entry.encryptedNonceSecret.clear();
   }
   if (!restartNeeded) return 0;
-  for (NoteEscrowNote& entry : record.notes) restartSigningSession(entry);
-  record.claimFeeFloors.clear();
+  restartNoteSessions(record);
   return record.notes.size();
 }
 

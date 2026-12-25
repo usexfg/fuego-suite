@@ -31,6 +31,16 @@ bool sameBytes(const T& a, const U& b) {
   return std::memcmp(&a, &b, sizeof(T)) == 0;
 }
 
+bool sameRings(const NoteEscrowRecord& record, const std::vector<SwapNoteRingMembers>& rings) {
+  if (record.notes.size() != rings.size()) return false;
+  for (size_t i = 0; i < rings.size(); ++i) {
+    const SwapNoteRingMembers& held = record.notes[i].ring;
+    if (held.globalIndices != rings[i].globalIndices || held.keys != rings[i].keys || held.realIndex != rings[i].realIndex)
+      return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 struct NoteSwapSession::ClaimContext {
@@ -164,9 +174,10 @@ bool NoteSwapSession::anyCommitmentExists() const {
   return false;
 }
 
-void NoteSwapSession::restartAllSessions() {
-  for (NoteEscrowNote& entry : m_params.noteEscrow.notes) restartSigningSession(entry);
-  m_params.noteEscrow.claimFeeFloors.clear();
+NoteSwapSession::SessionAge NoteSwapSession::ageOf(uint32_t sessionNumber) const {
+  const uint32_t ours = m_params.noteEscrow.sessionNumber;
+  if (sessionNumber == ours) return SessionAge::Current;
+  return sessionNumber < ours ? SessionAge::Older : SessionAge::Newer;
 }
 
 void NoteSwapSession::fixMinimumFee(const MinimumFee& minimumFee) {
@@ -285,7 +296,7 @@ bool NoteSwapSession::proposeRings(const std::vector<SwapNoteRingMembers>& rings
     if (!ringMembersAreSound(rings[i], record.notes[i].note, minimumRingSize)) return false;
   }
   if (allPeerPresigsAccepted()) return false;
-  if (anyCommitmentExists()) restartAllSessions();
+  if (anyCommitmentExists()) restartNoteSessions(record);
   message = MsgNoteRings();
   for (size_t i = 0; i < rings.size(); ++i) {
     record.notes[i].ring = rings[i];
@@ -315,8 +326,9 @@ std::string NoteSwapSession::acceptRings(const MsgNoteRings& message, size_t min
     rings[i].realIndex = message.realIndices[i];
     if (!ringMembersAreSound(rings[i], record.notes[i].note, minimumRingSize)) return "a ring is not sound for its note";
   }
+  if (ringsAgreed() && sameRings(record, rings) && record.payoutAddress == message.payoutAddress) return "";
   if (allPeerPresigsAccepted()) return "the peer's presignatures are held; the rings cannot change";
-  if (anyCommitmentExists()) restartAllSessions();
+  if (anyCommitmentExists()) restartNoteSessions(record);
   for (size_t i = 0; i < rings.size(); ++i) {
     record.notes[i].ring = rings[i];
     record.notes[i].ringAgreed = true;
@@ -338,6 +350,7 @@ bool NoteSwapSession::makeNonceCommit(MsgNoteNonceCommit& message) {
   NoteEscrowRecord& record = m_params.noteEscrow;
   if (record.notes.empty() || !ringsAgreed()) return false;
   message = MsgNoteNonceCommit();
+  message.sessionNumber = record.sessionNumber;
   for (NoteEscrowNote& entry : record.notes) {
     SwapNoteSigner signer(entry.signer);
     if (!entry.signer.prepared && !signer.prepare()) return false;
@@ -351,14 +364,13 @@ std::string NoteSwapSession::acceptNonceCommit(const MsgNoteNonceCommit& message
   NoteEscrowRecord& record = m_params.noteEscrow;
   restarted = false;
   if (record.notes.empty() || message.commitments.size() != record.notes.size()) return "commitments do not match the notes";
-  bool differs = false;
-  for (size_t i = 0; i < record.notes.size(); ++i) {
-    const SwapNoteSignerState& state = record.notes[i].signer;
-    differs = differs || (state.peerCommitmentKnown && !sameBytes(state.peerCommitment, message.commitments[i]));
-  }
-  if (differs) {
+  const SessionAge age = ageOf(message.sessionNumber);
+  if (age == SessionAge::Older) return "";
+  if (age == SessionAge::Newer) {
+    if (message.sessionNumber > MAX_NOTE_SESSION_NUMBER) return "the session number is out of range";
     if (allPeerPresigsAccepted()) return "the peer's presignatures are held; the session cannot restart";
-    restartAllSessions();
+    restartNoteSessions(record);
+    record.sessionNumber = message.sessionNumber;
     restarted = true;
   }
   std::vector<SwapNoteSignerState> updated;
@@ -375,6 +387,7 @@ bool NoteSwapSession::makeNonceReveal(MsgNoteNonceReveal& message) {
   NoteEscrowRecord& record = m_params.noteEscrow;
   if (record.notes.empty()) return false;
   message = MsgNoteNonceReveal();
+  message.sessionNumber = record.sessionNumber;
   std::vector<NoteEscrowNote> updated = record.notes;
   for (NoteEscrowNote& entry : updated) {
     if (!entry.signer.nonceRevealed || !entry.ourNonceProofStored) {
@@ -397,6 +410,9 @@ std::string NoteSwapSession::acceptNonceReveal(const MsgNoteNonceReveal& message
   if (record.notes.empty() || message.points.size() != record.notes.size() ||
       message.hashedPoints.size() != record.notes.size() || message.proofs.size() != record.notes.size())
     return "nonces do not match the notes";
+  const SessionAge age = ageOf(message.sessionNumber);
+  if (age == SessionAge::Older) return "";
+  if (age == SessionAge::Newer) return "nonces of a session that has no commitment yet";
   const Crypto::SwapNoteRole peerRole =
       ourRole() == Crypto::SwapNoteRole::PartyA ? Crypto::SwapNoteRole::PartyB : Crypto::SwapNoteRole::PartyA;
   if (allNoncesAccepted()) {
@@ -462,6 +478,7 @@ bool NoteSwapSession::makePresig(const MinimumFee& minimumFee, MsgNotePresig& me
   NoteEscrowRecord& record = m_params.noteEscrow;
   if (signedOurPresig()) {
     message = MsgNotePresig();
+    message.sessionNumber = record.sessionNumber;
     for (const NoteEscrowNote& entry : record.notes) message.responses.push_back(entry.ourResponse);
     return true;
   }
@@ -481,6 +498,7 @@ bool NoteSwapSession::makePresig(const MinimumFee& minimumFee, MsgNotePresig& me
       return refuse();
   }
   message = MsgNotePresig();
+  message.sessionNumber = record.sessionNumber;
   for (size_t i = 0; i < record.notes.size(); ++i) {
     NoteEscrowNote& entry = record.notes[i];
     Crypto::SecretKey partialSecret;
@@ -510,6 +528,9 @@ bool NoteSwapSession::signedOurPresig() const {
 std::string NoteSwapSession::acceptPresig(const MsgNotePresig& message, const MinimumFee& minimumFee) {
   NoteEscrowRecord& record = m_params.noteEscrow;
   if (message.responses.size() != record.notes.size()) return "responses do not match the notes";
+  const SessionAge age = ageOf(message.sessionNumber);
+  if (age == SessionAge::Older) return "";
+  if (age == SessionAge::Newer) return "responses of a session that has no commitment yet";
   if (allPeerPresigsAccepted()) {
     for (size_t i = 0; i < record.notes.size(); ++i) {
       if (!sameBytes(record.notes[i].peerResponse, message.responses[i]))

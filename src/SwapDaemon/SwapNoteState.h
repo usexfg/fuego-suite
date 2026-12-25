@@ -64,6 +64,8 @@ struct NoteEscrowRecord {
   Crypto::PublicKey refundKey;
   std::string payoutAddress;
   std::vector<uint64_t> claimFeeFloors;
+  // Rises with every restart of the signing session; messages of an older one are ignored.
+  uint32_t sessionNumber = 1;
   std::vector<NoteEscrowNote> notes;
 };
 
@@ -76,6 +78,9 @@ bool signingSessionIsSpent(const NoteEscrowNote& note);
 
 // Discards every per-note signing artefact so the next round starts from fresh nonces.
 void restartSigningSession(NoteEscrowNote& note);
+
+// Restarts every note, clears the fee table and moves to the next session number.
+void restartNoteSessions(NoteEscrowRecord& record);
 
 bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& pack, Common::JsonValue& out);
 bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record);

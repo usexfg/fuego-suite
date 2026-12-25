@@ -208,13 +208,14 @@ static bool exchangeCommitments(Swap& swap) {
   PeerMessage wire;
   MsgNoteNonceCommit aliceCommit;
   MsgNoteNonceCommit bobCommit;
-  if (!alice.makeNonceCommit(aliceCommit) || !bob.makeNonceCommit(bobCommit)) return false;
+  if (!alice.makeNonceCommit(aliceCommit)) return false;
   PeerMessage commitMessage;
   commitMessage.type = PeerMessageType::NOTE_NONCE_COMMIT;
   bool restarted = false;
   commitMessage.noteNonceCommit = aliceCommit;
   if (!deliver(swap.alice, swap.bob, commitMessage, wire) || !bob.acceptNonceCommit(wire.noteNonceCommit, restarted).empty())
     return false;
+  if (!bob.makeNonceCommit(bobCommit)) return false;
   commitMessage.noteNonceCommit = bobCommit;
   if (!deliver(swap.bob, swap.alice, commitMessage, wire) || !alice.acceptNonceCommit(wire.noteNonceCommit, restarted).empty())
     return false;
@@ -406,7 +407,7 @@ static void testCommitmentsAreStableAndRestartIsRefusedOnceSigned() {
   setUp(other, 13 * COIN);
   other.alice.params.swapId = swap.alice.params.swapId;
   other.alice.params.noteEscrow = swap.alice.params.noteEscrow;
-  for (NoteEscrowNote& entry : other.alice.params.noteEscrow.notes) restartSigningSession(entry);
+  restartNoteSessions(other.alice.params.noteEscrow);
   NoteSwapSession restarted = other.alice.session();
   check(restarted.makeNonceCommit(fresh), "a restarted peer commits again");
   bool bobRestarted = false;
@@ -433,6 +434,74 @@ static void testNoSecondSignatureInOneSession() {
   reloadInPlace(swap.alice);
   NoteSwapSession reloaded = swap.alice.session();
   check(reloaded.makePresig(feeFloor, again) && sameResponses(again, presigs.alice), "nor does a reloaded session");
+}
+
+static void testSkippedSessionNumbersAreAdopted() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings), "both commit in session one");
+  for (int restart = 0; restart < 3; ++restart) restartNoteSessions(swap.alice.params.noteEscrow);
+  check(exchangeCommitments(swap) && swap.bob.params.noteEscrow.sessionNumber == 4,
+        "Bob adopts the peer's number across restarts he never saw");
+  Presigs presigs;
+  check(revealNonces(swap) && signBoth(swap, presigs) && exchangePresigs(swap, presigs), "the adopted session completes");
+}
+
+static void testSessionNumbersOrderRestarts() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "session one reveals its nonces");
+  NoteSwapSession alice = swap.alice.session();
+  NoteSwapSession bob = swap.bob.session();
+  MsgNoteNonceCommit firstCommit;
+  MsgNoteNonceReveal firstReveal;
+  MsgNotePresig firstPresig;
+  check(alice.makeNonceCommit(firstCommit) && firstCommit.sessionNumber == 1 && alice.makeNonceReveal(firstReveal) &&
+            alice.makePresig(feeFloor, firstPresig),
+        "Alice signs in session one");
+
+  MsgNoteNonceCommit forged = firstCommit;
+  forged.commitments[0].data[0] ^= 1;
+  bool restarted = false;
+  check(!bob.acceptNonceCommit(forged, restarted).empty() && !restarted && bob.allNoncesAccepted(),
+        "another commitment under the current number is refused and restarts nothing");
+
+  restartNoteSessions(swap.alice.params.noteEscrow);
+  MsgNoteNonceCommit secondCommit;
+  check(alice.makeNonceCommit(secondCommit) && secondCommit.sessionNumber == 2, "a restart moves to session two");
+  check(!bob.acceptNonceReveal([&] { MsgNoteNonceReveal early = firstReveal; early.sessionNumber = 2; return early; }()).empty(),
+        "a reveal of a session that was not committed is refused");
+  MsgNoteNonceCommit unreachable = secondCommit;
+  unreachable.sessionNumber = MAX_NOTE_SESSION_NUMBER + 1;
+  check(!bob.acceptNonceCommit(unreachable, restarted).empty() && !restarted, "an absurd session number is refused");
+  check(bob.acceptNonceCommit(secondCommit, restarted).empty() && restarted &&
+            swap.bob.params.noteEscrow.sessionNumber == 2 && !bob.allNoncesAccepted(),
+        "a higher number restarts Bob and he adopts it");
+  reloadInPlace(swap.bob);
+  check(swap.bob.params.noteEscrow.sessionNumber == 2, "the number survives a reload");
+
+  check(bob.acceptNonceCommit(firstCommit, restarted).empty() && !restarted, "a late commitment of session one is ignored");
+  check(bob.acceptNonceReveal(firstReveal).empty() && !bob.allNoncesAccepted(), "so is its reveal");
+  check(bob.acceptPresig(firstPresig, feeFloor).empty() && !bob.allPeerPresigsAccepted(), "and its presignature");
+  check(bob.acceptNonceCommit(secondCommit, restarted).empty() && !restarted, "the commitment of session two still stands");
+
+  MsgNoteRings sameRings;
+  sameRings.payoutAddress = PAYOUT;
+  for (const SwapNoteRingMembers& ring : rings) {
+    sameRings.globalIndices.push_back(ring.globalIndices);
+    sameRings.ringKeys.push_back(ring.keys);
+    sameRings.realIndices.push_back(static_cast<uint32_t>(ring.realIndex));
+  }
+  check(bob.acceptRings(sameRings, 3).empty() && swap.bob.params.noteEscrow.sessionNumber == 2,
+        "rings that are already agreed restart nothing");
+  Presigs presigs;
+  check(exchangeCommitments(swap) && revealNonces(swap) && signBoth(swap, presigs) && exchangePresigs(swap, presigs),
+        "session two completes");
+  CryptoNote::Transaction claim;
+  check(alice.claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
+        "and its claim verifies");
 }
 
 static void testAdversarialInputs() {
@@ -664,7 +733,7 @@ static void testNoRestartOnceThePeerPartialsAreHeld() {
         "the funder holds the claimer's partials");
 
   Swap restarted = swap;
-  for (NoteEscrowNote& entry : restarted.alice.params.noteEscrow.notes) restartSigningSession(entry);
+  restartNoteSessions(restarted.alice.params.noteEscrow);
   MsgNoteNonceCommit fresh;
   check(restarted.alice.session().makeNonceCommit(fresh), "the claimer commits to new nonces");
   bool restartedSession = false;
@@ -675,7 +744,7 @@ static void testNoRestartOnceThePeerPartialsAreHeld() {
   presigs.alice = aliceFirst;
   check(exchangePresigs(swap, presigs), "the claimer accepts the funder's partials");
   Swap restartedFunder = swap;
-  for (NoteEscrowNote& entry : restartedFunder.bob.params.noteEscrow.notes) restartSigningSession(entry);
+  restartNoteSessions(restartedFunder.bob.params.noteEscrow);
   MsgNoteNonceCommit funderFresh;
   check(restartedFunder.bob.session().makeNonceCommit(funderFresh), "the funder commits to new nonces");
   check(!alice.acceptNonceCommit(funderFresh, restartedSession).empty() && !restartedSession &&
@@ -710,6 +779,8 @@ static void testRingChangeRestartsSigningUntilPartialsAreHeld() {
   check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, changed),
         "the claim verifies over the new rings");
   check(!swap.alice.session().proposeRings(rings, PAYOUT, 3, message), "rings cannot change once the peer's partials are held");
+  check(swap.bob.session().acceptRings(message, 3).empty(), "a repeat of the agreed rings is a success");
+  message.ringKeys[0][1] = randomKey();
   check(!swap.bob.session().acceptRings(message, 3).empty(), "rings cannot be accepted once the peer's partials are held");
 }
 
@@ -937,6 +1008,8 @@ int main() {
   testConsumedNonceWithoutStoredResponseNeverSigns();
   testCommitmentsAreStableAndRestartIsRefusedOnceSigned();
   testNoSecondSignatureInOneSession();
+  testSessionNumbersOrderRestarts();
+  testSkippedSessionNumbersAreAdopted();
   testAdversarialInputs();
   testRefundBuildsOnlyForTheFunder();
   testRogueNonceIsRefused();

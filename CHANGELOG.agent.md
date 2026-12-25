@@ -16,6 +16,7 @@ Assumptions:
 | 1 | `FuegoRpcClient`: one table of node and wallet RPC names (`FuegoRpcWire.h`); HTTP replies read to their length under one deadline, 16 MiB cap; wallet balance from `getbalance`, address from `get_address`; wallet host and credentials set in the `SwapDaemon` constructor; `outputIndex` is the position in the transaction, the lookup returns `unlockTime` and checks the hash; `getTransactionGlobalIndexes`, `getConfirmedOutgoingTransfers` | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 2 | `SwapTimelock`: XFG blocks count at 160 s, UTXO blocks at twice the catalog maximum; margin = max(3600 s, counterparty confirmations at the slowest interval + 10 XFG blocks); automatic windows for both chains in `initiate`; constants for lock depth, urgent claim, attempt expiry and setup allowance | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 3 | Signing sessions survive a reload: a session is spent only when its nonce is used and no response is stored; the nonce proof and the responses are stored and resent as they are; identical repeats of a reveal or presignature succeed, different ones are refused; record version 8 | Claude Opus 5.6 | 2026-12-25 | DONE |
+| 4 | Session numbers in `NOTE_NONCE_COMMIT`, `NOTE_NONCE_REVEAL` and `NOTE_PRESIG` (digest, JSON, record): lower ignored, equal must match, a higher commitment restarts and is adopted unless the peer presignatures are held; agreed rings repeat without a restart; peer protocol 4 | Claude Opus 5.6 | 2026-12-25 | DONE |
 <!--rows-->
 
 | Gate | Status | Signed |
@@ -29,6 +30,9 @@ Assumptions:
 | Task 3: build, tests | PASS. Full suite 106 of 106; `test_note_swap_session` 236 checks, `test_swap_note_state` 89 checks. `testCrashAfterSigningRestartsBothSessions` asserted the fault and is replaced by `testCrashAfterSigningKeepsTheSession` | Claude Opus 5.6, 2026-12-25 |
 | Task 3: mutation | 6 of 6 caught (old spent rule, second response for one nonce, nonce proof not stored, proof lost on reload, duplicate reveal unchecked, duplicate presignature unchecked) | Claude Opus 5.6, 2026-12-25 |
 | Task 3: not proven | Restarts were exercised through serialization, not by killing a process; that is task 10 | Claude Opus 5.6, 2026-12-25 |
+| Task 4: build, tests | PASS. Swap tests 65 of 65; `test_note_swap_session` 255 checks, `test_note_peer_messages` 182 checks | Claude Opus 5.6, 2026-12-25 |
+| Task 4: mutation | 5 of 5 caught (older commitment not ignored, number not adopted, restart with presignatures held, number not signed, number not stored) | Claude Opus 5.6, 2026-12-25 |
+| Task 4: not proven | Peers on protocol 3 are refused at the key exchange; there is no mixed operation | Claude Opus 5.6, 2026-12-25 |
 <!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

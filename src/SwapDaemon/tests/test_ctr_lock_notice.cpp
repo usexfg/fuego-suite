@@ -163,8 +163,12 @@ static void testPeerProtocolVersion() {
   previousVersion.replace(previousVersion.find(field), field.size(), "\"swapPeerProtocol\":2");
   check(!deserializePeerMessage(previousVersion, received), "key exchange at peer protocol 2 is refused");
 
+  std::string lastVersion = wire;
+  lastVersion.replace(lastVersion.find(field), field.size(), "\"swapPeerProtocol\":3");
+  check(!deserializePeerMessage(lastVersion, received), "key exchange at peer protocol 3 is refused");
+
   std::string newerVersion = wire;
-  newerVersion.replace(newerVersion.find(field), field.size(), "\"swapPeerProtocol\":4");
+  newerVersion.replace(newerVersion.find(field), field.size(), "\"swapPeerProtocol\":5");
   check(!deserializePeerMessage(newerVersion, received), "key exchange at a newer peer protocol version is refused");
 
   std::string missing = wire;

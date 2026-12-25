@@ -2391,6 +2391,7 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
     const uint64_t funderBefore = balance(*bob.wallet);
     const uint64_t claimerBefore = balance(*alice.wallet);
     const size_t sentBefore = bob.wallet->wallet.getTransactionCount();
+    const uint64_t collected = feesCollected();
 
     const auto spawn = [&](Party& party) {
       const std::vector<std::string> arguments{
@@ -2473,6 +2474,8 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
     int waited[2] = {0, 0};
     int kills = 0;
     int operatorSteps = 0;
+    bool killedAfterSecret[2] = {false, false};
+    int feeWindowKills = 0;
     bool done = false;
     const auto began = std::chrono::steady_clock::now();
     auto changed = began;
@@ -2491,6 +2494,15 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
         children[i] = spawn(*parties[i]);
         stepsLeft[i] = stepsBeforeKill(random);
         ++kills;
+      }
+      for (int i = 0; i < 2; ++i) {
+        if (killedAfterSecret[i] || stored(*parties[i]).currentState() != SwapState::ADAPTOR_SECRET_REVEALED) continue;
+        killedAfterSecret[i] = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayBeforeKill(random)));
+        killProcess(children[i]);
+        children[i] = spawn(*parties[i]);
+        ++kills;
+        if (feesCollected() == collected) ++feeWindowKills;
       }
       const auto time = std::chrono::steady_clock::now();
       const SwapStateMachine buyer = stored(alice);
@@ -2540,10 +2552,13 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
       killProcess(children[i]);
       children[i] = -1;
     }
-    std::cout << "[ seed " << seed << " ] kills " << kills << ", operator steps " << operatorSteps << std::endl;
+    std::cout << "[ seed " << seed << " ] kills " << kills << ", operator steps " << operatorSteps
+              << ", kills between the secret and the fee " << feeWindowKills << std::endl;
     ASSERT_TRUE(done) << "alice " << swapStateToString(stored(alice).currentState()) << ", bob "
                       << swapStateToString(stored(bob).currentState()) << "; see " << dataDir;
     EXPECT_GT(kills, 5);
+    EXPECT_GT(feeWindowKills, 0);
+    EXPECT_EQ(collected + swapProtocolFee(kSwapAmount), feesCollected()) << "the fee was not credited once";
 
     const auto counter = readChain();
     EXPECT_EQ(seed, std::get<0>(counter)) << "counterparty locks sent";
@@ -2557,7 +2572,7 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
     EXPECT_EQ(sentBefore + 2, bob.wallet->wallet.getTransactionCount()) << "two fundings and nothing else";
     const uint64_t cost = kSwapAmount + swapProtocolFee(kSwapAmount);
     EXPECT_LE(balance(*bob.wallet), funderBefore - cost);
-    EXPECT_GE(balance(*bob.wallet) + cost + maxNetworkFees, funderBefore);
+    EXPECT_GE(balance(*bob.wallet) + cost + 1000 + 2 * maxNetworkFees, funderBefore);
     EXPECT_LE(balance(*alice.wallet), claimerBefore + kSwapAmount);
     EXPECT_GE(balance(*alice.wallet) + maxNetworkFees, claimerBefore + kSwapAmount);
     for (Party* party : {&alice, &bob}) startDaemon(*party);

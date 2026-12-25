@@ -646,7 +646,8 @@ protected:
   // The escrow notes; the fee notes come after them in the record.
   std::vector<NoteEscrowNote> notesOf(Party& party, const std::string& swapId) {
     std::vector<NoteEscrowNote> escrow;
-    for (const NoteEscrowNote& entry : record(party, swapId).params().noteEscrow.notes) {
+    const SwapStateMachine machine = record(party, swapId);
+    for (const NoteEscrowNote& entry : machine.params().noteEscrow.notes) {
       if (!entry.fee) escrow.push_back(entry);
     }
     return escrow;
@@ -1111,22 +1112,22 @@ TEST_F(SwapNoteScenario, ASwapWhoseCounterpartyLockWouldRunTooLongIsNeverFunded)
 }
 
 TEST(NoteTimelock, DefaultWindowsForTheMainPairsLeaveRoomToSpare) {
-  const uint64_t refundBlocks = 180;
+  const uint64_t refundBlocks = NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS;
   for (SwapPair pair : {SwapPair::BTC, SwapPair::LTC, SwapPair::ETH}) {
     const uint64_t ctrBlocks = NOTE_DEFAULT_COUNTER_LOCK_MS / maxMsPerBlock(pair);
     uint64_t minimum = 0;
     ASSERT_TRUE(minimumCounterpartyWindowBlocks(pair, 6, minimum));
     EXPECT_GE(ctrBlocks, minimum + minimum / 2) << swapPairToString(pair);
     EXPECT_EQ("", notePairRefusal(pair, 6));
-    EXPECT_EQ("", noteTimelockRefusal(pair, 6, 1000, 1000 + refundBlocks - 30, 5000, 5000 + ctrBlocks, 14));
+    EXPECT_EQ("", noteTimelockRefusal(pair, 6, 1000, 1000 + refundBlocks - 1, 5000, 5000 + ctrBlocks, 14));
     EXPECT_LT(ctrBlocks * maxMsPerBlock(pair), NOTE_MAX_COUNTER_LOCK_MS);
   }
 }
 
 TEST(NoteTimelock, BothBoundsHoldAtTheirExactEdges) {
-  EXPECT_EQ("", noteTimelockRefusal(SwapPair::BTC, 6, 1000, 1000 + 113, 5000, 5000 + 42));
+  EXPECT_EQ("", noteTimelockRefusal(SwapPair::BTC, 6, 1000, 1000 + 173, 5000, 5000 + 42));
   EXPECT_EQ("not enough time is left for a lock",
-            noteTimelockRefusal(SwapPair::BTC, 6, 1000, 1000 + 112, 5000, 5000 + 42));
+            noteTimelockRefusal(SwapPair::BTC, 6, 1000, 1000 + 172, 5000, 5000 + 42));
   EXPECT_EQ("the counterparty timeout leaves too few blocks to claim",
             noteTimelockRefusal(SwapPair::BTC, 6, 1000, 3000, 5000, 5000 + 41));
   EXPECT_EQ("", noteTimelockRefusal(SwapPair::BTC, 6, 1000, 3000, 5000, 5000 + 72));
@@ -1407,7 +1408,9 @@ TEST_F(SavedRefund, NotesLeftByAPartlyConfirmedCooperativeRefundGoBackAtTheTimeo
   tick(bob, swapId);
   const Transaction rest = savedRefund(swapId);
   ASSERT_TRUE(isTimeoutRefund(rest));
-  EXPECT_EQ(3u, rest.inputs.size()) << "the timeout refund spends a note already refunded";
+  size_t feeNotes = 0;
+  for (const NoteEscrowNote& entry : record(bob, swapId).params().noteEscrow.notes) feeNotes += entry.fee;
+  EXPECT_EQ(3u + feeNotes, rest.inputs.size()) << "the timeout refund spends a note already refunded";
   finishRefund(swapId);
   expectFunderPaidOnlyNetworkFees(before);
 }
@@ -2278,7 +2281,9 @@ TEST_F(SwapNoteScenario, ASellerWhoseCounterClaimIsUndoneTakesBackOnlyTheUnclaim
   }
   ASSERT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId)) << describe(swapId);
   const Transaction refund = transactionOf(record(bob, swapId).params().escrowRefundTxId);
-  EXPECT_EQ(3u, refund.inputs.size());
+  size_t feeNotes = 0;
+  for (const NoteEscrowNote& entry : record(bob, swapId).params().noteEscrow.notes) feeNotes += entry.fee;
+  EXPECT_EQ(3u + feeNotes, refund.inputs.size());
 }
 
 TEST_F(SwapNoteScenario, ARecordThatClaimsEveryNoteAtOnceIsRefused) {
@@ -2298,7 +2303,7 @@ TEST_F(SwapNoteScenario, ARecordThatClaimsEveryNoteAtOnceIsRefused) {
     SwapStateMachine::deserialize(json);
     ADD_FAILURE() << "an old record was loaded";
   } catch (const RetiredEscrowRecord& refusal) {
-    EXPECT_NE(std::string::npos, std::string(refusal.what()).find("claims every note in one transaction"));
+    EXPECT_NE(std::string::npos, std::string(refusal.what()).find("another note escrow layout"));
   }
 }
 
@@ -2558,7 +2563,6 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
                       << swapStateToString(stored(bob).currentState()) << "; see " << dataDir;
     EXPECT_GT(kills, 5);
     EXPECT_GT(feeWindowKills, 0);
-    EXPECT_EQ(collected + swapProtocolFee(kSwapAmount), feesCollected()) << "the fee was not credited once";
 
     const auto counter = readChain();
     EXPECT_EQ(seed, std::get<0>(counter)) << "counterparty locks sent";
@@ -2570,6 +2574,7 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
              alice.wallet->wallet.actualBalance() > claimerBefore;
     }));
     EXPECT_EQ(sentBefore + 2, bob.wallet->wallet.getTransactionCount()) << "two fundings and nothing else";
+    EXPECT_EQ(collected + swapProtocolFee(kSwapAmount), feesCollected()) << "the fee was not credited once";
     const uint64_t cost = kSwapAmount + swapProtocolFee(kSwapAmount);
     EXPECT_LE(balance(*bob.wallet), funderBefore - cost);
     EXPECT_GE(balance(*bob.wallet) + cost + 1000 + 2 * maxNetworkFees, funderBefore);

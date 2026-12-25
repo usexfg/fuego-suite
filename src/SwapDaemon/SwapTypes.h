@@ -256,7 +256,7 @@ struct SwapParams {
   Musig2State musig2;
 
   // Escrow tx on XFG chain
-  Crypto::Hash escrowTxHash;
+  Crypto::Hash escrowTxHash{};
   uint32_t escrowOutputIndex = 0;      // global output index of escrow (legacy ring path)
   std::string escrowClaimSigHex;       // completed adaptor aggregate (persisted:
                                        // adaptor_aggregate zeroes adaptorSecret)
@@ -264,11 +264,11 @@ struct SwapParams {
   // ── Legacy HTLC fields (kept for backward compat) ──
   Crypto::Hash hashLock;
   Crypto::Hash preimage;        // known only by initiator until claim
-  uint32_t xfgTimeoutHeight;
-  uint64_t ctrTimeoutBlock;     // counterparty chain timeout
+  uint32_t xfgTimeoutHeight = 0;
+  uint64_t ctrTimeoutBlock = 0; // counterparty chain timeout
 
   // Chain state
-  uint32_t htlcOutputIndex;     // global HTLC output index on Fuego
+  uint32_t htlcOutputIndex = 0; // global HTLC output index on Fuego
   std::string ctrLockTxId;      // counterparty lock tx hash
   uint32_t ctrLockVout = 0;     // UTXO chains: lock output index in ctrLockTxId
   std::string ctrClaimTxId;     // counterparty claim tx hash (Bob's on-chain claim of CTR)

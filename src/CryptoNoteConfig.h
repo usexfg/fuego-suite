@@ -267,7 +267,7 @@ const uint32_t FCI_WEIGHT_GAS = 25;   // 25% — gasoline/gallon
 const uint32_t FCI_WEIGHT_RICE = 15;  // 15% — rice/kg (staple)
 const uint32_t FCI_WEIGHT_MILK = 10;  // 10% — milk/gallon
 const uint32_t FCI_WEIGHT_BREAD = 10; // 10% — bread/kg
-const uint32_t FCI_WEIGHT_BEEF = 10;  // 10% — beef/kg
+const uint32_t FCI_WEIGHT_BEEF = 10;  // 10% beef/kg
 
 // Categories that must have cleared quorum inside the trailing quarter
 // before a quarterly re-base is allowed. 3 of 6.

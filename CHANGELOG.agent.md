@@ -14,13 +14,13 @@ Consensus change: the six `FCI_BASELINE_*` values. The vote's byte format is unc
 | 2 | Baselines, beef field and weight, `--fci-beef-ground` and `--fci-beef-sirloin`, oracle keys, tests | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | 3 | fci-oracle beef series and `main_test.go` | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | 4 | FCI page, release notes, AGENTS.md, launch to-do | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
-| 5 | Full build, test runs, mutations, daemon log check | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | IN PROGRESS |
+| 5 | Full build, test runs, mutations, daemon log check | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
-| Build compiles | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
-| Tests pass | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
-| All tasks done | PENDING | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Build compiles | PASS, full `ninja` in `build/` | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Tests pass | PASS, ctest 103 of 103; `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` excluded (live network or arguments) | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| All tasks done | PASS | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 
 ---
 ## v12 CD start schedule recorded: every 6 epochs

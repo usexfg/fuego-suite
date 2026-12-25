@@ -16,7 +16,7 @@ namespace CryptoNote {
 // rounds to the nearest cent before the vote is sealed into the coinbase.
 class FuegoCostIndex {
 public:
-  static constexpr size_t COMMODITY_COUNT = 6;
+  static constexpr size_t COMMODITY_COUNT = 7;
 
   struct Snapshot {
     std::array<uint32_t, COMMODITY_COUNT> medianPrices;

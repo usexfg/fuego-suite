@@ -4,16 +4,15 @@
 // human can read before the daemon picks it up.
 //
 // The daemon side is MinerConfig.cpp::tryLoadOracleJson, which scans the file
-// for "key": number pairs. Seven price keys matter, for six basket items (beef
-// takes two), in USD per FCI basket unit:
+// for "key": number pairs. Seven price keys matter, in USD per FCI basket unit:
 //
 //	power  USD per kWh
 //	milk   USD per gallon
 //	bread  USD per kg of loaf
 //	gas    USD per gallon
 //	rice   USD per kg uncooked
-//	beef_ground   USD per kg of 100% ground beef
-//	beef_sirloin  USD per kg of boneless sirloin steak
+//	eggs   USD per dozen Grade A large
+//	beef   USD per kg of boneless sirloin steak
 //
 // Those seven must stay unquoted numbers or the daemon's flat scanner skips
 // them. Everything else in the file is metadata the daemon ignores.
@@ -39,11 +38,6 @@ import (
 
 const poundsPerKilogram = 2.20462262
 
-const (
-	groundBeefSeries = "APU0000703112"
-	sirloinSeries    = "APU0000703613"
-)
-
 type category struct {
 	key       string
 	unit      string
@@ -57,8 +51,8 @@ var categories = []category{
 	{key: "bread", unit: "USD/kg", blsSeries: "APU0000702111", perPound: true},
 	{key: "gas", unit: "USD/gal", blsSeries: "APU00007471A"},
 	{key: "rice", unit: "USD/kg", blsSeries: "APU0000701312", perPound: true},
-	{key: "beef_ground", unit: "USD/kg", blsSeries: groundBeefSeries, perPound: true},
-	{key: "beef_sirloin", unit: "USD/kg", blsSeries: sirloinSeries, perPound: true},
+	{key: "eggs", unit: "USD/dozen", blsSeries: "APU0000708111"},
+	{key: "beef", unit: "USD/kg", blsSeries: "APU0000703613", perPound: true},
 }
 
 // headlineCPISeries is the US CPI-U all-items NSA index — the single total
@@ -85,19 +79,6 @@ func (s series) latestOnOrBefore(month string) (observation, bool) {
 		}
 	}
 	return best, found
-}
-
-func latestSharedPeriod(a, b series, month string) string {
-	shared := ""
-	for _, p := range a {
-		if p.period > month || p.period <= shared {
-			continue
-		}
-		if other, ok := b.latestOnOrBefore(p.period); ok && other.period == p.period {
-			shared = p.period
-		}
-	}
-	return shared
 }
 
 func periodOf(year, period string) string {
@@ -157,14 +138,8 @@ func build(client *http.Client, blsKey string) ([]byte, error) {
 	notes := map[string]string{}
 	provenance := map[string]any{}
 
-	beefMonth := latestSharedPeriod(bls[groundBeefSeries], bls[sirloinSeries], latest)
-
 	for _, c := range categories {
-		cutoff := latest
-		if c.blsSeries == groundBeefSeries || c.blsSeries == sirloinSeries {
-			cutoff = beefMonth
-		}
-		now, ok := bls[c.blsSeries].latestOnOrBefore(cutoff)
+		now, ok := bls[c.blsSeries].latestOnOrBefore(latest)
 		if !ok {
 			notes[c.key] = "BLS returned no observation on or before " + latest
 			continue
@@ -178,12 +153,6 @@ func build(client *http.Client, blsKey string) ([]byte, error) {
 		provenance[c.key+"_bls_period"] = now.period
 		provenance[c.key+"_bls_value"] = now.value
 		provenance[c.key+"_unit"] = c.unit
-	}
-
-	if beefMonth == "" {
-		delete(notes, "beef_ground")
-		delete(notes, "beef_sirloin")
-		notes["beef"] = "needs ground beef and sirloin for the same month; BLS returned no shared month on or before " + latest
 	}
 
 	cpi, hasCPI := observation{}, false

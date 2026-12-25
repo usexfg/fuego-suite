@@ -52,8 +52,8 @@ const command_line::arg_descriptor<uint32_t> arg_mining_threads = {
 //   --fci-gas   3.50          (USD per gallon)
 //   --fci-milk  3.90          (USD per gallon)
 //   --fci-bread 2.50          (USD per kg loaf)
-//   --fci-beef-ground  14.91  (USD per kg)
-//   --fci-beef-sirloin 30.72  (USD per kg)
+//   --fci-eggs  2.30          (USD per dozen)
+//   --fci-beef  30.72         (USD per kg sirloin)
 //   --fci-rice  2.50          (USD per kg uncooked white rice)
 // With non-USD currency:
 //   --fci-currency EUR --fci-usd-rate 1.08 --fci-power 0.29
@@ -65,10 +65,10 @@ const command_line::arg_descriptor<double>      arg_fci_gas = {
   "fci-gas",      "Petrol/gasoline price per GALLON in local currency", 0.0, true};
 const command_line::arg_descriptor<double>      arg_fci_bread = {
   "fci-bread",    "Bread price per kg loaf in local currency", 0.0, true};
-const command_line::arg_descriptor<double>      arg_fci_beef_ground = {
-  "fci-beef-ground",  "100% ground beef price per KG in local currency", 0.0, true};
-const command_line::arg_descriptor<double>      arg_fci_beef_sirloin = {
-  "fci-beef-sirloin", "Boneless sirloin steak (USDA Choice or nearest) price per KG in local currency", 0.0, true};
+const command_line::arg_descriptor<double>      arg_fci_eggs = {
+  "fci-eggs",     "Grade A large eggs price per dozen in local currency", 0.0, true};
+const command_line::arg_descriptor<double>      arg_fci_beef = {
+  "fci-beef",     "Boneless sirloin steak (USDA Choice or nearest) price per KG in local currency", 0.0, true};
 const command_line::arg_descriptor<double>      arg_fci_rice = {
   "fci-rice",     "Uncooked white rice price per KG in local currency", 0.0, true};
 const command_line::arg_descriptor<std::string> arg_fci_currency = {
@@ -141,23 +141,14 @@ uint32_t toVoteUnits(double localPrice, double usdRate, double scale) {
   return static_cast<uint32_t>(raw);
 }
 
-bool isUsableBeefPrice(double localPrice, double usdRate) {
-  return toVoteUnits(localPrice, usdRate, FCI_SCALE_CENTS) > 0;
-}
-
-uint32_t beefVoteUnits(double ground, double sirloin, double usdRate) {
-  if (!isUsableBeefPrice(ground, usdRate) || !isUsableBeefPrice(sirloin, usdRate))
-    return 0;
-  return toVoteUnits((ground + sirloin) / 2.0, usdRate, FCI_SCALE_CENTS);
-}
-
 // Try to read FCI prices from an operator-maintained JSON file.
 // Returns true if any fields were loaded. Overwrites only present fields;
 // CLI-explicit prices take priority and are NOT overwritten here.
 bool tryLoadOracleJson(const std::string& path,
                        uint8_t& mask,
                        uint32_t& power, uint32_t& milk, uint32_t& gas,
-                       uint32_t& bread, uint32_t& beef, uint32_t& rice,
+                       uint32_t& bread, uint32_t& eggs, uint32_t& rice,
+                       uint32_t& beef,
                        uint32_t staleWarnDays)
 {
   if (path.empty()) return false;
@@ -188,8 +179,6 @@ bool tryLoadOracleJson(const std::string& path,
   ifs.close();
 
   bool loaded = false;
-  double beefGround = 0.0;
-  double beefSirloin = 0.0;
   // Walk the string looking for "key": number pairs.
   const char* p = content.c_str();
   while (*p) {
@@ -211,13 +200,11 @@ bool tryLoadOracleJson(const std::string& path,
       {"power", 1 << 0, FCI_SCALE_POWER_MILLI, power},
       {"milk",  1 << 1, FCI_SCALE_CENTS, milk},
       {"bread", 1 << 2, FCI_SCALE_CENTS, bread},
+      {"eggs",  1 << 3, FCI_SCALE_CENTS, eggs},
+      {"beef",  1 << 6, FCI_SCALE_CENTS, beef},
       {"gas",   1 << 4, FCI_SCALE_CENTS, gas},
       {"rice",  1 << 5, FCI_SCALE_CENTS, rice},
     };
-    if (key == "beef_ground" && !isUsableBeefPrice(beefGround, usdRate))
-      beefGround = val;
-    if (key == "beef_sirloin" && !isUsableBeefPrice(beefSirloin, usdRate))
-      beefSirloin = val;
     for (auto& f : fields) {
       if (key == f.name && !(mask & f.bit)) {
         uint32_t u = toVoteUnits(val, usdRate, f.scale);
@@ -226,10 +213,6 @@ bool tryLoadOracleJson(const std::string& path,
       }
     }
     p = end;
-  }
-  if (!(mask & (1 << 3))) {
-    uint32_t u = beefVoteUnits(beefGround, beefSirloin, usdRate);
-    if (u > 0) { beef = u; mask |= 1 << 3; loaded = true; }
   }
   return loaded;
 }
@@ -241,7 +224,7 @@ bool tryLoadOracleJson(const std::string& path,
 MinerConfig::MinerConfig()
   : miningThreads(0)
   , fciPresentMask(0)
-  , fciPower(0), fciMilk(0), fciGas(0), fciBread(0), fciBeef(0), fciRice(0)
+  , fciPower(0), fciMilk(0), fciGas(0), fciBread(0), fciEggs(0), fciRice(0), fciBeef(0)
   , fciCurrency("USD"), fciUsdRate(1.0)
   , fciStaleWarnDays(30)
 {}
@@ -254,8 +237,8 @@ void MinerConfig::initOptions(boost::program_options::options_description& desc)
   command_line::add_arg(desc, arg_fci_milk);
   command_line::add_arg(desc, arg_fci_gas);
   command_line::add_arg(desc, arg_fci_bread);
-  command_line::add_arg(desc, arg_fci_beef_ground);
-  command_line::add_arg(desc, arg_fci_beef_sirloin);
+  command_line::add_arg(desc, arg_fci_eggs);
+  command_line::add_arg(desc, arg_fci_beef);
   command_line::add_arg(desc, arg_fci_rice);
   command_line::add_arg(desc, arg_fci_currency);
   command_line::add_arg(desc, arg_fci_usd_rate);
@@ -296,7 +279,7 @@ void MinerConfig::init(const boost::program_options::variables_map& options) {
     fciStaleWarnDays = command_line::get_arg(options, arg_fci_stale_warn);
 
   // ── Load CLI prices first (highest priority) ──────────────────────────
-  // bit 0=power, 1=milk, 2=bread, 3=beef, 4=gas, 5=rice
+  // bit 0=power, 1=milk, 2=bread, 3=eggs, 4=gas, 5=rice, 6=beef
   auto parseField = [&](auto arg_desc, uint8_t bit, double scale,
                         uint32_t& out) {
     if (command_line::has_arg(options, arg_desc)) {
@@ -310,22 +293,13 @@ void MinerConfig::init(const boost::program_options::variables_map& options) {
   parseField(arg_fci_bread, 1 << 2, FCI_SCALE_CENTS, fciBread);
   parseField(arg_fci_gas,   1 << 4, FCI_SCALE_CENTS, fciGas);
   parseField(arg_fci_rice,  1 << 5, FCI_SCALE_CENTS, fciRice);
-
-  const bool hasGround = command_line::has_arg(options, arg_fci_beef_ground);
-  const bool hasSirloin = command_line::has_arg(options, arg_fci_beef_sirloin);
-  if (hasGround && hasSirloin) {
-    uint32_t u = beefVoteUnits(
-        command_line::get_arg(options, arg_fci_beef_ground),
-        command_line::get_arg(options, arg_fci_beef_sirloin), fciUsdRate);
-    if (u > 0) { fciBeef = u; fciPresentMask |= 1 << 3; }
-  } else if (hasGround || hasSirloin) {
-    fprintf(stderr, "[FCI] Beef needs both --fci-beef-ground and --fci-beef-sirloin prices.\n");
-  }
+  parseField(arg_fci_eggs,  1 << 3, FCI_SCALE_CENTS, fciEggs);
+  parseField(arg_fci_beef,  1 << 6, FCI_SCALE_CENTS, fciBeef);
 
   // ── Then fill any missing fields from oracle JSON (lower priority) ────
   if (!fciOraclePath.empty()) {
     tryLoadOracleJson(fciOraclePath, fciPresentMask,
-                      fciPower, fciMilk, fciGas, fciBread, fciBeef, fciRice,
+                      fciPower, fciMilk, fciGas, fciBread, fciEggs, fciRice, fciBeef,
                       fciStaleWarnDays);
   }
 

@@ -45,7 +45,7 @@ public:
   //
   // present_mask bits:
   //   bit 0 = power   bit 1 = milk   bit 2 = bread
-  //   bit 3 = beef    bit 4 = gas    bit 5 = rice
+  //   bit 3 = eggs    bit 4 = gas    bit 5 = rice   bit 6 = beef
   //
   // A value of 0 in present_mask means no FCI vote is included in coinbase.
   // Phase 1: votes are stored on-chain but no DIGM payout is issued.
@@ -55,7 +55,8 @@ public:
   uint32_t fciMilk;          // cents per gallon whole milk
   uint32_t fciGas;           // cents per gallon petrol
   uint32_t fciBread;         // cents per kg loaf
-  uint32_t fciBeef;          // cents per kg, mean of ground and sirloin
+  uint32_t fciEggs;          // cents per dozen large eggs
+  uint32_t fciBeef;          // cents per kg sirloin steak
   uint32_t fciRice;          // cents per kg uncooked white rice
 
   // ── Currency helpers ─────────────────────────────────────────────────────

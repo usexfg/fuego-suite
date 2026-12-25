@@ -1286,9 +1286,10 @@ namespace CryptoNote
     if (present_mask & (1 << 0)) s(power, "power");
     if (present_mask & (1 << 1)) s(milk,  "milk");
     if (present_mask & (1 << 2)) s(bread, "bread");
-    if (present_mask & (1 << 3)) s(beef,  "beef");
+    if (present_mask & (1 << 3)) s(eggs,  "eggs");
     if (present_mask & (1 << 4)) s(gas,   "gas");
     if (present_mask & (1 << 5)) s(rice,  "rice");
+    if (present_mask & (1 << 6)) s(beef,  "beef");
     return true;
   }
 

@@ -6083,13 +6083,14 @@ const std::function<void(CurrencyBuilder&)> fciTestSchedule = [](CurrencyBuilder
 
 bool mineVotingUpTo(TestChain& t, const AccountPublicAddress& miner, uint32_t nextHeight, uint32_t multiple) {
   TransactionExtraMinerBasketVote vote{};
-  vote.present_mask = 0x3f;
+  vote.present_mask = 0x7f;
   vote.power = multiple * parameters::FCI_BASELINE_POWER;
   vote.milk = multiple * parameters::FCI_BASELINE_MILK;
   vote.bread = multiple * parameters::FCI_BASELINE_BREAD;
   vote.beef = multiple * parameters::FCI_BASELINE_BEEF;
   vote.gas = multiple * parameters::FCI_BASELINE_GAS;
   vote.rice = multiple * parameters::FCI_BASELINE_RICE;
+  vote.eggs = multiple * parameters::FCI_BASELINE_EGGS;
   while (t.chain.getCurrentBlockchainHeight() < nextHeight) {
     Block b = nextBlockTemplate(t, miner, true);
     if (multiple != 0 && !addMinerBasketVoteToExtra(b.baseTransaction.extra, vote)) return false;

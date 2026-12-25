@@ -15,17 +15,19 @@ constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> BASELINES = {
     parameters::FCI_BASELINE_POWER,
     parameters::FCI_BASELINE_MILK,
     parameters::FCI_BASELINE_BREAD,
-    parameters::FCI_BASELINE_BEEF,
+    parameters::FCI_BASELINE_EGGS,
     parameters::FCI_BASELINE_GAS,
-    parameters::FCI_BASELINE_RICE};
+    parameters::FCI_BASELINE_RICE,
+    parameters::FCI_BASELINE_BEEF};
 
 constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> WEIGHTS = {
     parameters::FCI_WEIGHT_POWER,
     parameters::FCI_WEIGHT_MILK,
     parameters::FCI_WEIGHT_BREAD,
-    parameters::FCI_WEIGHT_BEEF,
+    parameters::FCI_WEIGHT_EGGS,
     parameters::FCI_WEIGHT_GAS,
-    parameters::FCI_WEIGHT_RICE};
+    parameters::FCI_WEIGHT_RICE,
+    parameters::FCI_WEIGHT_BEEF};
 
 constexpr bool baselinesFitTwelveBits() {
   for (size_t i = 0; i < BASELINES.size(); ++i)
@@ -33,10 +35,12 @@ constexpr bool baselinesFitTwelveBits() {
   return true;
 }
 
-// Six 12-bit baselines keep the common denominator below 2^72, so UINT32_MAX
-// prices stay below 2^119 after weighting and scaling by the reference.
-static_assert(FuegoCostIndex::COMMODITY_COUNT == 6 && baselinesFitTwelveBits() &&
-                  parameters::FCI_HEARTHSTONE_INITIAL_CENTS < (1u << 8),
+// Seven 12-bit baselines: denominator < 2^84, denominator / baseline < 2^72.
+// Weights total 100 < 2^7, so the numerator is < 2^111 at UINT32_MAX prices,
+// < 2^119 times the reference; the doubled remainder stays < 2^92.
+static_assert(FuegoCostIndex::COMMODITY_COUNT == 7 && baselinesFitTwelveBits() &&
+                  parameters::FCI_HEARTHSTONE_INITIAL_CENTS < (1u << 8) &&
+                  parameters::FCI_INDEX_SCALE < (1u << 7),
               "FCI exact arithmetic must fit 128 bits");
 
 uint64_t roundHalfUp(uint128_t numerator, uint128_t denominator) {
@@ -50,7 +54,8 @@ constexpr uint8_t ALL_COMMODITIES_MASK =
 
 static_assert(parameters::FCI_WEIGHT_POWER + parameters::FCI_WEIGHT_GAS +
                   parameters::FCI_WEIGHT_RICE + parameters::FCI_WEIGHT_MILK +
-                  parameters::FCI_WEIGHT_BREAD + parameters::FCI_WEIGHT_BEEF == 100,
+                  parameters::FCI_WEIGHT_BREAD + parameters::FCI_WEIGHT_EGGS +
+                  parameters::FCI_WEIGHT_BEEF == 100,
               "FCI weights must total 100");
 static_assert(parameters::FCI_INDEX_SCALE == 100,
               "FCI index par must equal the weight total");
@@ -105,8 +110,8 @@ bool FuegoCostIndex::decodeVote(const std::vector<uint8_t>& extra,
   }
 
   presentMask = basket->present_mask;
-  values = {basket->power, basket->milk, basket->bread, basket->beef,
-            basket->gas, basket->rice};
+  values = {basket->power, basket->milk, basket->bread, basket->eggs,
+            basket->gas, basket->rice, basket->beef};
   for (size_t i = 0; i < COMMODITY_COUNT; ++i) {
     if ((presentMask & (1u << i)) != 0 && values[i] == 0) return false;
   }

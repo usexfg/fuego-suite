@@ -18,16 +18,17 @@ namespace {
 
 using Basket = std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT>;
 
-// Index order matches the vote struct: power, milk, bread, beef, gas, rice.
+// Index order matches the vote struct: power, milk, bread, eggs, gas, rice, beef.
 constexpr size_t POWER = 0;
 constexpr size_t MILK = 1;
 constexpr size_t BREAD = 2;
-constexpr size_t BEEF = 3;
+constexpr size_t EGGS = 3;
 constexpr size_t GAS = 4;
 constexpr size_t RICE = 5;
+constexpr size_t BEEF = 6;
 
 // Every category bit set.
-constexpr uint8_t ALL = 0x3f;
+constexpr uint8_t ALL = 0x7f;
 // The five categories that existed before rice was added.
 constexpr uint8_t PRE_RICE = 0x1f;
 
@@ -37,9 +38,10 @@ std::vector<uint8_t> makeVote(uint8_t mask, const Basket& prices) {
   vote.power = prices[POWER];
   vote.milk = prices[MILK];
   vote.bread = prices[BREAD];
-  vote.beef = prices[BEEF];
+  vote.eggs = prices[EGGS];
   vote.gas = prices[GAS];
   vote.rice = prices[RICE];
+  vote.beef = prices[BEEF];
   std::vector<uint8_t> extra;
   EXPECT_TRUE(addMinerBasketVoteToExtra(extra, vote));
   return extra;
@@ -47,8 +49,9 @@ std::vector<uint8_t> makeVote(uint8_t mask, const Basket& prices) {
 
 Basket baselinePrices() {
   return {parameters::FCI_BASELINE_POWER, parameters::FCI_BASELINE_MILK,
-          parameters::FCI_BASELINE_BREAD, parameters::FCI_BASELINE_BEEF,
-          parameters::FCI_BASELINE_GAS, parameters::FCI_BASELINE_RICE};
+          parameters::FCI_BASELINE_BREAD, parameters::FCI_BASELINE_EGGS,
+          parameters::FCI_BASELINE_GAS, parameters::FCI_BASELINE_RICE,
+          parameters::FCI_BASELINE_BEEF};
 }
 
 Basket doubledPrices() {
@@ -102,31 +105,34 @@ TEST(FuegoCostIndexTest, BasketBaselinesSitOnTheirIntegerGrids) {
   EXPECT_EQ(parameters::FCI_BASELINE_GAS, 411U);   // $4.11/gal
   EXPECT_EQ(parameters::FCI_BASELINE_MILK, 419U);  // $4.19/gal
   EXPECT_EQ(parameters::FCI_BASELINE_BREAD, 413U); // $4.13/kg
-  EXPECT_EQ(parameters::FCI_BASELINE_BEEF, 2281U); // $22.81/kg
+  EXPECT_EQ(parameters::FCI_BASELINE_BEEF, 3072U); // $30.72/kg sirloin
+  EXPECT_EQ(parameters::FCI_BASELINE_EGGS, 230U);  // $2.30/dozen
   EXPECT_EQ(parameters::FCI_BASELINE_RICE, 246U);  // $2.46/kg
   EXPECT_EQ(parameters::FCI_HEARTHSTONE_INITIAL_CENTS, 158U);
 }
 
-TEST(FuegoCostIndexTest, WeightsCoverSixCategoriesAndTotalOneHundred) {
-  EXPECT_EQ(6u, FuegoCostIndex::COMMODITY_COUNT);
+TEST(FuegoCostIndexTest, WeightsCoverSevenCategoriesAndTotalOneHundred) {
+  EXPECT_EQ(7u, FuegoCostIndex::COMMODITY_COUNT);
   EXPECT_EQ(100u, parameters::FCI_WEIGHT_POWER +
                       parameters::FCI_WEIGHT_GAS +
                       parameters::FCI_WEIGHT_RICE +
                       parameters::FCI_WEIGHT_MILK +
                       parameters::FCI_WEIGHT_BREAD +
+                      parameters::FCI_WEIGHT_EGGS +
                       parameters::FCI_WEIGHT_BEEF);
   EXPECT_EQ(3u, parameters::FCI_MIN_FRESH_QUORUM);
 }
 
-TEST(FuegoCostIndexTest, DoublingOnlyBeefMovesTheIndexToOneHundredTen) {
+TEST(FuegoCostIndexTest, DoublingOnlyBeefMovesTheIndexByItsWeight) {
   FuegoCostIndex index;
   Basket prices = baselinePrices();
   prices[BEEF] *= 2;
   addRepeatedVotes(index, 4, prices);
 
   const auto tally = index.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10);
-  EXPECT_EQ(10u, parameters::FCI_WEIGHT_BEEF);
-  EXPECT_EQ(110u, tally.indexCents);
+  EXPECT_EQ(5u, parameters::FCI_WEIGHT_BEEF);
+  EXPECT_EQ(5u, parameters::FCI_WEIGHT_EGGS);
+  EXPECT_EQ(105u, tally.indexCents);
 }
 
 TEST(FuegoCostIndexTest, ScalesQuorumToTheNetworkEpochLength) {
@@ -171,8 +177,8 @@ TEST(FuegoCostIndexTest, IgnoresDuplicateUnknownAndZeroValuedVotes) {
       TransactionExtraMinerBasketVote{1u, 120, 0, 0, 0, 0, 0}));
   EXPECT_FALSE(index.addCoinbaseVote(duplicate));
 
-  // Bit 6 is outside the six-category basket.
-  EXPECT_FALSE(index.addCoinbaseVote(makeVote(0x40u, prices)));
+  // Bit 7 is outside the seven-category basket.
+  EXPECT_FALSE(index.addCoinbaseVote(makeVote(0x80u, prices)));
   EXPECT_FALSE(index.addCoinbaseVote(makeVote(1u, Basket{})));
 
   const auto tally = index.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10);
@@ -191,7 +197,7 @@ TEST(FuegoCostIndexTest, FiveCategoryVotesDoNotCarryRiceOnTheWire) {
   withoutRice.power = prices[POWER];
   withoutRice.milk = prices[MILK];
   withoutRice.bread = prices[BREAD];
-  withoutRice.beef = prices[BEEF];
+  withoutRice.eggs = prices[EGGS];
   withoutRice.gas = prices[GAS];
 
   TransactionExtraMinerBasketVote withRice = withoutRice;
@@ -372,11 +378,11 @@ TEST(FuegoCostIndexTest, SnapshotRestoreAlsoRewindsTheQuorumWindow) {
   EXPECT_TRUE(tallied.referenceUpdated);
 }
 
-TEST(FuegoCostIndexTest, SixItemVoteWireBytesArePinned) {
-  const Basket prices = {196, 411, 403, 2281, 463, 246};
+TEST(FuegoCostIndexTest, SevenItemVoteWireBytesArePinned) {
+  const Basket prices = {196, 411, 403, 227, 463, 246, 3072};
   const std::vector<uint8_t> expected = {
-      0x38, 0x3f, 0xc4, 0x01, 0x9b, 0x03, 0x93, 0x03,
-      0xe9, 0x11, 0xcf, 0x03, 0xf6, 0x01};
+      0x38, 0x7f, 0xc4, 0x01, 0x9b, 0x03, 0x93, 0x03,
+      0xe3, 0x01, 0xcf, 0x03, 0xf6, 0x01, 0x80, 0x18};
   EXPECT_EQ(expected, makeVote(ALL, prices));
 }
 
@@ -412,7 +418,7 @@ TEST(FuegoCostIndexTest, RoundsTheIndexAndTheTargetToNearest) {
   EXPECT_EQ(158u, oneUnitLow.hearthstoneCents);
 
   const auto onePercentUp =
-      closeQuarterAt({196, 415, 423, 2304, 417, 248}, 158);
+      closeQuarterAt({196, 423, 417, 232, 415, 248, 3103}, 158);
   EXPECT_EQ(100u, parameters::FCI_INDEX_SCALE);
   EXPECT_EQ(101u, onePercentUp.indexCents);
   EXPECT_EQ(160u, onePercentUp.hearthstoneCents);
@@ -439,7 +445,7 @@ TEST(FuegoCostIndexTest, LargestPricesDoNotOverflow) {
 
   using boost::multiprecision::cpp_rational;
   const Basket baselines = baselinePrices();
-  const std::array<uint32_t, 6> weights = {30, 10, 10, 10, 25, 15};
+  const std::array<uint32_t, 7> weights = {30, 10, 10, 5, 25, 15, 5};
   cpp_rational exact = 0;
   for (size_t i = 0; i < prices.size(); ++i)
     exact += cpp_rational(prices[i]) * weights[i] / baselines[i];
@@ -451,7 +457,7 @@ TEST(FuegoCostIndexTest, LargestPricesDoNotOverflow) {
 TEST(FuegoCostIndexTest, MatchesExactArithmeticWithinHalfAUnitWithoutBias) {
   using boost::multiprecision::cpp_rational;
   const Basket baselines = baselinePrices();
-  const std::array<uint32_t, 6> weights = {30, 10, 10, 10, 25, 15};
+  const std::array<uint32_t, 7> weights = {30, 10, 10, 5, 25, 15, 5};
   const cpp_rational half(1, 2);
   std::mt19937 random(20261225);
   double indexError = 0, targetError = 0;

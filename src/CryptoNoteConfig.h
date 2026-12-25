@@ -251,15 +251,16 @@ const uint64_t FCI_HEARTHSTONE_INITIAL_CENTS = 158ULL; // $1.58 launch reference
 //   Gas:   1 gallon petrol    $4.11    → 411   cents/gallon
 //   Milk:  1 gallon whole     $4.19    → 419   cents/gallon
 //   Bread: 1 kg loaf          $4.13    → 413   cents/kg
-//   Beef:  1 kg, half ground, $22.81   → 2281  cents/kg
-//          half sirloin steak
+//   Eggs:  1 dozen large A    $2.30    → 230   cents/dozen
+//   Beef:  1 kg sirloin       $30.72   → 3072  cents/kg
 //   Rice:  1 kg uncooked      $2.46    → 246   cents/kg
 const uint32_t FCI_BASELINE_POWER = 194U; // milli-USD per kWh
 const uint32_t FCI_BASELINE_GAS = 411U;   // cents per gallon
 const uint32_t FCI_BASELINE_MILK = 419U;  // cents per gallon
 const uint32_t FCI_BASELINE_BREAD = 413U; // cents per kg loaf
-const uint32_t FCI_BASELINE_BEEF = 2281U; // cents per kg
+const uint32_t FCI_BASELINE_EGGS = 230U;  // cents per dozen
 const uint32_t FCI_BASELINE_RICE = 246U;  // cents per kg uncooked
+const uint32_t FCI_BASELINE_BEEF = 3072U; // cents per kg sirloin
 
 // Composite weights (must sum to 100)
 const uint32_t FCI_WEIGHT_POWER = 30; // 30% — electricity
@@ -267,7 +268,8 @@ const uint32_t FCI_WEIGHT_GAS = 25;   // 25% — gasoline/gallon
 const uint32_t FCI_WEIGHT_RICE = 15;  // 15% — rice/kg (staple)
 const uint32_t FCI_WEIGHT_MILK = 10;  // 10% — milk/gallon
 const uint32_t FCI_WEIGHT_BREAD = 10; // 10% — bread/kg
-const uint32_t FCI_WEIGHT_BEEF = 10;  // 10% beef/kg
+const uint32_t FCI_WEIGHT_EGGS = 5;   // 5% eggs/dozen
+const uint32_t FCI_WEIGHT_BEEF = 5;   // 5% sirloin/kg
 
 // Categories that must have cleared quorum inside the trailing quarter
 // before a quarterly re-base is allowed. 3 of 6.

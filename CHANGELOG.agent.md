@@ -1,3 +1,17 @@
+## FCI seven items, two-group gate, votes in templates, price fetcher
+
+**Started**: 2026-12-25
+**Agent**: Claude Sonnet 5.6 (Thread FB)
+**Status**: IN PROGRESS (local commits, not pushed)
+**Owner decision**: 2026-12-25, beef is sirloin only, eggs return, the reference moves only when energy and food are both fresh, miners get a price fetcher that is not a project server.
+
+Consensus changes: seven basket items and new weights; the re-base gate; the built-in template carries the vote from v11.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| A | Seven items: beef sirloin only, eggs, weights, exact arithmetic bound | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+
+---
 ## FCI guardian findings on the beef change
 
 **Started**: 2026-12-25

@@ -154,13 +154,14 @@ uint32_t beefVoteUnits(double ground, double sirloin, double usdRate) {
 // Try to read FCI prices from an operator-maintained JSON file.
 // Returns true if any fields were loaded. Overwrites only present fields;
 // CLI-explicit prices take priority and are NOT overwritten here.
-bool tryLoadOracleJson(const std::string& path, double usdRate,
+bool tryLoadOracleJson(const std::string& path,
                        uint8_t& mask,
                        uint32_t& power, uint32_t& milk, uint32_t& gas,
                        uint32_t& bread, uint32_t& beef, uint32_t& rice,
                        uint32_t staleWarnDays)
 {
   if (path.empty()) return false;
+  constexpr double usdRate = 1.0;
 
   // Staleness check — warn if file hasn't been updated recently.
   struct stat st{};
@@ -323,8 +324,7 @@ void MinerConfig::init(const boost::program_options::variables_map& options) {
 
   // ── Then fill any missing fields from oracle JSON (lower priority) ────
   if (!fciOraclePath.empty()) {
-    tryLoadOracleJson(fciOraclePath, fciUsdRate,
-                      fciPresentMask,
+    tryLoadOracleJson(fciOraclePath, fciPresentMask,
                       fciPower, fciMilk, fciGas, fciBread, fciBeef, fciRice,
                       fciStaleWarnDays);
   }

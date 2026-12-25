@@ -245,3 +245,18 @@ TEST(FciOracleJsonTest, UnrepresentableFirstBeefKeyGivesWayToALaterOne) {
     EXPECT_EQ(1500u, config.fciBeef) << first;
   }
 }
+
+TEST(FciOracleJsonTest, CurrencyRateAppliesToTheCommandLineNotTheUsdFile) {
+  const auto path = writeOracle("fci_usd_file.json",
+      R"({"power": 0.194, "gas": 4.107, "beef_ground": 14.9055, "beef_sirloin": 30.7192})");
+  const auto config = loadConfig(
+      {"--fci-currency=JPY", "--fci-usd-rate=0.0066", "--fci-milk=634", "--fci-rice=372"},
+      path);
+
+  EXPECT_EQ(0x3b, config.fciPresentMask);
+  EXPECT_EQ(194u, config.fciPower);
+  EXPECT_EQ(411u, config.fciGas);
+  EXPECT_EQ(2281u, config.fciBeef);
+  EXPECT_EQ(418u, config.fciMilk);
+  EXPECT_EQ(246u, config.fciRice);
+}

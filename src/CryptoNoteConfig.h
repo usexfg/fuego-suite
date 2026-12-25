@@ -229,8 +229,8 @@ const uint64_t HEARTH_MAX_BLOCK_PRICE_MOVE_PCT = 100;
 //
 // Quarterly gate: the Hearthstone reference only re-bases when at least
 // FCI_MIN_FRESH_QUORUM of the basket categories cleared quorum inside the
-// trailing quarter. A basket carried forward by stale medians cannot move
-// the reference.
+// trailing quarter. A category without quorum keeps its last median, and that
+// median still counts once three other categories are fresh.
 //
 // Phase 1: payouts disabled. All on-chain votes permanently recorded
 //          for auditable back-pay when Phase 2 (DIGM) activates.

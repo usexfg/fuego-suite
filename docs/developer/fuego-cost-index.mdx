@@ -48,7 +48,9 @@ The baselines are US city average prices for November 2026 from BLS average pric
 | Ground beef | `APU0000703112` | $6.761 per lb |
 | Sirloin steak | `APU0000703613` | $13.934 per lb |
 
-The basket baselines and the $1.58 reference must describe the same period. If one is ever re-dated, the other must be too.
+The basket baselines and the $1.58 reference must describe the same period. If one is ever re-dated, the other must be too. $1.58 corresponds to CPI-U 334.0, reached in 2026, and November 2026 gives $1.589, so they agree to within a cent.
+
+The starting prices, weights and the reference are consensus values: every block header from v11 carries the index and the hearthstone, so changing any of them after 1.11.00 is a hard fork.
 
 ## How to vote
 
@@ -65,7 +67,7 @@ fuegod ... \
   --fci-rice 2.458
 ```
 
-Prices are in your local currency's USD equivalent. If your prices are in another currency, set `--fci-currency EUR --fci-usd-rate 1.08` and type the local amounts; the daemon converts.
+Prices are in your local currency's USD equivalent. If your prices are in another currency, set `--fci-currency EUR --fci-usd-rate 1.08` and type the local amounts; the daemon converts. The rate applies to command line prices only; an oracle file is always read as USD.
 
 ### Option B — feed an oracle JSON file
 
@@ -121,16 +123,17 @@ go build -o fci-oracle .
 ./fci-oracle -out /path/to/fci_oracle.json
 ```
 
-It fetches the BLS series for the six items (seven prices, two of them beef) plus the headline CPI, and writes USD-per-natural-unit values with a `_provenance` block naming the series and period used. Run it on a cron (weekly is plenty — BLS publishes monthly) and point your miners at the output.
+It fetches the BLS series for the six items (seven prices, two of them beef) plus the headline CPI, taking both beef prices from the latest month both series have, and writes USD-per-natural-unit values with a `_provenance` block naming the series and period used. Run it on a cron (weekly is plenty — BLS publishes monthly) and point your miners at the output.
 
 ## How the vote is used
 
-- Each block, miners with a configured basket include their vote in the coinbase transaction.
+- Each block, miners with a configured basket include their vote in the coinbase transaction. Votes count from the first v11 block; a vote in an earlier block is ignored.
 - Per epoch (900 blocks mainnet, 10 testnet), votes are aggregated: per category a trimmed median (25% tail trimmed), requiring a price in at least 351 of the 900 blocks in an epoch (39%).
 - A category counts as "fresh" for the quarter if it cleared its quorum in at least one of the last 18 epochs. A category without quorum keeps its previous median.
-- From v12, quarterly (18 epochs), the index re-bases HEAT's hearthstone, but only if at least 3 of the 6 categories were fresh in the quarter. The drift per quarter is capped at 5.04%. Under v11 the quarter boundary is reached and the gate is evaluated, but the hearthstone stays at 158¢.
+- From v12, quarterly (18 epochs), the index re-bases HEAT's hearthstone, but only if at least 3 of the 6 categories were fresh in the quarter. The drift per quarter is capped at 5.04%. Under v11 the gate is not evaluated (the block version is tested first) and the hearthstone stays at 158¢.
 - DIGM rewards to blocks that carry an FCI vote are reserved for v12; v11 pays none.
-- The hearthstone is anchored to the Day-0 basket, not compounded: `hearthstone = 158¢ × index ÷ 100`.
+- The index is stored in whole points (100 = par), rounded to nearest.
+- The hearthstone is anchored to the Day-0 basket, not compounded: the target is `158¢ × basket value ÷ 100`, computed from the exact basket value and rounded to nearest once. Ties round up.
 
 ## Common mistakes
 

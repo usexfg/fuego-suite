@@ -58,6 +58,8 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 - Beef is 1 kg, half 100% ground beef and half boneless sirloin steak.
 - Baselines (US averages, November 2026): power 194 milli-USD/kWh; in cents, gas 411 per gallon, rice 246 per kg, milk 419 per gallon, bread 413 per kg, beef 2281 per kg.
 - Miners vote via `TX_EXTRA_MINER_BASKET_VOTE`; trimmed median per category.
+- Votes count from the first v11 block.
+- The index (whole points, 100 = par) and the re-base target are rounded to nearest; ties round up.
 - Quarterly re-base gate (applied from v12): 3 of 6 categories must clear quorum within the trailing
   quarter (`FCI_MIN_FRESH_QUORUM = 3`); 5.04% max quarterly move.
 - Under v11 the FCI records miner votes and runs every step (epoch close, trimmed medians, quorum, freshness, the index) but does not change the hearthstone and pays no DIGM rewards to FCI-voting blocks; both are reserved for v12.

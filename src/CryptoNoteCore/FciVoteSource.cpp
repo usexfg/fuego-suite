@@ -225,6 +225,9 @@ bool FciVoteSource::parseFile(const std::string& content, PriceFile& file) {
           file.dates[i] = value.isString() ? value.getString() : std::string("not a date");
         }
       }
+      if (key == "usd_rate_date") {
+        file.rateDate = value.isString() ? value.getString() : std::string("not a date");
+      }
       if (!value.isInteger() && !value.isReal()) continue;
       const double number = value.isReal() ? value.getReal()
                                            : static_cast<double>(value.getInteger());
@@ -245,7 +248,8 @@ bool FciVoteSource::hasOneRate(const FciPriceInputs& inputs) {
   return inputs.usdRate.has_value() != inputs.usdRateStart.has_value();
 }
 
-// Without usd_rate and usd_rate_start the file is in USD.
+// Without usd_rate and usd_rate_start the file is in USD, which only a node
+// whose own currency is USD accepts.
 FciVoteSource::Loaded FciVoteSource::load(const PriceFile& file, std::time_t modified) const {
   Loaded result;
   if (hasOneRate(file.inputs)) {
@@ -254,8 +258,19 @@ FciVoteSource::Loaded FciVoteSource::load(const PriceFile& file, std::time_t mod
         result.evaluation.problems[i] = "the price file has only one of usd_rate and usd_rate_start";
       }
     }
+  } else if (m_foreignCurrency && !file.inputs.usdRate) {
+    for (size_t i = 0; i < ITEMS.size(); ++i) {
+      if (file.inputs.now[i]) {
+        result.evaluation.problems[i] = "missing usd_rate usd_rate_start (--fci-currency is not USD)";
+      }
+    }
   } else {
     result.evaluation = evaluate(file.inputs, file.inputs.usdRate.has_value(), "");
+  }
+  result.usesRate = file.inputs.usdRate.has_value();
+  result.rateDated = modified;
+  if (file.rateDate && !parseDate(*file.rateDate, result.rateDated)) {
+    result.badRateDate = "usd_rate_date is not a YYYY-MM-DD date";
   }
   for (size_t i = 0; i < ITEMS.size(); ++i) {
     result.dated[i] = modified;
@@ -336,6 +351,14 @@ FciVoteSource::Prices FciVoteSource::currentPrices(Texts& status) {
     return std::to_string(std::max<std::time_t>(0, now - since) / DAY_SECONDS) + " days old";
   };
 
+  const std::string rate = rateProblem(m_file, now);
+  if (rate != m_loggedRateProblem) {
+    m_loggedRateProblem = rate;
+    if (!rate.empty()) {
+      logger(WARNING) << "[FCI] " << m_path << ": " << rate << "; prices that need it are not voted";
+    }
+  }
+
   Prices prices{};
   std::array<bool, ITEM_COUNT> expired{};
   for (size_t i = 0; i < ITEMS.size(); ++i) {
@@ -354,11 +377,13 @@ FciVoteSource::Prices FciVoteSource::currentPrices(Texts& status) {
     if (!m_file.badDate[i].empty()) {
       file = m_file.badDate[i];
     } else if (m_file.evaluation.votes[i] != 0) {
-      if (m_file.dated[i] > now) {
+      if (m_file.dated[i] > now + DAY_SECONDS) {
         file = "its date is in the future";
       } else if (now - m_file.dated[i] > lifetime) {
         expired[i] = true;
         file = "expired, " + days(m_file.dated[i]);
+      } else if (!rate.empty()) {
+        file = rate;
       } else {
         prices[i] = m_file.evaluation.votes[i];
         expired[i] = false;
@@ -386,6 +411,17 @@ void FciVoteSource::reportExpired(const std::array<bool, ITEM_COUNT>& expired) {
       logger(INFO) << "[FCI] " << ITEMS[i].key << " price is current again";
     }
   }
+}
+
+// The exchange rate now ages like a price; the November 2026 rate does not.
+std::string FciVoteSource::rateProblem(const Loaded& loaded, std::time_t now) const {
+  if (!loaded.usesRate) return std::string();
+  if (!loaded.badRateDate.empty()) return loaded.badRateDate;
+  if (loaded.rateDated > now + DAY_SECONDS) return "usd_rate_date is in the future";
+  if (now - loaded.rateDated > static_cast<std::time_t>(m_staleDays) * DAY_SECONDS) {
+    return "usd_rate is older than " + std::to_string(m_staleDays) + " days";
+  }
+  return std::string();
 }
 
 TransactionExtraMinerBasketVote FciVoteSource::vote() {
@@ -428,6 +464,10 @@ bool FciVoteSource::writeFile(const PriceFile& file, std::string& problem) const
   };
   number("usd_rate", file.inputs.usdRate);
   number("usd_rate_start", file.inputs.usdRateStart);
+  std::time_t rateDated;
+  if (file.rateDate && parseDate(*file.rateDate, rateDated)) {
+    member("usd_rate_date", "\"" + *file.rateDate + "\"");
+  }
   for (size_t i = 0; i < ITEMS.size(); ++i) {
     const std::string item = ITEMS[i].key;
     number(item, file.inputs.now[i]);
@@ -478,6 +518,7 @@ bool FciVoteSource::setPrices(const std::vector<std::string>& args, std::string&
   for (size_t i = 0; i < ITEMS.size(); ++i) {
     if (file.inputs.now[i] && !file.dates[i]) file.dates[i] = formatDate(modified);
   }
+  if (file.inputs.usdRate && !file.rateDate) file.rateDate = formatDate(modified);
   const Loaded before = load(file, modified);
 
   std::set<std::string> seen;
@@ -487,7 +528,10 @@ bool FciVoteSource::setPrices(const std::vector<std::string>& args, std::string&
     const std::string key = arg.substr(0, equals);
     double value = 0;
     std::optional<double>* slot = nullptr;
-    if (key == "usd_rate") slot = &file.inputs.usdRate;
+    if (key == "usd_rate") {
+      slot = &file.inputs.usdRate;
+      file.rateDate = formatDate(m_clock());
+    }
     if (key == "usd_rate_start") slot = &file.inputs.usdRateStart;
     for (size_t i = 0; i < ITEMS.size(); ++i) {
       if (key == ITEMS[i].key) {
@@ -524,6 +568,8 @@ bool FciVoteSource::setPrices(const std::vector<std::string>& args, std::string&
   m_seen.reset();
   voteLocked();
   message = "Saved to " + m_path;
+  const std::string rate = rateProblem(m_file, m_clock());
+  if (!rate.empty()) message += "\n" + rate + "; give usd_rate again";
   for (size_t i = 0; i < ITEMS.size(); ++i) {
     if (named[i] && m_commandLine.votes[i] != 0 &&
         m_clock() - m_started <= static_cast<std::time_t>(m_staleDays) * DAY_SECONDS) {
@@ -539,6 +585,12 @@ std::string FciVoteSource::describe() {
   const Prices prices = currentPrices(status);
   std::ostringstream out;
   out << "Price file: " << (m_path.empty() ? std::string("none") : m_path) << "\n";
+  if (m_file.usesRate) {
+    const std::time_t now = m_clock();
+    const std::string problem = rateProblem(m_file, now);
+    out << "usd_rate: " << std::max<std::time_t>(0, now - m_file.rateDated) / DAY_SECONDS
+        << " days old" << (problem.empty() ? std::string() : " (" + problem + ")") << "\n";
+  }
   for (size_t i = 0; i < ITEMS.size(); ++i) {
     out << ITEMS[i].key << ": ";
     if (prices[i] != 0) {

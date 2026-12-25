@@ -66,12 +66,16 @@ private:
   struct PriceFile {
     FciPriceInputs inputs;
     std::array<std::optional<std::string>, ITEM_COUNT> dates;
+    std::optional<std::string> rateDate;
   };
 
   struct Loaded {
     Evaluation evaluation;
     std::array<std::time_t, ITEM_COUNT> dated{};
     Texts badDate;
+    bool usesRate = false;
+    std::time_t rateDated = 0;
+    std::string badRateDate;
   };
 
   Evaluation evaluate(const FciPriceInputs& inputs, bool localCurrency, const std::string& flag) const;
@@ -86,6 +90,7 @@ private:
   void reportChangedVote(const Prices& prices);
   TransactionExtraMinerBasketVote voteLocked();
   bool writeFile(const PriceFile& file, std::string& problem) const;
+  std::string rateProblem(const Loaded& loaded, std::time_t now) const;
 
   std::mutex m_mutex;
   Logging::LoggerRef logger;
@@ -102,6 +107,7 @@ private:
   bool m_loaded = false;
   bool m_unreadable = false;
   std::array<bool, ITEM_COUNT> m_expired{};
+  std::string m_loggedRateProblem;
   std::optional<std::time_t> m_reminded;
   Prices m_loggedPrices{};
 };

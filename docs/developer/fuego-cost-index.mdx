@@ -80,8 +80,9 @@ There is no built-in exchange rate table. In a currency other than USD, an item 
 { "gas": 3.80, "gas_date": "2026-12-20", "milk": 4.50 }
 ```
 
-- Without `usd_rate` and `usd_rate_start` the file is in USD. With only one of the two, nothing is voted from it.
-- `<item>_date` (YYYY-MM-DD) is when the price was seen. Without it, the file's modification time counts. A date in the future is not voted.
+- Without `usd_rate` and `usd_rate_start` the file is in USD, and a daemon started with another `--fci-currency` votes nothing from it. With only one of the two, nothing is voted from it.
+- `usd_rate` expires like a price: `usd_rate_date` (written by `set_fci`), or the file's modification time, counts. `usd_rate_start` does not expire.
+- `<item>_date` (YYYY-MM-DD) is when the price was seen. Without it, the file's modification time counts. A date more than one day ahead of UTC is not voted.
 - The file is read again when it changes. A file that is unreadable, not a complete JSON object, or over 64 KiB keeps the last good prices.
 
 ## Command line prices

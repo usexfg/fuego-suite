@@ -418,7 +418,7 @@ TEST(FciRelativePriceTest, PriceAndStartMustComeFromTheSamePlace) {
 
 TEST(FciRelativePriceTest, TheCommandLineWinsPerItemAndTheUsdFileIsUnchanged) {
   const auto path = writeOracle("fci_usd_plain.json", R"({"gas": 4.5, "rice": 2.5})");
-  const auto vote = loadConfig(yen({"--fci-gas=187", "--fci-gas-start=170"}), path);
+  const auto vote = loadConfig({"--fci-gas=187", "--fci-gas-start=170"}, path);
   EXPECT_EQ(452u, vote.gas);
   EXPECT_EQ(250u, vote.rice);
 }
@@ -635,4 +635,53 @@ TEST(FciSetPricesTest, ADaemonWithNoPriceIsRemindedOnceADay) {
   daemon.now += 2 * DAY;
   remind();
   EXPECT_EQ(2u, daemon.log.count(text));
+}
+
+TEST(FciRateTest, ARateLessFileIsIgnoredByANodeWithAnotherCurrency) {
+  writeOracle("fci_rate_less.json", R"({"gas": 1.9})");
+  Daemon daemon("fci_rate_less.json", {"--fci-currency=XTS"}, false);
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+  EXPECT_EQ(1u, daemon.log.count("gas not voted: missing usd_rate usd_rate_start"));
+}
+
+TEST(FciRateTest, TheRateAgesLikeAPriceAndTheStartRateDoesNot) {
+  Daemon daemon("fci_rate_age.json", {"--fci-currency=XTS"});
+  ASSERT_TRUE(daemon.set({"gas=250", "gas_start=200", "usd_rate=0.009", "usd_rate_start=0.01"}));
+  const std::string set = dateOf(daemon.now);
+  EXPECT_NE(std::string::npos, daemon.file().find("\"usd_rate_date\": \"" + set + "\""));
+
+  daemon.now += 20 * DAY;
+  ASSERT_TRUE(daemon.set({"gas=260"}));
+  EXPECT_NE(std::string::npos, daemon.file().find("\"usd_rate_date\": \"" + set + "\""));
+  EXPECT_NE(std::string::npos, daemon.source->describe().find("usd_rate: 20 days old"));
+  EXPECT_NE(0, daemon.source->vote().present_mask);
+
+  daemon.now += 15 * DAY;
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+  EXPECT_EQ(1u, daemon.log.count("usd_rate is older than 30 days"));
+  EXPECT_NE(std::string::npos, daemon.source->describe().find("usd_rate: 35 days old"));
+  ASSERT_TRUE(daemon.set({"gas=270"}));
+  EXPECT_NE(std::string::npos, daemon.message.find("give usd_rate again"));
+
+  ASSERT_TRUE(daemon.set({"usd_rate=0.009"}));
+  EXPECT_EQ(499u, daemon.source->vote().gas);
+}
+
+TEST(FciRateTest, AHandWrittenRateWithoutADateAgesByTheFile) {
+  const auto path = writeOracle("fci_rate_undated.json",
+      R"({"usd_rate": 0.01, "usd_rate_start": 0.01, "gas": 5, "gas_start": 5,
+          "gas_date": ")" + dateOf(std::time(nullptr)) + R"("})");
+  age(path, 24 * 31);
+  Daemon daemon("fci_rate_undated.json", {}, false);
+  EXPECT_EQ(0, daemon.source->vote().present_mask);
+}
+
+TEST(FciRateTest, ADateOneDayAheadOfUtcIsAcceptedAndTwoAreNot) {
+  const std::time_t now = std::time(nullptr);
+  writeOracle("fci_dates_ahead.json", "{\"gas\": 4.1, \"gas_date\": \"" + dateOf(now + DAY) +
+      "\", \"milk\": 4.5, \"milk_date\": \"" + dateOf(now + 2 * DAY) + "\"}");
+  Daemon daemon("fci_dates_ahead.json", {}, false);
+  daemon.now = now;
+  EXPECT_EQ(0x10, daemon.source->vote().present_mask);
 }

@@ -17,6 +17,8 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | G | Vote the price change since November 2026 in USD; built-in exchange rate table removed | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | F | Packaging of fci-oracle removed by H (release.yml, Makefile, .gitignore restored) | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | H | set_fci and show_fci console commands, per-item dates and expiry, daily reminder; fetcher not offered | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| I | A price file without rates needs a USD node; usd_rate expires; dates accepted one day ahead of UTC | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| J | Paradio vote left after the size loop: core cannot tell the built-in miner apart without a wider interface | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | TODO |
 
 | Gate | Result | Sign-off |
 |---|---|---|

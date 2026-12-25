@@ -39,6 +39,11 @@ import (
 
 const poundsPerKilogram = 2.20462262
 
+const (
+	groundBeefSeries = "APU0000703112"
+	sirloinSeries    = "APU0000703613"
+)
+
 type category struct {
 	key       string
 	unit      string
@@ -52,8 +57,8 @@ var categories = []category{
 	{key: "bread", unit: "USD/kg", blsSeries: "APU0000702111", perPound: true},
 	{key: "gas", unit: "USD/gal", blsSeries: "APU00007471A"},
 	{key: "rice", unit: "USD/kg", blsSeries: "APU0000701312", perPound: true},
-	{key: "beef_ground", unit: "USD/kg", blsSeries: "APU0000703112", perPound: true},
-	{key: "beef_sirloin", unit: "USD/kg", blsSeries: "APU0000703613", perPound: true},
+	{key: "beef_ground", unit: "USD/kg", blsSeries: groundBeefSeries, perPound: true},
+	{key: "beef_sirloin", unit: "USD/kg", blsSeries: sirloinSeries, perPound: true},
 }
 
 // headlineCPISeries is the US CPI-U all-items NSA index — the single total
@@ -80,6 +85,19 @@ func (s series) latestOnOrBefore(month string) (observation, bool) {
 		}
 	}
 	return best, found
+}
+
+func latestSharedPeriod(a, b series, month string) string {
+	shared := ""
+	for _, p := range a {
+		if p.period > month || p.period <= shared {
+			continue
+		}
+		if other, ok := b.latestOnOrBefore(p.period); ok && other.period == p.period {
+			shared = p.period
+		}
+	}
+	return shared
 }
 
 func periodOf(year, period string) string {
@@ -139,8 +157,14 @@ func build(client *http.Client, blsKey string) ([]byte, error) {
 	notes := map[string]string{}
 	provenance := map[string]any{}
 
+	beefMonth := latestSharedPeriod(bls[groundBeefSeries], bls[sirloinSeries], latest)
+
 	for _, c := range categories {
-		now, ok := bls[c.blsSeries].latestOnOrBefore(latest)
+		cutoff := latest
+		if c.blsSeries == groundBeefSeries || c.blsSeries == sirloinSeries {
+			cutoff = beefMonth
+		}
+		now, ok := bls[c.blsSeries].latestOnOrBefore(cutoff)
 		if !ok {
 			notes[c.key] = "BLS returned no observation on or before " + latest
 			continue
@@ -156,17 +180,10 @@ func build(client *http.Client, blsKey string) ([]byte, error) {
 		provenance[c.key+"_unit"] = c.unit
 	}
 
-	_, hasGround := prices["beef_ground"]
-	_, hasSirloin := prices["beef_sirloin"]
-	if hasGround != hasSirloin {
-		for _, key := range []string{"beef_ground", "beef_sirloin"} {
-			delete(prices, key)
-			delete(notes, key)
-			for _, suffix := range []string{"_bls_series", "_bls_period", "_bls_value", "_unit"} {
-				delete(provenance, key+suffix)
-			}
-		}
-		notes["beef"] = "needs both ground beef and sirloin; BLS returned only one on or before " + latest
+	if beefMonth == "" {
+		delete(notes, "beef_ground")
+		delete(notes, "beef_sirloin")
+		notes["beef"] = "needs ground beef and sirloin for the same month; BLS returned no shared month on or before " + latest
 	}
 
 	cpi, hasCPI := observation{}, false

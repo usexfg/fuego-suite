@@ -66,6 +66,12 @@ bool automaticCounterpartyWindowBlocks(SwapPair pair,
                                        uint64_t requiredConfirmations,
                                        uint64_t& out);
 
+// The smallest XFG window that outlasts the given counterparty window by timelockMarginSec.
+bool minimumXfgWindowBlocks(SwapPair pair,
+                            uint64_t requiredConfirmations,
+                            uint64_t ctrWindowBlocks,
+                            uint64_t& out);
+
 // The smallest XFG window, never under MIN_XFG_WINDOW_BLOCKS, that outlasts the given
 // counterparty window by timelockMarginSec.
 bool automaticXfgWindowBlocks(SwapPair pair,

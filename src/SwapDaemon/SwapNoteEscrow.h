@@ -34,14 +34,14 @@ bool deriveSwapRefundKey(const Crypto::SecretKey& funderSwapSecret, const Crypto
 struct SwapNote {
   Crypto::SwapNoteTerms terms;
   Crypto::PublicKey key;
-  Crypto::Hash fundingTxId;
+  Crypto::Hash fundingTxId{};
   uint32_t outputIndex = 0;
   uint32_t globalIndex = 0;
-  Crypto::KeyImage partyAImage;
-  Crypto::KeyImage partyBImage;
-  Crypto::KeyImage keyImage;
-  Crypto::DLEQProof partyAProof;
-  Crypto::DLEQProof partyBProof;
+  Crypto::KeyImage partyAImage{};
+  Crypto::KeyImage partyBImage{};
+  Crypto::KeyImage keyImage{};
+  Crypto::DLEQProof partyAProof{};
+  Crypto::DLEQProof partyBProof{};
   bool imagesKnown = false;
 };
 

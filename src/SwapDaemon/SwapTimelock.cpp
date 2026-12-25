@@ -83,8 +83,7 @@ bool automaticCounterpartyWindowBlocks(SwapPair pair, uint64_t requiredConfirmat
   return true;
 }
 
-bool automaticXfgWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uint64_t ctrWindowBlocks,
-                              uint64_t& out) {
+bool minimumXfgWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uint64_t ctrWindowBlocks, uint64_t& out) {
   const uint64_t max = std::numeric_limits<uint64_t>::max();
   const uint64_t ctrBlockMs = maxMsPerBlock(pair);
   const uint64_t marginSec = timelockMarginSec(pair, requiredConfirmations);
@@ -92,7 +91,15 @@ bool automaticXfgWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uin
   const uint64_t ctrDeadlineMs = ctrWindowBlocks * ctrBlockMs;
   const uint64_t marginMs = marginSec * 1000ULL;
   if (ctrDeadlineMs > max - marginMs) return false;
-  out = std::max(MIN_XFG_WINDOW_BLOCKS, blocksCovering(ctrDeadlineMs + marginMs, xfgMinMsPerBlock()));
+  out = blocksCovering(ctrDeadlineMs + marginMs, xfgMinMsPerBlock());
+  return true;
+}
+
+bool automaticXfgWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uint64_t ctrWindowBlocks,
+                              uint64_t& out) {
+  uint64_t minimumBlocks = 0;
+  if (!minimumXfgWindowBlocks(pair, requiredConfirmations, ctrWindowBlocks, minimumBlocks)) return false;
+  out = std::max(MIN_XFG_WINDOW_BLOCKS, minimumBlocks);
   return true;
 }
 

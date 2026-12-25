@@ -19,16 +19,46 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #ifdef _WIN32
+#include <fcntl.h>
 #include <filesystem>
+#include <io.h>
 namespace fs = std::filesystem;
 #else
 #include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 #include <cstring>
 #include <algorithm>
 #include <stdexcept>
 
 namespace XfgSwap {
+
+namespace {
+
+#ifdef _WIN32
+bool flushToDisk(const std::string& path) {
+  const int descriptor = _open(path.c_str(), _O_RDWR | _O_BINARY);
+  if (descriptor < 0) return false;
+  const bool flushed = _commit(descriptor) == 0;
+  return _close(descriptor) == 0 && flushed;
+}
+
+bool flushDirectoryToDisk(const std::string&) { return true; }
+#else
+bool flushDescriptorOf(const std::string& path, int flags) {
+  const int descriptor = open(path.c_str(), flags | O_CLOEXEC);
+  if (descriptor < 0) return false;
+  const bool flushed = fsync(descriptor) == 0;
+  return close(descriptor) == 0 && flushed;
+}
+
+bool flushToDisk(const std::string& path) { return flushDescriptorOf(path, O_RDWR); }
+
+bool flushDirectoryToDisk(const std::string& path) { return flushDescriptorOf(path, O_RDONLY | O_DIRECTORY); }
+#endif
+
+}  // namespace
 
 SwapDatabase::SwapDatabase(const std::string& dataDir)
   : m_dataDir(dataDir)
@@ -125,7 +155,7 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
     ofs << json;
     ofs.close();
 
-    if (ofs.fail()) {
+    if (ofs.fail() || !flushToDisk(tmpPath)) {
       return false;
     }
 
@@ -139,6 +169,7 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
       std::remove(tmpPath.c_str());
       return false;
     }
+    if (!flushDirectoryToDisk(sm.isTerminal() ? m_archiveDir : m_swapsDir)) return false;
 
     if (sm.isTerminal()) {
       // Archive was committed first. A failed unlink is harmless because

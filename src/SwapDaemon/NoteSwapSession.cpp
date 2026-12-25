@@ -41,6 +41,28 @@ bool sameRings(const NoteEscrowRecord& record, const std::vector<SwapNoteRingMem
   return true;
 }
 
+template <typename Item>
+bool sameItems(const std::vector<Item>& a, const std::vector<Item>& b) {
+  return a.size() == b.size() &&
+         std::equal(a.begin(), a.end(), b.begin(), [](const Item& x, const Item& y) { return sameBytes(x, y); });
+}
+
+bool sameTerms(const MsgNoteTerms& a, const MsgNoteTerms& b) {
+  return sameBytes(a.refundKey, b.refundKey) && a.refundHeight == b.refundHeight && a.amounts == b.amounts &&
+         sameItems(a.noteKeys, b.noteKeys);
+}
+
+bool sameKeyImages(const NoteEscrowRecord& record, Crypto::SwapNoteRole sender, const MsgNoteKeyImages& message) {
+  const bool fromFunder = sender == Crypto::SwapNoteRole::PartyB;
+  std::vector<Crypto::KeyImage> images;
+  std::vector<Crypto::PublicKey> adaptors;
+  for (const NoteEscrowNote& entry : record.notes) {
+    images.push_back(fromFunder ? entry.note.partyBImage : entry.note.partyAImage);
+    if (fromFunder) adaptors.push_back(entry.adaptorHashed);
+  }
+  return sameItems(images, message.images) && sameItems(adaptors, message.adaptorHashed);
+}
+
 }  // namespace
 
 struct NoteSwapSession::ClaimContext {
@@ -117,7 +139,10 @@ std::vector<std::pair<std::string, uint64_t>> NoteSwapSession::fundingDestinatio
 std::string NoteSwapSession::acceptTerms(const MsgNoteTerms& terms, uint64_t earliestRefundHeight,
                                          uint32_t currentHeight) {
   if (m_params.role != SwapRole::ALICE) return "only the claimer accepts note terms";
-  if (!m_params.noteEscrow.notes.empty()) return "note terms were already accepted";
+  if (!m_params.noteEscrow.notes.empty()) {
+    MsgNoteTerms held;
+    return storedTerms(held) && sameTerms(held, terms) ? "" : "note terms differ from the ones already accepted";
+  }
   SwapNoteOffer offer;
   offer.keys.binding = binding();
   offer.keys.partyAKey = m_params.ourSwapPubKey;
@@ -233,12 +258,12 @@ std::string NoteSwapSession::acceptKeyImages(const MsgNoteKeyImages& message) {
   if (record.notes.empty() || message.images.size() != record.notes.size() ||
       message.proofs.size() != record.notes.size())
     return "key images do not match the notes";
-  for (const NoteEscrowNote& entry : record.notes) {
-    if (entry.peerImagesAccepted) return "key images were already accepted";
-  }
   const Crypto::SwapNoteRole peerRole =
       ourRole() == Crypto::SwapNoteRole::PartyA ? Crypto::SwapNoteRole::PartyB : Crypto::SwapNoteRole::PartyA;
   const bool peerSendsAdaptors = peerRole == Crypto::SwapNoteRole::PartyB;
+  if (allPeerImagesAccepted()) {
+    return sameKeyImages(record, peerRole, message) ? "" : "key images differ from the ones already accepted";
+  }
   if (peerSendsAdaptors && (message.adaptorHashed.size() != record.notes.size() ||
                             message.adaptorProofs.size() != record.notes.size()))
     return "the funder's key images must carry an adaptor for every note";
@@ -274,6 +299,70 @@ std::string NoteSwapSession::acceptKeyImages(const MsgNoteKeyImages& message) {
     joinNoteKeyImage(record.notes[i].note);
   }
   return "";
+}
+
+bool NoteSwapSession::storedTerms(MsgNoteTerms& message) const {
+  const NoteEscrowRecord& record = m_params.noteEscrow;
+  if (record.notes.empty()) return false;
+  message = MsgNoteTerms();
+  message.refundKey = record.refundKey;
+  message.refundHeight = record.refundHeight;
+  for (const NoteEscrowNote& entry : record.notes) {
+    message.amounts.push_back(entry.note.terms.amount);
+    message.noteKeys.push_back(entry.note.key);
+  }
+  return true;
+}
+
+bool NoteSwapSession::storedKeyImages(MsgNoteKeyImages& message) const {
+  const NoteEscrowRecord& record = m_params.noteEscrow;
+  const bool weAreFunder = ourRole() == Crypto::SwapNoteRole::PartyB;
+  static const Crypto::KeyImage noImage{};
+  if (record.notes.empty()) return false;
+  message = MsgNoteKeyImages();
+  for (const NoteEscrowNote& entry : record.notes) {
+    const Crypto::KeyImage& image = weAreFunder ? entry.note.partyBImage : entry.note.partyAImage;
+    if (sameBytes(image, noImage)) return false;
+    message.images.push_back(image);
+    message.proofs.push_back(weAreFunder ? entry.note.partyBProof : entry.note.partyAProof);
+    if (!weAreFunder) continue;
+    message.adaptorHashed.push_back(entry.adaptorHashed);
+    message.adaptorProofs.push_back(entry.adaptorProof);
+  }
+  return true;
+}
+
+bool NoteSwapSession::storedRings(MsgNoteRings& message) const {
+  if (!ringsAgreed()) return false;
+  message = MsgNoteRings();
+  message.payoutAddress = m_params.noteEscrow.payoutAddress;
+  for (const NoteEscrowNote& entry : m_params.noteEscrow.notes) {
+    message.globalIndices.push_back(entry.ring.globalIndices);
+    message.ringKeys.push_back(entry.ring.keys);
+    message.realIndices.push_back(static_cast<uint32_t>(entry.ring.realIndex));
+  }
+  return true;
+}
+
+bool NoteSwapSession::everyNote(bool (*holds)(const NoteEscrowNote&)) const {
+  const std::vector<NoteEscrowNote>& notes = m_params.noteEscrow.notes;
+  return !notes.empty() && std::all_of(notes.begin(), notes.end(), holds);
+}
+
+bool NoteSwapSession::allPeerImagesAccepted() const {
+  return everyNote([](const NoteEscrowNote& entry) { return entry.peerImagesAccepted; });
+}
+
+bool NoteSwapSession::allCommitmentsAccepted() const {
+  return everyNote([](const NoteEscrowNote& entry) { return entry.signer.peerCommitmentKnown; });
+}
+
+bool NoteSwapSession::committed() const {
+  return everyNote([](const NoteEscrowNote& entry) { return entry.signer.prepared; });
+}
+
+bool NoteSwapSession::nonceRevealed() const {
+  return everyNote([](const NoteEscrowNote& entry) { return entry.signer.nonceRevealed && entry.ourNonceProofStored; });
 }
 
 bool NoteSwapSession::allImagesKnown() const {

@@ -48,6 +48,11 @@ public:
   // Claimer (Alice): returns "" when the terms are acceptable, else the reason.
   std::string acceptTerms(const MsgNoteTerms& terms, uint64_t earliestRefundHeight, uint32_t currentHeight);
 
+  // The messages the stored record already answers for, rebuilt without touching a secret.
+  bool storedTerms(MsgNoteTerms& message) const;
+  bool storedKeyImages(MsgNoteKeyImages& message) const;
+  bool storedRings(MsgNoteRings& message) const;
+
   // Both: matches the mined funding transaction's outputs to the notes.
   bool recordFunding(const Crypto::Hash& fundingTxHash, const std::vector<NoteFundingOutput>& outputs);
 
@@ -80,6 +85,10 @@ public:
                          CryptoNote::Transaction& tx);
 
   bool allImagesKnown() const;
+  bool allPeerImagesAccepted() const;
+  bool allCommitmentsAccepted() const;
+  bool committed() const;
+  bool nonceRevealed() const;
   bool ringsAgreed() const;
   bool allNoncesAccepted() const;
   bool allPeerPresigsAccepted() const;
@@ -92,6 +101,7 @@ private:
   Crypto::Hash binding() const;
   bool buildClaimContext(ClaimContext& context) const;
   bool anyCommitmentExists() const;
+  bool everyNote(bool (*holds)(const NoteEscrowNote&)) const;
   enum class SessionAge { Older, Current, Newer };
   SessionAge ageOf(uint32_t sessionNumber) const;
   MinimumFee fixedMinimumFee() const;

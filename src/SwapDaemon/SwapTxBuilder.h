@@ -88,6 +88,9 @@ public:
     uint64_t fee = 0;
   };
 
+  // The network fee floor v11 blocks enforce for a transaction with this many outputs.
+  static uint64_t minimumFee(size_t outputCount);
+
   // False when the escrow cannot cover the network fee the outputs need.
   static bool planEscrowSpendOutputs(uint64_t escrowAmount, uint64_t networkFee, EscrowSpendOutputs& plan);
 

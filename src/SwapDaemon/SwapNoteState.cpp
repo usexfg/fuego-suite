@@ -261,6 +261,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out.insert("refundKey", hexOf(record.refundKey));
   out.insert("payoutAddress", record.payoutAddress);
   out.insert("sessionNumber", static_cast<int64_t>(record.sessionNumber));
+  out.insert("fundingAttemptHeight", static_cast<int64_t>(record.fundingAttemptHeight));
   Common::JsonValue floors(Common::JsonValue::ARRAY);
   for (uint64_t floor : record.claimFeeFloors) floors.pushBack(std::to_string(floor));
   out.insert("claimFeeFloors", floors);
@@ -292,6 +293,9 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
   record.sessionNumber = 1;
   if (in.contains("sessionNumber") &&
       (!readUint32(in, "sessionNumber", record.sessionNumber) || record.sessionNumber == 0))
+    return false;
+  record.fundingAttemptHeight = 0;
+  if (in.contains("fundingAttemptHeight") && !readUint32(in, "fundingAttemptHeight", record.fundingAttemptHeight))
     return false;
   record.claimFeeFloors.clear();
   if (!in.contains("claimFeeFloors") || !in("claimFeeFloors").isArray() ||

@@ -253,6 +253,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/SwapTimelock.cpp
     SwapDaemon/SwapTxBuilder.cpp
     SwapDaemon/NoteSwapSession.cpp
+    SwapDaemon/NoteEscrowDriver.cpp
     SwapDaemon/SwapPeerProtocol.cpp
     SwapDaemon/SwapP2P.cpp
     SwapDaemon/FuegoRpcClient.cpp
@@ -425,6 +426,11 @@ target_link_libraries(test_swap_note_state PRIVATE
 add_executable(test_note_swap_session
     SwapDaemon/tests/test_note_swap_session.cpp)
 target_link_libraries(test_note_swap_session PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
+add_executable(test_note_escrow_driver
+    SwapDaemon/tests/test_note_escrow_driver.cpp)
+target_link_libraries(test_note_escrow_driver PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
 # HashedTimelock registry runtime-code pin (remediation R3).
@@ -1327,6 +1333,7 @@ set(_TEST_DAEMON_TARGETS
     test_note_peer_messages
     test_swap_note_state
     test_note_swap_session
+    test_note_escrow_driver
     test_htlc_registry_pin
     test_swap_keystore
     test_spv_chain_rules
@@ -1420,6 +1427,9 @@ foreach(_tgt IN LISTS _TEST_DAEMON_TARGETS)
       endif()
     endif()
   endif()
+endforeach()
+foreach(_shard RANGE 3)
+  add_test(NAME test_note_escrow_driver_crashes_${_shard} COMMAND test_note_escrow_driver crashes ${_shard} 4)
 endforeach()
 include(GNUInstallDirs)
 

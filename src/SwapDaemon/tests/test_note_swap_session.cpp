@@ -524,7 +524,10 @@ static void testAdversarialInputs() {
   foreignKey.noteKeys[0] = randomKey();
   check(!alice.acceptTerms(foreignKey, REFUND_HEIGHT - 100, CURRENT_HEIGHT).empty(), "a note key that is not derived is refused");
   check(alice.acceptTerms(terms, REFUND_HEIGHT - 100, CURRENT_HEIGHT).empty(), "honest terms are accepted");
-  check(!alice.acceptTerms(terms, REFUND_HEIGHT - 100, CURRENT_HEIGHT).empty(), "terms are accepted once");
+  check(alice.acceptTerms(terms, REFUND_HEIGHT - 100, CURRENT_HEIGHT).empty(), "identical terms are a repeat, not an error");
+  MsgNoteTerms secondTerms = terms;
+  ++secondTerms.refundHeight;
+  check(!alice.acceptTerms(secondTerms, REFUND_HEIGHT - 100, CURRENT_HEIGHT).empty(), "other terms after the first are refused");
 
   std::vector<NoteFundingOutput> outputs = fundingOutputsOf(swap.bob);
   const Crypto::Hash fundingTx = Crypto::rand<Crypto::Hash>();
@@ -552,7 +555,13 @@ static void testAdversarialInputs() {
   badProof.proofs[0].response.data[0] ^= 1;
   check(!alice.acceptKeyImages(badProof).empty(), "a broken image proof is refused");
   check(alice.acceptKeyImages(bobImages).empty(), "honest funder images are accepted");
-  check(!alice.acceptKeyImages(bobImages).empty(), "images are accepted once");
+  check(alice.acceptKeyImages(bobImages).empty(), "identical images are a repeat, not an error");
+  MsgNoteKeyImages otherImages = bobImages;
+  otherImages.images[0] = Crypto::rand<Crypto::KeyImage>();
+  check(!alice.acceptKeyImages(otherImages).empty(), "other images after the first are refused");
+  MsgNoteKeyImages otherAdaptors = bobImages;
+  otherAdaptors.adaptorHashed[0] = randomKey();
+  check(!alice.acceptKeyImages(otherAdaptors).empty(), "other adaptor points after the first are refused");
   check(bob.acceptKeyImages(aliceImages).empty(), "honest claimer images are accepted");
   MsgNoteKeyImages claimerWithAdaptors = aliceImages;
   claimerWithAdaptors.adaptorHashed = bobImages.adaptorHashed;

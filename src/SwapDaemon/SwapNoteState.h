@@ -66,6 +66,8 @@ struct NoteEscrowRecord {
   std::vector<uint64_t> claimFeeFloors;
   // Rises with every restart of the signing session; messages of an older one are ignored.
   uint32_t sessionNumber = 1;
+  // Chain height when the one funding call was about to be made; 0 means never attempted.
+  uint32_t fundingAttemptHeight = 0;
   std::vector<NoteEscrowNote> notes;
 };
 

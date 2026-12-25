@@ -123,6 +123,8 @@ bool SwapTxBuilder::buildSignedDirectRefundTx(const SwapParams& params, CryptoNo
   return true;
 }
 
+uint64_t SwapTxBuilder::minimumFee(size_t outputCount) { return minimumFeeForOutputCount(outputCount); }
+
 std::string SwapTxBuilder::newSwapRefusal(const CryptoNote::Currency& currency, uint32_t nextBlockHeight) {
   if (CryptoNote::walletRulesVersion(currency, nextBlockHeight) < CryptoNote::BLOCK_MAJOR_VERSION_11) return "";
   return "New swaps are refused: the escrow funding transaction (one exact input, no fee) is valid only before v11, and a "

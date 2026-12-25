@@ -413,6 +413,7 @@ std::string SwapStateMachine::serialize() const {
   root.insert("ctrLockTxId", m_params.ctrLockTxId);
   root.insert("ctrLockVout", static_cast<int64_t>(m_params.ctrLockVout));
   root.insert("ctrClaimTxId", m_params.ctrClaimTxId);
+  root.insert("ctrLockAttempted", static_cast<int64_t>(m_params.ctrLockAttempted ? 1 : 0));
   root.insert("ctrClaimAttempted", static_cast<int64_t>(m_params.ctrClaimAttempted ? 1 : 0));
   root.insert("ctrClaimSubmittedHeight", static_cast<int64_t>(m_params.ctrClaimSubmittedHeight));
   root.insert("ctrRefundAttempted", static_cast<int64_t>(m_params.ctrRefundAttempted ? 1 : 0));
@@ -646,6 +647,8 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.ctrLockVout = static_cast<uint32_t>(root("ctrLockVout").getInteger());
   if (root.contains("ctrClaimTxId"))
     params.ctrClaimTxId = root("ctrClaimTxId").getString();
+  if (root.contains("ctrLockAttempted"))
+    params.ctrLockAttempted = root("ctrLockAttempted").getInteger() != 0;
   if (root.contains("ctrClaimAttempted"))
     params.ctrClaimAttempted = root("ctrClaimAttempted").getInteger() != 0;
   if (root.contains("ctrClaimSubmittedHeight") && root("ctrClaimSubmittedHeight").isInteger() &&

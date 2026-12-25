@@ -1278,6 +1278,15 @@ public:
     restored.serialize(reader);
     return {restored.epochAuntPolFees, restored.totalAuntPolFeesCollected};
   }
+  static FuegoCostIndex::Snapshot fciState(const Blockchain& chain) { return chain.m_fuegoCostIndex.snapshot(); }
+  static Block blockAt(Blockchain& chain, uint32_t height) { return chain.m_blocks[height].bl; }
+  static void rollbackTipVoteAs(Blockchain& chain, uint8_t majorVersion) {
+    Block& tip = const_cast<Blockchain::BlockEntry&>(chain.m_blocks.back()).bl;
+    const uint8_t mined = tip.majorVersion;
+    tip.majorVersion = majorVersion;
+    chain.rollbackFciBlock(chain.m_blocks.size() - 1);
+    tip.majorVersion = mined;
+  }
   static void disconnectBlock(Blockchain& chain) { chain.popBlock(get_block_hash(chain.m_blocks.back().bl)); }
   static bool spentKeyImage(const Blockchain& chain, const Crypto::KeyImage& keyImage) {
     return chain.m_indexManager.spentKeys().contains(keyImage);
@@ -6063,6 +6072,93 @@ void testRejectedEpochBoundaryBlockLeavesNoSnapshot() {
   TEST(VaultCoreTestAccess::newestEpochSnapshotHeight(t.chain) == boundary);
 }
 
+// A coinbase basket vote counts from the first v11 block. Testnet epochs are 10
+// blocks with a quorum of 4; v11 here starts at height 35, inside epoch [30,40).
+constexpr uint32_t FCI_TEST_FIRST_V11 = 35;
+
+const std::function<void(CurrencyBuilder&)> fciTestSchedule = [](CurrencyBuilder& builder) {
+  builder.testnet(true);
+  builder.upgradeHeightV11(FCI_TEST_FIRST_V11 - 1);
+};
+
+bool mineVotingUpTo(TestChain& t, const AccountPublicAddress& miner, uint32_t nextHeight, uint32_t multiple) {
+  TransactionExtraMinerBasketVote vote{};
+  vote.present_mask = 0x3f;
+  vote.power = multiple * parameters::FCI_BASELINE_POWER;
+  vote.milk = multiple * parameters::FCI_BASELINE_MILK;
+  vote.bread = multiple * parameters::FCI_BASELINE_BREAD;
+  vote.beef = multiple * parameters::FCI_BASELINE_BEEF;
+  vote.gas = multiple * parameters::FCI_BASELINE_GAS;
+  vote.rice = multiple * parameters::FCI_BASELINE_RICE;
+  while (t.chain.getCurrentBlockchainHeight() < nextHeight) {
+    Block b = nextBlockTemplate(t, miner, true);
+    if (multiple != 0 && !addMinerBasketVoteToExtra(b.baseTransaction.extra, vote)) return false;
+    if (!mineAndConnect(t, b)) return false;
+  }
+  return true;
+}
+
+bool sameFciState(const TestChain& a, const TestChain& b) {
+  const auto x = VaultCoreTestAccess::fciState(a.chain);
+  const auto y = VaultCoreTestAccess::fciState(b.chain);
+  return x.medianPrices == y.medianPrices && x.lastQuorumEpochs == y.lastQuorumEpochs &&
+         x.indexCents == y.indexCents && x.hearthstoneCents == y.hearthstoneCents;
+}
+
+void testFciVotesBeforeV11AreNotCounted() {
+  TestChain t("fci_legacy_votes", fciTestSchedule);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  const auto untouched = VaultCoreTestAccess::fciState(t.chain);
+  TEST(mineVotingUpTo(t, miner, FCI_TEST_FIRST_V11, 3));
+  TEST(mineVotingUpTo(t, miner, 41, 0));
+  const auto state = VaultCoreTestAccess::fciState(t.chain);
+  TEST(state.indexCents == parameters::FCI_INDEX_SCALE);
+  TEST(state.medianPrices == untouched.medianPrices);
+  TEST(t.chain.currentHearthState().fciIndexCents == parameters::FCI_INDEX_SCALE);
+  TEST(mineVotingUpTo(t, miner, 51, 2));
+  TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
+}
+
+void testFciReorgAcrossTheV11Switch() {
+  TestChain t("fci_switch", fciTestSchedule);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  TEST(mineVotingUpTo(t, miner, FCI_TEST_FIRST_V11, 3));
+  TEST(mineVotingUpTo(t, miner, 42, 2));
+  const auto before = VaultCoreTestAccess::fciState(t.chain);
+  const HearthState hearthBefore = t.chain.currentHearthState();
+  TEST(before.indexCents == 2 * parameters::FCI_INDEX_SCALE);
+
+  std::vector<Block> mined;
+  for (uint32_t h = 1; h < 42; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
+
+  while (t.chain.getCurrentBlockchainHeight() > 32) VaultCoreTestAccess::disconnectBlock(t.chain);
+  for (uint32_t h = 32; h < 42; ++h) TEST(mineAndConnect(t, mined[h - 1]));
+  TEST(t.chain.currentHearthState() == hearthBefore);
+  TEST(VaultCoreTestAccess::fciState(t.chain).medianPrices == before.medianPrices);
+
+  TestChain fresh("fci_switch_fresh", fciTestSchedule);
+  TEST(fresh.ok);
+  for (const Block& b : mined) TEST(mineAndConnect(fresh, b));
+  TEST(fresh.chain.currentHearthState() == hearthBefore);
+  TEST(sameFciState(t, fresh));
+
+  t.chain.rebuildCache();
+  TEST(sameFciState(t, fresh));
+}
+
+void testFciRollbackOfALegacyBlockLeavesTheVotes() {
+  TestChain t("fci_legacy_rollback", fciTestSchedule);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  TEST(mineVotingUpTo(t, miner, 40, 0));
+  TEST(mineVotingUpTo(t, miner, 44, 2));
+  VaultCoreTestAccess::rollbackTipVoteAs(t.chain, BLOCK_MAJOR_VERSION_10);
+  TEST(mineVotingUpTo(t, miner, 51, 0));
+  TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
+}
+
 int main() {
   testCdInterestCompounding();
   testLegacyDepositWithdrawsForPrincipal();
@@ -6190,6 +6286,9 @@ int main() {
   testHeatDustSinksToAuntPolHearthFromV11();
   testV11NoteOutputsAreOnTheTable();
   testV11FeeFloorPerOutput();
+  testFciVotesBeforeV11AreNotCounted();
+  testFciReorgAcrossTheV11Switch();
+  testFciRollbackOfALegacyBlockLeavesTheVotes();
   fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

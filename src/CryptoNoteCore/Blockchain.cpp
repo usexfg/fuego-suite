@@ -6370,7 +6370,12 @@ void CryptoNote::Blockchain::processFciBlock(const Block& block,
       m_fciEpochSnapshots.pop_front();
   }
 
-  m_fuegoCostIndex.addCoinbaseVote(block.baseTransaction.extra);
+  if (countsFciVote(block))
+    m_fuegoCostIndex.addCoinbaseVote(block.baseTransaction.extra);
+}
+
+bool CryptoNote::Blockchain::countsFciVote(const Block& block) {
+  return block.majorVersion >= BLOCK_MAJOR_VERSION_11;
 }
 
 uint64_t CryptoNote::Blockchain::getHearthstoneCents() const {
@@ -6403,15 +6408,19 @@ void CryptoNote::Blockchain::rollbackFciBlock(uint32_t poppedHeight) {
       m_fciEpochSnapshots.pop_back();
       m_fuegoCostIndex.restore(state);
       const uint32_t firstHeight = poppedHeight - epochBlocks;
-      for (uint32_t height = firstHeight; height < poppedHeight; ++height)
-        m_fuegoCostIndex.addCoinbaseVote(m_blocks[height].bl.baseTransaction.extra);
+      for (uint32_t height = firstHeight; height < poppedHeight; ++height) {
+        const Block& replayed = m_blocks[height].bl;
+        if (countsFciVote(replayed))
+          m_fuegoCostIndex.addCoinbaseVote(replayed.baseTransaction.extra);
+      }
     } else {
       rebuildFciState(poppedHeight);
     }
     return;
   }
 
-  m_fuegoCostIndex.removeCoinbaseVote(m_blocks.back().bl.baseTransaction.extra);
+  if (countsFciVote(m_blocks.back().bl))
+    m_fuegoCostIndex.removeCoinbaseVote(m_blocks.back().bl.baseTransaction.extra);
 }
 
 void CryptoNote::Blockchain::recordBlockSpot(uint32_t height, uint64_t spot) {

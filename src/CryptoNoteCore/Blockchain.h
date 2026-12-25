@@ -984,6 +984,7 @@ namespace CryptoNote {
     void processFciBlock(const Block& block, uint32_t height, uint32_t epochBlocks);
     void rebuildFciState(uint32_t blockCount);
     void rollbackFciBlock(uint32_t poppedHeight);
+    static bool countsFciVote(const Block& block);
     void seedHearthPool();
     void resetOrderbookState();
     uint32_t callAuctionStartHeight() const;

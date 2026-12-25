@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "Common/Int128.h"
+
 namespace CryptoNote {
 
 // On-chain consumer-price index built from miner basket votes.
@@ -57,7 +59,11 @@ private:
   static bool decodeVote(const std::vector<uint8_t>& extra,
                          uint8_t& presentMask, BasketValues& values);
   static uint32_t trimmedMedian(std::vector<uint32_t> values);
-  uint64_t calculateIndexCents() const;
+  struct Fraction {
+    uint128_t numerator;
+    uint128_t denominator;
+  };
+  Fraction exactIndex() const;
   size_t freshQuorumsInQuarter(uint64_t completedEpochs) const;
   void clearEpochVotes();
 

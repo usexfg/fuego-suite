@@ -3,6 +3,9 @@
 #include <utility>
 #include <vector>
 
+#include <boost/multiprecision/cpp_int.hpp>
+#include <random>
+
 #include "gtest/gtest.h"
 
 #include "CryptoNoteConfig.h"
@@ -315,7 +318,7 @@ TEST(FuegoCostIndexTest, CapsDownwardReferenceMovementAt504BasisPoints) {
 
   const auto tally = index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
                                       BLOCK_MAJOR_VERSION_12, 10);
-  EXPECT_EQ(49u, tally.indexCents);
+  EXPECT_EQ(parameters::FCI_INDEX_SCALE / 2, tally.indexCents);
   EXPECT_TRUE(tally.referenceUpdated);
 
   const uint64_t allowedChange =
@@ -375,4 +378,111 @@ TEST(FuegoCostIndexTest, SixItemVoteWireBytesArePinned) {
       0x38, 0x3f, 0xc4, 0x01, 0x9b, 0x03, 0x93, 0x03,
       0xe9, 0x11, 0xcf, 0x03, 0xf6, 0x01};
   EXPECT_EQ(expected, makeVote(ALL, prices));
+}
+
+namespace {
+
+FuegoCostIndex::EpochTally closeQuarterAt(const Basket& prices,
+                                          uint64_t startingReference) {
+  FuegoCostIndex index;
+  auto state = index.snapshot();
+  state.medianPrices = prices;
+  state.lastQuorumEpochs.fill(parameters::FCI_EPOCHS_PER_QUARTER);
+  state.hearthstoneCents = startingReference;
+  index.restore(state);
+  return index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
+                          BLOCK_MAJOR_VERSION_12, 10);
+}
+
+Basket withPrice(size_t category, uint32_t price) {
+  Basket prices = baselinePrices();
+  prices[category] = price;
+  return prices;
+}
+
+}  // namespace
+
+TEST(FuegoCostIndexTest, RoundsTheIndexAndTheTargetToNearest) {
+  const auto par = closeQuarterAt(baselinePrices(), 158);
+  EXPECT_EQ(100u, par.indexCents);
+  EXPECT_EQ(158u, par.hearthstoneCents);
+
+  const auto oneUnitLow = closeQuarterAt(withPrice(POWER, 193), 158);
+  EXPECT_EQ(100u, oneUnitLow.indexCents);
+  EXPECT_EQ(158u, oneUnitLow.hearthstoneCents);
+
+  const auto onePercentUp =
+      closeQuarterAt({196, 415, 423, 2304, 417, 248}, 158);
+  EXPECT_EQ(100u, parameters::FCI_INDEX_SCALE);
+  EXPECT_EQ(101u, onePercentUp.indexCents);
+  EXPECT_EQ(160u, onePercentUp.hearthstoneCents);
+}
+
+TEST(FuegoCostIndexTest, TargetComesFromTheExactValueNotTheRoundedIndex) {
+  const auto tally = closeQuarterAt(withPrice(POWER, 197), 158);
+  EXPECT_EQ(100u, tally.indexCents);
+  EXPECT_EQ(159u, tally.hearthstoneCents);
+}
+
+TEST(FuegoCostIndexTest, ATieRoundsUp) {
+  EXPECT_EQ(88u, closeQuarterAt(withPrice(RICE, 41), 158).indexCents);
+}
+
+TEST(FuegoCostIndexTest, LargestPricesDoNotOverflow) {
+  Basket prices{};
+  prices.fill(UINT32_MAX);
+  FuegoCostIndex index;
+  auto state = index.snapshot();
+  state.medianPrices = prices;
+  index.restore(state);
+  const auto tally = index.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10);
+
+  using boost::multiprecision::cpp_rational;
+  const Basket baselines = baselinePrices();
+  const std::array<uint32_t, 6> weights = {30, 10, 10, 10, 25, 15};
+  cpp_rational exact = 0;
+  for (size_t i = 0; i < prices.size(); ++i)
+    exact += cpp_rational(prices[i]) * weights[i] / baselines[i];
+  const cpp_rational error = cpp_rational(tally.indexCents) - exact;
+  EXPECT_LE(error, cpp_rational(1, 2));
+  EXPECT_GE(error, cpp_rational(-1, 2));
+}
+
+TEST(FuegoCostIndexTest, MatchesExactArithmeticWithinHalfAUnitWithoutBias) {
+  using boost::multiprecision::cpp_rational;
+  const Basket baselines = baselinePrices();
+  const std::array<uint32_t, 6> weights = {30, 10, 10, 10, 25, 15};
+  const cpp_rational half(1, 2);
+  std::mt19937 random(20261225);
+  double indexError = 0, targetError = 0;
+  int misses = 0;
+  constexpr int BASKETS = 100000;
+
+  for (int n = 0; n < BASKETS; ++n) {
+    Basket prices{};
+    cpp_rational exact = 0;
+    for (size_t i = 0; i < prices.size(); ++i) {
+      const uint32_t spread = baselines[i] * 3 / 10;
+      prices[i] = baselines[i] - spread + random() % (2 * spread + 1);
+      exact += cpp_rational(prices[i]) * weights[i] / baselines[i];
+    }
+    const cpp_rational exactTarget = exact * 158 / 100;
+    const uint64_t nearReference = static_cast<uint64_t>(
+        boost::multiprecision::numerator(exactTarget) /
+        boost::multiprecision::denominator(exactTarget));
+    const auto tally = closeQuarterAt(prices, nearReference);
+
+    const cpp_rational indexOff = cpp_rational(tally.indexCents) - exact;
+    const cpp_rational targetOff =
+        cpp_rational(tally.hearthstoneCents) - exactTarget;
+    if (indexOff > half || indexOff < -half || targetOff > half ||
+        targetOff < -half)
+      ++misses;
+    indexError += indexOff.convert_to<double>();
+    targetError += targetOff.convert_to<double>();
+  }
+
+  EXPECT_EQ(0, misses);
+  EXPECT_NEAR(0.0, indexError / BASKETS, 0.01);
+  EXPECT_NEAR(0.0, targetError / BASKETS, 0.01);
 }

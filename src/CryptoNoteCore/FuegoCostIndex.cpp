@@ -27,6 +27,24 @@ constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> WEIGHTS = {
     parameters::FCI_WEIGHT_GAS,
     parameters::FCI_WEIGHT_RICE};
 
+constexpr bool baselinesFitTwelveBits() {
+  for (size_t i = 0; i < BASELINES.size(); ++i)
+    if (BASELINES[i] == 0 || BASELINES[i] >= (1u << 12)) return false;
+  return true;
+}
+
+// Six 12-bit baselines keep the common denominator below 2^72, so UINT32_MAX
+// prices stay below 2^119 after weighting and scaling by the reference.
+static_assert(FuegoCostIndex::COMMODITY_COUNT == 6 && baselinesFitTwelveBits() &&
+                  parameters::FCI_HEARTHSTONE_INITIAL_CENTS < (1u << 8),
+              "FCI exact arithmetic must fit 128 bits");
+
+uint64_t roundHalfUp(uint128_t numerator, uint128_t denominator) {
+  const uint128_t quotient = numerator / denominator;
+  const uint128_t remainder = numerator - quotient * denominator;
+  return static_cast<uint64_t>(quotient) + (remainder * 2 >= denominator ? 1 : 0);
+}
+
 constexpr uint8_t ALL_COMMODITIES_MASK =
     (1u << FuegoCostIndex::COMMODITY_COUNT) - 1u;
 
@@ -131,18 +149,19 @@ uint32_t FuegoCostIndex::trimmedMedian(std::vector<uint32_t> values) {
   return values[middle - 1] + (values[middle] - values[middle - 1]) / 2;
 }
 
-uint64_t FuegoCostIndex::calculateIndexCents() const {
+FuegoCostIndex::Fraction FuegoCostIndex::exactIndex() const {
   // Each category contributes price/baseline, so the unit of a vote cancels
   // against the unit of its baseline. That is what lets power sit on a
   // milli-USD grid while the other five sit on a cent grid without the index
   // needing to know the difference.
-  uint128_t weightedIndex = 0;
+  Fraction index{0, 1};
+  for (size_t i = 0; i < COMMODITY_COUNT; ++i)
+    index.denominator = index.denominator * BASELINES[i];
   for (size_t i = 0; i < COMMODITY_COUNT; ++i) {
-    weightedIndex += (uint128_t(m_medianPrices[i]) * WEIGHTS[i] *
-                      parameters::FCI_INDEX_SCALE) /
-                     BASELINES[i];
+    index.numerator += uint128_t(m_medianPrices[i]) * WEIGHTS[i] *
+                       (index.denominator / BASELINES[i]);
   }
-  return static_cast<uint64_t>(weightedIndex / 100);
+  return index;
 }
 
 size_t FuegoCostIndex::freshQuorumsInQuarter(uint64_t completedEpochs) const {
@@ -175,7 +194,8 @@ FuegoCostIndex::EpochTally FuegoCostIndex::closeEpoch(
     }
   }
 
-  m_indexCents = calculateIndexCents();
+  const Fraction index = exactIndex();
+  m_indexCents = roundHalfUp(index.numerator, index.denominator);
   tally.referenceUpdated = false;
 
   const bool quarterBoundary =
@@ -190,9 +210,9 @@ FuegoCostIndex::EpochTally FuegoCostIndex::closeEpoch(
   if (quarterBoundary &&
       freshQuorumsInQuarter(completedEpochs) >=
           parameters::FCI_MIN_FRESH_QUORUM) {
-    const uint64_t targetReference = static_cast<uint64_t>(
-        (uint128_t(parameters::FCI_HEARTHSTONE_INITIAL_CENTS) * m_indexCents) /
-        parameters::FCI_INDEX_SCALE);
+    const uint64_t targetReference = roundHalfUp(
+        uint128_t(parameters::FCI_HEARTHSTONE_INITIAL_CENTS) * index.numerator,
+        index.denominator * parameters::FCI_INDEX_SCALE);
     const uint64_t maxChange = static_cast<uint64_t>(
         (uint128_t(m_hearthstoneCents) *
          parameters::FCI_MAX_QUARTERLY_DRIFT_BPS) /

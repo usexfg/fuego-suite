@@ -516,8 +516,18 @@ public:
   bool recordCooperativeBroadcast(SwapStateMachine& sm, const CooperativeEscrowSpend& spend,
                                   uint32_t currentHeight);
 
-  // Handle an incoming peer message for an active swap.
+  // Handle an incoming peer message for an active swap. An identical repeat of what is
+  // already held succeeds without writing the record.
   bool handlePeerMessage(const PeerMessage& msg);
+  IChainClient::PointLockSupport pointLockSupportForPeer(const PeerMessage& msg);
+
+  // Alice's adaptor point proves Bob holds her key; Alice's key images prove she holds
+  // Bob's key and adaptor bundle. Until then both are sent again on every tick.
+  static std::string bindAcceptance(SwapStateMachine& sm);
+  static bool peerAnsweredHandshake(const SwapParams& params);
+  void resendHandshake(const SwapParams& params);
+  void sendKeyExchange(const SwapParams& params);
+  bool sendAdaptorExchange(const SwapParams& params);
 
   // Feed TWAP/oracle from a completed swap (local authenticated path only).
   void recordCompletedTrade(const SwapStateMachine& sm);

@@ -17,6 +17,7 @@ Assumptions:
 | 2 | `SwapTimelock`: XFG blocks count at 160 s, UTXO blocks at twice the catalog maximum; margin = max(3600 s, counterparty confirmations at the slowest interval + 10 XFG blocks); automatic windows for both chains in `initiate`; constants for lock depth, urgent claim, attempt expiry and setup allowance | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 3 | Signing sessions survive a reload: a session is spent only when its nonce is used and no response is stored; the nonce proof and the responses are stored and resent as they are; identical repeats of a reveal or presignature succeed, different ones are refused; record version 8 | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 4 | Session numbers in `NOTE_NONCE_COMMIT`, `NOTE_NONCE_REVEAL` and `NOTE_PRESIG` (digest, JSON, record): lower ignored, equal must match, a higher commitment restarts and is adopted unless the peer presignatures are held; agreed rings repeat without a restart; peer protocol 4 | Claude Opus 5.6 | 2026-12-25 | DONE |
+| 5 | Handshake: `KEY_EXCHANGE` leaves the swap in INITIATED until `accept`; `accept` refuses a zero peer key and an unknown fuegod height; both exchanges are sent again each tick until answered, identical repeats succeed without a write; the DLEQ proof of T is stored so a resend after a reload verifies | Claude Opus 5.6 | 2026-12-25 | DONE |
 <!--rows-->
 
 | Gate | Status | Signed |
@@ -33,6 +34,9 @@ Assumptions:
 | Task 4: build, tests | PASS. Swap tests 65 of 65; `test_note_swap_session` 255 checks, `test_note_peer_messages` 182 checks | Claude Opus 5.6, 2026-12-25 |
 | Task 4: mutation | 5 of 5 caught (older commitment not ignored, number not adopted, restart with presignatures held, number not signed, number not stored) | Claude Opus 5.6, 2026-12-25 |
 | Task 4: not proven | Peers on protocol 3 are refused at the key exchange; there is no mixed operation | Claude Opus 5.6, 2026-12-25 |
+| Task 5: build, tests | PASS. New `test_swap_handshake` 51 checks, two daemons over a loopback socket; `test_swap_state_machine_spv` updated to expect INITIATED after a key exchange | Claude Opus 5.6, 2026-12-25 |
+| Task 5: mutation | 10 of 10 caught (handler moves on, repeat refused, repeat signature unchecked, conflicting key accepted, adaptor bundle not resent, resend never stops, proof not stored, zero key accepted, no resend per tick, resend only while initiated) | Claude Opus 5.6, 2026-12-25 |
+| Task 5: not proven | The price and node checks inside `accept` were not run against live feeds | Claude Opus 5.6, 2026-12-25 |
 <!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

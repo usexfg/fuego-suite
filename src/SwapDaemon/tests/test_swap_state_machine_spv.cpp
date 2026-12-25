@@ -764,7 +764,7 @@ static bool test_expected_peer_key_is_not_a_completed_exchange() {
   }
   SwapStateMachine restored;
   accepted = accepted && db.loadSwap(params.swapId, restored) &&
-      restored.currentState() == SwapState::ADAPTOR_KEYS_EXCHANGED &&
+      restored.currentState() == SwapState::INITIATED &&
       std::memcmp(&restored.params().peerSwapPubKey, &expected, sizeof(expected)) == 0;
   fs::remove_all(dir);
   if (!accepted) {

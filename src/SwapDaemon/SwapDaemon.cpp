@@ -1269,24 +1269,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
     return false;
   }
 
-  // Deliver our KEY_EXCHANGE so peer can bind us (they should set us as expected).
-  if (!params.peerEndpoint.empty()) {
-    PeerMessage kx;
-    kx.type = PeerMessageType::KEY_EXCHANGE;
-    kx.swapId = params.swapId;
-    kx.keyExchange.swapPubKey = params.ourSwapPubKey;
-    kx.keyExchange.amountProtocolVersion = 2;
-    kx.keyExchange.pair = params.pair;
-    kx.keyExchange.xfgAmount = params.xfgAmount;
-    kx.keyExchange.ctrAmount = params.ctrAmount;
-    if (signPeerMessage(kx, params.ourSwapPubKey, params.ourSwapSecKey)) {
-      if (deliverPeerMessage(kx)) {
-        m_logger(Logging::INFO) << "Delivered KEY_EXCHANGE to peer";
-      } else {
-        m_logger(Logging::WARNING) << "KEY_EXCHANGE delivery failed — peer may connect later";
-      }
-    }
-  }
+  sendKeyExchange(params);
 
   m_logger(Logging::INFO) << "Swap initiated: " << params.swapId;
   m_logger(Logging::INFO) << "  Pair: XFG/" << swapPairToString(params.pair);
@@ -1313,6 +1296,11 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
       sm.currentState() != SwapState::AFK_OFFER_LOCKED) {
     const std::string msg = std::string("Swap is not in a state that can be accepted (current: ")
                             + swapStateToString(sm.currentState()) + ")";
+    m_logger(Logging::ERROR) << msg;
+    return {false, msg};
+  }
+  if (isZeroPubKey(sm.params().peerSwapPubKey)) {
+    const std::string msg = "The peer's KEY_EXCHANGE has not arrived; accept again once it has";
     m_logger(Logging::ERROR) << msg;
     return {false, msg};
   }
@@ -1359,8 +1347,12 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
   }
 
   uint32_t currentHeight = 0;
-  m_rpc.getHeight(currentHeight);
-  
+  if (!m_rpc.getHeight(currentHeight)) {
+    const std::string msg = "Cannot query the fuegod height; the timelocks cannot be checked";
+    m_logger(Logging::ERROR) << msg;
+    return {false, msg};
+  }
+
     // AFK Safety Check: Check remaining time of Maker's lock
     if (sm.currentState() == SwapState::AFK_OFFER_LOCKED) {
       uint32_t currentHeight = 0;
@@ -1409,84 +1401,98 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     }
   }
   
-  // ── Adaptor sig step 2: key aggregation ──
-  if (!adaptor_key_aggregate(params)) {
-    m_logger(Logging::ERROR) << "Musig2 key aggregation failed";
-    return {false, ""};
+  const std::string refusal = bindAcceptance(sm);
+  if (!refusal.empty()) {
+    m_logger(Logging::ERROR) << refusal;
+    return {false, refusal};
   }
-  
-  m_logger(Logging::DEBUGGING) << "Musig2 escrow key: "
-    << Common::podToHex(params.escrowPubKey);
 
-  if (params.role == SwapRole::BOB) {
-    if (!adaptor_generate_adaptor(params, params.escrowPubKey)) {
-      m_logger(Logging::ERROR) << "Adaptor point generation failed";
-      return {false, ""};
-    }
-    m_logger(Logging::DEBUGGING) << "Adaptor point T: "
-      << Common::podToHex(params.adaptorPoint);
-    // Mirror adaptorPoint into ptlcPoint for PTLC/BRIDGE modes
-    if ((params.lockType == SwapLockType::PTLC || params.lockType == SwapLockType::PTLC_HTLC_BRIDGE) &&
-        isZeroPubKey(params.ptlcPoint)) {
-      params.ptlcPoint = params.adaptorPoint;
-    }
-  }
-  
-  SwapState newState = (sm.currentState() == SwapState::AFK_OFFER_LOCKED) 
-                       ? SwapState::AFK_OFFER_ACCEPTED 
-                       : SwapState::ADAPTOR_KEYS_EXCHANGED;
-
-  if (!sm.transition(newState)) {
-    m_logger(Logging::ERROR) << "State transition failed to " << swapStateToString(newState);
-    return {false, ""};
-  }
-  
   if (!m_db.saveSwap(sm)) {
     m_logger(Logging::ERROR) << "Failed to save swap state";
     return {false, ""};
   }
 
-   // Bob delivers T + DLEQ + H(t) (+ PTLC point/lockType) so Alice can lock CTR without learning t.
-  if (params.role == SwapRole::BOB && !params.peerEndpoint.empty()) {
-    PeerMessage ax;
-    ax.type = PeerMessageType::ADAPTOR_EXCHANGE;
-    ax.swapId = params.swapId;
-    ax.adaptorExchange.adaptorPoint = params.adaptorPoint;
-    ax.adaptorExchange.adaptorDleqQ = params.adaptorDleqQ;
-    ax.adaptorExchange.dleqProof = params.adaptorDleqProof;
-    const bool pointLocked = params.lockType == SwapLockType::PTLC && !isPtlcNativePair(params.pair);
-    ax.adaptorExchange.htlcHashLock = pointLocked ? Crypto::Hash{} : params.hashLock;
-    ax.adaptorExchange.lockType = params.lockType;
-    // ptlcPoint duplicates T for pure PTLC; keep zero for HTLC.
-    if (params.lockType == SwapLockType::PTLC || params.lockType == SwapLockType::PTLC_HTLC_BRIDGE) {
-      Crypto::PublicKey pt = params.ptlcPoint;
-      Crypto::PublicKey zero{}; std::memset(&zero, 0, sizeof(zero));
-      if (std::memcmp(&pt, &zero, sizeof(zero)) == 0) pt = params.adaptorPoint;
-      ax.adaptorExchange.ptlcPoint = pt;
-    } else {
-      std::memset(&ax.adaptorExchange.ptlcPoint, 0, sizeof(ax.adaptorExchange.ptlcPoint));
-    }
-    ax.adaptorExchange.requirePtlc = params.requirePtlc;
-    // Cross-curve secp point T_secp = t·G_secp for counterparty-chain PTLC
-    ax.adaptorExchange.secpPubHex = params.secpPubHex;
-    if (IChainClient* ctrClient = m_chainRegistry.getClient(params.pair))
-      ax.adaptorExchange.ctrClaimPubKeyHex = ctrClient->getClaimPubKey();
-    if (pointLocked && !adaptor_prove_cross_curve(params, ax.adaptorExchange.crossCurveProof)) {
-      m_logger(Logging::ERROR) << "Cannot prove the cross-curve binding of T; ADAPTOR_EXCHANGE not sent";
-      return {false, "cross-curve proof failed"};
-    }
-    signPeerMessage(ax, params.ourSwapPubKey, params.ourSwapSecKey);
-    if (deliverPeerMessage(ax)) {
-      m_logger(Logging::INFO) << "Delivered ADAPTOR_EXCHANGE (T + H(t)) to peer";
-    } else {
-      m_logger(Logging::WARNING) << "ADAPTOR_EXCHANGE delivery failed — peer may retry later";
-    }
+  if (params.role == SwapRole::BOB && !sendAdaptorExchange(params)) {
+    return {false, "cross-curve proof failed"};
   }
-  
+
   m_logger(Logging::INFO) << "Swap " << swapId << " -> " << swapStateToString(sm.currentState());
   return {true, warning};
 }
 
+
+std::string SwapDaemon::bindAcceptance(SwapStateMachine& sm) {
+  SwapParams& params = sm.params();
+  if (isZeroPubKey(params.peerSwapPubKey))
+    return "The peer's KEY_EXCHANGE has not arrived; accept again once it has";
+  if (!adaptor_key_aggregate(params)) return "Musig2 key aggregation failed";
+  if (params.role == SwapRole::BOB) {
+    if (!adaptor_generate_adaptor(params, params.escrowPubKey)) return "Adaptor point generation failed";
+    if (params.lockType != SwapLockType::HTLC && isZeroPubKey(params.ptlcPoint)) params.ptlcPoint = params.adaptorPoint;
+  }
+  const bool softOrder = sm.currentState() == SwapState::AFK_OFFER_LOCKED;
+  return sm.transition(softOrder ? SwapState::AFK_OFFER_ACCEPTED : SwapState::ADAPTOR_KEYS_EXCHANGED)
+             ? ""
+             : "The swap is not in a state that can be accepted";
+}
+
+bool SwapDaemon::peerAnsweredHandshake(const SwapParams& params) {
+  if (params.role == SwapRole::ALICE) return !isZeroPubKey(params.adaptorPoint);
+  const std::vector<NoteEscrowNote>& notes = params.noteEscrow.notes;
+  return !notes.empty() && std::all_of(notes.begin(), notes.end(), [](const NoteEscrowNote& entry) {
+    return entry.peerImagesAccepted;
+  });
+}
+
+void SwapDaemon::resendHandshake(const SwapParams& params) {
+  if (params.peerEndpoint.empty() || peerAnsweredHandshake(params)) return;
+  sendKeyExchange(params);
+  const bool holdsAdaptor = params.role == SwapRole::BOB && !isZeroPubKey(params.adaptorPoint);
+  if (holdsAdaptor && !isZeroPubKey(params.peerSwapPubKey)) sendAdaptorExchange(params);
+}
+
+void SwapDaemon::sendKeyExchange(const SwapParams& params) {
+  if (params.peerEndpoint.empty()) return;
+  PeerMessage message;
+  message.type = PeerMessageType::KEY_EXCHANGE;
+  message.swapId = params.swapId;
+  message.keyExchange.swapPubKey = params.ourSwapPubKey;
+  message.keyExchange.amountProtocolVersion = params.amountProtocolVersion;
+  message.keyExchange.pair = params.pair;
+  message.keyExchange.xfgAmount = params.xfgAmount;
+  message.keyExchange.ctrAmount = params.ctrAmount;
+  if (!signPeerMessage(message, params.ourSwapPubKey, params.ourSwapSecKey) || !deliverPeerMessage(message))
+    m_logger(Logging::WARNING) << "KEY_EXCHANGE delivery failed; it is sent again on the next tick";
+}
+
+// Bob delivers T, its proofs and the counterparty lock terms, so Alice can lock without learning t.
+bool SwapDaemon::sendAdaptorExchange(const SwapParams& params) {
+  if (params.peerEndpoint.empty()) return true;
+  PeerMessage message;
+  message.type = PeerMessageType::ADAPTOR_EXCHANGE;
+  message.swapId = params.swapId;
+  MsgAdaptorExchange& bundle = message.adaptorExchange;
+  bundle.adaptorPoint = params.adaptorPoint;
+  bundle.adaptorDleqQ = params.adaptorDleqQ;
+  bundle.dleqProof = params.adaptorDleqProof;
+  const bool pointLocked = params.lockType == SwapLockType::PTLC && !isPtlcNativePair(params.pair);
+  bundle.htlcHashLock = pointLocked ? Crypto::Hash{} : params.hashLock;
+  bundle.lockType = params.lockType;
+  bundle.ptlcPoint = Crypto::PublicKey{};
+  if (params.lockType == SwapLockType::PTLC || params.lockType == SwapLockType::PTLC_HTLC_BRIDGE)
+    bundle.ptlcPoint = isZeroPubKey(params.ptlcPoint) ? params.adaptorPoint : params.ptlcPoint;
+  bundle.requirePtlc = params.requirePtlc;
+  bundle.secpPubHex = params.secpPubHex;
+  if (IChainClient* counterparty = m_chainRegistry.getClient(params.pair))
+    bundle.ctrClaimPubKeyHex = counterparty->getClaimPubKey();
+  if (pointLocked && !adaptor_prove_cross_curve(params, bundle.crossCurveProof)) {
+    m_logger(Logging::ERROR) << "Cannot prove the cross-curve binding of T; ADAPTOR_EXCHANGE not sent";
+    return false;
+  }
+  if (!signPeerMessage(message, params.ourSwapPubKey, params.ourSwapSecKey) || !deliverPeerMessage(message))
+    m_logger(Logging::WARNING) << "ADAPTOR_EXCHANGE delivery failed; it is sent again on the next tick";
+  return true;
+}
 
 void SwapDaemon::checkStuckSwaps() {
   time_t now = std::time(nullptr);
@@ -2947,6 +2953,9 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
     return true;
   }
 
+  if (sm.currentState() == SwapState::INITIATED || sm.currentState() == SwapState::ADAPTOR_KEYS_EXCHANGED)
+    resendHandshake(sm.params());
+
   uint32_t currentHeight = 0;
   if (!m_rpc.getHeight(currentHeight)) {
     m_logger(Logging::ERROR) << "Cannot query fuegod height";
@@ -2976,7 +2985,9 @@ bool SwapDaemon::processSwap(SwapStateMachine& sm) {
 
   switch (current) {
     case SwapState::INITIATED:
-      m_logger(Logging::INFO) << "  Waiting for peer pubkey. Use 'accept' after exchanging keys.";
+      m_logger(Logging::INFO) << (isZeroPubKey(params.peerSwapPubKey)
+                                      ? "  Waiting for the peer's key."
+                                      : "  Peer key bound. Use 'accept' to continue.");
       break;
 
     case SwapState::ADAPTOR_KEYS_EXCHANGED:
@@ -4041,12 +4052,29 @@ bool SwapDaemon::acceptCounterpartyLockNotice(SwapStateMachine& sm, const MsgCtr
   return true;
 }
 
+// Asked before the record is locked: the answer may need the counterparty chain.
+IChainClient::PointLockSupport SwapDaemon::pointLockSupportForPeer(const PeerMessage& msg) {
+  SwapStateMachine sm;
+  if (!m_db.loadSwap(msg.swapId, sm) || isZeroPubKey(sm.params().peerSwapPubKey) ||
+      !verifyPeerMessage(msg, sm.params().peerSwapPubKey))
+    return IChainClient::PointLockSupport::UNKNOWN;
+  return pointLockSupport(sm.params().pair);
+}
+
 bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
   // Dispatch incoming peer messages to the appropriate swap and phase.
   m_logger(Logging::INFO) << "Peer message for swap " << msg.swapId
     << " type=" << static_cast<int>(msg.type);
 
-  return m_db.updateSwap(msg.swapId, [&](SwapStateMachine& sm) -> bool {
+  IChainClient::PointLockSupport pointSupport = IChainClient::PointLockSupport::UNKNOWN;
+  if (msg.type == PeerMessageType::ADAPTOR_EXCHANGE) pointSupport = pointLockSupportForPeer(msg);
+
+  bool alreadyHeld = false;
+  const auto repeatOfWhatWeHold = [&alreadyHeld]() {
+    alreadyHeld = true;
+    return false;
+  };
+  const bool stored = m_db.updateSwap(msg.swapId, [&](SwapStateMachine& sm) -> bool {
     SwapParams& params = const_cast<SwapParams&>(sm.params());
 
     // Peer authentication gate:
@@ -4067,7 +4095,9 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
           return false;
         }
         if (keyExchanged) {
-          m_logger(Logging::WARNING) << "Duplicate KEY_EXCHANGE rejected for swap " << msg.swapId;
+          const bool sameKey = std::memcmp(&params.peerSwapPubKey, &msg.keyExchange.swapPubKey, sizeof(ZERO_KEY)) == 0;
+          if (sameKey && verifyPeerMessage(msg, params.peerSwapPubKey)) return repeatOfWhatWeHold();
+          m_logger(Logging::WARNING) << "KEY_EXCHANGE conflicts with the key already bound for swap " << msg.swapId;
           return false;
         }
         if (std::memcmp(&msg.keyExchange.swapPubKey, &ZERO_KEY, sizeof(ZERO_KEY)) == 0) {
@@ -4092,7 +4122,6 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         // Once bound, freeze expected so later identity changes are impossible.
         params.expectedPeerSwapPubKey = msg.keyExchange.swapPubKey;
         if (!adaptor_key_aggregate(params)) return false;
-        sm.transition(SwapState::ADAPTOR_KEYS_EXCHANGED);
         m_logger(Logging::INFO) << "KEY_EXCHANGE bound peer "
           << Common::podToHex(params.peerSwapPubKey);
         return true;
@@ -4124,7 +4153,6 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
           m_logger(Logging::WARNING) << "ADAPTOR_EXCHANGE ignored (not Alice)";
           return true;
         }
-        const IChainClient::PointLockSupport pointSupport = pointLockSupport(params.pair);
         if (pointSupport == IChainClient::PointLockSupport::UNKNOWN) {
           m_logger(Logging::ERROR) << "ADAPTOR_EXCHANGE deferred: cannot tell whether "
                                    << swapPairToString(params.pair) << " has its point lock";
@@ -4184,7 +4212,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
             m_logger(Logging::ERROR) << "Conflicting duplicate ADAPTOR_EXCHANGE rejected";
             return false;
           }
-          return true;  // identical duplicate
+          return repeatOfWhatWeHold();
         }
         bool localRequire = params.requirePtlc;
         params.adaptorPoint = msg.adaptorExchange.adaptorPoint;
@@ -4576,6 +4604,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         return false;
     }
   });
+  return stored || alreadyHeld;
 }
 
 PriceOracle& SwapDaemon::priceOracle() {

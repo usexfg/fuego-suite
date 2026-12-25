@@ -197,6 +197,15 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
 
   dropRefusedTransactionsFromPool();
 
+  m_fciVote.present_mask = minerConfig.fciPresentMask;
+  m_fciVote.power = minerConfig.fciPower;
+  m_fciVote.milk = minerConfig.fciMilk;
+  m_fciVote.bread = minerConfig.fciBread;
+  m_fciVote.eggs = minerConfig.fciEggs;
+  m_fciVote.gas = minerConfig.fciGas;
+  m_fciVote.rice = minerConfig.fciRice;
+  m_fciVote.beef = minerConfig.fciBeef;
+
   r = m_miner->init(minerConfig);
   if (!(r)) {
     logger(ERROR, BRIGHT_RED) << "Failed to initialize blockchain storage";
@@ -686,6 +695,7 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
   size_t median_size;
   uint64_t already_generated_coins;
   uint64_t remint = 0;
+  const TransactionExtraMinerBasketVote fciVote = m_fciVote;
 
   {
     LockedBlockchainStorage blockchainLock(m_blockchain);
@@ -810,7 +820,14 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
 
   //make block's coinbase tx look more like real coinbase txs to get truthful blob size
   size_t maxCoinbaseOuts = (b.majorVersion >= BLOCK_MAJOR_VERSION_11) ? 33 : 11;
-  bool r = m_currency.constructMinerTx(b.majorVersion, height, median_size, already_generated_coins, txs_size, fee, adr, b.baseTransaction, ex_nonce, maxCoinbaseOuts, burnedCoins, bankingFeesInBlock, remint);
+  const auto constructCoinbase = [&](size_t currentBlockSize) {
+    if (!m_currency.constructMinerTx(b.majorVersion, height, median_size, already_generated_coins, currentBlockSize, fee, adr, b.baseTransaction, ex_nonce, maxCoinbaseOuts, burnedCoins, bankingFeesInBlock, remint))
+      return false;
+    if (b.majorVersion < BLOCK_MAJOR_VERSION_11 || fciVote.present_mask == 0)
+      return true;
+    return addMinerBasketVoteToExtra(b.baseTransaction.extra, fciVote);
+  };
+  bool r = constructCoinbase(txs_size);
   if (!r) {
     logger(ERROR, BRIGHT_RED) << "Failed to construct miner tx, first chance";
     return false;
@@ -822,7 +839,7 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
     logger(TRACE) << "constructMinerTx attempt " << try_count << ": height=" << height << ", majorVersion=" << (int)b.majorVersion
       << ", median_size=" << median_size << ", cumulative_size=" << cumulative_size
       << ", already_generated_coins=" << already_generated_coins << ", fee=" << fee;
-    r = m_currency.constructMinerTx(b.majorVersion, height, median_size, already_generated_coins, cumulative_size, fee, adr, b.baseTransaction, ex_nonce, maxCoinbaseOuts, burnedCoins, bankingFeesInBlock, remint);
+    r = constructCoinbase(cumulative_size);
 
     if (!(r)) {
       logger(ERROR, BRIGHT_RED) << "Failed to construct miner tx, second chance. height=" << height

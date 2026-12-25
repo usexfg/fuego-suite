@@ -28,6 +28,7 @@
 #include "Blockchain.h"
 #include "IMinerHandler.h"
 #include "MinerConfig.h"
+#include "TransactionExtra.h"
 #include "ICore.h"
 #include "ICoreObserver.h"
 #include "../Common/ObserverManager.h"
@@ -361,6 +362,7 @@ namespace CryptoNote {
     SwapOfferRelay* m_swapRelay = nullptr;
     CdOfferRelay* m_cdRelay = nullptr;
     std::unique_ptr<miner> m_miner;
+    TransactionExtraMinerBasketVote m_fciVote{};
     std::string m_config_folder;
     cryptonote_protocol_stub m_protocol_stub;
     friend class tx_validate_inputs;

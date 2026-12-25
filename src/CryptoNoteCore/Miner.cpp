@@ -114,15 +114,6 @@ namespace CryptoNote
       return false;
     }
 
-    // ── Inject FCI basket vote into coinbase TxExtra ──────────────────────
-    // present_mask == 0 → skip entirely; no extra bytes written, full backward compat.
-    // Phase 1: all votes land on-chain permanently for auditable DIGM back-pay.
-    if (m_fci_basket.present_mask != 0) {
-      if (!addMinerBasketVoteToExtra(bl.baseTransaction.extra, m_fci_basket)) {
-        logger(WARNING) << "[FCI] Failed to inject basket vote into coinbase extra";
-      }
-    }
-
     // ── Inject Paradio vote (future DIGM feature) if configured ──────────
     if (!m_paradio_vote.empty()) {
       TransactionExtraMinerParadioVote pv;

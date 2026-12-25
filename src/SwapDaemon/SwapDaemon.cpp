@@ -3605,7 +3605,6 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
       case PeerMessageType::NOTE_NONCE_COMMIT:
       case PeerMessageType::NOTE_NONCE_REVEAL:
       case PeerMessageType::NOTE_PRESIG:
-      case PeerMessageType::FEE_PROOF:
         return handleNoteMessage(sm, msg);
 
       case PeerMessageType::ADAPTOR_EXCHANGE: {
@@ -3735,6 +3734,17 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
           return true;
         }
         static const Crypto::Hash ZERO_HASH{};
+        if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+          Crypto::Hash& known = params.noteEscrow.feeFundingTxHash;
+          const Crypto::Hash& offered = msg.escrowFunded.feeTxHash;
+          if (std::memcmp(&offered, &ZERO_HASH, sizeof(ZERO_HASH)) == 0 ||
+              (std::memcmp(&known, &ZERO_HASH, sizeof(ZERO_HASH)) != 0 &&
+               std::memcmp(&known, &offered, sizeof(ZERO_HASH)) != 0)) {
+            m_logger(Logging::ERROR) << "ESCROW_FUNDED with a missing or conflicting fee funding hash rejected";
+            return false;
+          }
+          known = offered;
+        }
         if (std::memcmp(&msg.escrowFunded.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {
           m_logger(Logging::ERROR) << "ESCROW_FUNDED with zero tx hash rejected";
           return false;

@@ -206,9 +206,9 @@ static void testMalformedMessagesAreRefused() {
   PeerMessage received;
 
   for (PeerMessageType type : kNoteTypes) {
-    PeerMessage tooMany = noteMessage(type, 33);
+    PeerMessage tooMany = noteMessage(type, 65);
     signPeerMessage(tooMany, pub, sec);
-    check(!deserializePeerMessage(serializePeerMessage(tooMany), received), "33 entries are refused");
+    check(!deserializePeerMessage(serializePeerMessage(tooMany), received), "65 entries are refused");
     PeerMessage none = noteMessage(type, 0);
     signPeerMessage(none, pub, sec);
     check(!deserializePeerMessage(serializePeerMessage(none), received), "no entries are refused");
@@ -305,8 +305,8 @@ static void testMalformedMessagesAreRefused() {
   check(!deserializePeerMessage(negativeHeight, received), "negative refund height is refused");
 }
 
-static void testKeyExchangeCarriesProtocolThree() {
-  check(SWAP_PEER_PROTOCOL_VERSION == 3, "peer protocol is version 3");
+static void testKeyExchangeCarriesProtocolFour() {
+  check(SWAP_PEER_PROTOCOL_VERSION == 4, "peer protocol is version 4");
   PeerMessage a;
   a.type = PeerMessageType::KEY_EXCHANGE;
   a.swapId = "swap";
@@ -316,9 +316,9 @@ static void testKeyExchangeCarriesProtocolThree() {
   a.keyExchange.ctrAmount = 5;
   PeerMessage received;
   std::string wire = serializePeerMessage(a);
-  check(wire.find("\"swapPeerProtocol\":3") != std::string::npos, "key exchange advertises protocol 3");
+  check(wire.find("\"swapPeerProtocol\":4") != std::string::npos, "key exchange advertises protocol 4");
   std::string v2 = wire;
-  v2.replace(v2.find("\"swapPeerProtocol\":3"), 20, "\"swapPeerProtocol\":2");
+  v2.replace(v2.find("\"swapPeerProtocol\":4"), 20, "\"swapPeerProtocol\":2");
   check(!deserializePeerMessage(v2, received), "a protocol 2 key exchange is refused");
 }
 
@@ -326,7 +326,7 @@ int main() {
   testRoundTripAndSignature();
   testTamperingBreaksTheSignature();
   testMalformedMessagesAreRefused();
-  testKeyExchangeCarriesProtocolThree();
+  testKeyExchangeCarriesProtocolFour();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

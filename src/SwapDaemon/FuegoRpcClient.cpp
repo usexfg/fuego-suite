@@ -518,21 +518,6 @@ PaymentResult FuegoRpcClient::fundSwapNotes(const std::vector<std::pair<std::str
   }
 }
 
-PaymentResult FuegoRpcClient::payAuntPolFee(uint64_t amount, const std::string& bindingHex, std::string& txHash) {
-  try {
-    std::ostringstream params;
-    params << "{\"amount\":" << amount << ",\"binding\":\"" << bindingHex << "\"}";
-    Common::JsonValue res;
-    const std::string response = walletJsonRpc("auntpol_fee", params.str());
-    if (walletSentNothing(response)) return PaymentResult::NOTHING_SENT;
-    if (!walletResultObject(response, res) || !res.contains("tx_hash")) return PaymentResult::UNKNOWN;
-    txHash = res("tx_hash").getString();
-    return PaymentResult::SENT;
-  } catch (const std::exception&) {
-    return PaymentResult::UNKNOWN;
-  }
-}
-
 // ── Daemon RPC: transaction inspection ───────────────────────────────
 
 namespace {

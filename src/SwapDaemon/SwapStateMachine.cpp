@@ -779,9 +779,9 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
       if (!root.contains("noteCount") || !root("noteCount").isInteger())
         throw std::runtime_error("invalid note escrow record");
       if (root("noteCount").getInteger() != 0 && root.contains("noteEscrow") && root("noteEscrow").isObject() &&
-          !root("noteEscrow").contains("oneClaimPerNote"))
+          (!root("noteEscrow").contains("oneClaimPerNote") || !root("noteEscrow").contains("feeNotes")))
         throw RetiredEscrowRecord(params.swapId,
-                                  "was saved by a build that claims every note in one transaction and is refused; "
+                                  "was saved by a build with another note escrow layout and is refused; "
                                   "that format was never released");
       if (root("noteCount").getInteger() != 0 &&
           (!root.contains("noteEscrow") || !noteEscrowFromJson(root("noteEscrow"), params.noteEscrow)))

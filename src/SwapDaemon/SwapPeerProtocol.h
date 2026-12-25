@@ -87,7 +87,6 @@ enum class PeerMessageType : uint8_t {
   NOTE_NONCE_COMMIT   = 23,   // commitments to the sender's ring nonces
   NOTE_NONCE_REVEAL   = 24,   // the nonces behind those commitments
   NOTE_PRESIG         = 25,   // partial ring responses
-  FEE_PROOF           = 26,   // the claimer's leaf of the funder's batched protocol fee
 
   // Control
   ABORT               = 99,   // Abort the swap
@@ -99,11 +98,10 @@ enum class PeerMessageType : uint8_t {
 // Builds before this field existed sent none (version 1). Version 2 claim and
 // refund transactions carry no protocol-fee output, so peers on different
 // versions cannot agree on the signed message and must not start a swap.
-constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 3;
-constexpr size_t MAX_NOTE_MESSAGE_ENTRIES = 32;
+constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 4;
+constexpr size_t MAX_NOTE_MESSAGE_ENTRIES = 64;
 constexpr size_t MAX_NOTE_RING_MEMBERS = 64;
 constexpr size_t MAX_NOTE_PAYOUT_ADDRESS = 256;
-constexpr size_t MAX_FEE_PROOF_TEXT = 1024;
 
 struct MsgKeyExchange {
   Crypto::PublicKey swapPubKey;
@@ -145,6 +143,7 @@ struct MsgPartialSig {
 // Phase 4b: Bob notifies Alice that the XFG escrow is funded on-chain.
 struct MsgEscrowFunded {
   Crypto::Hash escrowTxHash;
+  Crypto::Hash feeTxHash{};  // note-split swaps: the funding of the fee notes
 };
 
 // Phase 5a (Round 1): Partial key image + ring nonce + the agreed decoy ring
@@ -273,7 +272,6 @@ struct PeerMessage {
   MsgNotePresig notePresig;
 
   uint8_t noteRound = 0;
-  std::string feeProof;  // FEE_PROOF: encodeSwapFeeProof
 
   // Ed25519 signature over peerMessageDigest(msg) by the sender's swap pubkey.
   // For KEY_EXCHANGE: signed by the keyExchange.swapPubKey carried in the body

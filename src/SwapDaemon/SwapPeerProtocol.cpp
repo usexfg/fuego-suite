@@ -310,6 +310,7 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       break;
     case PeerMessageType::ESCROW_FUNDED:
       appendPod(buf, msg.escrowFunded.escrowTxHash);
+      appendPod(buf, msg.escrowFunded.feeTxHash);
       break;
     case PeerMessageType::RING_ROUND1:
       appendPod(buf, msg.ringRound1.partialKeyImage);
@@ -403,10 +404,6 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
       appendU32LE(buf, static_cast<uint32_t>(msg.noteNonceReveal.proofs.size()));
       for (const auto& proof : msg.noteNonceReveal.proofs) appendPod(buf, proof);
       break;
-    case PeerMessageType::FEE_PROOF:
-      appendU32LE(buf, static_cast<uint32_t>(msg.feeProof.size()));
-      buf.insert(buf.end(), msg.feeProof.begin(), msg.feeProof.end());
-      break;
     case PeerMessageType::NOTE_PRESIG:
       buf.push_back(msg.noteRound);
       appendU32LE(buf, static_cast<uint32_t>(msg.notePresig.responses.size()));
@@ -480,6 +477,7 @@ std::string serializePeerMessage(const PeerMessage& msg) {
 
     case PeerMessageType::ESCROW_FUNDED:
       payload.insert("escrowTxHash", podHex(msg.escrowFunded.escrowTxHash));
+      payload.insert("feeTxHash", podHex(msg.escrowFunded.feeTxHash));
       break;
 
     case PeerMessageType::RING_ROUND1:
@@ -559,9 +557,6 @@ std::string serializePeerMessage(const PeerMessage& msg) {
       payload.insert("proofs", encodePods(msg.noteNonceReveal.proofs));
       break;
 
-    case PeerMessageType::FEE_PROOF:
-      payload.insert("proof", msg.feeProof);
-      break;
 
     case PeerMessageType::NOTE_PRESIG:
       payload.insert("round", static_cast<int64_t>(msg.noteRound));
@@ -675,7 +670,8 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
         break;
 
       case PeerMessageType::ESCROW_FUNDED:
-        if (!hexPod(p("escrowTxHash").getString(), msg.escrowFunded.escrowTxHash))
+        if (!hexPod(p("escrowTxHash").getString(), msg.escrowFunded.escrowTxHash) || !p.contains("feeTxHash") ||
+            !p("feeTxHash").isString() || !hexPod(p("feeTxHash").getString(), msg.escrowFunded.feeTxHash))
           return false;
         break;
 
@@ -827,12 +823,7 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
           return false;
         break;
 
-      case PeerMessageType::FEE_PROOF:
-        if (!p.contains("proof") || !p("proof").isString() || p("proof").getString().size() > MAX_FEE_PROOF_TEXT)
-          return false;
-        msg.feeProof = p("proof").getString();
-        break;
-
+  
       case PeerMessageType::NOTE_PRESIG:
         if (!decodeRound(p, msg.noteRound)) return false;
         if (!p.contains("responses") || !p("responses").isString() ||

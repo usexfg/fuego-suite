@@ -157,8 +157,6 @@ public:
   PaymentResult fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,
                               TransferResult& result);
 
-  // Pays an AuntPoL fee bound to `bindingHex` via the wallet RPC auntpol_fee.
-  PaymentResult payAuntPolFee(uint64_t amount, const std::string& bindingHex, std::string& txHash);
 
   bool sendTransfer(const std::string& address, uint64_t amount,
                     uint64_t mixin, TransferResult& result);

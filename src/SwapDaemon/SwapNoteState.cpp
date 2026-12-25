@@ -183,6 +183,7 @@ Common::JsonValue noteToJson(const NoteEscrowNote& entry, const std::string& enc
   out.insert("adaptorHashed", hexOf(entry.adaptorHashed));
   out.insert("adaptorProof", hexOf(entry.adaptorProof));
   out.insert("adaptorKnown", flagOf(entry.adaptorKnown));
+  out.insert("fee", flagOf(entry.fee));
   out.insert("peerImagesAccepted", flagOf(entry.peerImagesAccepted));
   roundToJson(entry, encryptedNonceHex, out);
   Common::JsonValue refundRound(Common::JsonValue::OBJECT);
@@ -209,7 +210,7 @@ bool noteFromJson(const Common::JsonValue& in, NoteEscrowNote& entry) {
       !readPod(in, "keyImage", note.keyImage) || !readPod(in, "partyAProof", note.partyAProof) ||
       !readPod(in, "partyBProof", note.partyBProof) || !readFlag(in, "imagesKnown", note.imagesKnown) ||
       !readPod(in, "adaptorHashed", entry.adaptorHashed) || !readPod(in, "adaptorProof", entry.adaptorProof) ||
-      !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "peerImagesAccepted", entry.peerImagesAccepted) ||
+      !readFlag(in, "adaptorKnown", entry.adaptorKnown) || !readFlag(in, "fee", entry.fee) || !readFlag(in, "peerImagesAccepted", entry.peerImagesAccepted) ||
       !in.contains("refundRound") ||
       !roundFromJson(in("refundRound"), entry.refundRound) || !in.contains("spendTxHex") ||
       !in("spendTxHex").isString() || !in.contains("spendTxId") || !in("spendTxId").isString() ||
@@ -283,6 +284,12 @@ bool unpackRound(NoteSigningRound& round, const NonceSecretUnpacker& unpack) {
 
 }  // namespace
 
+bool noteIsFunded(const NoteEscrowNote& entry) {
+  unsigned char bits = 0;
+  for (uint8_t byte : entry.note.fundingTxId.data) bits |= byte;
+  return bits != 0;
+}
+
 bool signingSessionIsSpent(const NoteSigningRound& round) {
   return round.signer.nonceConsumed && !round.peerResponseReceived && isZero(round.ourResponse);
 }
@@ -308,6 +315,9 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   out = Common::JsonValue(Common::JsonValue::OBJECT);
   out.insert("format", static_cast<int64_t>(static_cast<uint8_t>(record.format)));
   out.insert("oneClaimPerNote", flagOf(true));
+  out.insert("feeNotes", flagOf(true));
+  out.insert("feeFundingTxHash", hexOf(record.feeFundingTxHash));
+  out.insert("feeFundingIntentHeight", static_cast<int64_t>(record.feeFundingIntentHeight));
   out.insert("fundingTxHash", hexOf(record.fundingTxHash));
   out.insert("refundHeight", static_cast<int64_t>(record.refundHeight));
   out.insert("refundScheme", static_cast<int64_t>(record.refundScheme));
@@ -326,7 +336,6 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   Common::JsonValue superseded(Common::JsonValue::ARRAY);
   for (const std::string& txId : record.supersededRefundTxIds) superseded.pushBack(Common::JsonValue(txId));
   out.insert("supersededRefundTxIds", superseded);
-  out.insert("feeProof", record.feeProof);
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
     std::string encryptedHex;
@@ -350,7 +359,7 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
     return false;
   if (!in.contains("payoutAddress") || !in("payoutAddress").isString()) return false;
   record.payoutAddress = in("payoutAddress").getString();
-  if (in("notes").size() > MAX_SWAP_NOTES) return false;
+  if (in("notes").size() > MAX_ESCROW_RECORD_NOTES) return false;
   if (!feeTableFromJson(in, "claimFeeFloors", record.claimFeeFloors) ||
       !feeTableFromJson(in, "refundFeeFloors", record.refundFeeFloors) || !in.contains("refundPayoutAddress") ||
       !in("refundPayoutAddress").isString())
@@ -358,8 +367,9 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
   record.refundPayoutAddress = in("refundPayoutAddress").getString();
   if (!readUint32(in, "claimRingHeight", record.claimRingHeight) ||
       !readUint32(in, "fundingIntentHeight", record.fundingIntentHeight) ||
-      !in.contains("fundingBlockHash") || !in("fundingBlockHash").isString() || !in.contains("feeProof") ||
-      !in("feeProof").isString() || !readFlag(in, "ctrLockIntended", record.ctrLockIntended) ||
+      !in.contains("fundingBlockHash") || !in("fundingBlockHash").isString() ||
+      !readPod(in, "feeFundingTxHash", record.feeFundingTxHash) ||
+      !readUint32(in, "feeFundingIntentHeight", record.feeFundingIntentHeight) || !readFlag(in, "ctrLockIntended", record.ctrLockIntended) ||
       !readFlag(in, "abandoned", record.abandoned) ||
       !readFlag(in, "cooperativeRefundRequested", record.cooperativeRefundRequested) ||
       !readFlag(in, "cooperativeRefundSettled", record.cooperativeRefundSettled) ||
@@ -371,7 +381,6 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
     record.supersededRefundTxIds.push_back(in("supersededRefundTxIds")[i].getString());
   }
   record.fundingBlockHash = in("fundingBlockHash").getString();
-  record.feeProof = in("feeProof").getString();
   record.notes.clear();
   for (size_t i = 0; i < in("notes").size(); ++i) {
     NoteEscrowNote entry;

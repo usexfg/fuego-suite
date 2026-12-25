@@ -48,6 +48,7 @@ struct NoteSigningRound {
 struct NoteEscrowNote : NoteSigningRound {
   NoteSigningRound refundRound;
   SwapNote note;
+  bool fee = false;
   Crypto::PublicKey adaptorHashed;
   Crypto::DLEQProof adaptorProof;
   bool adaptorKnown = false;
@@ -64,7 +65,9 @@ struct NoteEscrowNote : NoteSigningRound {
 
 struct NoteEscrowRecord {
   EscrowFormat format = EscrowFormat::NOTE_SPLIT;
-  Crypto::Hash fundingTxHash;
+  Crypto::Hash fundingTxHash{};
+  Crypto::Hash feeFundingTxHash{};
+  uint32_t feeFundingIntentHeight = 0;
   uint32_t refundHeight = 0;
   uint8_t refundScheme = Crypto::SIGNATURE_SCHEME_ED25519;
   Crypto::PublicKey refundKey;
@@ -83,11 +86,12 @@ struct NoteEscrowRecord {
   bool cooperativeRefundRequested = false;
   bool cooperativeRefundSettled = false;
   std::vector<std::string> supersededRefundTxIds;
-  std::string feeProof;
 };
 
 using NonceSecretPacker = std::function<bool(const Crypto::SecretKey& secret, std::string& hexOut)>;
 using NonceSecretUnpacker = std::function<bool(const std::vector<uint8_t>& blob, Crypto::SecretKey& secret)>;
+
+bool noteIsFunded(const NoteEscrowNote& entry);
 
 bool signingSessionIsSpent(const NoteSigningRound& round);
 

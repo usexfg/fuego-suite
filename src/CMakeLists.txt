@@ -422,7 +422,7 @@ add_executable(test_swap_note_state
 target_link_libraries(test_swap_note_state PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
-# Round swap sizes, the counter-chain fee part and the batched fee proof.
+# Round swap sizes, the protocol fee and the counter-chain fee part.
 add_executable(test_swap_fee
     SwapDaemon/tests/test_swap_fee.cpp)
 target_link_libraries(test_swap_fee PRIVATE

@@ -393,11 +393,11 @@ static void testCorruptRecordsAreRefused() {
   try { SwapStateMachine::deserialize(noNotes); } catch (const std::exception&) { threw = true; }
   check(threw, "a note-split record without its note record is refused");
 
-  SwapStateMachine tooMany(paramsWithNotes(33));
+  SwapStateMachine tooMany(paramsWithNotes(65));
   tooMany.setEncryptionKey(ENCRYPTION_KEY);
   threw = false;
   try { SwapStateMachine::deserialize(tooMany.serialize()); } catch (const std::exception&) { threw = true; }
-  check(threw, "a record of 33 notes is refused");
+  check(threw, "a record of 65 notes is refused");
 
   for (const char* replacement : {"\"refundScheme\":2", "\"refundScheme\":0", "\"refundScheme\":256"}) {
     std::string badScheme = wire;

@@ -455,7 +455,13 @@ public:
   bool sendAdaptorExchange(const SwapParams& params);
   void sendNoteMessage(const SwapParams& params, PeerMessage& message);
   void announceNoteFunding(const SwapParams& params);
-  bool findNotePayment(const SwapParams& params, SwapPayment& payment);
+  bool findNotePayment(const SwapParams& params, bool feeNotes, SwapPayment& payment);
+  bool findNoteFundings(const SwapParams& params, SwapPayment& escrow, SwapPayment& fee);
+  void recordPartialFunding(SwapStateMachine& sm);
+  bool fundNotes(SwapStateMachine& sm, bool feeNotes);
+  bool completeNoteSpends(SwapStateMachine& sm, uint32_t height);
+  bool sendNoteFee(const SwapParams& params, uint32_t height);
+  bool settleFunderFee(SwapStateMachine& sm, uint32_t height);
   bool noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys);
   bool buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings);
   bool noteRingsStillOnChain(const NoteEscrowRecord& record);
@@ -466,7 +472,7 @@ public:
   void followNoteRefund(SwapStateMachine& sm);
   void supersedeSavedRefund(SwapParams& params);
   bool noteRefundSettled(const SwapParams& params);
-  bool allNotesSpent(const NoteEscrowRecord& record, bool& known);
+  bool allNotesSpent(const SwapParams& params, bool& known);
   bool sendNoteSpends(SwapStateMachine& sm, SwapState settled);
   std::string noteClaimRefusal(uint64_t xfgAmount) const;
   bool anyNoteSpent(const NoteEscrowRecord& record, bool& known);
@@ -476,13 +482,8 @@ public:
   bool advanceNoteRound(SwapStateMachine& sm, bool refundRound);
   std::string noteTimingRefusal(const SwapParams& params, uint32_t leadBlocks);
   std::string noteFundedRefusal(const SwapParams& params, const SwapPayment& payment);
-  std::string noteFeeRefusal(const SwapParams& params);
-  std::string noteFeePaymentRefusal(const SwapParams& params, SwapFeeProof proof, const SwapPayment& payment);
   std::string noteLockRefusal(SwapStateMachine& sm);
   bool lockNoteCounterChain(SwapStateMachine& sm);
-  bool payNoteSwapFees();
-  bool recordNoteFeeTransaction(const std::string& swapId, const Crypto::Hash& txHash);
-  bool settleNoteFee(SwapStateMachine& sm);
   bool claimNotes(SwapStateMachine& sm);
   bool resendNoteClaim(SwapStateMachine& sm, IChainClient* client);
   bool settleNoteSpend(SwapStateMachine& sm, const std::string& txId, const std::string& txHex, SwapState settled);

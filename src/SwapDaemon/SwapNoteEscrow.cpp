@@ -525,7 +525,7 @@ bool swapClaimVerifies(const CryptoNote::Transaction& tx, const SwapNoteRingMemb
 
 bool buildSwapRefund(const std::vector<SwapNote>& notes, const Crypto::SecretKey& refundSecret, const SwapPayout& payout,
                      const MinimumFee& minimumFee, CryptoNote::Transaction& tx) {
-  if (notes.empty() || notes.size() > MAX_SWAP_NOTES) return false;
+  if (notes.empty() || notes.size() > MAX_ESCROW_RECORD_NOTES) return false;
   Crypto::PublicKey refundPublic;
   if (!Crypto::secret_key_to_public_key(refundSecret, refundPublic)) return false;
   tx = CryptoNote::Transaction{};
@@ -651,7 +651,8 @@ bool buildSwapFeeReturnSkeleton(const std::vector<SwapNote>& notes, const std::v
                                 Crypto::Hash& prefixHash) {
   uint64_t total = 0;
   std::vector<uint64_t> amounts;
-  if (!feeNoteInputs(notes, rings, tx, total) || !planSwapPayout(total, minimumFee, amounts) ||
+  const MinimumFee floor = [&minimumFee](size_t outputs) { return minimumFee(std::max<size_t>(outputs, 1)); };
+  if (!feeNoteInputs(notes, rings, tx, total) || !planSwapPayout(total, floor, amounts) ||
       !finishPayoutTransaction(tx, amounts, payout, payout.janusFiller))
     return false;
   finishFeeNoteSkeleton(rings, tx, prefixHash);

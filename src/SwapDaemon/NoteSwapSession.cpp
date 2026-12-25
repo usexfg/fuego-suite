@@ -19,6 +19,8 @@
 #include <limits>
 #include <openssl/crypto.h>
 
+#include "CryptoNoteConfig.h"
+#include "SwapDaemon/SwapFee.h"
 #include "crypto/hash.h"
 
 namespace XfgSwap {
@@ -84,12 +86,23 @@ void NoteSwapSession::adoptNotes(const std::vector<SwapNote>& notes, const SwapN
   for (const SwapNote& note : notes) {
     NoteEscrowNote entry;
     entry.note = note;
+    entry.fee = !sameBytes(note.terms.binding, keys.binding);
     for (NoteSigningRound* round : {static_cast<NoteSigningRound*>(&entry), &entry.refundRound}) {
       restartSigningSession(note, *round);
     }
     record.notes.push_back(entry);
   }
   m_params.escrowFormat = EscrowFormat::NOTE_SPLIT;
+}
+
+std::vector<SwapNote> NoteSwapSession::feeNotesOfSwap(const SwapNoteKeys& keys) const {
+  SwapNoteKeys feeKeys = keys;
+  feeKeys.binding = swapFeeNoteBinding(keys.binding);
+  std::vector<uint64_t> amounts;
+  std::vector<SwapNote> notes;
+  if (planSwapFeeNotes(swapProtocolFee(m_params.xfgAmount), CryptoNote::parameters::MINIMUM_FEE_8KH, amounts))
+    deriveSwapNotes(feeKeys, amounts, notes);
+  return notes;
 }
 
 bool NoteSwapSession::planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms) {
@@ -107,7 +120,11 @@ bool NoteSwapSession::planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms) {
   std::vector<uint64_t> amounts;
   std::vector<SwapNote> notes;
   if (!derived || !planSwapNotes(m_params.xfgAmount, amounts) || !deriveSwapNotes(keys, amounts, notes)) return false;
-  adoptNotes(notes, keys);
+  const std::vector<SwapNote> feeNotes = feeNotesOfSwap(keys);
+  if (feeNotes.empty()) return false;
+  std::vector<SwapNote> all = notes;
+  all.insert(all.end(), feeNotes.begin(), feeNotes.end());
+  adoptNotes(all, keys);
   terms = MsgNoteTerms();
   terms.refundScheme = keys.refundScheme;
   terms.refundKey = keys.refundKey;
@@ -117,10 +134,10 @@ bool NoteSwapSession::planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms) {
   return true;
 }
 
-std::vector<std::pair<std::string, uint64_t>> NoteSwapSession::fundingDestinations() const {
+std::vector<std::pair<std::string, uint64_t>> NoteSwapSession::fundingDestinations(bool feeNotes) const {
   std::vector<std::pair<std::string, uint64_t>> destinations;
   for (const NoteEscrowNote& entry : m_params.noteEscrow.notes) {
-    destinations.emplace_back(Common::podToHex(entry.note.key), entry.note.terms.amount);
+    if (entry.fee == feeNotes) destinations.emplace_back(Common::podToHex(entry.note.key), entry.note.terms.amount);
   }
   return destinations;
 }
@@ -149,20 +166,28 @@ std::string NoteSwapSession::acceptTerms(const MsgNoteTerms& terms, uint64_t ear
   if (!refusal.empty()) return refusal;
   std::vector<SwapNote> notes;
   if (!deriveSwapNotes(offer.keys, offer.amounts, notes)) return "note terms cannot be derived";
+  const std::vector<SwapNote> feeNotes = feeNotesOfSwap(offer.keys);
+  if (feeNotes.empty()) return "the fee notes cannot be derived";
+  notes.insert(notes.end(), feeNotes.begin(), feeNotes.end());
   adoptNotes(notes, offer.keys);
   return "";
 }
 
-bool NoteSwapSession::recordFunding(const Crypto::Hash& fundingTxHash, const std::vector<NoteFundingOutput>& outputs) {
+bool NoteSwapSession::recordFunding(const Crypto::Hash& fundingTxHash, const std::vector<NoteFundingOutput>& outputs,
+                                    bool feeNotes) {
   NoteEscrowRecord& record = m_params.noteEscrow;
-  if (record.notes.empty() || outputs.size() != record.notes.size()) return false;
-  std::vector<NoteFundingOutput> matched(record.notes.size());
-  std::vector<bool> used(outputs.size(), false);
+  std::vector<size_t> group;
   for (size_t i = 0; i < record.notes.size(); ++i) {
+    if (record.notes[i].fee == feeNotes) group.push_back(i);
+  }
+  if (group.empty() || outputs.size() != group.size()) return false;
+  std::vector<NoteFundingOutput> matched(group.size());
+  std::vector<bool> used(outputs.size(), false);
+  for (size_t i = 0; i < group.size(); ++i) {
+    const SwapNote& note = record.notes[group[i]].note;
     bool found = false;
     for (size_t j = 0; j < outputs.size() && !found; ++j) {
-      if (!used[j] && sameBytes(outputs[j].key, record.notes[i].note.key) &&
-          outputs[j].amount == record.notes[i].note.terms.amount) {
+      if (!used[j] && sameBytes(outputs[j].key, note.key) && outputs[j].amount == note.terms.amount) {
         matched[i] = outputs[j];
         used[j] = true;
         found = true;
@@ -170,11 +195,12 @@ bool NoteSwapSession::recordFunding(const Crypto::Hash& fundingTxHash, const std
     }
     if (!found) return false;
   }
-  record.fundingTxHash = fundingTxHash;
-  for (size_t i = 0; i < record.notes.size(); ++i) {
-    record.notes[i].note.fundingTxId = fundingTxHash;
-    record.notes[i].note.outputIndex = matched[i].outputIndex;
-    record.notes[i].note.globalIndex = matched[i].globalIndex;
+  (feeNotes ? record.feeFundingTxHash : record.fundingTxHash) = fundingTxHash;
+  for (size_t i = 0; i < group.size(); ++i) {
+    SwapNote& note = record.notes[group[i]].note;
+    note.fundingTxId = fundingTxHash;
+    note.outputIndex = matched[i].outputIndex;
+    note.globalIndex = matched[i].globalIndex;
   }
   return true;
 }
@@ -444,21 +470,51 @@ bool NoteSwapSession::buildClaimContext(ClaimContext& context) const {
   const NoteEscrowRecord& record = m_params.noteEscrow;
   SwapPayout payout;
   if (!ringsAgreed() || !allImagesKnown() || !m_parseAddress(payoutAddressOfRound(), payout.address)) return false;
+  if (!Crypto::swapNoteSharedPoint(m_params.ourSwapSecKey, m_params.peerSwapPubKey, context.sharedPoint)) return false;
+  std::vector<SwapNote> feeNotes;
+  std::vector<SwapNoteRingMembers> feeRings;
   for (const NoteEscrowNote& entry : record.notes) {
     context.notes.push_back(entry.note);
     context.rings.push_back(roundOf(entry).ring);
-    CryptoNote::Transaction skeleton;
-    Crypto::Hash prefixHash;
-    const bool built =
-        swapClaimTxKey(m_params.ourSwapSecKey, m_params.peerSwapPubKey, entry.note.terms.binding, payout.address,
-                       entry.note.terms.noteIndex, payout.txKey) &&
-        buildSwapClaimSkeleton(entry.note, context.rings.back(), payout, fixedMinimumFee(), skeleton, prefixHash);
-    OPENSSL_cleanse(&payout.txKey.secretKey, sizeof(payout.txKey.secretKey));
+    if (entry.fee) {
+      feeNotes.push_back(entry.note);
+      feeRings.push_back(roundOf(entry).ring);
+    }
+  }
+  const auto payoutKey = [&](const Crypto::Hash& noteBinding, uint32_t noteIndex) {
+    return swapClaimTxKey(m_params.ourSwapSecKey, m_params.peerSwapPubKey, noteBinding, payout.address, noteIndex,
+                          payout.txKey);
+  };
+  CryptoNote::Transaction feeSkeleton;
+  Crypto::Hash feePrefix;
+  if (!feeNotes.empty()) {
+    bool built = false;
+    if (m_round == Round::Claim) {
+      built = buildSwapFeeSkeleton(feeNotes, feeRings, swapProtocolFee(m_params.xfgAmount),
+                                   CryptoNote::parameters::MINIMUM_FEE_8KH,
+                                   swapFeeTagBinding(context.sharedPoint, binding()), feeSkeleton, feePrefix);
+    } else {
+      built = payoutKey(feeNotes.front().terms.binding, 0) &&
+              buildSwapFeeReturnSkeleton(feeNotes, feeRings, payout, fixedMinimumFee(), feeSkeleton, feePrefix);
+      OPENSSL_cleanse(&payout.txKey.secretKey, sizeof(payout.txKey.secretKey));
+    }
     if (!built) return false;
+  }
+  for (size_t i = 0; i < record.notes.size(); ++i) {
+    const NoteEscrowNote& entry = record.notes[i];
+    CryptoNote::Transaction skeleton = feeSkeleton;
+    Crypto::Hash prefixHash = feePrefix;
+    if (!entry.fee) {
+      const bool built =
+          payoutKey(entry.note.terms.binding, entry.note.terms.noteIndex) &&
+          buildSwapClaimSkeleton(entry.note, context.rings[i], payout, fixedMinimumFee(), skeleton, prefixHash);
+      OPENSSL_cleanse(&payout.txKey.secretKey, sizeof(payout.txKey.secretKey));
+      if (!built) return false;
+    }
     context.skeletons.push_back(skeleton);
     context.prefixHashes.push_back(prefixHash);
   }
-  return Crypto::swapNoteSharedPoint(m_params.ourSwapSecKey, m_params.peerSwapPubKey, context.sharedPoint);
+  return true;
 }
 
 bool NoteSwapSession::noteChallenge(const ClaimContext& context, size_t index,
@@ -567,6 +623,13 @@ bool NoteSwapSession::allPeerPresigsAccepted() const {
   return true;
 }
 
+bool NoteSwapSession::feeSendHeight(uint32_t secretHeight, uint32_t& height) const {
+  Crypto::EllipticCurvePoint sharedPoint;
+  if (!Crypto::swapNoteSharedPoint(m_params.ourSwapSecKey, m_params.peerSwapPubKey, sharedPoint)) return false;
+  height = swapFeeSendHeight(sharedPoint, binding(), secretHeight, m_params.noteEscrow.refundHeight);
+  return true;
+}
+
 bool NoteSwapSession::claimTransactions(const Crypto::SecretKey* adaptorSecret,
                                         std::vector<CryptoNote::Transaction>& txs) {
   const NoteEscrowRecord& record = m_params.noteEscrow;
@@ -575,22 +638,35 @@ bool NoteSwapSession::claimTransactions(const Crypto::SecretKey* adaptorSecret,
   if (!allPeerPresigsAccepted() || !signedOurPresig() || !buildClaimContext(context)) return false;
   const bool complete = adaptorSecret != nullptr || m_round == Round::CooperativeRefund;
   std::vector<CryptoNote::Transaction> assembled;
+  CryptoNote::Transaction feeTx;
+  std::vector<SwapNoteRingMembers> feeRings;
+  std::vector<size_t> feePositions;
   for (size_t i = 0; i < record.notes.size(); ++i) {
     Crypto::SwapNoteRingChallenge challenge;
     if (!noteChallenge(context, i, challenge)) return false;
     const NoteSigningRound& round = roundOf(record.notes[i]);
     const bool weAreA = ourRole() == Crypto::SwapNoteRole::PartyA;
     std::vector<Crypto::Signature> signature;
-    CryptoNote::Transaction tx = context.skeletons[i];
     if (!Crypto::completeSwapNoteRingSignature(challenge, round.ring.realIndex,
                                                weAreA ? round.ourResponse : round.peerResponse,
                                                weAreA ? round.peerResponse : round.ourResponse, adaptorSecret,
-                                               signature) ||
-        !attachNoteRingSignature(tx, context.rings[i], signature) ||
-        (complete && !swapClaimVerifies(tx, context.rings[i])))
+                                               signature))
       return false;
+    CryptoNote::Transaction tx = context.skeletons[i];
+    if (record.notes[i].fee) {
+      if (feePositions.empty()) feeTx = tx;
+      feeTx.signatures.resize(feeTx.inputs.size());
+      feeTx.signatures.at(feeRings.size()) = signature;
+      feeRings.push_back(context.rings[i]);
+      feePositions.push_back(i);
+    } else if (!attachNoteRingSignature(tx, context.rings[i], signature) ||
+               (complete && !swapClaimVerifies(tx, context.rings[i]))) {
+      return false;
+    }
     assembled.push_back(tx);
   }
+  if (complete && !feePositions.empty() && !swapFeeNotesVerify(feeTx, feeRings)) return false;
+  for (size_t position : feePositions) assembled[position] = feeTx;
   txs = assembled;
   return true;
 }
@@ -609,7 +685,7 @@ bool NoteSwapSession::refundTransaction(const CryptoNote::AccountPublicAddress& 
   Crypto::generate_keys(payout.txKey.publicKey, payout.txKey.secretKey);
   std::vector<SwapNote> notes;
   for (const NoteEscrowNote& entry : record.notes) {
-    if (!entry.spent) notes.push_back(entry.note);
+    if (!entry.spent && noteIsFunded(entry)) notes.push_back(entry.note);
   }
   const bool built = !notes.empty() && buildSwapRefund(notes, refundSecret, payout, minimumFee, tx);
   OPENSSL_cleanse(&refundSecret, sizeof(refundSecret));

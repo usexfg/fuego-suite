@@ -18,6 +18,8 @@
 namespace XfgSwap {
 
 constexpr size_t MAX_SWAP_NOTES = 32;
+// Escrow notes and fee notes together.
+constexpr size_t MAX_ESCROW_RECORD_NOTES = 2 * MAX_SWAP_NOTES;
 constexpr size_t CLAIM_FEE_TABLE_SIZE = 128;
 constexpr uint64_t SWAP_NOTE_UNIT = 1000;
 
@@ -31,7 +33,7 @@ bool deriveSwapRefundKey(const Crypto::SecretKey& funderSwapSecret, const Crypto
 struct SwapNote {
   Crypto::SwapNoteTerms terms;
   Crypto::PublicKey key;
-  Crypto::Hash fundingTxId;
+  Crypto::Hash fundingTxId{};
   uint32_t outputIndex = 0;
   uint32_t globalIndex = 0;
   Crypto::KeyImage partyAImage;

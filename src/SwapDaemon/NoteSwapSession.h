@@ -45,13 +45,13 @@ public:
 
   // Funder (Bob): fixes the notes and the refund height.
   bool planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms);
-  std::vector<std::pair<std::string, uint64_t>> fundingDestinations() const;
+  std::vector<std::pair<std::string, uint64_t>> fundingDestinations(bool feeNotes) const;
 
   // Claimer (Alice): returns "" when the terms are acceptable, else the reason.
   std::string acceptTerms(const MsgNoteTerms& terms, uint64_t earliestRefundHeight, uint32_t currentHeight);
 
   // Both: matches the mined funding transaction's outputs to the notes.
-  bool recordFunding(const Crypto::Hash& fundingTxHash, const std::vector<NoteFundingOutput>& outputs);
+  bool recordFunding(const Crypto::Hash& fundingTxHash, const std::vector<NoteFundingOutput>& outputs, bool feeNotes);
 
   bool makeKeyImages(MsgNoteKeyImages& message);
   std::string acceptKeyImages(const MsgNoteKeyImages& message);
@@ -71,13 +71,18 @@ public:
   bool makePresig(const MinimumFee& minimumFee, MsgNotePresig& message);
   std::string acceptPresig(const MsgNotePresig& message, const MinimumFee& minimumFee);
 
-  // One transaction for each note, in note order: the claims with
-  // adaptor-incomplete signatures, or complete ones once `adaptorSecret` is known.
+  // One transaction for each note, in note order. An escrow note has its own claim
+  // or refund; every fee note carries the one transaction that spends them all.
+  // Claim round without `adaptorSecret`: the signatures are adaptor-incomplete.
   bool claimTransactions(const Crypto::SecretKey* adaptorSecret, std::vector<CryptoNote::Transaction>& txs);
 
   // Funder only: one transaction refunding every unspent note to `payoutAddress`.
   bool refundTransaction(const CryptoNote::AccountPublicAddress& payoutAddress, const MinimumFee& minimumFee,
                          CryptoNote::Transaction& tx);
+
+  // The height from which the fee transaction is sent by a side that learned the
+  // adaptor secret at `secretHeight`; both sides draw the same delay.
+  bool feeSendHeight(uint32_t secretHeight, uint32_t& height) const;
 
   bool allImagesKnown() const;
   bool ringsAgreed() const;
@@ -90,6 +95,7 @@ private:
 
   Crypto::SwapNoteRole ourRole() const;
   Crypto::Hash binding() const;
+  std::vector<SwapNote> feeNotesOfSwap(const SwapNoteKeys& keys) const;
   bool buildClaimContext(ClaimContext& context) const;
   bool anyCommitmentExists() const;
   void restartAllSessions();

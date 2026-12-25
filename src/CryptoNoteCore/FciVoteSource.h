@@ -41,7 +41,9 @@ private:
   using Prices = std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT>;
   using Signature = std::pair<std::filesystem::file_time_type, uintmax_t>;
 
-  uint32_t acceptedPrice(size_t item, double usdPrice);
+  Prices votesFrom(const FciPriceInputs& inputs, bool localCurrency,
+                   const std::string& place, const std::string& flag);
+  uint32_t acceptedPrice(size_t item, double units);
   void reloadChangedFile();
   bool parseOracle(const std::string& content, Prices& prices);
   bool fileExpired();

@@ -197,20 +197,6 @@ TEST(FciOracleJsonTest, OldTwoCutKeysAreIgnored) {
   EXPECT_EQ(0, config.present_mask);
 }
 
-TEST(FciOracleJsonTest, CurrencyRateAppliesToTheCommandLineNotTheUsdFile) {
-  const auto path = writeOracle("fci_usd_file.json",
-      R"({"power": 0.194, "gas": 4.107, "beef": 30.7192})");
-  const auto config = loadConfig(
-      {"--fci-currency=JPY", "--fci-usd-rate=0.0066", "--fci-milk=634", "--fci-rice=372"},
-      path);
-
-  EXPECT_EQ(0x73, config.present_mask);
-  EXPECT_EQ(194u, config.power);
-  EXPECT_EQ(411u, config.gas);
-  EXPECT_EQ(3072u, config.beef);
-  EXPECT_EQ(418u, config.milk);
-  EXPECT_EQ(246u, config.rice);
-}
 
 namespace {
 
@@ -340,4 +326,126 @@ TEST(FciVoteSourceTest, VotesFromSeveralThreadsAreConsistent) {
   }
   for (auto& reader : readers) reader.join();
   EXPECT_EQ(0, torn.load());
+}
+
+namespace {
+
+std::vector<std::string> yen(std::initializer_list<std::string> more) {
+  std::vector<std::string> args = {"--fci-currency=JPY", "--fci-usd-rate=0.0066",
+                                   "--fci-usd-rate-start=0.0066"};
+  args.insert(args.end(), more);
+  return args;
+}
+
+constexpr uint8_t GAS_BIT = 1 << 4;
+
+}  // namespace
+
+// Starting prices in vote units: gas 411, rice 246.
+TEST(FciRelativePriceTest, AnUnchangedPriceAndRateGiveTheStartingPriceExactly) {
+  const auto vote = loadConfig(yen({"--fci-gas=176.3", "--fci-gas-start=176.3",
+                                    "--fci-rice=733", "--fci-rice-start=733"}));
+  EXPECT_EQ(411u, vote.gas);
+  EXPECT_EQ(246u, vote.rice);
+}
+
+TEST(FciRelativePriceTest, ALocalRiseAtASteadyRateIsTheSameRise) {
+  const auto vote = loadConfig(yen({"--fci-rice=660", "--fci-rice-start=600"}));
+  EXPECT_EQ(271u, vote.rice);
+}
+
+TEST(FciRelativePriceTest, ARiseThatOnlyOffsetsAFallingCurrencyIsNoChange) {
+  const auto vote = loadConfig({"--fci-currency=XTS", "--fci-usd-rate-start=0.03",
+                                "--fci-usd-rate=0.02", "--fci-gas=150", "--fci-gas-start=100"});
+  EXPECT_EQ(411u, vote.gas);
+}
+
+TEST(FciRelativePriceTest, UsdWithAStartPriceVotesTheChange) {
+  EXPECT_EQ(452u, loadConfig({"--fci-gas=5.5", "--fci-gas-start=5"}).gas);
+  EXPECT_EQ(452u, loadOracle(writeOracle("fci_usd_start.json",
+                                         R"({"gas": 5.5, "gas_start": 5})")).gas);
+}
+
+TEST(FciRelativePriceTest, EachMissingInputIsNamedAndNothingIsVoted) {
+  const struct { std::vector<std::string> args; const char* missing; } cases[] = {
+      {{"--fci-currency=JPY", "--fci-usd-rate-start=0.0066", "--fci-gas=170", "--fci-gas-start=170"},
+       "missing --fci-usd-rate"},
+      {{"--fci-currency=JPY", "--fci-usd-rate=0.0066", "--fci-gas=170", "--fci-gas-start=170"},
+       "missing --fci-usd-rate-start"},
+      {yen({"--fci-gas=170"}), "missing --fci-gas-start"},
+      {yen({"--fci-gas-start=170"}), "missing --fci-gas"},
+      {{"--fci-currency=JPY", "--fci-gas=170"}, "missing --fci-gas-start --fci-usd-rate --fci-usd-rate-start"},
+      {{"--fci-usd-rate=1.08", "--fci-gas=4"}, "missing --fci-gas-start --fci-usd-rate-start"}};
+  for (const auto& c : cases) {
+    RecordingLogger log;
+    EXPECT_EQ(0, FciVoteSource(parseConfig(c.args), log).vote().present_mask) << c.missing;
+    EXPECT_EQ(1u, log.count(std::string("gas not voted from the command line: ") + c.missing))
+        << c.missing;
+  }
+}
+
+TEST(FciRelativePriceTest, TheFileCanCarryItsOwnCurrency) {
+  const auto path = writeOracle("fci_yen.json",
+      R"({"usd_rate": 0.0044, "usd_rate_start": 0.0066, "gas": 255, "gas_start": 170, "rice": 700})");
+  RecordingLogger log;
+  FciVoteSource source(parseConfig({}, path), log);
+  EXPECT_EQ(GAS_BIT, source.vote().present_mask);
+  EXPECT_EQ(411u, source.vote().gas);
+  EXPECT_EQ(1u, log.count("rice not voted: missing rice_start"));
+}
+
+TEST(FciRelativePriceTest, OneRateInTheFileVotesNothingFromIt) {
+  for (const char* rate : {"usd_rate", "usd_rate_start"}) {
+    const auto path = writeOracle("fci_one_rate.json",
+        std::string("{\"") + rate + "\": 0.0066, \"gas\": 4.1, \"gas_start\": 4.1}");
+    RecordingLogger log;
+    EXPECT_EQ(0, FciVoteSource(parseConfig({}, path), log).vote().present_mask) << rate;
+    EXPECT_EQ(1u, log.count("only one of usd_rate and usd_rate_start")) << rate;
+  }
+}
+
+TEST(FciRelativePriceTest, PriceAndStartMustComeFromTheSamePlace) {
+  const auto startInFile = writeOracle("fci_start_only.json",
+      R"({"usd_rate": 0.0066, "usd_rate_start": 0.0066, "gas_start": 170})");
+  EXPECT_EQ(0, loadConfig(yen({"--fci-gas=170"}), startInFile).present_mask);
+  const auto priceInFile = writeOracle("fci_price_only.json",
+      R"({"usd_rate": 0.0066, "usd_rate_start": 0.0066, "gas": 170})");
+  EXPECT_EQ(0, loadConfig(yen({"--fci-gas-start=170"}), priceInFile).present_mask);
+}
+
+TEST(FciRelativePriceTest, TheCommandLineWinsPerItemAndTheUsdFileIsUnchanged) {
+  const auto path = writeOracle("fci_usd_plain.json", R"({"gas": 4.5, "rice": 2.5})");
+  const auto vote = loadConfig(yen({"--fci-gas=187", "--fci-gas-start=170"}), path);
+  EXPECT_EQ(452u, vote.gas);
+  EXPECT_EQ(250u, vote.rice);
+}
+
+TEST(FciRelativePriceTest, UnusableInputsNeverVote) {
+  for (const std::string bad : {"0", "-1", "nan", "inf", "1e400"}) {
+    for (int slot = 0; slot < 4; ++slot) {
+      std::array<std::string, 4> v = {"170", "170", "0.0066", "0.0066"};
+      v[slot] = bad;
+      if (bad == "1e400") v[slot] = "1e308";
+      RecordingLogger log;
+      FciVoteSource cli(parseConfig({"--fci-currency=JPY", "--fci-gas=" + v[0],
+          "--fci-gas-start=" + v[1], "--fci-usd-rate=" + v[2],
+          "--fci-usd-rate-start=" + v[3]}), log);
+      EXPECT_EQ(0, cli.vote().present_mask) << bad << " in slot " << slot;
+      const auto path = writeOracle("fci_bad_input.json", "{\"gas\": " + v[0] +
+          ", \"gas_start\": " + v[1] + ", \"usd_rate\": " + v[2] +
+          ", \"usd_rate_start\": " + v[3] + "}");
+      EXPECT_EQ(0, loadOracle(path).present_mask) << bad << " in slot " << slot;
+    }
+  }
+  EXPECT_EQ(0, loadConfig({"--fci-gas=4.1", "--fci-gas-start=0"}).present_mask);
+  EXPECT_EQ(0, loadOracle(writeOracle("fci_zero_start.json",
+                                      R"({"gas": 4.1, "gas_start": 0})")).present_mask);
+}
+
+TEST(FciRelativePriceTest, TheTwentyTimesGuardAppliesToTheResultingVote) {
+  EXPECT_EQ(8220u, loadConfig(yen({"--fci-gas=2000", "--fci-gas-start=100"})).gas);
+  RecordingLogger log;
+  FciVoteSource source(parseConfig(yen({"--fci-gas=2100", "--fci-gas-start=100"})), log);
+  EXPECT_EQ(0, source.vote().present_mask);
+  EXPECT_EQ(1u, log.count("Refused gas price 86.31 USD/gal"));
 }

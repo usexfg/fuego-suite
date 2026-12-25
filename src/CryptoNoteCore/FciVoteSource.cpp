@@ -41,6 +41,23 @@ constexpr std::array<Item, FuegoCostIndex::COMMODITY_COUNT> ITEMS = {{
     {"rice", "USD/kg", 100.0, parameters::FCI_BASELINE_RICE},
     {"beef", "USD/kg", 100.0, parameters::FCI_BASELINE_BEEF}}};
 
+bool isPositive(double value) {
+  return std::isfinite(value) && value > 0.0;
+}
+
+bool isUsable(const std::optional<double>& value) {
+  return value && isPositive(*value);
+}
+
+void takeFirstUsable(std::optional<double>& slot, double value) {
+  if (!isUsable(slot)) slot = value;
+}
+
+std::string upperCase(std::string code) {
+  for (char& c : code) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  return code;
+}
+
 bool isCompleteObject(const std::string& content) {
   const size_t first = content.find_first_not_of(" \t\r\n");
   const size_t last = content.find_last_not_of(" \t\r\n");
@@ -68,27 +85,76 @@ bool isCompleteObject(const std::string& content) {
 
 FciVoteSource::FciVoteSource(const MinerConfig& config, ILogger& log)
     : logger(log, "fci"), m_path(config.fciOraclePath), m_staleDays(config.fciStaleDays) {
-  for (size_t i = 0; i < ITEMS.size(); ++i)
-    m_commandLine[i] = acceptedPrice(i, config.fciPricesUsd[i]);
+  const FciPriceInputs& inputs = config.fciCommandLine;
+  const bool localCurrency =
+      upperCase(config.fciCurrency) != "USD" || inputs.usdRate || inputs.usdRateStart;
+  m_commandLine = votesFrom(inputs, localCurrency, " from the command line", "--fci-");
   if (vote().present_mask == 0) {
     logger(INFO) << "[FCI] No basket prices configured. Use --fci-power/milk/gas/bread/eggs/rice/beef or --fci-oracle to participate.";
   }
 }
 
-// Zero means not voted.
-uint32_t FciVoteSource::acceptedPrice(size_t item, double usdPrice) {
-  if (!(usdPrice > 0.0)) return 0;
+// A local price is voted as its change since November 2026, in USD, applied to
+// the starting price. A USD price without a start price is voted as entered.
+FciVoteSource::Prices FciVoteSource::votesFrom(const FciPriceInputs& inputs, bool localCurrency,
+                                               const std::string& place, const std::string& flag) {
+  const bool fromFile = flag.empty();
+  const auto name = [&](std::string key) {
+    if (!fromFile) {
+      for (char& c : key) if (c == '_') c = '-';
+    }
+    return flag + key;
+  };
+
+  Prices votes{};
+  for (size_t i = 0; i < ITEMS.size(); ++i) {
+    const std::optional<double>& now = inputs.now[i];
+    const std::optional<double>& start = inputs.start[i];
+    if (!now && !start) continue;
+
+    const std::string item = ITEMS[i].key;
+    std::string missing;
+    const auto require = [&](const std::optional<double>& value, const std::string& key) {
+      if (!isUsable(value)) missing += " " + name(key);
+    };
+    require(now, item);
+    if (start || localCurrency) require(start, item + "_start");
+    if (localCurrency) {
+      require(inputs.usdRate, "usd_rate");
+      require(inputs.usdRateStart, "usd_rate_start");
+    }
+    if (!missing.empty()) {
+      logger(WARNING) << "[FCI] " << (fromFile ? place + ": " : std::string()) << item
+          << " not voted" << (fromFile ? std::string() : place) << ": missing" << missing;
+      continue;
+    }
+
+    if (!start) {
+      votes[i] = acceptedPrice(i, *now * ITEMS[i].scale);
+      continue;
+    }
+    const double change = localCurrency
+        ? (*now * *inputs.usdRate) / (*start * *inputs.usdRateStart)
+        : *now / *start;
+    votes[i] = acceptedPrice(i, ITEMS[i].baseline * change);
+  }
+  return votes;
+}
+
+// Takes an unrounded value in vote units. Zero means not voted.
+uint32_t FciVoteSource::acceptedPrice(size_t item, double units) {
+  if (!isPositive(units)) return 0;
   const Item& basket = ITEMS[item];
-  const double units = std::round(usdPrice * basket.scale);
-  if (units * MAX_BASELINE_RATIO < basket.baseline ||
-      units > static_cast<double>(basket.baseline) * MAX_BASELINE_RATIO) {
-    logger(WARNING) << "[FCI] Refused " << basket.key << " price " << usdPrice << " "
+  const double rounded = std::round(units);
+  if (rounded * MAX_BASELINE_RATIO < basket.baseline ||
+      rounded > static_cast<double>(basket.baseline) * MAX_BASELINE_RATIO) {
+    logger(WARNING) << "[FCI] Refused " << basket.key << " price " << units / basket.scale << " "
         << basket.unit << ": more than " << MAX_BASELINE_RATIO
         << " times from the starting price of " << basket.baseline / basket.scale
         << " " << basket.unit;
     return 0;
   }
-  return static_cast<uint32_t>(units);
+  return static_cast<uint32_t>(rounded);
 }
 
 TransactionExtraMinerBasketVote FciVoteSource::vote() {
@@ -146,10 +212,11 @@ void FciVoteSource::reloadChangedFile() {
   m_fileTime = time;
 }
 
-// A flat "key": number scanner, not a JSON parser. The file is always in USD.
-// The first usable value of a repeated key wins.
+// A flat "key": number scanner, not a JSON parser. Without usd_rate and
+// usd_rate_start the file is in USD. The first usable value of a repeated key wins.
 bool FciVoteSource::parseOracle(const std::string& content, Prices& prices) {
   if (!isCompleteObject(content)) return false;
+  FciPriceInputs inputs;
   const char* p = content.c_str();
   while (*p) {
     const char* keyStart = std::strchr(p, '"');
@@ -166,11 +233,20 @@ bool FciVoteSource::parseOracle(const std::string& content, Prices& prices) {
       p = keyEnd + 1;
       continue;
     }
+    if (key == "usd_rate") takeFirstUsable(inputs.usdRate, value);
+    if (key == "usd_rate_start") takeFirstUsable(inputs.usdRateStart, value);
     for (size_t i = 0; i < ITEMS.size(); ++i) {
-      if (key == ITEMS[i].key && prices[i] == 0) prices[i] = acceptedPrice(i, value);
+      if (key == ITEMS[i].key) takeFirstUsable(inputs.now[i], value);
+      if (key == std::string(ITEMS[i].key) + "_start") takeFirstUsable(inputs.start[i], value);
     }
     p = end;
   }
+  if (inputs.usdRate.has_value() != inputs.usdRateStart.has_value()) {
+    logger(WARNING) << "[FCI] " << m_path
+        << " has only one of usd_rate and usd_rate_start; nothing is voted from the file";
+    return true;
+  }
+  prices = votesFrom(inputs, inputs.usdRate.has_value(), m_path, "");
   return true;
 }
 

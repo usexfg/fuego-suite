@@ -19,11 +19,22 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include <boost/program_options.hpp>
 
 namespace CryptoNote {
+
+// Basket prices as entered, in vote mask bit order: power, milk, bread, eggs,
+// gas, rice, beef. "start" is the same item's price in November 2026; the rates
+// are USD per unit of the local currency, now and in November 2026.
+struct FciPriceInputs {
+  std::array<std::optional<double>, 7> now;
+  std::array<std::optional<double>, 7> start;
+  std::optional<double> usdRate;
+  std::optional<double> usdRateStart;
+};
 
 class MinerConfig {
 public:
@@ -37,15 +48,8 @@ public:
   std::string startMining;
   uint32_t    miningThreads;
 
-  // Command line basket prices in USD per natural unit, in vote mask bit
-  // order: power, milk, bread, eggs, gas, rice, beef. Zero means not given.
-  std::array<double, 7> fciPricesUsd{};
-
-  // ── Currency helpers ─────────────────────────────────────────────────────
-  // Miner may supply prices in any supported fiat; init() multiplies by
-  // fciUsdRate to produce the integer stored above.
+  FciPriceInputs fciCommandLine;
   std::string fciCurrency;   // ISO-4217 code (default: "USD")
-  double      fciUsdRate;    // local-currency → USD rate (default: 1.0)
 
   std::string fciOraclePath;   // optional price file, read again when it changes
   uint32_t    fciStaleDays;    // days

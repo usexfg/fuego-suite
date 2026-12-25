@@ -77,8 +77,8 @@ const command_line::arg_descriptor<double>      arg_fci_usd_rate = {
   "fci-usd-rate", "Exchange rate: 1 unit of fci-currency = N USD (default: 1.0)", 1.0, true};
 const command_line::arg_descriptor<std::string> arg_fci_oracle_path = {
   "fci-oracle",   "Path to an operator-updated fci_oracle.json file", "", true};
-const command_line::arg_descriptor<uint32_t>    arg_fci_stale_warn = {
-  "fci-stale-warn-days", "Days before daemon warns that oracle data may be stale", 30, true};
+const command_line::arg_descriptor<uint32_t>    arg_fci_stale_days = {
+  "fci-stale-days", "Oracle file prices older than this many days are not voted", 30, true};
 
 // ── Paradio vote arg ──────────────────────────────────────────────────────
 // Future DIGM feature: block-level song-title vote for the Paradio radio stream.
@@ -118,115 +118,14 @@ double getCurrencyUsdRate(const std::string& code) {
   return 0.0;
 }
 
-// The vote carries integers on two grids. Five categories are cents per
-// natural retail unit (399 = $3.99). Power is milli-USD per kWh (788 =
-// $0.788/kWh), because electricity is quoted to three decimals worldwide and
-// one cent would quantise a US price into 5% steps.
-constexpr double FCI_SCALE_CENTS = 100.0;
-constexpr double FCI_SCALE_POWER_MILLI = 1000.0;
-
-// Convert a local-currency price to the integer grid the vote carries.
-// Returns 0 on invalid or unrepresentable input.
-uint32_t toVoteUnits(double localPrice, double usdRate, double scale) {
-  if (!std::isfinite(localPrice) || !std::isfinite(usdRate) ||
-      localPrice <= 0.0 || usdRate <= 0.0) return 0;
-  double usd = localPrice * usdRate;
-  if (!std::isfinite(usd)) return 0;
-  double raw = std::round(usd * scale);
-  if (!std::isfinite(raw)) return 0;
-  if (raw > static_cast<double>(UINT32_MAX)) return 0;
-  // A price that rounds to zero cannot be voted: zero is the "absent"
-  // sentinel on the wire and decodeVote rejects it.
-  if (raw < 1.0) return 0;
-  return static_cast<uint32_t>(raw);
-}
-
-// Try to read FCI prices from an operator-maintained JSON file.
-// Returns true if any fields were loaded. Overwrites only present fields;
-// CLI-explicit prices take priority and are NOT overwritten here.
-bool tryLoadOracleJson(const std::string& path,
-                       uint8_t& mask,
-                       uint32_t& power, uint32_t& milk, uint32_t& gas,
-                       uint32_t& bread, uint32_t& eggs, uint32_t& rice,
-                       uint32_t& beef,
-                       uint32_t staleWarnDays)
-{
-  if (path.empty()) return false;
-  constexpr double usdRate = 1.0;
-
-  // Staleness check — warn if file hasn't been updated recently.
-  struct stat st{};
-  if (::stat(path.c_str(), &st) == 0) {
-    time_t now = std::time(nullptr);
-    double ageDays = difftime(now, st.st_mtime) / 86400.0;
-    if (ageDays > static_cast<double>(staleWarnDays)) {
-      fprintf(stderr,
-        "\033[33m[FCI WARNING] %s was last modified %.0f days ago. "
-        "Update the file or revise the miner's configured prices.\033[0m\n",
-        path.c_str(), ageDays);
-    }
-  }
-
-  // Minimal stdlib-only flat JSON parser.
-  // Expects: { "key": <number>, ... }  — no nested objects, no arrays.
-  // Safe against malformed input: unknown keys are silently skipped.
-  // CLI-explicit prices (already in mask) are never overwritten.
-  std::ifstream ifs(path);
-  if (!ifs.is_open()) return false;
-
-  std::string content((std::istreambuf_iterator<char>(ifs)),
-                       std::istreambuf_iterator<char>());
-  ifs.close();
-
-  bool loaded = false;
-  // Walk the string looking for "key": number pairs.
-  const char* p = content.c_str();
-  while (*p) {
-    // Find opening quote of key.
-    const char* qs = std::strchr(p, '"');
-    if (!qs) break;
-    const char* qe = std::strchr(qs + 1, '"');
-    if (!qe) break;
-    std::string key(qs + 1, qe);
-
-    // Find colon then the numeric value.
-    const char* colon = std::strchr(qe + 1, ':');
-    if (!colon) break;
-    char* end = nullptr;
-    double val = std::strtod(colon + 1, &end);
-    if (end == colon + 1) { p = qe + 1; continue; } // not a number
-
-    struct { const char* name; uint8_t bit; double scale; uint32_t& out; } fields[] = {
-      {"power", 1 << 0, FCI_SCALE_POWER_MILLI, power},
-      {"milk",  1 << 1, FCI_SCALE_CENTS, milk},
-      {"bread", 1 << 2, FCI_SCALE_CENTS, bread},
-      {"eggs",  1 << 3, FCI_SCALE_CENTS, eggs},
-      {"beef",  1 << 6, FCI_SCALE_CENTS, beef},
-      {"gas",   1 << 4, FCI_SCALE_CENTS, gas},
-      {"rice",  1 << 5, FCI_SCALE_CENTS, rice},
-    };
-    for (auto& f : fields) {
-      if (key == f.name && !(mask & f.bit)) {
-        uint32_t u = toVoteUnits(val, usdRate, f.scale);
-        if (u > 0) { f.out = u; mask |= f.bit; loaded = true; }
-        break;
-      }
-    }
-    p = end;
-  }
-  return loaded;
-}
-
 } // anonymous namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 
 MinerConfig::MinerConfig()
   : miningThreads(0)
-  , fciPresentMask(0)
-  , fciPower(0), fciMilk(0), fciGas(0), fciBread(0), fciEggs(0), fciRice(0), fciBeef(0)
   , fciCurrency("USD"), fciUsdRate(1.0)
-  , fciStaleWarnDays(30)
+  , fciStaleDays(30)
 {}
 
 void MinerConfig::initOptions(boost::program_options::options_description& desc) {
@@ -243,7 +142,7 @@ void MinerConfig::initOptions(boost::program_options::options_description& desc)
   command_line::add_arg(desc, arg_fci_currency);
   command_line::add_arg(desc, arg_fci_usd_rate);
   command_line::add_arg(desc, arg_fci_oracle_path);
-  command_line::add_arg(desc, arg_fci_stale_warn);
+  command_line::add_arg(desc, arg_fci_stale_days);
   command_line::add_arg(desc, arg_paradio_vote);
 }
 
@@ -272,35 +171,18 @@ void MinerConfig::init(const boost::program_options::variables_map& options) {
     }
   }
 
-  // ── FCI oracle JSON path & staleness ─────────────────────────────────
   if (command_line::has_arg(options, arg_fci_oracle_path))
     fciOraclePath = command_line::get_arg(options, arg_fci_oracle_path);
-  if (command_line::has_arg(options, arg_fci_stale_warn))
-    fciStaleWarnDays = command_line::get_arg(options, arg_fci_stale_warn);
+  if (command_line::has_arg(options, arg_fci_stale_days))
+    fciStaleDays = command_line::get_arg(options, arg_fci_stale_days);
 
-  // ── Load CLI prices first (highest priority) ──────────────────────────
-  // bit 0=power, 1=milk, 2=bread, 3=eggs, 4=gas, 5=rice, 6=beef
-  auto parseField = [&](auto arg_desc, uint8_t bit, double scale,
-                        uint32_t& out) {
-    if (command_line::has_arg(options, arg_desc)) {
-      double v = command_line::get_arg(options, arg_desc);
-      uint32_t u = toVoteUnits(v, fciUsdRate, scale);
-      if (u > 0) { out = u; fciPresentMask |= bit; }
-    }
-  };
-  parseField(arg_fci_power, 1 << 0, FCI_SCALE_POWER_MILLI, fciPower);
-  parseField(arg_fci_milk,  1 << 1, FCI_SCALE_CENTS, fciMilk);
-  parseField(arg_fci_bread, 1 << 2, FCI_SCALE_CENTS, fciBread);
-  parseField(arg_fci_gas,   1 << 4, FCI_SCALE_CENTS, fciGas);
-  parseField(arg_fci_rice,  1 << 5, FCI_SCALE_CENTS, fciRice);
-  parseField(arg_fci_eggs,  1 << 3, FCI_SCALE_CENTS, fciEggs);
-  parseField(arg_fci_beef,  1 << 6, FCI_SCALE_CENTS, fciBeef);
-
-  // ── Then fill any missing fields from oracle JSON (lower priority) ────
-  if (!fciOraclePath.empty()) {
-    tryLoadOracleJson(fciOraclePath, fciPresentMask,
-                      fciPower, fciMilk, fciGas, fciBread, fciEggs, fciRice, fciBeef,
-                      fciStaleWarnDays);
+  const std::array<command_line::arg_descriptor<double>, 7> priceArgs = {
+      arg_fci_power, arg_fci_milk, arg_fci_bread, arg_fci_eggs,
+      arg_fci_gas, arg_fci_rice, arg_fci_beef};
+  for (size_t i = 0; i < priceArgs.size(); ++i) {
+    if (!command_line::has_arg(options, priceArgs[i])) continue;
+    const double usd = command_line::get_arg(options, priceArgs[i]) * fciUsdRate;
+    if (usd > 0.0) fciPricesUsd[i] = usd;
   }
 
   // ── Paradio vote ──────────────────────────────────────────────────────

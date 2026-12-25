@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -36,28 +37,9 @@ public:
   std::string startMining;
   uint32_t    miningThreads;
 
-  // ── Fuego Cost Index (FCI) basket prices ─────────────────────────────────
-  // Stored as integers on the vote grid. Five categories are cents per natural
-  // retail unit (399 = $3.99); power is milli-USD per kWh (788 = $0.788),
-  // because electricity is quoted to three decimals. The miner enters a decimal
-  // amount in its local currency and init() scales it, so consensus only ever
-  // sees integers — no floats cross into the daemon.
-  //
-  // present_mask bits:
-  //   bit 0 = power   bit 1 = milk   bit 2 = bread
-  //   bit 3 = eggs    bit 4 = gas    bit 5 = rice   bit 6 = beef
-  //
-  // A value of 0 in present_mask means no FCI vote is included in coinbase.
-  // Phase 1: votes are stored on-chain but no DIGM payout is issued.
-  //          Block height + spend-key-hash recorded for auditable back-pay.
-  uint8_t  fciPresentMask;   // bitmask of which commodities are configured
-  uint32_t fciPower;         // milli-USD per kWh (e.g. $0.788 → 788)
-  uint32_t fciMilk;          // cents per gallon whole milk
-  uint32_t fciGas;           // cents per gallon petrol
-  uint32_t fciBread;         // cents per kg loaf
-  uint32_t fciEggs;          // cents per dozen large eggs
-  uint32_t fciBeef;          // cents per kg sirloin steak
-  uint32_t fciRice;          // cents per kg uncooked white rice
+  // Command line basket prices in USD per natural unit, in vote mask bit
+  // order: power, milk, bread, eggs, gas, rice, beef. Zero means not given.
+  std::array<double, 7> fciPricesUsd{};
 
   // ── Currency helpers ─────────────────────────────────────────────────────
   // Miner may supply prices in any supported fiat; init() multiplies by
@@ -65,15 +47,8 @@ public:
   std::string fciCurrency;   // ISO-4217 code (default: "USD")
   double      fciUsdRate;    // local-currency → USD rate (default: 1.0)
 
-  // ── Auto-fetch config ────────────────────────────────────────────────────
-  // Path to optional fci_oracle.json produced by the auto-fetch script.
-  // Daemon hot-reloads this file at each epoch boundary.
-  // If empty, only CLI args are used.
-  std::string fciOraclePath;
-
-  // ── Staleness warning ────────────────────────────────────────────────────
-  // Daemon logs a YELLOW warning if fciOraclePath mtime > fciStaleWarnDays old.
-  uint32_t    fciStaleWarnDays;  // default: 30
+  std::string fciOraclePath;   // optional price file, read again when it changes
+  uint32_t    fciStaleDays;    // days
 
   // ── Future DIGM Paradio vote ─────────────────────────────────────────────
   // Miner-supplied UTF-8 song title (max 128 bytes on wire).

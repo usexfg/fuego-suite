@@ -197,14 +197,7 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
 
   dropRefusedTransactionsFromPool();
 
-  m_fciVote.present_mask = minerConfig.fciPresentMask;
-  m_fciVote.power = minerConfig.fciPower;
-  m_fciVote.milk = minerConfig.fciMilk;
-  m_fciVote.bread = minerConfig.fciBread;
-  m_fciVote.eggs = minerConfig.fciEggs;
-  m_fciVote.gas = minerConfig.fciGas;
-  m_fciVote.rice = minerConfig.fciRice;
-  m_fciVote.beef = minerConfig.fciBeef;
+  m_fciVoteSource.reset(new FciVoteSource(minerConfig, logger.getLogger()));
 
   r = m_miner->init(minerConfig);
   if (!(r)) {
@@ -695,7 +688,8 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
   size_t median_size;
   uint64_t already_generated_coins;
   uint64_t remint = 0;
-  const TransactionExtraMinerBasketVote fciVote = m_fciVote;
+  TransactionExtraMinerBasketVote fciVote{};
+  if (m_fciVoteSource) fciVote = m_fciVoteSource->vote();
 
   {
     LockedBlockchainStorage blockchainLock(m_blockchain);

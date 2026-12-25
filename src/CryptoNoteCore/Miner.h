@@ -94,7 +94,6 @@ namespace CryptoNote {
     std::string m_config_folder_path;
     // FCI basket vote — populated from MinerConfig at init(), injected into
     // every coinbase.  present_mask == 0 means no vote is emitted.
-    TransactionExtraMinerBasketVote m_fci_basket;
     // Paradio future-feature vote (tag 0x39); empty string means skip.
     std::string m_paradio_vote;
     std::atomic<uint64_t> m_last_hr_merge_time;

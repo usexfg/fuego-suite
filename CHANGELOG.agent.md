@@ -12,6 +12,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | A | Seven items: beef sirloin only, eggs, weights, exact arithmetic bound | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | B | Gate: one fresh energy item and one fresh food item | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | C | Vote carried by every v11 block template; getblocktemplate reserved_offset corrected | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| D | FciVoteSource: reread on change, expiry (--fci-stale-days), 20x band, 64 KiB limit, thread safe | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 
 ---
 ## FCI guardian findings on the beef change

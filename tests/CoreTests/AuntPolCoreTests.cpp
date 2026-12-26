@@ -6127,16 +6127,19 @@ void testFciReorgAcrossTheV11Switch() {
   TEST(t.ok);
   const AccountPublicAddress miner = newMinerAddress();
   TEST(mineVotingUpTo(t, miner, FCI_TEST_FIRST_V11, 3));
-  TEST(mineVotingUpTo(t, miner, 112, 2));
+  TEST(mineVotingUpTo(t, miner, 40, 1));
+  TEST(mineVotingUpTo(t, miner, 52, 2));
   const auto before = VaultCoreTestAccess::fciState(t.chain);
   const HearthState hearthBefore = t.chain.currentHearthState();
-  TEST(before.indexCents == 2 * parameters::FCI_INDEX_SCALE);
+  TEST(before.indexCents == 110);
 
   std::vector<Block> mined;
-  for (uint32_t h = 1; h < 112; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
+  for (uint32_t h = 1; h < 52; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
 
-  while (t.chain.getCurrentBlockchainHeight() > 32) VaultCoreTestAccess::disconnectBlock(t.chain);
-  for (uint32_t h = 32; h < 112; ++h) TEST(mineAndConnect(t, mined[h - 1]));
+  for (uint32_t low : {48u, 32u}) {
+    while (t.chain.getCurrentBlockchainHeight() > low) VaultCoreTestAccess::disconnectBlock(t.chain);
+    for (uint32_t h = low; h < 52; ++h) TEST(mineAndConnect(t, mined[h - 1]));
+  }
   TEST(t.chain.currentHearthState() == hearthBefore);
   TEST(VaultCoreTestAccess::fciState(t.chain).medianPrices == before.medianPrices);
 

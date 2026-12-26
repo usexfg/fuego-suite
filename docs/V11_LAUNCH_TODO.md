@@ -14,7 +14,7 @@ Before: v11 after 30, the 72-block bootstrap ended at 102 and v12 started after 
 - Relaunch: every testnet node, the four seeds included, deletes its `testnet_*` blockchain, index, cache and pool files before starting the new binary. Testnet peers come only from command-line options (`SEED_NODES_TESTNET` is not used by the node), so each operator's peers must run the new binary.
 - `testnetd` uses the same `testnet(true)` schedule.
 - FCI under v11 (owner decision 2026-11-25): votes are recorded and every step runs except the hearthstone re-base and DIGM rewards to FCI-voting blocks, both reserved for v12. The code matches (`FuegoCostIndex.cpp`, re-base gated on `BLOCK_MAJOR_VERSION_12`; no DIGM vote reward exists yet). Docs corrected: `RELEASE_NOTES_V11.md`, `fuego-cost-index.mdx`, `what-is-heat.mdx`, `AGENTS.md`.
-- The starting prices, weights and the reference are consensus values: every block header from v11 carries the index and the hearthstone, so changing any of them after 1.11.00 is a hard fork. A testnet chain that has votes made under the old starting prices must be wiped.
+- The starting prices, weights, the 10% per-epoch price limit and the reference are consensus values: every block header from v11 carries the index and the hearthstone, so changing any of them after 1.11.00 is a hard fork. A testnet chain that has votes made under the old starting prices, or before the 10% per-epoch price limit, must be wiped.
 
 ### 2. Live testnet pass at v11 rules, both wallets
 SimpleWallet and walletd, each step mined and checked against node state (`/heat_metrics`, `/amm_pool_info`, `/get_limit_orders`, `/get_public_audit`):

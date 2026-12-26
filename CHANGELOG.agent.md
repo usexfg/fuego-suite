@@ -22,12 +22,14 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | K | Review fixes: bad dates survive set_fci; price file must be a regular file; thread-safe date formatting; two stale comments | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | L | A rejected date is written back as the fixed text "invalid", so its content cannot change the price file | Claude Opus 5.6 | 2026-12-25 | DONE |
 | M | Per-epoch price limit of 10% (consensus) | Claude Sonnet 5.6 (Thread FB) | 2026-12-26 | DONE |
+| N | Review of the price limit: the v11-switch reorg test catches wrong vote handling again; two document lines | Claude Opus 5.6 | 2026-12-26 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|
 | Build compiles | full ninja build, exit 0 | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 | Tests pass | ctest 103/103 (three live-network or argument tests excluded), core_tests 2606/2606, fci-oracle go vet and go test | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 | All tasks done | A to H, independent review still to come | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Build, tests and review, rows I to N | full build exit 0; ctest 103/103 (same three excluded); core_tests 2781/2781; independent review: SHIP; row J stays TODO | Claude Opus 5.6, 2026-12-26 |
 
 
 ---

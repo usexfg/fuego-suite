@@ -439,6 +439,12 @@ add_executable(test_note_swap_daemon
 target_link_libraries(test_note_swap_daemon PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
+# One swap party as a process, driven by scripts/testnet-note-escrow.sh.
+add_executable(note_escrow_live
+    SwapDaemon/tests/note_escrow_live.cpp)
+target_link_libraries(note_escrow_live PRIVATE
+    SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
+
 # HashedTimelock registry runtime-code pin (remediation R3).
 add_executable(test_htlc_registry_pin
     SwapDaemon/tests/test_htlc_registry_pin.cpp)
@@ -1341,6 +1347,7 @@ set(_TEST_DAEMON_TARGETS
     test_note_swap_session
     test_note_escrow_driver
     test_note_swap_daemon
+    note_escrow_live
     test_htlc_registry_pin
     test_swap_keystore
     test_spv_chain_rules
@@ -1423,6 +1430,7 @@ set(_MANUAL_TEST_DAEMON_TARGETS
     test_price_status
     test_sol_e2e
     test_xmr_live_e2e
+    note_escrow_live
 )
 foreach(_tgt IN LISTS _TEST_DAEMON_TARGETS)
   if(TARGET ${_tgt})

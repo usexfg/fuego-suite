@@ -22,6 +22,7 @@ Assumptions:
 | 7 | Confirm and sign in the daemon. `NoteEscrowPorts` connects the driver to fuegod, the wallet, the counterparty adapters and the records. `processSwap`, the peer handler and Alice's lock go through the driver for note swaps; joint-key signing messages are refused there. The record now keeps `hashLock`: it was dropped at every save, so a hash-locked swap could not reach the lock after a reload. `adaptor_hash_lock` is the one digest rule for making and checking H(t); two of the three checks used the wrong digest for SIA | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 8 | Claim and refund. `EscrowRoute::NoteSplit` from `escrowFormat` comes first in processing, claim and refund. A record completes at 6 confirmations of its own saved transaction. Alice claims on t alone from 12 blocks before the refund height, with t from the chain or from the peer. Bob stops once his refund is saved. RPC `refund` takes `ctr_claim_lost`, the command line `--ctr-claim-lost`. Alice can close a record in which she locked nothing. Alice repeats her lock notice in SPV mode | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 9 | Retired escrow funding removed: `fundEscrow`, `optimizeWallet`, `addJanusFillerAtChainTip` and the pre-v11 refusal `newSwapRefusal`. New swaps need node block version 11 or later. `initiate` and `accept` refuse XMR, amounts that do not split into swap notes and an empty peer endpoint. Only Bob needs XFG. An old record without an escrow id counts as unfunded; one with an id keeps the legacy claim, refund and lookup, is never funded, and a missing transaction is logged | Claude Opus 5.6 | 2026-12-25 | DONE |
+| 10 | `scripts/testnet-note-escrow.sh` with `note_escrow_live` (ctest label manual): two testnet nodes, a seller and a buyer wallet, one process per party, three swaps at once. Claim; refund with the buyer killed after its key images; seller killed by SIGKILL inside the funding call and started again. The counterparty chain is a shared directory | Claude Opus 5.6 | 2026-12-25 | DONE |
 <!--rows-->
 
 | Gate | Status | Signed |
@@ -53,6 +54,9 @@ Assumptions:
 | Task 9: build, tests | PASS. `test_note_swap_daemon newswaps`. 81 of 81 swap tests. Section 8 of `test_swap_escrow_claim` went with the function it tested | Claude Opus 5.6, 2026-12-25 |
 | Task 9: mutation | 9 of 9 mutations caught | Claude Opus 5.6, 2026-12-25 |
 | Task 9: not proven | A complete `initiate` or `accept`: both stop at the live price check, which the test points at a closed port | Claude Opus 5.6, 2026-12-25 |
+| Task 10: build, tests | PASS. `scripts/testnet-note-escrow.sh` ended in "PASS: claim, refund and crash": one funding per swap in the seller wallet, every funding and spend on both nodes, the buyer owns both claimed amounts | Claude Opus 5.6, 2026-12-25 |
+| Task 10: mutation | Caught. With a driver that forgets its saved intent, the same script fails: the seller wallet sent a second funding | Claude Opus 5.6, 2026-12-25 |
+| Task 10: not proven | No real counterparty chain or adapter; two loopback nodes on testnet timing | Claude Opus 5.6, 2026-12-25 |
 <!--gates-->
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

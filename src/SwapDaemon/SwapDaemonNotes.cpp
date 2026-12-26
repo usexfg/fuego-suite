@@ -115,7 +115,7 @@ void forgetSignatures(NoteEscrowRecord& record) {
     // A saved claim stays as it is. A saved refund is replaced, and its id is
     // kept in case it confirms after all.
     if (record.cooperativeRefundRequested && !entry.spendTxId.empty()) {
-      record.supersededRefundTxIds.push_back(entry.spendTxId);
+      rememberSupersededRefund(record, entry.spendTxId);
       entry.spendTxHex.clear();
       entry.spendTxId.clear();
     }
@@ -266,7 +266,7 @@ bool SwapDaemon::findNotePayment(const SwapParams& params, bool feeNotes, SwapPa
   std::vector<SwapPayment> found;
   const Crypto::Hash& hash = feeNotes ? params.noteEscrow.feeFundingTxHash : params.escrowTxHash;
   const uint32_t from = feeNotes ? params.noteEscrow.feeFundingIntentHeight : params.noteEscrow.fundingIntentHeight;
-  if (isZero(hash) || !m_rpc.findSwapPayments(Common::podToHex(hash), {}, "", from, found) || found.empty())
+  if (isZero(hash) || !m_rpc.findSwapPayments(Common::podToHex(hash), {}, from, found) || found.empty())
     return false;
   payment = found.front();
   return true;
@@ -432,7 +432,7 @@ void SwapDaemon::followNoteRefund(SwapStateMachine& sm) {
   if (record.fundingBlockHash == before && !noteRefundRingMoved(record)) return;
   m_logger(WARNING) << "Swap " << params.swapId << ": the notes moved; the refund is signed again";
   for (NoteEscrowNote& entry : record.notes) {
-    if (!entry.spendTxId.empty()) record.supersededRefundTxIds.push_back(entry.spendTxId);
+    rememberSupersededRefund(record, entry.spendTxId);
     entry.spendTxHex.clear();
     entry.spendTxId.clear();
   }
@@ -443,7 +443,7 @@ void SwapDaemon::followNoteRefund(SwapStateMachine& sm) {
 }
 
 void SwapDaemon::supersedeSavedRefund(SwapParams& params) {
-  if (!params.escrowRefundTxId.empty()) params.noteEscrow.supersededRefundTxIds.push_back(params.escrowRefundTxId);
+  rememberSupersededRefund(params.noteEscrow, params.escrowRefundTxId);
   params.escrowRefundTxHex.clear();
   params.escrowRefundTxId.clear();
 }
@@ -562,7 +562,7 @@ bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
     std::vector<std::string> keys;
     for (const auto& destination : destinations) keys.push_back(destination.first);
     std::vector<SwapPayment> found;
-    if (!m_rpc.findSwapPayments("", keys, "", intent, found)) return false;
+    if (!m_rpc.findSwapPayments("", keys, intent, found)) return false;
     const auto funding = std::find_if(found.begin(), found.end(), [&](const SwapPayment& payment) {
       return paysNotes(record, feeNotes, payment);
     });
@@ -1007,10 +1007,23 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
     record.cooperativeRefundRequested = true;
     return m_db.saveSwap(sm);
   }
+  // A funding that a reorganisation took off the chain cannot be refunded, and one
+  // that moved has new output indexes.
+  bool gone[2] = {false, false};
+  for (const bool feeNotes : {false, true}) {
+    if (!fundingAttempted(params, feeNotes)) continue;
+    SwapPayment payment;
+    gone[feeNotes] = !findNotePayment(params, feeNotes, payment) || payment.inPool;
+    if (!gone[feeNotes])
+      noteSession(params, false).recordFunding(feeNotes ? record.feeFundingTxHash : params.escrowTxHash,
+                                               noteOutputsOf(record, feeNotes, payment), feeNotes);
+  }
+  NoteEscrowRecord unrefundable = record;
+  for (NoteEscrowNote& entry : unrefundable.notes) entry.spent = gone[entry.fee];
   bool anyLeft = false;
   bool pending = false;
   for (NoteEscrowNote& entry : record.notes) {
-    if (!noteIsFunded(entry)) {
+    if (!noteIsFunded(entry) || gone[entry.fee]) {
       pending = pending || fundingAttempted(params, entry.fee);
       continue;
     }
@@ -1023,7 +1036,7 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
   if (!params.escrowRefundTxHex.empty() &&
       (m_rpc.getTransactionConfirmations(params.escrowRefundTxId, confirmations) && confirmations > 0
            ? anyLeft
-           : spendsAny(params.escrowRefundTxHex, record))) {
+           : spendsAny(params.escrowRefundTxHex, record) || spendsAny(params.escrowRefundTxHex, unrefundable))) {
     supersedeSavedRefund(params);
   }
   if (params.escrowRefundTxHex.empty()) {
@@ -1031,8 +1044,12 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
     std::string address;
     CryptoNote::AccountPublicAddress payout;
     CryptoNote::Transaction refund;
+    SwapParams refundable = params;
+    for (NoteEscrowNote& entry : refundable.noteEscrow.notes) {
+      if (gone[entry.fee]) entry.note.fundingTxId = Crypto::Hash{};
+    }
     if (!m_rpc.getWalletAddress(address) || !m_currency.parseAccountAddressString(address, payout) ||
-        !noteSession(params, false).refundTransaction(payout, noteMinimumFee(), refund))
+        !noteSession(refundable, false).refundTransaction(payout, noteMinimumFee(), refund))
       return false;
     params.escrowRefundTxHex = Common::toHex(CryptoNote::toBinaryArray(refund));
     params.escrowRefundTxId = Common::podToHex(CryptoNote::getObjectHash(refund));

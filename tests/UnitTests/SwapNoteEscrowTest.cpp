@@ -339,34 +339,50 @@ void testClaimTxKeyIsSharedAndBoundToTheSwapAndDestination() {
   Crypto::Hash binding{};
   binding.data[0] = 3;
 
+  std::vector<SwapNote> spent{noteWithKeys(40)};
+  std::vector<SwapNoteRingMembers> rings(1);
+  rings[0].globalIndices = {10, 40, 90};
+
   CryptoNote::KeyPair first;
   CryptoNote::KeyPair second;
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 0, first));
-  CHECK(swapClaimTxKey(bobSecret, alicePublic, binding, destination, 0, second));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 0, spent, rings, first));
+  CHECK(swapClaimTxKey(bobSecret, alicePublic, binding, destination, 0, spent, rings, second));
   CHECK(std::memcmp(&first.secretKey, &second.secretKey, sizeof(first.secretKey)) == 0);
   CHECK(std::memcmp(&first.publicKey, &second.publicKey, sizeof(first.publicKey)) == 0);
 
   CryptoNote::KeyPair otherSwap;
   Crypto::Hash otherBinding = binding;
   otherBinding.data[0] = 4;
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, otherBinding, destination, 0, otherSwap));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, otherBinding, destination, 0, spent, rings, otherSwap));
   CHECK(std::memcmp(&first.secretKey, &otherSwap.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherSpend;
   CryptoNote::AccountPublicAddress changedSpend = destination;
   changedSpend.spendPublicKey = freshKey();
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedSpend, 0, otherSpend));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedSpend, 0, spent, rings, otherSpend));
   CHECK(std::memcmp(&first.secretKey, &otherSpend.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherView;
   CryptoNote::AccountPublicAddress changedView = destination;
   changedView.viewPublicKey = freshKey();
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedView, 0, otherView));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedView, 0, spent, rings, otherView));
   CHECK(std::memcmp(&first.secretKey, &otherView.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherNote;
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 1, otherNote));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 1, spent, rings, otherNote));
   CHECK(std::memcmp(&first.secretKey, &otherNote.secretKey, sizeof(first.secretKey)) != 0);
+
+  std::vector<SwapNoteRingMembers> otherRings = rings;
+  otherRings[0].globalIndices[2] = 91;
+  CryptoNote::KeyPair otherRing;
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 0, spent, otherRings, otherRing));
+  CHECK(std::memcmp(&first.secretKey, &otherRing.secretKey, sizeof(first.secretKey)) != 0);
+
+  std::vector<SwapNote> otherSpent = spent;
+  otherSpent[0].keyImage.data[0] ^= 1;
+  CryptoNote::KeyPair otherImage;
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, 0, otherSpent, rings, otherImage));
+  CHECK(std::memcmp(&first.secretKey, &otherImage.secretKey, sizeof(first.secretKey)) != 0);
 }
 
 void testRefundOnlyForTheFundersRefundKey() {

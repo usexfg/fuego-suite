@@ -533,9 +533,9 @@ std::chrono::milliseconds jittered(std::chrono::milliseconds wait) {
 }
 
 bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
-                                      const std::string& feeBindingHex, uint32_t fromHeight,
+                                      uint32_t fromHeight,
                                       std::vector<SwapPayment>& payments) {
-  std::string query = std::to_string(fromHeight) + "/" + txHashHex + "/" + feeBindingHex;
+  std::string query = std::to_string(fromHeight) + "/" + txHashHex;
   for (const std::string& key : outputKeys) query += "/" + key;
   ScanProgress progress;
   {
@@ -562,7 +562,6 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
       Common::JsonValue request(Common::JsonValue::OBJECT);
       request.insert("from_height", static_cast<int64_t>(from));
       request.insert("tx_hash", txHashHex);
-      request.insert("fee_binding", feeBindingHex);
       Common::JsonValue keys(Common::JsonValue::ARRAY);
       for (const std::string& key : outputKeys) keys.pushBack(key);
       request.insert("output_keys", keys);
@@ -609,11 +608,6 @@ bool FuegoRpcClient::findSwapPayments(const std::string& txHashHex, const std::v
             output.globalIndex = static_cast<uint32_t>(outputs[i]("global_index").getInteger());
             payment.outputs.push_back(output);
           }
-        }
-        payment.hasFee = flag("has_fee");
-        if (payment.hasFee) {
-          payment.feeAmount = number("fee_amount");
-          if (!Common::podFromHex(entry("fee_binding").getString(), payment.feeBinding)) throw std::runtime_error("bad binding");
         }
         found.push_back(payment);
       }

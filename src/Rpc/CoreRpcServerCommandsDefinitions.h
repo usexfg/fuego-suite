@@ -2542,14 +2542,12 @@ struct COMMAND_RPC_FIND_SWAP_PAYMENT {
     uint32_t from_height = 0;
     std::string tx_hash;
     std::vector<std::string> output_keys;
-    std::string fee_binding;
     std::string searcher;
 
     void serialize(ISerializer& s) {
       KV_MEMBER(from_height)
       KV_MEMBER(tx_hash)
       KV_MEMBER(output_keys)
-      KV_MEMBER(fee_binding)
       KV_MEMBER(searcher)
     }
   };
@@ -2577,9 +2575,6 @@ struct COMMAND_RPC_FIND_SWAP_PAYMENT {
     uint32_t block_major_version = 0;
     uint64_t unlock_time = 0;
     std::vector<output_entry> outputs;
-    bool has_fee = false;
-    uint64_t fee_amount = 0;
-    std::string fee_binding;
 
     void serialize(ISerializer& s) {
       KV_MEMBER(in_pool)
@@ -2590,9 +2585,6 @@ struct COMMAND_RPC_FIND_SWAP_PAYMENT {
       KV_MEMBER(block_major_version)
       KV_MEMBER(unlock_time)
       KV_MEMBER(outputs)
-      KV_MEMBER(has_fee)
-      KV_MEMBER(fee_amount)
-      KV_MEMBER(fee_binding)
     }
   };
 

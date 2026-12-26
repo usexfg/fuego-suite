@@ -423,7 +423,10 @@ bool planSwapCut(uint64_t inputTotal, const MinimumFee& minimumFee, const Crypto
 }
 
 bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey& peerPublic, const Crypto::Hash& binding,
-                    const CryptoNote::AccountPublicAddress& destination, uint32_t noteIndex, CryptoNote::KeyPair& txKey) {
+                    const CryptoNote::AccountPublicAddress& destination, uint32_t noteIndex,
+                    const std::vector<SwapNote>& spent, const std::vector<SwapNoteRingMembers>& rings,
+                    CryptoNote::KeyPair& txKey) {
+  if (spent.empty() || spent.size() != rings.size()) return false;
   Crypto::KeyDerivation shared;
   if (!Crypto::generate_key_derivation(peerPublic, ourSecret, shared)) return false;
   std::vector<uint8_t> preimage;
@@ -433,6 +436,14 @@ bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey&
   append(preimage, &destination.spendPublicKey, sizeof(Crypto::PublicKey));
   append(preimage, &destination.viewPublicKey, sizeof(Crypto::PublicKey));
   append(preimage, &noteIndex, sizeof(noteIndex));
+  // A transaction signed again with other ring members gets other output keys;
+  // a wallet that saw the first one would refuse to see them twice.
+  for (size_t i = 0; i < spent.size(); ++i) {
+    const uint32_t members = static_cast<uint32_t>(rings[i].globalIndices.size());
+    append(preimage, &members, sizeof(members));
+    append(preimage, rings[i].globalIndices.data(), members * sizeof(uint32_t));
+    append(preimage, &spent[i].keyImage, sizeof(Crypto::KeyImage));
+  }
   Crypto::EllipticCurveScalar scalar;
   Crypto::hash_to_scalar(preimage.data(), preimage.size(), scalar);
   std::memcpy(&txKey.secretKey, &scalar, sizeof(txKey.secretKey));

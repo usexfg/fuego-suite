@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,16 @@ struct NoteEscrowRecord {
   bool cooperativeRefundSettled = false;
   std::vector<std::string> supersededRefundTxIds;
 };
+
+constexpr size_t MAX_SUPERSEDED_REFUNDS = 256;
+
+// The oldest go first: they were signed for a chain furthest from this one.
+inline void rememberSupersededRefund(NoteEscrowRecord& record, const std::string& txId) {
+  std::vector<std::string>& kept = record.supersededRefundTxIds;
+  if (txId.empty() || std::find(kept.begin(), kept.end(), txId) != kept.end()) return;
+  if (kept.size() >= MAX_SUPERSEDED_REFUNDS) kept.erase(kept.begin());
+  kept.push_back(txId);
+}
 
 using NonceSecretPacker = std::function<bool(const Crypto::SecretKey& secret, std::string& hexOut)>;
 using NonceSecretUnpacker = std::function<bool(const std::vector<uint8_t>& blob, Crypto::SecretKey& secret)>;

@@ -941,28 +941,18 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
   static const size_t MAX_SEARCH_KEYS = 64;
   static const size_t MATCHES_PER_PAGE = 100;
   Crypto::Hash wantedHash;
-  Crypto::Hash wantedBinding;
   std::vector<Crypto::PublicKey> wantedKeys(req.output_keys.size());
-  const int criteria = (req.tx_hash.empty() ? 0 : 1) + (req.output_keys.empty() ? 0 : 1) + (req.fee_binding.empty() ? 0 : 1);
+  const int criteria = (req.tx_hash.empty() ? 0 : 1) + (req.output_keys.empty() ? 0 : 1);
   bool parsed = criteria == 1 && req.output_keys.size() <= MAX_SEARCH_KEYS &&
-                (req.tx_hash.empty() || Common::podFromHex(req.tx_hash, wantedHash)) &&
-                (req.fee_binding.empty() || Common::podFromHex(req.fee_binding, wantedBinding));
+                (req.tx_hash.empty() || Common::podFromHex(req.tx_hash, wantedHash));
   for (size_t i = 0; parsed && i < wantedKeys.size(); ++i) parsed = Common::podFromHex(req.output_keys[i], wantedKeys[i]);
   if (!parsed) {
-    res.status = "Failed: exactly one of tx_hash, output_keys or fee_binding";
+    res.status = "Failed: exactly one of tx_hash or output_keys";
     return true;
   }
 
-  const auto feeOf = [](const Transaction& tx, CryptoNote::TransactionExtraAuntPolFee& fee) {
-    std::vector<CryptoNote::TransactionExtraField> fields;
-    return CryptoNote::parseTransactionExtra(tx.extra, fields) && CryptoNote::findTransactionExtraFieldByType(fields, fee);
-  };
   const auto matches = [&](const Transaction& tx) {
     if (!req.tx_hash.empty()) return getObjectHash(tx) == wantedHash;
-    if (!req.fee_binding.empty()) {
-      CryptoNote::TransactionExtraAuntPolFee fee;
-      return feeOf(tx, fee) && fee.binding == wantedBinding;
-    }
     for (const auto& output : tx.outputs) {
       const KeyOutput* key = boost::get<KeyOutput>(&output.target);
       if (key != nullptr && std::find(wantedKeys.begin(), wantedKeys.end(), key->key) != wantedKeys.end()) return true;
@@ -984,12 +974,6 @@ bool RpcServer::on_find_swap_payment(const COMMAND_RPC_FIND_SWAP_PAYMENT::reques
       entry.output_index = static_cast<uint32_t>(i);
       entry.global_index = i < globalIndexes.size() ? globalIndexes[i] : 0;
       found.outputs.push_back(entry);
-    }
-    CryptoNote::TransactionExtraAuntPolFee fee;
-    if (feeOf(tx, fee)) {
-      found.has_fee = true;
-      found.fee_amount = fee.amount;
-      found.fee_binding = Common::podToHex(fee.binding);
     }
     res.payments.push_back(found);
     found = COMMAND_RPC_FIND_SWAP_PAYMENT::payment_entry();

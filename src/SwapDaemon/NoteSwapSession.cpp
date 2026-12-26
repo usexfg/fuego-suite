@@ -481,9 +481,10 @@ bool NoteSwapSession::buildClaimContext(ClaimContext& context) const {
       feeRings.push_back(roundOf(entry).ring);
     }
   }
-  const auto payoutKey = [&](const Crypto::Hash& noteBinding, uint32_t noteIndex) {
+  const auto payoutKey = [&](const Crypto::Hash& noteBinding, uint32_t noteIndex, const std::vector<SwapNote>& spent,
+                             const std::vector<SwapNoteRingMembers>& rings) {
     return swapClaimTxKey(m_params.ourSwapSecKey, m_params.peerSwapPubKey, noteBinding, payout.address, noteIndex,
-                          payout.txKey);
+                          spent, rings, payout.txKey);
   };
   CryptoNote::Transaction feeSkeleton;
   Crypto::Hash feePrefix;
@@ -494,7 +495,7 @@ bool NoteSwapSession::buildClaimContext(ClaimContext& context) const {
                                    CryptoNote::parameters::MINIMUM_FEE_8KH,
                                    swapFeeTagBinding(context.sharedPoint, binding()), feeSkeleton, feePrefix);
     } else {
-      built = payoutKey(feeNotes.front().terms.binding, 0) &&
+      built = payoutKey(feeNotes.front().terms.binding, 0, feeNotes, feeRings) &&
               buildSwapFeeReturnSkeleton(feeNotes, feeRings, payout, fixedMinimumFee(), feeSkeleton, feePrefix);
       OPENSSL_cleanse(&payout.txKey.secretKey, sizeof(payout.txKey.secretKey));
     }
@@ -506,7 +507,7 @@ bool NoteSwapSession::buildClaimContext(ClaimContext& context) const {
     Crypto::Hash prefixHash = feePrefix;
     if (!entry.fee) {
       const bool built =
-          payoutKey(entry.note.terms.binding, entry.note.terms.noteIndex) &&
+          payoutKey(entry.note.terms.binding, entry.note.terms.noteIndex, {entry.note}, {context.rings[i]}) &&
           buildSwapClaimSkeleton(entry.note, context.rings[i], payout, fixedMinimumFee(), skeleton, prefixHash);
       OPENSSL_cleanse(&payout.txKey.secretKey, sizeof(payout.txKey.secretKey));
       if (!built) return false;

@@ -47,7 +47,7 @@ public:
       if (from <= 50 && 50 < next)
         payments = "{\"in_pool\":false,\"tx_hash\":\"" + std::string(64, 'a') +
                    "\",\"block_height\":50,\"block_hash\":\"" + hashOf(50, fork) +
-                   "\",\"confirmations\":251,\"block_major_version\":11,\"unlock_time\":0,\"outputs\":[],\"has_fee\":false}";
+                   "\",\"confirmations\":251,\"block_major_version\":11,\"unlock_time\":0,\"outputs\":[]}";
       response.set_content("{\"status\":\"OK\",\"payments\":[" + payments + "],\"next_height\":" +
                                std::to_string(next) + ",\"top_height\":300,\"previous_hash\":\"" +
                                (from ? hashOf(from - 1, fork) : std::string()) + "\",\"last_hash\":\"" +
@@ -89,24 +89,24 @@ int main() {
   std::vector<SwapPayment> found;
 
   node.allow(2);
-  check(!rpc.findSwapPayments("", keys, "", 0, found) && found.empty(), "a search that is refused for good fails");
+  check(!rpc.findSwapPayments("", keys, 0, found) && found.empty(), "a search that is refused for good fails");
   check(node.refused <= 80, "and backs off while it is refused (" + std::to_string(node.refused) + " requests)");
 
   node.allow(1);
-  check(rpc.findSwapPayments("", keys, "", 0, found), "the next search finishes");
+  check(rpc.findSwapPayments("", keys, 0, found), "the next search finishes");
   check(!node.asked.empty() && node.asked.front() == 200, "from where the last one stopped");
   check(found.size() == 1 && found[0].blockHeight == 50 && found[0].confirmations == 251,
         "and keeps what was found before");
 
   node.allow(3);
-  check(rpc.findSwapPayments("", keys, "", 0, found) && !node.asked.empty() && node.asked.front() == 0,
+  check(rpc.findSwapPayments("", keys, 0, found) && !node.asked.empty() && node.asked.front() == 0,
         "a finished search is not kept");
 
   node.allow(2);
-  check(!rpc.findSwapPayments("", keys, "", 0, found), "stop after two pages again");
+  check(!rpc.findSwapPayments("", keys, 0, found), "stop after two pages again");
   node.fork = '3';
   node.allow(4);
-  check(rpc.findSwapPayments("", keys, "", 0, found), "a search over a reorganised chain finishes");
+  check(rpc.findSwapPayments("", keys, 0, found), "a search over a reorganised chain finishes");
   check(node.asked.size() == 4 && node.asked[0] == 200 && node.asked[1] == 0, "by starting again");
   check(found.size() == 1 && found[0].blockHash == hashOf(50, '3'), "with nothing from the old chain");
 

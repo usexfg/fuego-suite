@@ -155,7 +155,9 @@ bool planSwapCut(uint64_t inputTotal, const MinimumFee& minimumFee, const Crypto
                  std::vector<uint64_t>& payoutAmounts);
 
 bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey& peerPublic, const Crypto::Hash& binding,
-                    const CryptoNote::AccountPublicAddress& destination, uint32_t noteIndex, CryptoNote::KeyPair& txKey);
+                    const CryptoNote::AccountPublicAddress& destination, uint32_t noteIndex,
+                    const std::vector<SwapNote>& spent, const std::vector<SwapNoteRingMembers>& rings,
+                    CryptoNote::KeyPair& txKey);
 
 bool buildSwapClaimSkeleton(const SwapNote& note, const SwapNoteRingMembers& ring, const SwapPayout& payout,
                             const MinimumFee& minimumFee, CryptoNote::Transaction& tx, Crypto::Hash& prefixHash);

@@ -84,9 +84,6 @@ struct SwapPayment {
   bool hasUnlockTime = false;
   uint64_t unlockTime = 0;
   std::vector<Output> outputs;
-  bool hasFee = false;
-  uint64_t feeAmount = 0;
-  Crypto::Hash feeBinding{};
 };
 
 // Decoy output for ring signature construction.
@@ -192,7 +189,7 @@ public:
                                       std::vector<TxOutputInfo>& outputs);
 
   bool findSwapPayments(const std::string& txHashHex, const std::vector<std::string>& outputKeys,
-                        const std::string& feeBindingHex, uint32_t fromHeight, std::vector<SwapPayment>& payments);
+                        uint32_t fromHeight, std::vector<SwapPayment>& payments);
 
   SpentState keyImageSpentState(const Crypto::KeyImage& keyImage);
 

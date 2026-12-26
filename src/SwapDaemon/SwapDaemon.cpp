@@ -2835,6 +2835,9 @@ void SwapDaemon::showSwap(const std::string& swapId) {
   std::cout << "  Updated:          " << timeBuf << std::endl;
 
   std::cout << "  Terminal:         " << (sm.isTerminal() ? "yes" : "no") << std::endl;
+  if (p.role == SwapRole::BOB && p.escrowFormat == EscrowFormat::NOTE_SPLIT && !sm.isTerminal() &&
+      waitingForFeeFunding(p))
+    std::cout << "  Waiting:          escrow refunded, waiting for the fee funding to reappear" << std::endl;
 }
 
 bool SwapDaemon::refund(const std::string& swapId) {

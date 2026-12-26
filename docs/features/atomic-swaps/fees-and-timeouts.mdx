@@ -96,6 +96,7 @@ The protocol cannot repair these. Keep your daemon running while a swap is open.
 **The XFG chain reorganises deeper than the confirmations.** This means more than 10 blocks are replaced.
 
 - Before the buyer has locked: nothing to do. The daemons sign again.
+- A funding is dropped and not mined again: the seller refunds the rest. If the fee funding is the one missing, `xfg-swapd status <swap_id>` shows `escrow refunded, waiting for the fee funding to reappear`, and the swap stays open until it does.
 - After the buyer has locked, before the seller has claimed: the buyer's prepared claim may no longer fit the notes. Buyer: do not count on receiving XFG. Ask the seller not to claim, and refund your counterparty lock after its timeout. Seller: refund your XFG after the refund height.
 - After the seller has claimed: if a claim of the buyer's no longer fits its note, the daemon cannot make a new one and there is no command for it. That note stays in escrow. The same holds for the fee notes: the fee is then not paid, and the seller's daemon does not take those notes back while the counterparty leg stays claimed. The two of you have to settle it between yourselves.
 - After the buyer's claims were confirmed: check your wallet. If XFG is missing, send the saved claims again. Each is the `spendTxHex` field of a note in the swap record in the daemon's data directory; post each to fuegod's `/sendrawtransaction` before the seller refunds.

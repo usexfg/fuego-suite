@@ -9233,3 +9233,11 @@ Start date: 2026-12-24
 | Tests pass | Skill package validation passed; the skill was not tried on test prompts | Claude Opus 5.6 2026-12-22 |
 | All tasks done | Row 1 DONE | Claude Opus 5.6 2026-12-22 |
 | OKOC gates | Applied | Claude Opus 5.6 2026-12-22 |
+
+## Note-split swap: review fixes, round 8
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| I1 | A ring member the node reports locked is asked about again; the swap is given up only when the same member is still locked three blocks later. A ring over the mixin limit, a repeated member or a key that differs from the chain ends it at once | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
+| I2 | `status` says when the escrow is refunded and the fee funding is still missing; one line in the fees and timeouts page | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
+| I3 | Tests: tighter bound on returned fee notes, rings that cannot be checked, a funding only in the pool, a fee height fixed by the test, refunded notes moved on every run, debug output removed, no loop over a temporary record | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |

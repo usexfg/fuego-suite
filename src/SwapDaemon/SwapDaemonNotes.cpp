@@ -47,6 +47,7 @@ constexpr uint32_t NOTE_CLAIM_RING_AGE =
     NOTE_FUNDING_CONFIRMATIONS - static_cast<uint32_t>(CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE);
 constexpr size_t NOTE_RING_DECOYS = CryptoNote::parameters::MAX_TX_MIXIN_SIZE;
 constexpr size_t NOTE_RING_MINIMUM = CryptoNote::parameters::MIN_TX_MIXIN_SIZE;
+constexpr uint32_t NOTE_LOCKED_RING_BLOCKS = 3;
 
 bool isZeroBytes(const void* data, size_t size) {
   const uint8_t* bytes = static_cast<const uint8_t*>(data);
@@ -358,9 +359,11 @@ bool SwapDaemon::buildNoteRings(const NoteEscrowRecord& record, std::vector<Swap
 }
 
 // Every member of every agreed ring, as the node will judge it when the spend is
-// sent. Unusable can never be spent as signed; Differs may follow a reorg.
-SwapDaemon::RingState SwapDaemon::checkNoteRings(const NoteEscrowRecord& record, bool refundRound) {
+// sent. Unusable can never be spent as signed.
+SwapDaemon::RingState SwapDaemon::checkNoteRings(const NoteEscrowRecord& record, bool refundRound,
+                                                 RingMember* locked) {
   bool differs = false;
+  bool unspendable = false;
   bool checked = false;
   for (const NoteEscrowNote& entry : record.notes) {
     const NoteSigningRound& round = refundRound ? entry.refundRound : static_cast<const NoteSigningRound&>(entry);
@@ -375,12 +378,30 @@ SwapDaemon::RingState SwapDaemon::checkNoteRings(const NoteEscrowRecord& record,
       if (!found[i].unlockKnown) return RingState::Unknown;
       if (std::memcmp(&found[i].outKey, &round.ring.keys[i], sizeof(Crypto::PublicKey)) != 0)
         differs = true;
-      else if (!found[i].unlocked)
-        return RingState::Unusable;
+      else if (!found[i].unlocked && !unspendable) {
+        unspendable = true;
+        if (locked) *locked = RingMember(entry.note.terms.amount, round.ring.globalIndices[i]);
+      }
     }
   }
   if (!checked) return RingState::Unknown;
-  return differs ? RingState::Differs : RingState::Sound;
+  if (differs) return RingState::Differs;
+  return unspendable ? RingState::Locked : RingState::Sound;
+}
+
+// A node that is a block behind reports a member that has just matured as locked,
+// so that answer ends a swap only once it has stood for some blocks.
+bool SwapDaemon::ringFaultIsFinal(const std::string& swapId, RingState rings, const RingMember& locked) {
+  if (rings == RingState::Unusable || rings == RingState::Differs) return true;
+  if (rings == RingState::Sound) m_lockedRingMembers.erase(swapId);
+  uint32_t height = 0;
+  if (rings != RingState::Locked || !m_rpc.getHeight(height)) return false;
+  LockedSince& since = m_lockedRingMembers[swapId];
+  if (since.height == 0 || since.member != locked || height < since.height) {
+    since.member = locked;
+    since.height = height;
+  }
+  return height - since.height >= NOTE_LOCKED_RING_BLOCKS;
 }
 
 // Before the counterparty lock only: the funder asks for the notes back, the
@@ -398,6 +419,19 @@ bool SwapDaemon::giveUpNoteSwap(SwapStateMachine& sm) {
   m_logger(ERROR) << "Swap " << params.swapId
                   << ": a ring member of the other side's proposal cannot be spent; the swap is given up";
   return m_db.saveSwap(sm);
+}
+
+bool SwapDaemon::waitingForFeeFunding(const SwapParams& params) {
+  if (claimWasStarted(params) || !fundingAttempted(params, true)) return false;
+  SwapPayment payment;
+  if (findNotePayment(params, true, payment) && !payment.inPool) return false;
+  bool escrowRefunded = false;
+  for (const NoteEscrowNote& entry : params.noteEscrow.notes) {
+    if (entry.fee) continue;
+    if (m_rpc.keyImageSpentState(entry.note.keyImage) != SpentState::Spent) return false;
+    escrowRefunded = true;
+  }
+  return escrowRefunded;
 }
 
 bool SwapDaemon::noteRefundRingMoved(const NoteEscrowRecord& record) {
@@ -726,8 +760,9 @@ bool SwapDaemon::advanceNoteRound(SwapStateMachine& sm, bool refundRound) {
 
   if (!session.signedOurPresig()) {
     if (!signsFirst && !session.allPeerPresigsAccepted()) return true;
-    const RingState rings = checkNoteRings(record, refundRound);
-    if (rings == RingState::Unusable && !refundRound) return giveUpNoteSwap(sm);
+    RingMember locked;
+    const RingState rings = checkNoteRings(record, refundRound, &locked);
+    if (!refundRound && ringFaultIsFinal(params.swapId, rings, locked)) return giveUpNoteSwap(sm);
     if (rings != RingState::Sound) return true;
     MsgNotePresig unused;
     if (!session.makePresig(noteMinimumFee(), unused)) return false;
@@ -773,6 +808,7 @@ std::string SwapDaemon::noteFundedRefusal(const SwapParams& params, const SwapPa
     case RingState::Sound: break;
     case RingState::Unknown: return "the ring members cannot be checked";
     case RingState::Differs: return "a ring member is no longer on the chain";
+    case RingState::Locked:
     case RingState::Unusable: return "a ring member cannot be spent";
   }
   bool known = false;
@@ -811,7 +847,9 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
   }
   const std::string refusal = noteLockRefusal(sm);
   if (!refusal.empty()) {
-    if (checkNoteRings(record, false) == RingState::Unusable) return giveUpNoteSwap(sm);
+    RingMember locked;
+    const RingState rings = checkNoteRings(record, false, &locked);
+    if (ringFaultIsFinal(params.swapId, rings, locked)) return giveUpNoteSwap(sm);
     m_logger(INFO) << "Swap " << params.swapId << " is not locking yet: " << refusal;
     return false;
   }

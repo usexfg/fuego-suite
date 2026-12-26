@@ -464,9 +464,12 @@ public:
   bool settleFunderFee(SwapStateMachine& sm, uint32_t height);
   bool noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys);
   bool buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings);
-  enum class RingState { Sound, Unknown, Differs, Unusable };
-  RingState checkNoteRings(const NoteEscrowRecord& record, bool refundRound);
+  enum class RingState { Sound, Unknown, Locked, Differs, Unusable };
+  using RingMember = std::pair<uint64_t, uint32_t>;
+  RingState checkNoteRings(const NoteEscrowRecord& record, bool refundRound, RingMember* locked = nullptr);
+  bool ringFaultIsFinal(const std::string& swapId, RingState rings, const RingMember& locked);
   bool giveUpNoteSwap(SwapStateMachine& sm);
+  bool waitingForFeeFunding(const SwapParams& params);
   bool noteRefundRingMoved(const NoteEscrowRecord& record);
   bool counterLockWentBack(const SwapParams& params);
   bool noteClaimBackedByTheChain(const SwapParams& params);
@@ -656,6 +659,11 @@ public:
       std::string chainState;
     };
     std::map<std::string, UnsavedLock> m_unsavedLocks;
+    struct LockedSince {
+      std::pair<uint64_t, uint32_t> member;
+      uint32_t height = 0;
+    };
+    std::map<std::string, LockedSince> m_lockedRingMembers;
     bool saveCounterpartyLock(SwapStateMachine& sm, const ChainClientResult& lock);
     bool keepUnsavedLock(SwapStateMachine& sm);
     std::condition_variable m_tickCv;

@@ -61,6 +61,10 @@ static_assert(parameters::FCI_INDEX_SCALE == 100,
               "FCI index par must equal the weight total");
 static_assert(parameters::FCI_EPOCHS_PER_QUARTER > 0,
               "FCI quarter must include at least one epoch");
+static_assert(parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS > 0 &&
+                  parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS < 10000,
+              "FCI epoch price move must be between 0 and 100%");
+constexpr uint64_t BPS = 10000;
 constexpr uint8_t ENERGY_MASK = (1u << 0) | (1u << 4);
 constexpr uint8_t FOOD_MASK = ALL_COMMODITIES_MASK & ~ENERGY_MASK;
 
@@ -153,6 +157,23 @@ uint32_t FuegoCostIndex::trimmedMedian(std::vector<uint32_t> values) {
   return values[middle - 1] + (values[middle] - values[middle - 1]) / 2;
 }
 
+uint32_t FuegoCostIndex::highestNextPrice(uint32_t price) {
+  const uint64_t step = std::max<uint64_t>(
+      1, uint64_t(price) * parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS / BPS);
+  return static_cast<uint32_t>(std::min<uint64_t>(
+      std::numeric_limits<uint32_t>::max(), price + step));
+}
+
+// Divides by 1 + limit, not multiplies by 1 - limit, so that every move can be
+// undone in full by the next epoch.
+uint32_t FuegoCostIndex::lowestNextPrice(uint32_t price) {
+  if (price <= 1) return 1;
+  const uint64_t divisor = BPS + parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS;
+  const uint64_t divided = (uint64_t(price) * BPS + divisor - 1) / divisor;
+  return static_cast<uint32_t>(std::max<uint64_t>(
+      1, std::min<uint64_t>(price - 1, divided)));
+}
+
 FuegoCostIndex::Fraction FuegoCostIndex::exactIndex() const {
   // Each category contributes price/baseline, so the unit of a vote cancels
   // against the unit of its baseline. That is what lets power sit on a
@@ -194,7 +215,10 @@ FuegoCostIndex::EpochTally FuegoCostIndex::closeEpoch(
         ? std::numeric_limits<uint32_t>::max()
         : static_cast<uint32_t>(count);
     if (count >= quorum && quorum > 0) {
-      m_medianPrices[i] = trimmedMedian(m_epochVotes[i]);
+      const uint32_t accepted = m_medianPrices[i];
+      m_medianPrices[i] = std::max(
+          lowestNextPrice(accepted),
+          std::min(highestNextPrice(accepted), trimmedMedian(m_epochVotes[i])));
       m_lastQuorumEpochs[i] = completedEpochs;
     }
   }

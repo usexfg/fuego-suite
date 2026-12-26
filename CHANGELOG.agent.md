@@ -20,6 +20,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | I | A price file without rates needs a USD node; usd_rate expires; dates accepted one day ahead of UTC | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
 | J | Paradio vote left after the size loop: core cannot tell the built-in miner apart without a wider interface | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | TODO |
 | K | Review fixes: bad dates survive set_fci; price file must be a regular file; thread-safe date formatting; two stale comments | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| L | Per-epoch price limit of 10% (consensus) | Claude Sonnet 5.6 (Thread FB) | 2026-12-26 | DONE |
 | L | A rejected date is written back as the fixed text "invalid", so its content cannot change the price file | Claude Opus 5.6 | 2026-12-25 | DONE |
 
 | Gate | Result | Sign-off |

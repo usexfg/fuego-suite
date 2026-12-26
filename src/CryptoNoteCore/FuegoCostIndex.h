@@ -51,6 +51,8 @@ public:
   uint64_t hearthstoneCents() const;
 
   static uint32_t minimumQuorumForEpoch(uint32_t epochBlocks);
+  static uint32_t lowestNextPrice(uint32_t price);
+  static uint32_t highestNextPrice(uint32_t price);
 
 private:
   using BasketValues = std::array<uint32_t, COMMODITY_COUNT>;

@@ -272,6 +272,8 @@ const uint32_t FCI_WEIGHT_BEEF = 5;   // 5% sirloin/kg
 
 // A quarterly peg update can move at most 5.04% of the current reference.
 const uint32_t FCI_MAX_QUARTERLY_DRIFT_BPS = 504;
+// An item's accepted price moves at most this far toward the voted median per epoch.
+const uint32_t FCI_MAX_EPOCH_PRICE_MOVE_BPS = 1000;
 
 // Phase 1: payouts disabled. Phase 2 will set this true and allocate DIGM.
 const bool FCI_PAYOUTS_ENABLED = false;

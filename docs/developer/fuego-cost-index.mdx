@@ -101,6 +101,7 @@ A price more than 20 times above or below the starting price is refused. This ca
 
 - Votes count from the first v11 block; a vote in an earlier block is ignored.
 - Per epoch (900 blocks mainnet, 10 testnet), each item gets a trimmed median (25% tail trimmed) if at least 351 of the 900 blocks priced it (39%). Otherwise it keeps its previous median. Every item stays in the index at full weight.
+- That median is what the item moves toward: its accepted price changes by at most 10% per epoch (at least one unit). A majority of voters that keeps voting false prices can still move prices 10% every epoch; the limit slows that, it does not stop it.
 - An item is fresh for the quarter if it reached that quorum in at least one of the last 18 epochs.
 - From v12, every 18 epochs, the index re-bases the hearthstone only if power or gas is fresh and at least one of milk, bread, eggs, rice or beef is fresh. The move per quarter is capped at 5.04%. Under v11 the hearthstone stays at 158¢.
 - DIGM rewards to blocks that carry an FCI vote are reserved for v12; v11 pays none.

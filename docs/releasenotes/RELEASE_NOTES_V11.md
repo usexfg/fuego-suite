@@ -58,6 +58,7 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 - Beef is 1 kg of boneless sirloin steak.
 - Baselines (US averages, November 2026): power 194 milli-USD/kWh; in cents, gas 411 per gallon, rice 246 per kg, milk 419 per gallon, bread 413 per kg, eggs 230 per dozen, beef 3072 per kg.
 - Miners vote via `TX_EXTRA_MINER_BASKET_VOTE`; trimmed median per category.
+- An item's accepted price moves toward that median by at most 10% per epoch. A majority of voters that keeps voting false prices can still move prices 10% per epoch; the limit slows that, it does not stop it.
 - Votes count from the first v11 block.
 - The index (whole points, 100 = par) and the re-base target are rounded to nearest; ties round up.
 - Quarterly re-base gate (applied from v12): power or gas, and at least one of milk, bread, eggs,

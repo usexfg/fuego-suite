@@ -80,6 +80,15 @@ void addRepeatedVotes(FuegoCostIndex& index, uint32_t count,
   addRepeatedVotes(index, count, ALL, prices);
 }
 
+// Seven epochs toward a price up to double or half the baseline, so that the
+// caller's next epoch lands on it. Epoch 0 leaves the quarter's freshness alone.
+void approach(FuegoCostIndex& index, uint8_t mask, const Basket& prices) {
+  for (int epoch = 0; epoch < 7; ++epoch) {
+    addRepeatedVotes(index, 4, mask, prices);
+    index.closeEpoch(0, BLOCK_MAJOR_VERSION_11, 10);
+  }
+}
+
 }  // namespace
 
 TEST(FuegoCostIndexTest, StartsAtTheConfiguredBasketAndReference) {
@@ -126,6 +135,7 @@ TEST(FuegoCostIndexTest, DoublingOnlyBeefMovesTheIndexByItsWeight) {
   FuegoCostIndex index;
   Basket prices = baselinePrices();
   prices[BEEF] *= 2;
+  approach(index, ALL, prices);
   addRepeatedVotes(index, 4, prices);
 
   const auto tally = index.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10);
@@ -142,14 +152,14 @@ TEST(FuegoCostIndexTest, ScalesQuorumToTheNetworkEpochLength) {
 
 TEST(FuegoCostIndexTest, TrimsOutliersAndCarriesCategoriesWithoutQuorum) {
   FuegoCostIndex index;
-  for (uint32_t price : {10u, 20u, 30u, 40u, 100u}) {
+  for (uint32_t price : {10u, 190u, 200u, 210u, 1000u}) {
     const auto extra = makeVote(1u, onlyAt({{POWER, price}}));
     ASSERT_TRUE(index.addCoinbaseVote(extra));
   }
 
   const auto tally = index.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10);
   EXPECT_EQ(5, tally.voteCounts[POWER]);
-  EXPECT_EQ(30, tally.medianPrices[POWER]);
+  EXPECT_EQ(200, tally.medianPrices[POWER]);
   EXPECT_EQ(parameters::FCI_BASELINE_MILK, tally.medianPrices[MILK]);
   EXPECT_EQ(parameters::FCI_BASELINE_GAS, tally.medianPrices[GAS]);
   EXPECT_EQ(parameters::FCI_BASELINE_RICE, tally.medianPrices[RICE]);
@@ -211,6 +221,7 @@ TEST(FuegoCostIndexTest, FiveCategoryVotesDoNotCarryRiceOnTheWire) {
 
 TEST(FuegoCostIndexTest, TalliesBeforeV12WithoutChangingTheReference) {
   FuegoCostIndex index;
+  approach(index, ALL, doubledPrices());
   addRepeatedVotes(index, 4, doubledPrices());
 
   const auto tally = index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
@@ -296,6 +307,7 @@ TEST(FuegoCostIndexTest, AFoodOneEpochTooOldDoesNotCount) {
 
 TEST(FuegoCostIndexTest, AnUnvotedItemKeepsItsLastVotedPrice) {
   FuegoCostIndex index;
+  approach(index, bits({BEEF}), doubledPrices());
   addRepeatedVotes(index, 4, bits({BEEF}), doubledPrices());
   index.closeEpoch(1, BLOCK_MAJOR_VERSION_12, 10);
 
@@ -311,6 +323,7 @@ TEST(FuegoCostIndexTest, GasAndMilkTenPercentUpMoveTheWholeBasket) {
   Basket prices = baselinePrices();
   prices[GAS] = 453;
   prices[MILK] = 461;
+  approach(index, bits({GAS, MILK}), prices);
   addRepeatedVotes(index, 4, bits({GAS, MILK}), prices);
 
   const auto tally = index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
@@ -353,6 +366,7 @@ TEST(FuegoCostIndexTest, CapsDownwardReferenceMovementAt504BasisPoints) {
   FuegoCostIndex index;
   Basket lowerPrices = baselinePrices();
   for (auto& price : lowerPrices) price /= 2;
+  approach(index, ALL, lowerPrices);
   addRepeatedVotes(index, 4, lowerPrices);
 
   const auto tally = index.closeEpoch(parameters::FCI_EPOCHS_PER_QUARTER,
@@ -524,4 +538,117 @@ TEST(FuegoCostIndexTest, MatchesExactArithmeticWithinHalfAUnitWithoutBias) {
   EXPECT_EQ(0, misses);
   EXPECT_NEAR(0.0, indexError / BASKETS, 0.01);
   EXPECT_NEAR(0.0, targetError / BASKETS, 0.01);
+}
+
+namespace {
+
+Basket acceptedAfterVote(FuegoCostIndex& index, uint8_t mask, const Basket& prices) {
+  addRepeatedVotes(index, 4, mask, prices);
+  return index.closeEpoch(1, BLOCK_MAJOR_VERSION_11, 10).medianPrices;
+}
+
+Basket allAt(uint32_t price) {
+  Basket prices{};
+  prices.fill(price);
+  return prices;
+}
+
+boost::multiprecision::cpp_rational exactValue(const Basket& prices) {
+  const Basket baselines = baselinePrices();
+  const std::array<uint32_t, 7> weights = {30, 10, 10, 5, 25, 15, 5};
+  boost::multiprecision::cpp_rational value = 0;
+  for (size_t i = 0; i < prices.size(); ++i)
+    value += boost::multiprecision::cpp_rational(prices[i]) * weights[i] / baselines[i];
+  return value;
+}
+
+void expectReversibleStep(uint32_t price) {
+  const uint32_t up = FuegoCostIndex::highestNextPrice(price);
+  const uint32_t down = FuegoCostIndex::lowestNextPrice(price);
+  ASSERT_GE(down, 1u) << price;
+  if (price < UINT32_MAX) ASSERT_GT(up, price) << price;
+  if (price > 1) ASSERT_LT(down, price) << price;
+  ASSERT_LE(uint64_t(up - price), std::max<uint64_t>(1, price / 10)) << price;
+  ASSERT_LE(uint64_t(price - down), std::max<uint64_t>(1, price / 10)) << price;
+  for (uint32_t moved : {up, down}) {
+    ASSERT_LE(FuegoCostIndex::lowestNextPrice(moved), price) << price << " via " << moved;
+    ASSERT_GE(FuegoCostIndex::highestNextPrice(moved), price) << price << " via " << moved;
+  }
+}
+
+}  // namespace
+
+TEST(FuegoCostIndexTest, EveryOneEpochMoveCanBeUndoneInOneEpoch) {
+  for (uint32_t price = 1; price <= 5000; ++price) expectReversibleStep(price);
+  for (uint32_t below = 0; below <= 100; ++below) expectReversibleStep(UINT32_MAX - below);
+  EXPECT_EQ(1u, FuegoCostIndex::lowestNextPrice(1));
+  EXPECT_EQ(UINT32_MAX, FuegoCostIndex::highestNextPrice(UINT32_MAX));
+}
+
+TEST(FuegoCostIndexTest, AnAbsurdEpochIsOneStepAndTheNextHonestOneUndoesIt) {
+  for (uint32_t absurd : {UINT32_MAX, 1u}) {
+    FuegoCostIndex index;
+    const Basket moved = acceptedAfterVote(index, ALL, allAt(absurd));
+    for (size_t i = 0; i < moved.size(); ++i) {
+      const uint32_t baseline = baselinePrices()[i];
+      EXPECT_EQ(absurd == 1u ? FuegoCostIndex::lowestNextPrice(baseline)
+                             : FuegoCostIndex::highestNextPrice(baseline), moved[i]) << i;
+    }
+    EXPECT_EQ(baselinePrices(), acceptedAfterVote(index, ALL, baselinePrices()));
+  }
+}
+
+TEST(FuegoCostIndexTest, OneAbsurdEpochHasABoundedEffectOnTheIndex) {
+  using boost::multiprecision::cpp_rational;
+  const struct { uint8_t mask; cpp_rational most; } cases[] = {
+      {bits({BEEF}), cpp_rational(1, 2)}, {bits({POWER}), 3}, {ALL, 10}};
+  for (const auto& c : cases) {
+    FuegoCostIndex index;
+    const cpp_rational rise =
+        exactValue(acceptedAfterVote(index, c.mask, allAt(UINT32_MAX))) - 100;
+    EXPECT_GT(rise, 0);
+    EXPECT_LE(rise, c.most);
+  }
+}
+
+TEST(FuegoCostIndexTest, ATrueDoublingIsReachedInEightEpochsAndStays) {
+  FuegoCostIndex index;
+  for (int epoch = 1; epoch < 8; ++epoch) {
+    const Basket accepted = acceptedAfterVote(index, ALL, doubledPrices());
+    for (size_t i = 0; i < accepted.size(); ++i)
+      EXPECT_LT(accepted[i], doubledPrices()[i]) << epoch << " " << i;
+  }
+  EXPECT_EQ(doubledPrices(), acceptedAfterVote(index, ALL, doubledPrices()));
+  EXPECT_EQ(doubledPrices(), acceptedAfterVote(index, ALL, doubledPrices()));
+}
+
+TEST(FuegoCostIndexTest, EpochsWithoutQuorumSaveUpNoAllowance) {
+  FuegoCostIndex index;
+  for (int epoch = 1; epoch <= 10; ++epoch) {
+    addRepeatedVotes(index, 3, ALL, doubledPrices());
+    EXPECT_EQ(baselinePrices(),
+              index.closeEpoch(epoch, BLOCK_MAJOR_VERSION_11, 10).medianPrices);
+  }
+  EXPECT_EQ(FuegoCostIndex::highestNextPrice(parameters::FCI_BASELINE_BEEF),
+            acceptedAfterVote(index, ALL, doubledPrices())[BEEF]);
+}
+
+TEST(FuegoCostIndexTest, RollbackAcrossALimitedEpochEqualsReplay) {
+  FuegoCostIndex index;
+  acceptedAfterVote(index, ALL, doubledPrices());
+  const auto before = index.snapshot();
+  addRepeatedVotes(index, 4, allAt(UINT32_MAX));
+  index.closeEpoch(2, BLOCK_MAJOR_VERSION_11, 10);
+  const auto first = index.snapshot();
+
+  index.restore(before);
+  EXPECT_EQ(before.medianPrices, index.snapshot().medianPrices);
+  addRepeatedVotes(index, 4, allAt(UINT32_MAX));
+  index.closeEpoch(2, BLOCK_MAJOR_VERSION_11, 10);
+  const auto replayed = index.snapshot();
+  EXPECT_EQ(first.medianPrices, replayed.medianPrices);
+  EXPECT_EQ(first.lastQuorumEpochs, replayed.lastQuorumEpochs);
+  EXPECT_EQ(first.indexCents, replayed.indexCents);
+  EXPECT_EQ(first.hearthstoneCents, replayed.hearthstoneCents);
+  EXPECT_EQ(2u, replayed.lastQuorumEpochs[POWER]);
 }

@@ -1713,7 +1713,7 @@ bool SwapDaemon::handleEscrowFunded(SwapStateMachine& sm, uint32_t currentHeight
     << Common::podToHex(params.escrowTxHash) << ").";
   // Do NOT mutate xfgAmount after funding. The on-chain escrow output amount is fixed
   // at fund time; post-hoc surcharge broke amount matching for decoy selection and
-  // verifyEscrowFunding. Apply any protocol fees before fundEscrow if needed.
+  // verifyEscrowFunding.
 
   static const Crypto::Hash ZERO_HASH{};
   if (std::memcmp(&params.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {
@@ -3992,7 +3992,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         // challenge leaks our swap key (nonce-reuse class).
         if (params.role != SwapRole::ALICE) {
           m_logger(Logging::WARNING) << "ADAPTOR_EXCHANGE ignored (not Alice)";
-          return true;
+          return repeatOfWhatWeHold();
         }
         if (pointSupport == IChainClient::PointLockSupport::UNKNOWN) {
           m_logger(Logging::ERROR) << "ADAPTOR_EXCHANGE deferred: cannot tell whether "
@@ -4107,7 +4107,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         // in processSwap (ADAPTOR_KEYS_EXCHANGED → ESCROW_FUNDED transition).
         if (params.role != SwapRole::ALICE) {
           m_logger(Logging::WARNING) << "ESCROW_FUNDED ignored (not Alice)";
-          return true;
+          return repeatOfWhatWeHold();
         }
         static const Crypto::Hash ZERO_HASH{};
         if (std::memcmp(&msg.escrowFunded.escrowTxHash, &ZERO_HASH, sizeof(ZERO_HASH)) == 0) {
@@ -4120,7 +4120,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
             m_logger(Logging::ERROR) << "ESCROW_FUNDED conflicts with known escrow tx hash — rejected";
             return false;
           }
-          return true;  // duplicate, same value
+          return repeatOfWhatWeHold();
         }
         params.escrowTxHash = msg.escrowFunded.escrowTxHash;
         m_logger(Logging::INFO) << "  Received ESCROW_FUNDED: escrow tx "
@@ -4143,7 +4143,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
             return false;
           }
           m_logger(Logging::INFO) << "  Duplicate NONCE_EXCHANGE (same value) — ignoring";
-          return true;
+          return repeatOfWhatWeHold();
         }
         params.musig2.peerPubNonce = msg.nonceExchange.pubNonce;
         m_logger(Logging::INFO) << "  Received peer Musig2 nonce";
@@ -4155,7 +4155,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         if (sm.isTerminal() || sm.currentState() >= SwapState::ADAPTOR_PRESIGS_READY) {
           m_logger(Logging::INFO) << "  Duplicate PARTIAL_SIG (state "
             << swapStateToString(sm.currentState()) << ") — ignoring";
-          return true;
+          return repeatOfWhatWeHold();
         }
         // A VERIFIED stored sig is authoritative: conflicting values rejected.
         if (params.musig2.peerPartialSigVerified && !isZeroPartialSig(params.musig2.peerPartialSig) &&
@@ -4311,7 +4311,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
             m_logger(Logging::ERROR) << "Conflicting duplicate XMR_KEYS rejected";
             return false;
           }
-          return true;
+          return repeatOfWhatWeHold();
         }
         params.peerXmrSpendPub = msg.xmrKeys.spendPub;
         params.peerXmrViewPub = msg.xmrKeys.viewPub;
@@ -4350,8 +4350,11 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         return true;
       }
 
-      case PeerMessageType::CTR_LOCKED:
-        return acceptCounterpartyLockNotice(sm, msg.ctrLocked);
+      case PeerMessageType::CTR_LOCKED: {
+        const bool lockWasKnown = !params.ctrLockTxId.empty() || !params.chainState.empty();
+        const bool accepted = acceptCounterpartyLockNotice(sm, msg.ctrLocked);
+        return accepted && lockWasKnown ? repeatOfWhatWeHold() : accepted;
+      }
 
       case PeerMessageType::SECRET_REVEAL: {
         // Alice receives adaptor preimage t from Bob.
@@ -4369,6 +4372,9 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
           m_logger(Logging::ERROR) << "SECRET_REVEAL: secret does not match adaptorPoint";
           return false;
         }
+        const bool secretWasHeld =
+            std::memcmp(&params.adaptorSecret, &msg.secretReveal.adaptorSecret, sizeof(params.adaptorSecret)) == 0;
+        if (secretWasHeld && (!params.ctrClaimTxId.empty() || msg.secretReveal.claimTxId.empty())) return repeatOfWhatWeHold();
         params.adaptorSecret = msg.secretReveal.adaptorSecret;
         if (!msg.secretReveal.claimTxId.empty()) {
           params.ctrClaimTxId = msg.secretReveal.claimTxId;
@@ -4386,7 +4392,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         // Taker → maker. The maker's daemon pays out via wallet claim_afk_swap.
         if (params.role != SwapRole::BOB) {
           m_logger(Logging::WARNING) << "AFK_CLAIM ignored (not maker)";
-          return true;
+          return repeatOfWhatWeHold();
         }
         if (params.afkClaimReceived) {
           // Idempotent duplicates only; conflicting values rejected.
@@ -4396,7 +4402,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
             m_logger(Logging::ERROR) << "Conflicting duplicate AFK_CLAIM rejected";
             return false;
           }
-          return true;
+          return repeatOfWhatWeHold();
         }
         if (msg.afkClaim.finalSigHex.empty() || msg.afkClaim.payoutAddress.empty()) {
           m_logger(Logging::ERROR)
@@ -4415,13 +4421,13 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
         // Maker → taker: payout broadcast, both sides may mark AFK_CLAIMED.
         if (params.role != SwapRole::ALICE) {
           m_logger(Logging::WARNING) << "AFK_CLAIM_ACK ignored (not taker)";
-          return true;
+          return repeatOfWhatWeHold();
         }
-        if (sm.isTerminal()) return true;
+        if (sm.isTerminal()) return repeatOfWhatWeHold();
         if (sm.currentState() != SwapState::AFK_OFFER_ACCEPTED) {
           m_logger(Logging::WARNING) << "AFK_CLAIM_ACK in unexpected state "
             << swapStateToString(sm.currentState()) << " — ignored";
-          return true;
+          return repeatOfWhatWeHold();
         }
         if (!sm.transition(SwapState::AFK_CLAIMED)) {
           m_logger(Logging::ERROR) << "AFK_CLAIMED transition rejected";
@@ -4433,7 +4439,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
 
       case PeerMessageType::ABORT:
         m_logger(Logging::WARNING) << "Peer aborted swap " << msg.swapId;
-        return true;
+        return repeatOfWhatWeHold();
 
       case PeerMessageType::KEY_EXCHANGE:
         // Unreachable — handled in the first switch.

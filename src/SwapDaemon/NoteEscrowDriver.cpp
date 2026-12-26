@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <set>
 #include <tuple>
@@ -112,6 +113,14 @@ std::vector<Crypto::PublicKey> keysOf(const NoteEscrowRecord& record) {
   return keys;
 }
 
+std::string tipRefusal(const NoteChainTip& tip) {
+  if (tip.majorVersion < CryptoNote::BLOCK_MAJOR_VERSION_11) return "the node is not at v11 yet";
+  const uint64_t now = static_cast<uint64_t>(std::time(nullptr));
+  if (tip.blockTime < now && now - tip.blockTime > MAX_TIP_AGE_SEC)
+    return "the node's newest block is too old; it is stalled or still syncing";
+  return "";
+}
+
 bool refundStarted(const SwapParams& params) { return !params.escrowRefundTxHex.empty(); }
 
 bool counterpartyClaimMayBeOut(const SwapParams& params) {
@@ -156,21 +165,15 @@ bool NoteEscrowDriver::commit(SwapStateMachine& sm, SwapStateMachine& next) {
   return true;
 }
 
-// For facts that already happened outside: `change` is replayed on whatever record is stored now.
+// For what must reach the disk even while the peer keeps writing: when the record changed since it
+// was read, `change` is applied to the stored one. `change` returns false when it no longer applies.
 template <typename Change>
 bool NoteEscrowDriver::saveMerged(SwapStateMachine& sm, Change&& change) {
-  const std::string swapId = sm.params().swapId;
-  constexpr int MAX_ATTEMPTS = 5;
   SwapStateMachine next = sm;
-  for (int attempt = 0; attempt < MAX_ATTEMPTS; ++attempt) {
-    change(next);
-    if (m_host.save(next)) {
-      sm = next;
-      return true;
-    }
-    if (!m_host.load(swapId, next)) return false;
-  }
-  return false;
+  if (!change(next)) return false;
+  if (!m_host.save(next)) return m_host.update(sm, change);
+  sm = next;
+  return true;
 }
 
 void NoteEscrowDriver::observeHeights(const SwapParams& params) {
@@ -247,7 +250,8 @@ std::string NoteEscrowDriver::fundingRefusal(const SwapParams& params, const Not
   if (!opens(params.ourSwapSecKey, params.ourSwapPubKey)) return "our swap key cannot sign a refund";
   if (!opens(params.adaptorSecret, params.adaptorPoint)) return "the adaptor secret does not open T";
   if (record.refundHeight != params.xfgTimeoutHeight) return "the notes carry another refund height";
-  if (tip.majorVersion < CryptoNote::BLOCK_MAJOR_VERSION_11) return "the node is not at v11 yet";
+  const std::string tipProblem = tipRefusal(tip);
+  if (!tipProblem.empty()) return tipProblem;
   const std::string timelocks = timelockRefusal(params, tip.height);
   if (!timelocks.empty()) return timelocks;
   if (imagesState(record) != SpentState::Unspent) return "a note key image is not known to be unspent";
@@ -303,6 +307,7 @@ void NoteEscrowDriver::fundOnce(SwapStateMachine& sm) {
 bool NoteEscrowDriver::recordFundingHash(SwapStateMachine& sm, const Crypto::Hash& hash) {
   const bool saved = saveMerged(sm, [&hash](SwapStateMachine& latest) {
     if (isZero(latest.params().escrowTxHash)) latest.params().escrowTxHash = hash;
+    return true;
   });
   m_logger(saved ? Logging::INFO : Logging::ERROR)
       << "Swap " << sm.params().swapId << " funding transaction " << Common::podToHex(hash)
@@ -672,7 +677,8 @@ std::string NoteEscrowDriver::lockRefusal(const SwapParams& params) {
   if (params.noteEscrow.refundHeight != params.xfgTimeoutHeight) return "the notes carry another refund height";
   NoteChainTip tip;
   if (!m_node.tip(tip)) return "the node does not answer";
-  if (tip.majorVersion < CryptoNote::BLOCK_MAJOR_VERSION_11) return "the node is not at v11 yet";
+  const std::string tipProblem = tipRefusal(tip);
+  if (!tipProblem.empty()) return tipProblem;
   const FundingCheck funding = checkFunding(params);
   if (!funding.problem.empty()) return funding.problem;
   for (size_t i = 0; i < funding.outputs.size(); ++i) {
@@ -715,13 +721,18 @@ bool NoteEscrowDriver::lockCounterparty(SwapStateMachine& sm) {
       latest.params().ctrLockVout = lock.outputIndex;
       if (!lock.chainState.empty()) latest.params().chainState = lock.chainState;
       latest.transition(SwapState::ADAPTOR_CTR_LOCKED);
+      return true;
     });
     if (!saved)
       m_logger(Logging::ERROR) << "Swap " << swapId << ": counterparty lock " << lock.txId << " output " << lock.outputIndex
                                << " state " << lock.chainState << " was sent but could not be saved";
     return saved;
   }
-  if (lock.nothingSent) saveMerged(sm, [](SwapStateMachine& latest) { latest.params().ctrLockAttempted = false; });
+  if (lock.nothingSent)
+    saveMerged(sm, [](SwapStateMachine& latest) {
+      latest.params().ctrLockAttempted = false;
+      return true;
+    });
   m_logger(Logging::ERROR) << "Swap " << swapId << " counterparty lock "
                            << (lock.nothingSent ? "not sent: " : "outcome unknown: ") << lock.error;
   return false;
@@ -745,8 +756,7 @@ bool NoteEscrowDriver::claimIsConfirmed(const SwapParams& params) {
 
 NoteSpendProgress NoteEscrowDriver::claim(SwapStateMachine& sm) {
   if (sm.params().escrowClaimTxHex.empty()) {
-    SwapStateMachine next = sm;
-    SwapParams& params = next.params();
+    SwapParams params = sm.params();
     CryptoNote::Transaction tx;
     if (!usesNotes(params) || refundStarted(params) || !opens(params.adaptorSecret, params.adaptorPoint) ||
         !session(params).claimTransaction(&params.adaptorSecret, tx) ||
@@ -754,7 +764,15 @@ NoteSpendProgress NoteEscrowDriver::claim(SwapStateMachine& sm) {
       m_logger(Logging::ERROR) << "Swap " << params.swapId << ": the claim cannot be completed";
       return NoteSpendProgress::Refused;
     }
-    if (!commit(sm, next)) return NoteSpendProgress::Refused;
+    const bool saved = saveMerged(sm, [&params](SwapStateMachine& latest) {
+      SwapParams& stored = latest.params();
+      if (refundStarted(stored) || !stored.escrowClaimTxHex.empty()) return false;
+      stored.adaptorSecret = params.adaptorSecret;
+      stored.escrowClaimTxHex = params.escrowClaimTxHex;
+      stored.escrowClaimTxId = params.escrowClaimTxId;
+      return true;
+    });
+    if (!saved) return NoteSpendProgress::Refused;
   }
   return relaySaved(sm.params().escrowClaimTxHex, sm.params().escrowClaimTxId);
 }
@@ -777,8 +795,7 @@ NoteSpendProgress NoteEscrowDriver::refund(SwapStateMachine& sm, bool counterpar
     return NoteSpendProgress::Refused;
   };
   if (!refundStarted(sm.params())) {
-    SwapStateMachine next = sm;
-    SwapParams& params = next.params();
+    SwapParams params = sm.params();
     NoteChainTip tip;
     if (params.role != SwapRole::BOB || !usesNotes(params) || isZero(params.noteEscrow.fundingTxHash))
       return refuse("we hold no funded notes");
@@ -795,7 +812,16 @@ NoteSpendProgress NoteEscrowDriver::refund(SwapStateMachine& sm, bool counterpar
         !session(params).refundTransaction(refundAddress, feeRule(), tx) ||
         !serializeWithId(tx, params.escrowRefundTxHex, params.escrowRefundTxId))
       return refuse("the refund transaction does not build");
-    if (!commit(sm, next)) return NoteSpendProgress::Refused;
+    const bool claimWasOut = counterpartyClaimMayBeOut(params);
+    const bool saved = saveMerged(sm, [&params, claimWasOut](SwapStateMachine& latest) {
+      SwapParams& stored = latest.params();
+      const bool claimWentOut = !claimWasOut && counterpartyClaimMayBeOut(stored);
+      if (claimWentOut || refundStarted(stored) || !stored.escrowClaimTxHex.empty()) return false;
+      stored.escrowRefundTxHex = params.escrowRefundTxHex;
+      stored.escrowRefundTxId = params.escrowRefundTxId;
+      return true;
+    });
+    if (!saved) return refuse("the refund could not be saved");
   }
   return relaySaved(sm.params().escrowRefundTxHex, sm.params().escrowRefundTxId);
 }

@@ -29,6 +29,7 @@ bool NoteEscrowPorts::tip(NoteChainTip& tip) {
   if (!m_rpc.getInfo(info)) return false;
   tip.height = info.height;
   tip.majorVersion = info.blockMajorVersion;
+  tip.blockTime = info.topBlockTime;
   return true;
 }
 
@@ -102,7 +103,10 @@ bool NoteEscrowPorts::claimHasNoConfirmation(const SwapParams& params) {
 
 bool NoteEscrowPorts::save(const SwapStateMachine& sm) { return m_records.saveSwap(sm); }
 
-bool NoteEscrowPorts::load(const std::string& swapId, SwapStateMachine& sm) { return m_records.loadSwap(swapId, sm); }
+bool NoteEscrowPorts::update(SwapStateMachine& sm, const std::function<bool(SwapStateMachine&)>& change) {
+  const std::string swapId = sm.params().swapId;
+  return m_records.updateSwap(swapId, change) && m_records.loadSwap(swapId, sm);
+}
 
 void NoteEscrowPorts::send(const SwapParams& params, PeerMessage message) {
   if (signPeerMessage(message, params.ourSwapPubKey, params.ourSwapSecKey)) m_deliver(message);

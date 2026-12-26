@@ -16,6 +16,7 @@
 // height comes over HTTP; the note driver sees the chain and the wallet of FakeNoteChain.h.
 
 #include "FakeNoteChain.h"
+#include "SwapDaemon/NoteEscrowPorts.h"
 #include "SwapDaemon/RpcServer.h"
 #include "SwapDaemon/SwapDaemon.h"
 #include "SwapDaemon/SwapP2P.h"
@@ -96,7 +97,8 @@ private:
       return "{\"jsonrpc\":\"2.0\",\"id\":\"0\",\"result\":{\"available_balance\":" + std::to_string(walletBalance) +
              ",\"locked_amount\":0,\"balance\":" + std::to_string(walletBalance) + ",\"unlocked_balance\":" + std::to_string(walletBalance) + "}}";
     return "{\"height\":" + std::to_string(m_chain.height) +
-           ",\"block_major_version\":" + std::to_string(m_chain.majorVersion) + ",\"status\":\"OK\"}";
+           ",\"block_major_version\":" + std::to_string(m_chain.majorVersion) +
+           ",\"last_block_timestamp\":" + std::to_string(m_chain.blockTime()) + ",\"status\":\"OK\"}";
   }
   const FakeChain& m_chain;
   std::mutex m_requestMutex;
@@ -395,6 +397,51 @@ static void testFundingNoticeNeedsNotes() {
   check(std::memcmp(&stored, &NO_HASH, sizeof(stored)) == 0, "its hash is not kept");
 }
 
+static PeerMessage signedBy(const SwapParams& sender, PeerMessage message) {
+  message.swapId = SWAP_ID;
+  check(signPeerMessage(message, sender.ourSwapPubKey, sender.ourSwapSecKey), "the message is signed");
+  return message;
+}
+
+static PeerMessage ofType(PeerMessageType type) {
+  PeerMessage message;
+  message.type = type;
+  return message;
+}
+
+static void testRepeatedMessagesWriteNothing() {
+  DaemonSwap swap("a peer that floods messages");
+  check(swap.runUntil([&] { return swap.bob.state() == SwapState::ADAPTOR_CTR_LOCKED; }), "Bob knows the lock");
+  const SwapParams alice = swap.alice.withSecrets().params();
+  const SwapParams bob = swap.bob.withSecrets().params();
+
+  PeerMessage reveal = ofType(PeerMessageType::SECRET_REVEAL);
+  reveal.secretReveal.adaptorSecret = bob.adaptorSecret;
+  reveal.secretReveal.claimTxId = CLAIM_ID;
+  check(SwapDaemonTestAccess::handle(*swap.alice.daemon, signedBy(bob, reveal)), "Alice takes t");
+  PeerMessage claimRequest = ofType(PeerMessageType::AFK_CLAIM);
+  claimRequest.afkClaim.payoutAddress = "address";
+  claimRequest.afkClaim.finalSigHex = "00";
+  SwapDaemonTestAccess::handle(*swap.bob.daemon, signedBy(alice, claimRequest));
+
+  const uint64_t aliceVersion = swap.alice.current().recordVersion();
+  const uint64_t bobVersion = swap.bob.current().recordVersion();
+  reveal.secretReveal.claimTxId = REFUND_ID;
+  for (const PeerMessage& message : {reveal, ofType(PeerMessageType::ABORT), ofType(PeerMessageType::AFK_CLAIM),
+                                     ofType(PeerMessageType::AFK_CLAIM_ACK)})
+    check(SwapDaemonTestAccess::handle(*swap.alice.daemon, signedBy(bob, message)), "Alice answers a repeat");
+  PeerMessage lock = ofType(PeerMessageType::CTR_LOCKED);
+  lock.ctrLocked.lockRef = bob.ctrLockTxId;
+  lock.ctrLocked.lockOutputIndex = bob.ctrLockVout;
+  lock.ctrLocked.lockState = bob.chainState;
+  for (const PeerMessage& message : {lock, claimRequest, ofType(PeerMessageType::ABORT), ofType(PeerMessageType::ADAPTOR_EXCHANGE),
+                                     ofType(PeerMessageType::AFK_CLAIM_ACK)})
+    check(SwapDaemonTestAccess::handle(*swap.bob.daemon, signedBy(alice, message)), "Bob answers a repeat");
+  check(swap.alice.current().recordVersion() == aliceVersion, "Alice's record is not rewritten");
+  check(swap.bob.current().recordVersion() == bobVersion, "Bob's record is not rewritten");
+  check(swap.alice.current().params().ctrClaimTxId == CLAIM_ID, "a second claim id does not replace the first");
+}
+
 static void testJointKeyMessagesAreRefused() {
   DaemonSwap swap("joint-key messages on a note swap");
   check(swap.runUntil([&] { return swap.alice.state() == SwapState::ADAPTOR_ESCROW_FUNDED; }), "the escrow is funded");
@@ -430,6 +477,25 @@ static SwapParams newSwapTerms(const DaemonSwap& swap, SwapRole role) {
   terms.amountProtocolVersion = 2;
   terms.peerEndpoint = swap.aliceInbox.endpoint();
   return terms;
+}
+
+static void testNodeTipCarriesItsBlockTime() {
+  g_run = "the tip as the node reports it";
+  FakeChain chain;
+  chain.secondsSinceBlock = 5000;
+  FakeFuegod fuegod(chain);
+  FuegoRpcClient rpc("127.0.0.1", fuegod.port);
+  const std::filesystem::path directory = DaemonSwap::freshDirectory();
+  {
+    ChainRegistry chains;
+    SwapDatabase records(directory.string());
+    NoteEscrowPorts ports(rpc, chains, records, [](const PeerMessage&) {}, [](const SwapParams&) { return std::string(); });
+    NoteChainTip tip;
+    check(ports.tip(tip) && tip.height == chain.height && tip.majorVersion == 11, "height and version arrive");
+    const uint64_t age = static_cast<uint64_t>(std::time(nullptr)) - tip.blockTime;
+    check(age >= 4990 && age <= 5060, "the block time arrives, age " + std::to_string(age));
+  }
+  std::filesystem::remove_all(directory);
 }
 
 static void testNewSwapTermsAreChecked() {
@@ -666,14 +732,14 @@ int main(int argc, char** argv) {
   const std::map<std::string, std::vector<void (*)()>> parts = {
       {"lock", {testSwapReachesTheLock}},
       {"gates", {testAliceKeepsAnUnfinishedRecord, testLockTermsAreChecked, testFundingWaitsForTheHost, testFundingNoticeNeedsNotes}},
-      {"newswaps", {testNewSwapTermsAreChecked, testAcceptChecksTheTerms, testOldRecordsAreNeverFunded}},
+      {"newswaps", {testNodeTipCarriesItsBlockTime, testNewSwapTermsAreChecked, testAcceptChecksTheTerms, testOldRecordsAreNeverFunded}},
       {"claim", {testClaim}},
       {"spv", {testClaimWithHeaderProofs}},
       {"refund", {testRefundWhenAliceIsGone, testBobStopsOnceHeRefunds}},
       {"urgent", {testAliceClaimsWithoutConfirmations}},
       {"revealed", {testAliceClaimsWithTheRevealedSecret, testReorganizedCounterpartyClaimHoldsTheNotes}},
       {"lost", {testLostCounterpartyClaim}},
-      {"refusals", {testLockWaitsForTheDriverGate, testJointKeyMessagesAreRefused}},
+      {"refusals", {testRepeatedMessagesWriteNothing, testLockWaitsForTheDriverGate, testJointKeyMessagesAreRefused}},
   };
   const std::string chosen = argc > 1 ? argv[1] : "lock";
   if (!parts.count(chosen)) return std::printf("usage: test_note_swap_daemon <part>\n"), 1;

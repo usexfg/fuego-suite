@@ -53,7 +53,7 @@ public:
   bool claimHasNoConfirmation(const SwapParams& params) override;
 
   bool save(const SwapStateMachine& sm) override;
-  bool load(const std::string& swapId, SwapStateMachine& sm) override;
+  bool update(SwapStateMachine& sm, const std::function<bool(SwapStateMachine&)>& change) override;
   void send(const SwapParams& params, PeerMessage message) override;
   bool parseAddress(const std::string& text, CryptoNote::AccountPublicAddress& address) override;
   uint64_t minimumFee(size_t outputCount) override;

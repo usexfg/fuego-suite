@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <functional>
 #include <map>
@@ -100,6 +101,8 @@ struct Spend {
 struct FakeChain {
   uint32_t height = 100000;
   uint8_t majorVersion = 11;
+  uint64_t secondsSinceBlock = 0;
+  uint64_t blockTime() const { return static_cast<uint64_t>(std::time(nullptr)) - secondsSinceBlock; }
   uint64_t counterpartyHeight = 800000;
   uint64_t minedSeconds = 0;
   std::map<std::string, FakeTx> transactions;
@@ -260,6 +263,8 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
   bool reloadsThroughJson = true;
   bool silent = false;
   bool conflictOnNextSave = false;
+  bool conflictOnEverySave = false;
+  bool diskFails = false;
   uint64_t feeFloor = 8000;
   LogHistory logger;
   std::unique_ptr<NoteEscrowDriver> driver;
@@ -284,6 +289,7 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
   bool tip(NoteChainTip& tip) override {
     tip.height = world.chain.height;
     tip.majorVersion = world.chain.majorVersion;
+    tip.blockTime = world.chain.blockTime();
     return !faults.readFails();
   }
   NodeLookup transaction(const std::string& id, TransactionLookup& found) override {
@@ -397,7 +403,8 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
   bool save(const SwapStateMachine& sm) override {
     bool saved = false;
     faults.around([&] {
-      if (conflictOnNextSave) {
+      if (diskFails) return;
+      if (conflictOnNextSave || conflictOnEverySave) {
         conflictOnNextSave = false;
         stored.bumpRecordVersion();
         return;
@@ -409,9 +416,17 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
     });
     return saved;
   }
-  bool load(const std::string&, SwapStateMachine& sm) override {
-    sm = stored;
-    return true;
+  bool update(SwapStateMachine& sm, const std::function<bool(SwapStateMachine&)>& change) override {
+    bool updated = false;
+    faults.around([&] {
+      SwapStateMachine latest = stored;
+      if (diskFails || !change(latest)) return;
+      latest.bumpRecordVersion();
+      stored = latest;
+      sm = latest;
+      updated = true;
+    });
+    return updated;
   }
   void send(const SwapParams& params, PeerMessage message) override {
     signPeerMessage(message, params.ourSwapPubKey, params.ourSwapSecKey);

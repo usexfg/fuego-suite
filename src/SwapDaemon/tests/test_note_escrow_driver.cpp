@@ -14,6 +14,8 @@
 
 #include "FakeNoteChain.h"
 
+#include <utility>
+
 struct Swap {
   World world;
   Faults faults;
@@ -61,7 +63,9 @@ struct Swap {
   static void edit(Party& party, const std::function<void(SwapParams&)>& change) {
     SwapStateMachine sm = party.current();
     change(sm.params());
+    const bool peerKeepsWriting = std::exchange(party.conflictOnEverySave, false);
     check(party.save(sm), "an edited record is stored");
+    party.conflictOnEverySave = peerKeepsWriting;
   }
 
   bool counterpartyLockIsBuried() const {
@@ -320,6 +324,7 @@ static void testFundingGate() {
     check(swap->bob.current().params().noteEscrow.fundingAttemptHeight == 0, "no attempt is recorded");
   };
   refuses("node below v11", "v11", [](Swap& s) { s.world.chain.majorVersion = 10; });
+  refuses("stalled node", "too old", [](Swap& s) { s.world.chain.secondsSinceBlock = MAX_TIP_AGE_SEC + 60; });
   refuses("balance short by the fee", "does not cover", [](Swap& s) { s.world.bobBalance = SWAP_AMOUNT; });
   refuses("too few decoys", "decoys", [](Swap& s) { s.world.chain.outputs[3 * COIN].resize(7); });
   refuses("a spent image", "unspent", [](Swap& s) {
@@ -448,6 +453,7 @@ static void testLockGate() {
   refuses("a short counterparty window", "window is too short", [](Swap& s) { s.world.chain.counterpartyHeight += 90; });
   refuses("a refund that comes too early", "outlast", [](Swap& s) { s.world.chain.height += 300; });
   refuses("a node below v11", "v11", [](Swap& s) { s.world.chain.majorVersion = 10; });
+  refuses("a stalled node", "too old", [](Swap& s) { s.world.chain.secondsSinceBlock = MAX_TIP_AGE_SEC + 60; });
   refuses("an unknown T", "T is not known", [](Swap& s) {
     Swap::edit(s.alice, [](SwapParams& p) { p.adaptorPoint = Crypto::PublicKey{}; });
   });
@@ -515,9 +521,45 @@ static void testClaimIsSavedFirst() {
   check(swap->runUntil([&] { return swap->world.counterparty.claimed; }), "Bob claims the counterparty coin");
   SwapStateMachine sm = swap->alice.current();
   sm.params().adaptorSecret = swap->world.counterparty.revealed;
-  swap->alice.conflictOnNextSave = true;
+  const SwapStateMachine stale = sm;
+  swap->alice.diskFails = true;
   check(swap->alice.driver->claim(sm) == NoteSpendProgress::Refused && swap->world.chain.spends.empty(),
         "an unsaved claim is not relayed");
+
+  g_run = "a claim while the peer keeps writing";
+  swap->alice.diskFails = false;
+  swap->alice.conflictOnEverySave = true;
+  sm = stale;
+  Swap::edit(swap->alice, [](SwapParams& p) { p.escrowRefundTxHex = "00"; });
+  check(swap->alice.driver->claim(sm) == NoteSpendProgress::Refused && swap->world.chain.spends.empty(),
+        "a stored refund forbids the claim");
+  Swap::edit(swap->alice, [](SwapParams& p) { p.escrowRefundTxHex.clear(); });
+  sm = stale;
+  check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending && swap->spends(false) == 1, "the claim still goes out");
+  const SwapParams stored = swap->alice.current().params();
+  check(!stored.escrowClaimTxHex.empty() && Common::podToHex(stored.adaptorSecret) == Common::podToHex(swap->world.counterparty.revealed),
+        "the claim and t are on record");
+}
+
+static void testRefundWhileThePeerWrites() {
+  auto swap = newSwap("a refund while the peer keeps writing");
+  swap->world.lockOutcome = lockThatSendsNothing;
+  check(swap->runUntilStates(SIGNED, SIGNED), "both sides signed");
+  swap->alice.silent = true;
+  swap->world.chain.height = swap->refundHeight();
+  const SwapStateMachine stale = swap->bob.current();
+  swap->bob.conflictOnEverySave = true;
+  const auto refundFromStaleRecord = [&] {
+    SwapStateMachine sm = stale;
+    return swap->bob.driver->refund(sm, false);
+  };
+  Swap::edit(swap->bob, [](SwapParams& p) { p.ctrClaimAttempted = true; });
+  check(refundFromStaleRecord() == NoteSpendProgress::Refused, "a counterparty claim made meanwhile holds the refund");
+  Swap::edit(swap->bob, [](SwapParams& p) { p.ctrClaimAttempted = false; p.escrowClaimTxHex = "00"; });
+  check(refundFromStaleRecord() == NoteSpendProgress::Refused, "a claim signed meanwhile forbids the refund");
+  Swap::edit(swap->bob, [](SwapParams& p) { p.escrowClaimTxHex.clear(); });
+  check(swap->world.chain.spends.empty(), "nothing was sent");
+  check(refundFromStaleRecord() == NoteSpendProgress::Pending && swap->spends(true) == 1, "the refund still goes out");
 }
 
 static void testRefundHold() {
@@ -586,6 +628,7 @@ int main(int argc, char** argv) {
     testTermsAndNotices();
     testLockedFundingNeverSigns();
     testClaimIsSavedFirst();
+    testRefundWhileThePeerWrites();
     testRefundHold();
     testUrgentClaim();
   }

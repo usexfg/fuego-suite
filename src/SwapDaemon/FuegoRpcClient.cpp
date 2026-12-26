@@ -329,6 +329,8 @@ bool FuegoRpcClient::getInfo(NodeInfo& info) {
       ? static_cast<uint64_t>(json("tx_count").getInteger()) : 0;
     info.blockMajorVersion = json.contains("block_major_version")
       ? static_cast<uint8_t>(json("block_major_version").getInteger()) : 0;
+    const int64_t topBlockTime = json.contains("last_block_timestamp") ? json("last_block_timestamp").getInteger() : 0;
+    info.topBlockTime = topBlockTime > 0 ? static_cast<uint64_t>(topBlockTime) : 0;
     info.status = json.contains("status")
       ? json("status").getString() : "UNKNOWN";
 

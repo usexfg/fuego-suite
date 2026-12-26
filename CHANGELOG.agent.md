@@ -2,7 +2,7 @@
 
 **Started**: 2026-12-25
 **Agent**: Claude Opus 5.6
-**Status**: IN PROGRESS
+**Status**: DONE, not merged
 **Scope**: `src/SwapDaemon`, `src/CMakeLists.txt`, `scripts/testnet-note-escrow.sh`. No change in `src/CryptoNoteCore`, `src/crypto` or `CryptoNoteConfig.h`.
 **Base**: `claude/v11-pq-package` at 8ae66fd3. Baseline: full build passes, 103 of 103 tests pass (`ctest -LE manual`).
 
@@ -23,7 +23,7 @@ Assumptions:
 | 8 | Claim and refund. `EscrowRoute::NoteSplit` from `escrowFormat` comes first in processing, claim and refund. A record completes at 6 confirmations of its own saved transaction. Alice claims on t alone from 12 blocks before the refund height, with t from the chain or from the peer. Bob stops once his refund is saved. RPC `refund` takes `ctr_claim_lost`, the command line `--ctr-claim-lost`. Alice can close a record in which she locked nothing. Alice repeats her lock notice in SPV mode | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 9 | Retired escrow funding removed: `fundEscrow`, `optimizeWallet`, `addJanusFillerAtChainTip` and the pre-v11 refusal `newSwapRefusal`. New swaps need node block version 11 or later. `initiate` and `accept` refuse XMR, amounts that do not split into swap notes and an empty peer endpoint. Only Bob needs XFG. An old record without an escrow id counts as unfunded; one with an id keeps the legacy claim, refund and lookup, is never funded, and a missing transaction is logged | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 10 | `scripts/testnet-note-escrow.sh` with `note_escrow_live` (ctest label manual): two testnet nodes, a seller and a buyer wallet, one process per party, three swaps at once. Claim; refund with the buyer killed after its key images; seller killed by SIGKILL inside the funding call and started again. The counterparty chain is a shared directory | Claude Opus 5.6 | 2026-12-25 | DONE |
-<!--rows-->
+| 11 | Review of the whole diff. Funding and the counterparty lock need a node whose newest block is under one hour old. A peer message that changes nothing is answered without a write, and a claim or refund is merged into the stored record under the database lock | Claude Opus 5.6 | 2026-12-26 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -57,7 +57,13 @@ Assumptions:
 | Task 10: build, tests | PASS. `scripts/testnet-note-escrow.sh` ended in "PASS: claim, refund and crash": one funding per swap in the seller wallet, every funding and spend on both nodes, the buyer owns both claimed amounts | Claude Opus 5.6, 2026-12-25 |
 | Task 10: mutation | Caught. With a driver that forgets its saved intent, the same script fails: the seller wallet sent a second funding | Claude Opus 5.6, 2026-12-25 |
 | Task 10: not proven | No real counterparty chain or adapter; two loopback nodes on testnet timing | Claude Opus 5.6, 2026-12-25 |
-<!--gates-->
+| Rebase | Base moved to bd8cd57c during the work; rebased, only `CHANGELOG.agent.md` overlapped. `src/SwapDaemon` unchanged by the rebase, full build passes | Claude Opus 5.6, 2026-12-26 |
+| Task 11: mutation | 16 of 16 caught | Claude Opus 5.6, 2026-12-26 |
+| Build compiles | PASS. `cmake --build build -j4`, GCC, Ubuntu 24.04 | Claude Opus 5.6, 2026-12-26 |
+| Tests pass | PASS. `ctest -LE manual`: 122 of 122. `cargo test --release --locked` in `cross_curve_dleq`: 9 of 9 | Claude Opus 5.6, 2026-12-26 |
+| Guardian review | Whole diff read as hostile peer, careless operator and crash at any step. 2 findings, both fixed in task 11, none open | Claude Opus 5.6, 2026-12-26 |
+| Not proven | XMR leg, SOL and EVM gating, hash locks not proven to match T, and the counterparty adapters are outside this work. The 2% swap fee is not built | Claude Opus 5.6, 2026-12-26 |
+| All tasks done | YES. OKOC gates applied | Claude Opus 5.6, 2026-12-26 |
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25

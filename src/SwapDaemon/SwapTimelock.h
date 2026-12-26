@@ -23,6 +23,9 @@ constexpr uint32_t XFG_URGENT_CLAIM_BLOCKS = 12;
 constexpr uint32_t FUNDING_ATTEMPT_EXPIRY_BLOCKS = 180;
 // Time between initiating and locking that the automatic counterparty window leaves room for.
 constexpr uint64_t SWAP_SETUP_ALLOWANCE_SEC = 14400;
+// A node whose newest block is older than this is stalled or still syncing: an escrow it shows
+// as unspent may already be refunded.
+constexpr uint64_t MAX_TIP_AGE_SEC = DEFAULT_SAFETY_MARGIN_SEC;
 constexpr uint64_t MIN_XFG_WINDOW_BLOCKS = 180;
 constexpr uint64_t MIN_CLAIM_RUNWAY_MS = 3600ULL * 1000ULL;
 constexpr uint64_t MIN_CLAIM_RUNWAY_BLOCKS = 30;

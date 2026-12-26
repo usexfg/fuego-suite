@@ -32,6 +32,7 @@ namespace XfgSwap {
 struct NoteChainTip {
   uint32_t height = 0;
   uint8_t majorVersion = 0;
+  uint64_t blockTime = 0;
 };
 
 class NoteEscrowNode {
@@ -72,7 +73,9 @@ public:
   virtual ~NoteEscrowHost() = default;
   // Fails when the stored record changed since `sm` was loaded.
   virtual bool save(const SwapStateMachine& sm) = 0;
-  virtual bool load(const std::string& swapId, SwapStateMachine& sm) = 0;
+  // Applies `change` to the stored record with no other writer in between, then returns that record
+  // in `sm`. Fails when `change` refuses.
+  virtual bool update(SwapStateMachine& sm, const std::function<bool(SwapStateMachine&)>& change) = 0;
   // Signs with the swap key and delivers; a lost message is sent again on the next tick.
   virtual void send(const SwapParams& params, PeerMessage message) = 0;
   virtual bool parseAddress(const std::string& text, CryptoNote::AccountPublicAddress& address) = 0;

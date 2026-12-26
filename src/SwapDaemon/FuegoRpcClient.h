@@ -29,6 +29,7 @@ struct NodeInfo {
   uint64_t difficulty;
   uint64_t txCount;
   uint8_t blockMajorVersion;
+  uint64_t topBlockTime = 0;  // Unix seconds, 0 when the node does not report it
   std::string status;
 };
 

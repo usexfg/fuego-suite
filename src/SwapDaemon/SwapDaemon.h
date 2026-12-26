@@ -464,7 +464,9 @@ public:
   bool settleFunderFee(SwapStateMachine& sm, uint32_t height);
   bool noteDecoys(const NoteEscrowRecord& record, uint64_t amount, std::vector<RandomOutputEntry>& decoys);
   bool buildNoteRings(const NoteEscrowRecord& record, std::vector<SwapNoteRingMembers>& rings);
-  bool noteRingsStillOnChain(const NoteEscrowRecord& record);
+  enum class RingState { Sound, Unknown, Differs, Unusable };
+  RingState checkNoteRings(const NoteEscrowRecord& record, bool refundRound);
+  bool giveUpNoteSwap(SwapStateMachine& sm);
   bool noteRefundRingMoved(const NoteEscrowRecord& record);
   bool counterLockWentBack(const SwapParams& params);
   bool noteClaimBackedByTheChain(const SwapParams& params);

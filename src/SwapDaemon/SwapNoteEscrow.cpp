@@ -323,6 +323,7 @@ bool aggregateNoteNonces(const Crypto::SwapNoteNonce& ours, const Crypto::SwapNo
 
 bool ringMembersAreSound(const SwapNoteRingMembers& ring, const SwapNote& note, size_t minimumRingSize) {
   if (ring.keys.size() != ring.globalIndices.size() || ring.keys.size() < minimumRingSize) return false;
+  if (ring.keys.size() > CryptoNote::parameters::MAX_TX_MIXIN_SIZE + 1) return false;
   if (ring.realIndex >= ring.keys.size()) return false;
   for (size_t i = 1; i < ring.globalIndices.size(); ++i) {
     if (ring.globalIndices[i] <= ring.globalIndices[i - 1]) return false;

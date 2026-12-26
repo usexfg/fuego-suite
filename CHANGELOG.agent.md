@@ -9096,3 +9096,9 @@ Start date: 2026-12-24
 | G3 | End-to-end tests for money rules M1 to M7 on a test chain; one mutation each, all caught | Claude Sonnet 5.6 (Thread SE) | 2026-12-25 | DONE |
 | G5 | One claim is sent at once again (the draw counted fee notes); swap record fields start from zero | Claude Sonnet 5.6 (Thread SE) | 2026-12-25 | DONE |
 | G6 | Test for money rule M6 (the epoch counter takes the fee); M5 and M6 mutations caught | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
+
+## Note-split swap: review fixes, round 7
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| H1 | Both sides check every ring before signing and again before the counterparty lock and the counterparty claim: size up to the mixin limit, every member unlocked as the node reports it; a node that does not report it starts no swap | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |

@@ -151,6 +151,10 @@ namespace CryptoNote {
     virtual bool get_tx_outputs_gindexs(const Crypto::Hash &tx_id, std::vector<uint32_t> &indexs) override;
     virtual bool get_outs_for_amount(uint64_t amount, const std::vector<uint64_t>& indexes,
                                      std::vector<Crypto::PublicKey>& keys) override;
+    bool get_outs_with_unlock_state(uint64_t amount, const std::vector<uint64_t>& indexes,
+                                    std::vector<Crypto::PublicKey>& keys, std::vector<uint8_t>& unlocked) {
+      return m_blockchain.getOutsByAmountAndIndexes(amount, indexes, keys, &unlocked);
+    }
     Crypto::Hash get_tail_id();
     virtual bool get_random_outs_for_amounts(const COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_request &req, COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS_response &res) override;
     virtual bool get_random_commitment_outs_for_amount(uint64_t amount, uint64_t count, uint32_t maxHeight, uint32_t ringTerm, std::vector<COMMAND_RPC_GET_RANDOM_COMMITMENT_OUTPUTS_out_entry>& result) override;

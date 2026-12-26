@@ -93,6 +93,8 @@ struct SwapPayment {
 struct RandomOutputEntry {
   uint64_t globalIndex;
   Crypto::PublicKey outKey;
+  bool unlockKnown = false;
+  bool unlocked = false;
 };
 
 using DecoyDraw = std::function<bool(uint64_t count, std::vector<RandomOutputEntry>& offered)>;
@@ -206,6 +208,7 @@ public:
   // Lookup output keys at explicit per-amount global indexes (descriptor
   // verification for the shared swap ring). Returns false on RPC failure;
   // entries missing on-chain keep their globalIndex with a zeroed key.
+  bool reportsUnlockState();
   bool getOutputsAt(uint64_t amount, const std::vector<uint64_t>& indexes,
                     std::vector<RandomOutputEntry>& entries);
 

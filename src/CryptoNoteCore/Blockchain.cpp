@@ -2728,7 +2728,9 @@ bool CryptoNote::Blockchain::getOutputHeights(const std::vector<std::pair<uint64
 
 bool CryptoNote::Blockchain::getOutsByAmountAndIndexes(uint64_t amount,
                                                         const std::vector<uint64_t>& indexes,
-                                                        std::vector<Crypto::PublicKey>& keys) {
+                                                        std::vector<Crypto::PublicKey>& keys,
+                                                        std::vector<uint8_t>* unlocked) {
+  if (unlocked) unlocked->assign(indexes.size(), 0);
   keys.assign(indexes.size(), Crypto::PublicKey{});
   if (!m_indexManager.isReady()) return false;
   std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
@@ -2745,6 +2747,7 @@ bool CryptoNote::Blockchain::getOutsByAmountAndIndexes(uint64_t amount,
     const TransactionOutput& out = txEntry.tx.outputs[ref.second];
     if (out.target.type() != typeid(KeyOutput)) continue;
     keys[i] = ::boost::get<KeyOutput>(out.target).key;
+    if (unlocked) (*unlocked)[i] = is_tx_spendtime_unlocked(txEntry.tx.unlockTime) ? 1 : 0;
   }
   return true;
 }

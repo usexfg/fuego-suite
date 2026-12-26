@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "CryptoNoteConfig.h"
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
 #include "crypto/musig2.h"
@@ -100,7 +101,7 @@ enum class PeerMessageType : uint8_t {
 // versions cannot agree on the signed message and must not start a swap.
 constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 4;
 constexpr size_t MAX_NOTE_MESSAGE_ENTRIES = 64;
-constexpr size_t MAX_NOTE_RING_MEMBERS = 64;
+constexpr size_t MAX_NOTE_RING_MEMBERS = CryptoNote::parameters::MAX_TX_MIXIN_SIZE + 1;
 constexpr size_t MAX_NOTE_PAYOUT_ADDRESS = 256;
 
 struct MsgKeyExchange {

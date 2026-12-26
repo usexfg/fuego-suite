@@ -289,6 +289,18 @@ void testRingMembersMustCarryTheNoteAndBeSorted() {
   SwapNoteRingMembers ragged = honest;
   ragged.keys.pop_back();
   CHECK(!ringMembersAreSound(ragged, note, 2));
+
+  SwapNoteRingMembers largest;
+  for (uint32_t index = 0; index <= CryptoNote::parameters::MAX_TX_MIXIN_SIZE; ++index) {
+    largest.globalIndices.push_back(index);
+    largest.keys.push_back(index == 0 ? note.key : freshKey());
+  }
+  SwapNote first = note;
+  first.globalIndex = 0;
+  CHECK(ringMembersAreSound(largest, first, 3));
+  largest.globalIndices.push_back(CryptoNote::parameters::MAX_TX_MIXIN_SIZE + 1);
+  largest.keys.push_back(freshKey());
+  CHECK(!ringMembersAreSound(largest, first, 3));
 }
 
 void testPayoutPlanKeepsTheFeeAndTheOutputFloor() {

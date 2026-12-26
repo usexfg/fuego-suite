@@ -54,6 +54,7 @@ class WalletLegacy :
 public:
   WalletLegacy(const CryptoNote::Currency& currency, INode& node, Logging::ILogger& loggerGroup);
   virtual ~WalletLegacy();
+  friend struct WalletLegacyTestAccess;
 
   virtual void addObserver(IWalletLegacyObserver* observer) override;
   virtual void removeObserver(IWalletLegacyObserver* observer) override;

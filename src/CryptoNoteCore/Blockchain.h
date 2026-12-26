@@ -363,7 +363,8 @@ namespace CryptoNote {
     // Lookup output keys at explicit per-amount global indexes. keys is sized
     // to indexes.size(); entries with an invalid index are zeroed.
     bool getOutsByAmountAndIndexes(uint64_t amount, const std::vector<uint64_t>& indexes,
-                                   std::vector<Crypto::PublicKey>& keys);
+                                   std::vector<Crypto::PublicKey>& keys,
+                                   std::vector<uint8_t>* unlocked = nullptr);
     bool getBackwardBlocksSize(size_t from_height, std::vector<size_t>& sz, size_t count);
     bool getTransactionOutputGlobalIndexes(const Crypto::Hash& tx_id, std::vector<uint32_t>& indexs);
     bool get_out_by_msig_gindex(uint64_t amount, uint64_t gindex, MultisignatureOutput& out);

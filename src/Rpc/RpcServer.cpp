@@ -1103,7 +1103,8 @@ bool RpcServer::on_get_outputs_json(const COMMAND_RPC_GET_OUTPUTS_JSON::request&
   }
 
   std::vector<Crypto::PublicKey> keys;
-  if (!m_core.get_outs_for_amount(req.amount, req.indexes, keys)) {
+  std::vector<uint8_t> unlocked;
+  if (!m_core.get_outs_with_unlock_state(req.amount, req.indexes, keys, unlocked)) {
     return true;
   }
 
@@ -1112,6 +1113,7 @@ bool RpcServer::on_get_outputs_json(const COMMAND_RPC_GET_OUTPUTS_JSON::request&
     COMMAND_RPC_GET_OUTPUTS_JSON::out_entry entry;
     entry.global_index = req.indexes[i];
     entry.out_key = Common::podToHex(keys[i]);
+    entry.unlocked = unlocked[i] != 0;
     res.outs.push_back(std::move(entry));
   }
 

@@ -2665,10 +2665,12 @@ struct COMMAND_RPC_GET_OUTPUTS_JSON {
   struct out_entry {
     uint64_t global_index;
     std::string out_key;  // hex-encoded PublicKey; zeroed for unknown indexes
+    bool unlocked = false;
 
     void serialize(ISerializer& s) {
       KV_MEMBER(global_index)
       KV_MEMBER(out_key)
+      KV_MEMBER(unlocked)
     }
   };
 

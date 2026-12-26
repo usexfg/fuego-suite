@@ -3207,6 +3207,8 @@ bool SwapDaemon::revealXmrShare(SwapStateMachine& sm) {
 std::string SwapDaemon::newSwapRefusalFromNode() {
   uint32_t nextBlockHeight = 0;
   if (!m_rpc.getHeight(nextBlockHeight)) return "New swaps are refused: the node's chain height is unavailable";
+  if (!m_rpc.reportsUnlockState())
+    return "New swaps are refused: the node does not report whether outputs are locked; update it";
   return SwapTxBuilder::noteSplitSwapRefusal(m_currency, nextBlockHeight);
 }
 

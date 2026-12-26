@@ -788,6 +788,11 @@ bool FuegoRpcClient::getRandomOutputs(uint64_t amount, uint64_t count,
   }
 }
 
+bool FuegoRpcClient::reportsUnlockState() {
+  std::vector<RandomOutputEntry> entries;
+  return getOutputsAt(1, {0}, entries) && entries.size() == 1 && entries.front().unlockKnown;
+}
+
 bool FuegoRpcClient::getOutputsAt(uint64_t amount, const std::vector<uint64_t>& indexes,
                                   std::vector<RandomOutputEntry>& entries) {
   try {
@@ -816,6 +821,8 @@ bool FuegoRpcClient::getOutputsAt(uint64_t amount, const std::vector<uint64_t>& 
       RandomOutputEntry re;
       re.globalIndex = static_cast<uint64_t>(e("global_index").getInteger());
       Common::podFromHex(e("out_key").getString(), re.outKey);
+      re.unlockKnown = e.contains("unlocked");
+      re.unlocked = re.unlockKnown && e("unlocked").getBool();
       entries.push_back(re);
     }
     return true;

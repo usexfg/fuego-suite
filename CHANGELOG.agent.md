@@ -24,6 +24,7 @@ Assumptions:
 | 9 | Retired escrow funding removed: `fundEscrow`, `optimizeWallet`, `addJanusFillerAtChainTip` and the pre-v11 refusal `newSwapRefusal`. New swaps need node block version 11 or later. `initiate` and `accept` refuse XMR, amounts that do not split into swap notes and an empty peer endpoint. Only Bob needs XFG. An old record without an escrow id counts as unfunded; one with an id keeps the legacy claim, refund and lookup, is never funded, and a missing transaction is logged | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 10 | `scripts/testnet-note-escrow.sh` with `note_escrow_live` (ctest label manual): two testnet nodes, a seller and a buyer wallet, one process per party, three swaps at once. Claim; refund with the buyer killed after its key images; seller killed by SIGKILL inside the funding call and started again. The counterparty chain is a shared directory | Claude Opus 5.6 | 2026-12-25 | DONE |
 | 11 | Review of the whole diff. Funding and the counterparty lock need a node whose newest block is under one hour old. A peer message that changes nothing is answered without a write, and a claim or refund is merged into the stored record under the database lock | Claude Opus 5.6 | 2026-12-26 | DONE |
+| 12 | Link `libresolv` into the four new test targets that build a whole daemon; the macOS 15 job failed to link two of them | Claude Opus 5.6 | 2026-12-26 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -57,12 +58,14 @@ Assumptions:
 | Task 10: build, tests | PASS. `scripts/testnet-note-escrow.sh` ended in "PASS: claim, refund and crash": one funding per swap in the seller wallet, every funding and spend on both nodes, the buyer owns both claimed amounts | Claude Opus 5.6, 2026-12-25 |
 | Task 10: mutation | Caught. With a driver that forgets its saved intent, the same script fails: the seller wallet sent a second funding | Claude Opus 5.6, 2026-12-25 |
 | Task 10: not proven | No real counterparty chain or adapter; two loopback nodes on testnet timing | Claude Opus 5.6, 2026-12-25 |
-| Rebase | Base moved to bd8cd57c during the work; rebased, only `CHANGELOG.agent.md` overlapped. `src/SwapDaemon` unchanged by the rebase, full build passes | Claude Opus 5.6, 2026-12-26 |
+| Rebase | Base moved to bd8cd57c, then to bd377dde; rebased both times, only `CHANGELOG.agent.md` overlapped. The code diff is unchanged by the second rebase; full rebuild passes and `ctest -LE manual` gives 122 of 122 on bd377dde | Claude Opus 5.6, 2026-12-26 |
 | Task 11: mutation | 16 of 16 caught | Claude Opus 5.6, 2026-12-26 |
 | Build compiles | PASS. `cmake --build build -j4`, GCC, Ubuntu 24.04 | Claude Opus 5.6, 2026-12-26 |
 | Tests pass | PASS. `ctest -LE manual`: 122 of 122. `cargo test --release --locked` in `cross_curve_dleq`: 9 of 9 | Claude Opus 5.6, 2026-12-26 |
 | Guardian review | Whole diff read as hostile peer, careless operator and crash at any step. 2 findings, both fixed in task 11, none open | Claude Opus 5.6, 2026-12-26 |
 | Not proven | XMR leg, SOL and EVM gating, hash locks not proven to match T, and the counterparty adapters are outside this work. The 2% swap fee is not built | Claude Opus 5.6, 2026-12-26 |
+| Task 12: check | Every built test binary holding the DNS lookup was compared with the `-lresolv` list: 4 missing before, 0 after. The macOS link itself is proven only by the macOS CI jobs | Claude Opus 5.6, 2026-12-26 |
+| CI, not green | `Sanitizers` aborts in `core_tests` on an assert at `Blockchain.cpp:3016`. The base commit bd8cd57c fails the same way, and `src/CryptoNoteCore` is outside this work. `macOS` 15 and 26 got no GitHub runner in 7 tries, so the task 12 link fix is not proven there | Claude Opus 5.6, 2026-12-26 |
 | All tasks done | YES. OKOC gates applied | Claude Opus 5.6, 2026-12-26 |
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

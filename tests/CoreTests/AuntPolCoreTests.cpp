@@ -6075,6 +6075,7 @@ void testRejectedEpochBoundaryBlockLeavesNoSnapshot() {
 // A coinbase basket vote counts from the first v11 block. Testnet epochs are 10
 // blocks with a quorum of 4; v11 here starts at height 35, inside epoch [30,40).
 constexpr uint32_t FCI_TEST_FIRST_V11 = 35;
+// A price moves at most 10% per epoch, so doubling it takes eight voting epochs.
 
 const std::function<void(CurrencyBuilder&)> fciTestSchedule = [](CurrencyBuilder& builder) {
   builder.testnet(true);
@@ -6117,7 +6118,7 @@ void testFciVotesBeforeV11AreNotCounted() {
   TEST(state.indexCents == parameters::FCI_INDEX_SCALE);
   TEST(state.medianPrices == untouched.medianPrices);
   TEST(t.chain.currentHearthState().fciIndexCents == parameters::FCI_INDEX_SCALE);
-  TEST(mineVotingUpTo(t, miner, 51, 2));
+  TEST(mineVotingUpTo(t, miner, 121, 2));
   TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
 }
 
@@ -6126,16 +6127,16 @@ void testFciReorgAcrossTheV11Switch() {
   TEST(t.ok);
   const AccountPublicAddress miner = newMinerAddress();
   TEST(mineVotingUpTo(t, miner, FCI_TEST_FIRST_V11, 3));
-  TEST(mineVotingUpTo(t, miner, 42, 2));
+  TEST(mineVotingUpTo(t, miner, 112, 2));
   const auto before = VaultCoreTestAccess::fciState(t.chain);
   const HearthState hearthBefore = t.chain.currentHearthState();
   TEST(before.indexCents == 2 * parameters::FCI_INDEX_SCALE);
 
   std::vector<Block> mined;
-  for (uint32_t h = 1; h < 42; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
+  for (uint32_t h = 1; h < 112; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
 
   while (t.chain.getCurrentBlockchainHeight() > 32) VaultCoreTestAccess::disconnectBlock(t.chain);
-  for (uint32_t h = 32; h < 42; ++h) TEST(mineAndConnect(t, mined[h - 1]));
+  for (uint32_t h = 32; h < 112; ++h) TEST(mineAndConnect(t, mined[h - 1]));
   TEST(t.chain.currentHearthState() == hearthBefore);
   TEST(VaultCoreTestAccess::fciState(t.chain).medianPrices == before.medianPrices);
 
@@ -6154,9 +6155,9 @@ void testFciRollbackOfALegacyBlockLeavesTheVotes() {
   TEST(t.ok);
   const AccountPublicAddress miner = newMinerAddress();
   TEST(mineVotingUpTo(t, miner, 40, 0));
-  TEST(mineVotingUpTo(t, miner, 44, 2));
+  TEST(mineVotingUpTo(t, miner, 114, 2));
   VaultCoreTestAccess::rollbackTipVoteAs(t.chain, BLOCK_MAJOR_VERSION_10);
-  TEST(mineVotingUpTo(t, miner, 51, 0));
+  TEST(mineVotingUpTo(t, miner, 121, 0));
   TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
 }
 

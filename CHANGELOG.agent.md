@@ -9095,3 +9095,4 @@ Start date: 2026-12-24
 | G2 | Fee notes in the session, record and daemon; fee transaction sent after completion; batching, fee proof and prepayment removed; peer protocol 4 | Claude Sonnet 5.6 (Thread SE) | 2026-12-25 | DONE |
 | G3 | End-to-end tests for money rules M1 to M7 on a test chain; one mutation each, all caught | Claude Sonnet 5.6 (Thread SE) | 2026-12-25 | DONE |
 | G5 | One claim is sent at once again (the draw counted fee notes); swap record fields start from zero | Claude Sonnet 5.6 (Thread SE) | 2026-12-25 | DONE |
+| G6 | Test for money rule M6 (the epoch counter takes the fee); M5 and M6 mutations caught | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |

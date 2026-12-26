@@ -3168,6 +3168,30 @@ TEST_F(SwapNoteScenario, M5AnotherSizeIsCreditedExactly) {
   EXPECT_EQ(collected + kOtherSwapAmount / 50, feesCollected());
 }
 
+TEST_F(SwapNoteScenario, M6TheEpochCounterTakesTheFeeAsAnyFeePayment) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'c');
+  createSwap(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_CTR_LOCKED; }, 80))
+      << describe(swapId);
+  const Crypto::SecretKey secret = record(bob, swapId).params().adaptorSecret;
+  const Transaction fee = feeTransactionFrom(bob, swapId, &secret);
+  EXPECT_TRUE(fee.outputs.empty());
+  while (height() % parameters::TESTNET_EPOCH_DURATION_BLOCKS != 2) mine(1);
+  const auto epochFees = [&] { return core_().get_blockchain_storage().getCurrentEpochAuntPolFees(); };
+  const uint64_t open = epochFees();
+  const uint64_t closed = feesCollected();
+  ASSERT_TRUE(submit(fee));
+  ASSERT_TRUE(waitFor([&] {
+    mine(1);
+    return epochFees() != open;
+  }));
+  EXPECT_EQ(open + swapProtocolFee(kSwapAmount), epochFees());
+  mine(parameters::TESTNET_EPOCH_DURATION_BLOCKS);
+  EXPECT_EQ(closed + open + swapProtocolFee(kSwapAmount), feesCollected());
+}
+
 TEST_F(SwapNoteScenario, M7TheBuyerSendsTheFeeAloneAndStaysOpenUntilItIsDeep) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

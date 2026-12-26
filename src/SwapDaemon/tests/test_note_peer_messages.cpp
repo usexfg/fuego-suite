@@ -69,7 +69,7 @@ static PeerMessage noteMessage(PeerMessageType type, size_t count) {
       case PeerMessageType::NOTE_RINGS: {
         std::vector<uint32_t> indices;
         std::vector<Crypto::PublicKey> keys;
-        for (uint32_t m = 0; m < 3 + i; ++m) {
+        for (uint32_t m = 0; m < 3 + i % 8; ++m) {
           indices.push_back(10 * m + 1);
           keys.push_back(randomKey());
         }

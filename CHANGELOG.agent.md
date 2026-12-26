@@ -9213,6 +9213,7 @@ Start date: 2026-12-24
 | H2 | A claim or cooperative refund signed again with other ring members gets other output keys | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
 | H3 | Remove the unused fee search from the node and client; bound the list of superseded refunds; correct the fee-note sentence in the fees and timeouts page; the reorged-fee test fails on a shallow fee by itself | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
 | H4 | A refund leaves out a funding that is no longer on the chain, so the rest still comes back; tests for a lost, a mispriced and a misaddressed fee funding | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
+| H5 | The peer message test built rings above the mixin limit | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
 
 ## Skill: hearth-notes
 

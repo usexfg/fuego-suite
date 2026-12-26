@@ -2536,6 +2536,93 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
     bool killedAfterSecret[2] = {false, false};
     int feeWindowKills = 0;
     bool done = false;
+    const auto began = std::chrono::steady_clock::now();
+    auto changed = began;
+    auto mined = began;
+    while (!done && std::chrono::steady_clock::now() - began < std::chrono::minutes(9)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      for (int i = 0; i < 2; ++i) {
+        const size_t known = seen[i].size();
+        const std::set<std::string> now = reached(*parties[i]);
+        seen[i].insert(now.begin(), now.end());
+        if (seen[i].size() == known) continue;
+        changed = std::chrono::steady_clock::now();
+        if (--stepsLeft[i] > 0) continue;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayBeforeKill(random)));
+        killProcess(children[i]);
+        children[i] = spawn(*parties[i]);
+        stepsLeft[i] = stepsBeforeKill(random);
+        ++kills;
+      }
+      for (int i = 0; i < 2; ++i) {
+        if (killedAfterSecret[i] || stored(*parties[i]).currentState() != SwapState::ADAPTOR_SECRET_REVEALED) continue;
+        killedAfterSecret[i] = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delayBeforeKill(random)));
+        killProcess(children[i]);
+        children[i] = spawn(*parties[i]);
+        ++kills;
+        if (feesCollected() == collected) ++feeWindowKills;
+      }
+      const auto time = std::chrono::steady_clock::now();
+      const SwapStateMachine buyer = stored(alice);
+      const uint64_t headroom = buyer.params().ctrLockTxId.empty() ? 100 : 40;
+      const bool waitingForABlock = core_().get_pool_transactions_count() > 0;
+      const bool quiet = time - changed > std::chrono::seconds(2);
+      if ((waitingForABlock && time - mined > std::chrono::seconds(quiet ? 2 : 10)) ||
+          (height() + headroom < buyer.params().xfgTimeoutHeight &&
+           time - mined > std::chrono::seconds(quiet ? 4 : 20))) {
+        mine(1);
+        mined = time;
+      }
+      done = stored(alice).currentState() == SwapState::ADAPTOR_XFG_SPENT &&
+             stored(bob).currentState() == SwapState::ADAPTOR_XFG_SPENT;
+      for (int i = 0; i < 2 && !done; ++i) {
+        waited[i] = waiting(*parties[i]) ? waited[i] + 1 : 0;
+        if (waited[i] < 150) continue;
+        waited[i] = 0;
+        killProcess(children[i]);
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        Party& party = *parties[i];
+        startDaemon(party);
+        SwapDaemonTestAccess::registerChain(*party.daemon, SwapPair::ETH, std::make_unique<ScriptedClient>(chain));
+        chain.file = chainFile;
+        const SwapParams params = stored(party).params();
+        const size_t sent = bob.wallet->wallet.getTransactionCount() - sentBefore;
+        const size_t recorded = (params.escrowTxHash == Crypto::Hash{} ? 0u : 1u) +
+                                (params.noteEscrow.feeFundingTxHash == Crypto::Hash{} ? 0u : 1u);
+        if (params.role == SwapRole::ALICE) {
+          if (std::get<1>(readChain()).count("lock" + swapId)) {
+            EXPECT_EQ("", party.daemon->recordLock(swapId, "lock" + swapId));
+          } else {
+            EXPECT_TRUE(party.daemon->clearPaymentIntent(swapId));
+          }
+          ++operatorSteps;
+        } else if (sent == recorded) {
+          EXPECT_TRUE(party.daemon->clearPaymentIntent(swapId));
+          ++operatorSteps;
+        }
+        chain.file.clear();
+        SwapDaemonTestAccess::silence(*party.daemon);
+        party.daemon.reset();
+        children[i] = spawn(party);
+      }
+    }
+    for (int i = 0; i < 2; ++i) {
+      killProcess(children[i]);
+      children[i] = -1;
+    }
+    std::cout << "[ seed " << seed << " ] kills " << kills << ", operator steps " << operatorSteps
+              << ", kills between the secret and the fee " << feeWindowKills << std::endl;
+    ASSERT_TRUE(done) << "alice " << swapStateToString(stored(alice).currentState()) << ", bob "
+                      << swapStateToString(stored(bob).currentState()) << "; see " << dataDir;
+    EXPECT_GT(kills, 5);
+    EXPECT_GT(feeWindowKills, 0);
+
+    const auto counter = readChain();
+    EXPECT_EQ(seed, std::get<0>(counter)) << "counterparty locks sent";
+    ASSERT_EQ(1u, std::get<1>(counter).count("lock" + swapId));
+    EXPECT_TRUE(std::get<1>(counter).at("lock" + swapId).claimed);
+    mine(20);
     ASSERT_TRUE(waitFor([&] {
       return bob.wallet->wallet.pendingBalance() == 0 && alice.wallet->wallet.pendingBalance() == 0 &&
              alice.wallet->wallet.actualBalance() > claimerBefore;

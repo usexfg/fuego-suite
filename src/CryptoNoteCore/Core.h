@@ -28,6 +28,7 @@
 #include "Blockchain.h"
 #include "IMinerHandler.h"
 #include "MinerConfig.h"
+#include "FciVoteSource.h"
 #include "ICore.h"
 #include "ICoreObserver.h"
 #include "../Common/ObserverManager.h"
@@ -104,6 +105,8 @@ namespace CryptoNote {
      virtual bool removeMessageQueue(MessageQueue<BlockchainMessage>& messageQueue) override;
 
      virtual std::time_t getStartTime() const;
+     bool setFciPrices(const std::vector<std::string>& args, std::string& message);
+     std::string describeFciVote();
      uint8_t getCurrentBlockMajorVersion() override;
      uint32_t get_current_blockchain_height();
      bool have_block(const Crypto::Hash& id) override;
@@ -365,6 +368,7 @@ namespace CryptoNote {
     SwapOfferRelay* m_swapRelay = nullptr;
     CdOfferRelay* m_cdRelay = nullptr;
     std::unique_ptr<miner> m_miner;
+    std::unique_ptr<FciVoteSource> m_fciVoteSource;
     std::string m_config_folder;
     cryptonote_protocol_stub m_protocol_stub;
     friend class tx_validate_inputs;

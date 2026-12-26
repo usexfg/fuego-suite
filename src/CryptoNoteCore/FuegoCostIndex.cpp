@@ -17,7 +17,8 @@ constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> BASELINES = {
     parameters::FCI_BASELINE_BREAD,
     parameters::FCI_BASELINE_EGGS,
     parameters::FCI_BASELINE_GAS,
-    parameters::FCI_BASELINE_RICE};
+    parameters::FCI_BASELINE_RICE,
+    parameters::FCI_BASELINE_BEEF};
 
 constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> WEIGHTS = {
     parameters::FCI_WEIGHT_POWER,
@@ -25,22 +26,47 @@ constexpr std::array<uint32_t, FuegoCostIndex::COMMODITY_COUNT> WEIGHTS = {
     parameters::FCI_WEIGHT_BREAD,
     parameters::FCI_WEIGHT_EGGS,
     parameters::FCI_WEIGHT_GAS,
-    parameters::FCI_WEIGHT_RICE};
+    parameters::FCI_WEIGHT_RICE,
+    parameters::FCI_WEIGHT_BEEF};
+
+constexpr bool baselinesFitTwelveBits() {
+  for (size_t i = 0; i < BASELINES.size(); ++i)
+    if (BASELINES[i] == 0 || BASELINES[i] >= (1u << 12)) return false;
+  return true;
+}
+
+// Seven 12-bit baselines: denominator < 2^84, denominator / baseline < 2^72.
+// Weights total 100 < 2^7, so the numerator is < 2^111 at UINT32_MAX prices,
+// < 2^119 times the reference; the doubled remainder stays < 2^92.
+static_assert(FuegoCostIndex::COMMODITY_COUNT == 7 && baselinesFitTwelveBits() &&
+                  parameters::FCI_HEARTHSTONE_INITIAL_CENTS < (1u << 8) &&
+                  parameters::FCI_INDEX_SCALE < (1u << 7),
+              "FCI exact arithmetic must fit 128 bits");
+
+uint64_t roundHalfUp(uint128_t numerator, uint128_t denominator) {
+  const uint128_t quotient = numerator / denominator;
+  const uint128_t remainder = numerator - quotient * denominator;
+  return static_cast<uint64_t>(quotient) + (remainder * 2 >= denominator ? 1 : 0);
+}
 
 constexpr uint8_t ALL_COMMODITIES_MASK =
     (1u << FuegoCostIndex::COMMODITY_COUNT) - 1u;
 
 static_assert(parameters::FCI_WEIGHT_POWER + parameters::FCI_WEIGHT_GAS +
                   parameters::FCI_WEIGHT_RICE + parameters::FCI_WEIGHT_MILK +
-                  parameters::FCI_WEIGHT_BREAD + parameters::FCI_WEIGHT_EGGS == 100,
+                  parameters::FCI_WEIGHT_BREAD + parameters::FCI_WEIGHT_EGGS +
+                  parameters::FCI_WEIGHT_BEEF == 100,
               "FCI weights must total 100");
+static_assert(parameters::FCI_INDEX_SCALE == 100,
+              "FCI index par must equal the weight total");
 static_assert(parameters::FCI_EPOCHS_PER_QUARTER > 0,
               "FCI quarter must include at least one epoch");
-static_assert(parameters::FCI_MIN_FRESH_QUORUM > 0 &&
-                  parameters::FCI_MIN_FRESH_QUORUM <= FuegoCostIndex::COMMODITY_COUNT,
-              "FCI fresh-quorum threshold must be within the basket size");
-static_assert(parameters::FCI_MIN_FRESH_QUORUM < FuegoCostIndex::COMMODITY_COUNT,
-              "A unanimous fresh-quorum gate reintroduces the all_of rule");
+static_assert(parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS > 0 &&
+                  parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS < 10000,
+              "FCI epoch price move must be between 0 and 100%");
+constexpr uint64_t BPS = 10000;
+constexpr uint8_t ENERGY_MASK = (1u << 0) | (1u << 4);
+constexpr uint8_t FOOD_MASK = ALL_COMMODITIES_MASK & ~ENERGY_MASK;
 
 }
 
@@ -86,7 +112,7 @@ bool FuegoCostIndex::decodeVote(const std::vector<uint8_t>& extra,
 
   presentMask = basket->present_mask;
   values = {basket->power, basket->milk, basket->bread, basket->eggs,
-            basket->gas, basket->rice};
+            basket->gas, basket->rice, basket->beef};
   for (size_t i = 0; i < COMMODITY_COUNT; ++i) {
     if ((presentMask & (1u << i)) != 0 && values[i] == 0) return false;
   }
@@ -131,27 +157,46 @@ uint32_t FuegoCostIndex::trimmedMedian(std::vector<uint32_t> values) {
   return values[middle - 1] + (values[middle] - values[middle - 1]) / 2;
 }
 
-uint64_t FuegoCostIndex::calculateIndexCents() const {
-  // Each category contributes price/baseline, so the unit of a vote cancels
-  // against the unit of its baseline. That is what lets power sit on a
-  // milli-USD grid while the other five sit on a cent grid without the index
-  // needing to know the difference.
-  uint128_t weightedIndex = 0;
-  for (size_t i = 0; i < COMMODITY_COUNT; ++i) {
-    weightedIndex += (uint128_t(m_medianPrices[i]) * WEIGHTS[i] *
-                      parameters::FCI_INDEX_SCALE) /
-                     BASELINES[i];
-  }
-  return static_cast<uint64_t>(weightedIndex / 100);
+uint32_t FuegoCostIndex::highestNextPrice(uint32_t price) {
+  const uint64_t step = std::max<uint64_t>(
+      1, uint64_t(price) * parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS / BPS);
+  return static_cast<uint32_t>(std::min<uint64_t>(
+      std::numeric_limits<uint32_t>::max(), price + step));
 }
 
-size_t FuegoCostIndex::freshQuorumsInQuarter(uint64_t completedEpochs) const {
+// Divides by 1 + limit, not multiplies by 1 - limit, so that every move can be
+// undone in full by the next epoch.
+uint32_t FuegoCostIndex::lowestNextPrice(uint32_t price) {
+  if (price <= 1) return 1;
+  const uint64_t divisor = BPS + parameters::FCI_MAX_EPOCH_PRICE_MOVE_BPS;
+  const uint64_t divided = (uint64_t(price) * BPS + divisor - 1) / divisor;
+  return static_cast<uint32_t>(std::max<uint64_t>(
+      1, std::min<uint64_t>(price - 1, divided)));
+}
+
+FuegoCostIndex::Fraction FuegoCostIndex::exactIndex() const {
+  // Each category contributes price/baseline, so the unit of a vote cancels
+  // against the unit of its baseline. That is what lets power sit on a
+  // milli-USD grid while the other six sit on a cent grid without the index
+  // needing to know the difference.
+  Fraction index{0, 1};
+  for (size_t i = 0; i < COMMODITY_COUNT; ++i)
+    index.denominator = index.denominator * BASELINES[i];
+  for (size_t i = 0; i < COMMODITY_COUNT; ++i) {
+    index.numerator += uint128_t(m_medianPrices[i]) * WEIGHTS[i] *
+                       (index.denominator / BASELINES[i]);
+  }
+  return index;
+}
+
+uint8_t FuegoCostIndex::freshMaskInQuarter(uint64_t completedEpochs) const {
   if (completedEpochs < parameters::FCI_EPOCHS_PER_QUARTER) return 0;
   const uint64_t windowFloor =
       completedEpochs - parameters::FCI_EPOCHS_PER_QUARTER;
-  return static_cast<size_t>(std::count_if(
-      m_lastQuorumEpochs.begin(), m_lastQuorumEpochs.end(),
-      [windowFloor](uint64_t quorumEpoch) { return quorumEpoch > windowFloor; }));
+  uint8_t fresh = 0;
+  for (size_t i = 0; i < COMMODITY_COUNT; ++i)
+    if (m_lastQuorumEpochs[i] > windowFloor) fresh |= static_cast<uint8_t>(1u << i);
+  return fresh;
 }
 
 void FuegoCostIndex::clearEpochVotes() {
@@ -170,12 +215,16 @@ FuegoCostIndex::EpochTally FuegoCostIndex::closeEpoch(
         ? std::numeric_limits<uint32_t>::max()
         : static_cast<uint32_t>(count);
     if (count >= quorum && quorum > 0) {
-      m_medianPrices[i] = trimmedMedian(m_epochVotes[i]);
+      const uint32_t accepted = m_medianPrices[i];
+      m_medianPrices[i] = std::max(
+          lowestNextPrice(accepted),
+          std::min(highestNextPrice(accepted), trimmedMedian(m_epochVotes[i])));
       m_lastQuorumEpochs[i] = completedEpochs;
     }
   }
 
-  m_indexCents = calculateIndexCents();
+  const Fraction index = exactIndex();
+  m_indexCents = roundHalfUp(index.numerator, index.denominator);
   tally.referenceUpdated = false;
 
   const bool quarterBoundary =
@@ -183,16 +232,11 @@ FuegoCostIndex::EpochTally FuegoCostIndex::closeEpoch(
       completedEpochs % parameters::FCI_EPOCHS_PER_QUARTER == 0 &&
       blockMajorVersion >= BLOCK_MAJOR_VERSION_12;
 
-  // The basket only re-bases when enough categories were actually re-priced
-  // inside the trailing quarter. Categories carried forward at their previous
-  // median are excluded from the count, so a thin quarter cannot drag the
-  // reference on stale data.
-  if (quarterBoundary &&
-      freshQuorumsInQuarter(completedEpochs) >=
-          parameters::FCI_MIN_FRESH_QUORUM) {
-    const uint64_t targetReference = static_cast<uint64_t>(
-        (uint128_t(parameters::FCI_HEARTHSTONE_INITIAL_CENTS) * m_indexCents) /
-        parameters::FCI_INDEX_SCALE);
+  const uint8_t fresh = freshMaskInQuarter(completedEpochs);
+  if (quarterBoundary && (fresh & ENERGY_MASK) != 0 && (fresh & FOOD_MASK) != 0) {
+    const uint64_t targetReference = roundHalfUp(
+        uint128_t(parameters::FCI_HEARTHSTONE_INITIAL_CENTS) * index.numerator,
+        index.denominator * parameters::FCI_INDEX_SCALE);
     const uint64_t maxChange = static_cast<uint64_t>(
         (uint128_t(m_hearthstoneCents) *
          parameters::FCI_MAX_QUARTERLY_DRIFT_BPS) /

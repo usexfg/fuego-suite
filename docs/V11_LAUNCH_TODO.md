@@ -14,6 +14,7 @@ Before: v11 after 30, the 72-block bootstrap ended at 102 and v12 started after 
 - Relaunch: every testnet node, the four seeds included, deletes its `testnet_*` blockchain, index, cache and pool files before starting the new binary. Testnet peers come only from command-line options (`SEED_NODES_TESTNET` is not used by the node), so each operator's peers must run the new binary.
 - `testnetd` uses the same `testnet(true)` schedule.
 - FCI under v11 (owner decision 2026-11-25): votes are recorded and every step runs except the hearthstone re-base and DIGM rewards to FCI-voting blocks, both reserved for v12. The code matches (`FuegoCostIndex.cpp`, re-base gated on `BLOCK_MAJOR_VERSION_12`; no DIGM vote reward exists yet). Docs corrected: `RELEASE_NOTES_V11.md`, `fuego-cost-index.mdx`, `what-is-heat.mdx`, `AGENTS.md`.
+- The starting prices, weights, the 10% per-epoch price limit and the reference are consensus values: every block header from v11 carries the index and the hearthstone, so changing any of them after 1.11.00 is a hard fork. A testnet chain that has votes made under the old starting prices, or before the 10% per-epoch price limit, must be wiped.
 
 ### 2. Live testnet pass at v11 rules, both wallets
 SimpleWallet and walletd, each step mined and checked against node state (`/heat_metrics`, `/amm_pool_info`, `/get_limit_orders`, `/get_public_audit`):
@@ -21,7 +22,7 @@ SimpleWallet and walletd, each step mined and checked against node state (`/heat
 - LP add and LP remove.
 - Limit orders, both sides: auction fills against another wallet and the pool band, backstop fills, stop, withdraw, auto-withdraw.
 - Alias registration (re-mint burn), `dev_donate`, the quarterly re-mint coinbase output.
-- FCI basket votes and a quarterly re-base.
+- FCI basket votes and the index (the quarterly re-base starts at v12).
 - AuntPoL epoch work.
 - funsa subaddress send and receive.
 
@@ -36,6 +37,8 @@ Two sends started close together could select the same XFG input: inputs were ch
 
 ### 6. Release documents
 Correct `docs/releasenotes/RELEASE_NOTES_V11.md` (testnet v11 height is 30, not 25; the fixes in PR #83) and replace `docs/RELEASE_READINESS_CHECK.md`'s verdict with evidence from items 2–4.
+
+FCI starting prices and the $1.58 reference are both dated late 2026. Before 1.11.00 is final, confirm neither was re-dated without the other.
 
 ### 7. CI
 All jobs on PR #83 green, including sanitizers, macOS and Windows. `master` CI does not compile (boost::get static assertion in `Blockchain.cpp`, fixed on this branch), so tests on `master` have not run since that break. First run on PR #83: Mintlify parse error in `docs/PQ-MIGRATION-PLAN.md` and 5 stale `commitment_owner_bound_tests` cases, both fixed (2026-11-19). Sanitizers, macOS (15, 26), Windows and the transport gates passed on db891918.

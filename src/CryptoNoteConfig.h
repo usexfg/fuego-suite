@@ -217,9 +217,9 @@ const uint64_t HEARTH_MAX_BLOCK_PRICE_MOVE_PCT = 100;
 
 // ─── Fuego Cost Index (FCI) — on-chain miner inflation oracle ────────────
 // Miners embed TX_EXTRA_MINER_BASKET_VOTE (0x38) in their coinbase.
-// All prices are integer cents (399 = $3.99). FX conversion is client-side
-// only; consensus never touches floats, and the miner rounds to the nearest
-// cent before sealing the vote.
+// Votes are integers in US cents (399 = $3.99), power in milli-USD. The chain
+// never fetches prices or converts currency; the daemon does both sides of a
+// conversion and rounds once before sealing the vote.
 //
 // Quorum: 39% of epoch blocks must carry a vote for a category to update.
 // Absent quorum → that commodity carries its previous epoch median forward.
@@ -227,10 +227,9 @@ const uint64_t HEARTH_MAX_BLOCK_PRICE_MOVE_PCT = 100;
 // Trimmed median: 25% of extremes discarded per category before median.
 // This filters structural urban/rural price differentials automatically.
 //
-// Quarterly gate: the Hearthstone reference only re-bases when at least
-// FCI_MIN_FRESH_QUORUM of the basket categories cleared quorum inside the
-// trailing quarter. A basket carried forward by stale medians cannot move
-// the reference.
+// Quarterly gate: the Hearthstone reference only re-bases when power or gas AND
+// one of milk, bread, eggs, rice or beef cleared quorum inside the trailing
+// quarter. A category without quorum keeps its last median at full weight.
 //
 // Phase 1: payouts disabled. All on-chain votes permanently recorded
 //          for auditable back-pay when Phase 2 (DIGM) activates.
@@ -242,23 +241,25 @@ const uint64_t FCI_INDEX_SCALE = 100ULL;    // index par is 100 cents
 const uint64_t FCI_HEARTHSTONE_INITIAL_CENTS = 158ULL; // $1.58 launch reference
 
 // Commodity basket — Day-0 USD baselines, in the integer units the vote
-// carries. Five categories are cents per natural retail unit (399 = $3.99).
+// carries. Six categories are cents per natural retail unit (399 = $3.99).
 // Power is milli-USD per kWh (788 = $0.788/kWh): electricity is quoted to
 // three decimals everywhere, and one cent is a 5% step at US prices — far too
 // coarse for a category carrying 30% of the index.
 //
-//   Power: 1 kWh electric     $0.12    → 120   milli-USD/kWh
-//   Gas:   1 gallon petrol    $3.50    → 350   cents/gallon
-//   Milk:  1 gallon whole     $3.90    → 390   cents/gallon
-//   Bread: 1 kg loaf          $2.50    → 250   cents/kg
-//   Eggs:  1 dozen large      $3.00    → 300   cents/dozen
-//   Rice:  1 kg uncooked      $2.50    → 250   cents/kg
-const uint32_t FCI_BASELINE_POWER = 120U; // milli-USD per kWh
-const uint32_t FCI_BASELINE_GAS = 350U;   // cents per gallon
-const uint32_t FCI_BASELINE_MILK = 390U;  // cents per gallon
-const uint32_t FCI_BASELINE_BREAD = 250U; // cents per kg loaf
-const uint32_t FCI_BASELINE_EGGS = 300U;  // cents per dozen
-const uint32_t FCI_BASELINE_RICE = 250U;  // cents per kg uncooked
+//   Power: 1 kWh electric     $0.194   → 194   milli-USD/kWh
+//   Gas:   1 gallon petrol    $4.11    → 411   cents/gallon
+//   Milk:  1 gallon whole     $4.19    → 419   cents/gallon
+//   Bread: 1 kg loaf          $4.13    → 413   cents/kg
+//   Eggs:  1 dozen large A    $2.30    → 230   cents/dozen
+//   Beef:  1 kg sirloin       $30.72   → 3072  cents/kg
+//   Rice:  1 kg uncooked      $2.46    → 246   cents/kg
+const uint32_t FCI_BASELINE_POWER = 194U; // milli-USD per kWh
+const uint32_t FCI_BASELINE_GAS = 411U;   // cents per gallon
+const uint32_t FCI_BASELINE_MILK = 419U;  // cents per gallon
+const uint32_t FCI_BASELINE_BREAD = 413U; // cents per kg loaf
+const uint32_t FCI_BASELINE_EGGS = 230U;  // cents per dozen
+const uint32_t FCI_BASELINE_RICE = 246U;  // cents per kg uncooked
+const uint32_t FCI_BASELINE_BEEF = 3072U; // cents per kg sirloin
 
 // Composite weights (must sum to 100)
 const uint32_t FCI_WEIGHT_POWER = 30; // 30% — electricity
@@ -266,14 +267,13 @@ const uint32_t FCI_WEIGHT_GAS = 25;   // 25% — gasoline/gallon
 const uint32_t FCI_WEIGHT_RICE = 15;  // 15% — rice/kg (staple)
 const uint32_t FCI_WEIGHT_MILK = 10;  // 10% — milk/gallon
 const uint32_t FCI_WEIGHT_BREAD = 10; // 10% — bread/kg
-const uint32_t FCI_WEIGHT_EGGS = 10;  // 10% — eggs/dozen
-
-// Categories that must have cleared quorum inside the trailing quarter
-// before a quarterly re-base is allowed. 3 of 6.
-const uint32_t FCI_MIN_FRESH_QUORUM = 3;
+const uint32_t FCI_WEIGHT_EGGS = 5;   // 5% eggs/dozen
+const uint32_t FCI_WEIGHT_BEEF = 5;   // 5% sirloin/kg
 
 // A quarterly peg update can move at most 5.04% of the current reference.
 const uint32_t FCI_MAX_QUARTERLY_DRIFT_BPS = 504;
+// An item's accepted price moves at most this far toward the voted median per epoch.
+const uint32_t FCI_MAX_EPOCH_PRICE_MOVE_BPS = 1000;
 
 // Phase 1: payouts disabled. Phase 2 will set this true and allocate DIGM.
 const bool FCI_PAYOUTS_ENABLED = false;

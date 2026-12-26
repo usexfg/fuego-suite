@@ -61,6 +61,8 @@ DaemonCommandsHandler::DaemonCommandsHandler(CryptoNote::core& core, CryptoNote:
   m_consoleHandler.setHandler("print_ban", boost::bind(&DaemonCommandsHandler::print_ban, this, boost::arg<1>()), "Print banned nodes");
   m_consoleHandler.setHandler("ban", boost::bind(&DaemonCommandsHandler::ban, this, boost::arg<1>()), "Ban a given <IP> for a given amount of <seconds>, ban <IP> [<seconds>]");
   m_consoleHandler.setHandler("unban", boost::bind(&DaemonCommandsHandler::unban, this, boost::arg<1>()), "Unban a given <IP>, unban <IP>");
+  m_consoleHandler.setHandler("set_fci", boost::bind(&DaemonCommandsHandler::set_fci, this, boost::arg<1>()), "Enter your prices for the basket vote, set_fci power=<USD/kWh> milk=<USD/gal> ... (also gas, bread, eggs, rice, beef, <item>_start, usd_rate, usd_rate_start)");
+  m_consoleHandler.setHandler("show_fci", boost::bind(&DaemonCommandsHandler::show_fci, this, boost::arg<1>()), "Show what your blocks vote for each basket item");
   m_consoleHandler.setHandler("getburnedxfg", boost::bind(&DaemonCommandsHandler::get_burned_xfg, this, boost::arg<1>()), "Get total burned XFG amount");
 }
 
@@ -515,5 +517,17 @@ bool DaemonCommandsHandler::unban(const std::vector<std::string>& args)
 bool DaemonCommandsHandler::get_burned_xfg(const std::vector<std::string>& args) {
   uint64_t burnedXFG = m_core.currency().getEternalFlame();
   std::cout << "Total burned XFG: " << m_core.currency().formatAmount(burnedXFG) << " XFG" << std::endl;
+  return true;
+}
+
+bool DaemonCommandsHandler::set_fci(const std::vector<std::string>& args) {
+  std::string message;
+  m_core.setFciPrices(args, message);
+  std::cout << message << std::endl;
+  return true;
+}
+
+bool DaemonCommandsHandler::show_fci(const std::vector<std::string>&) {
+  std::cout << m_core.describeFciVote() << std::flush;
   return true;
 }

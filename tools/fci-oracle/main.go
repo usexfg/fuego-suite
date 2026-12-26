@@ -1,19 +1,23 @@
-// fci-oracle produces the fci_oracle.json that a Fuego node operator points
+// fci-oracle is not part of the v11 release: miners enter their prices by hand.
+//
+// fci-oracle runs on the miner's own machine and asks the public BLS API
+// directly. It produces the fci_oracle.json that a Fuego node operator points
 // --fci-oracle at. It runs outside consensus: it reads the public BLS data API,
-// writes the six basket prices plus the headline CPI, and produces a file a
+// writes the basket prices plus the headline CPI, and produces a file a
 // human can read before the daemon picks it up.
 //
-// The daemon side is MinerConfig.cpp::tryLoadOracleJson, which scans the file
-// for "key": number pairs. Six keys matter, in USD per FCI basket unit:
+// The daemon side is FciVoteSource.cpp::parseFile, which reads the file
+// for "key": number members. Seven price keys matter, in USD per FCI basket unit:
 //
 //	power  USD per kWh
 //	milk   USD per gallon
 //	bread  USD per kg of loaf
-//	eggs   USD per dozen
 //	gas    USD per gallon
 //	rice   USD per kg uncooked
+//	eggs   USD per dozen Grade A large
+//	beef   USD per kg of boneless sirloin steak
 //
-// Those six must stay unquoted numbers or the daemon's flat scanner skips
+// Those seven must stay unquoted numbers or the daemon's flat scanner skips
 // them. Everything else in the file is metadata the daemon ignores.
 //
 // Sources are BLS only. A second vendor was considered and rejected: the
@@ -24,8 +28,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,6 +42,11 @@ import (
 )
 
 const poundsPerKilogram = 2.20462262
+
+const (
+	maxAgeMonths     = 4
+	maxResponseBytes = 4 << 20
+)
 
 type category struct {
 	key       string
@@ -48,13 +59,14 @@ var categories = []category{
 	{key: "power", unit: "USD/kWh", blsSeries: "APU000072610"},
 	{key: "milk", unit: "USD/gal", blsSeries: "APU0000709112"},
 	{key: "bread", unit: "USD/kg", blsSeries: "APU0000702111", perPound: true},
-	{key: "eggs", unit: "USD/dozen", blsSeries: "APU0000708111"},
 	{key: "gas", unit: "USD/gal", blsSeries: "APU00007471A"},
 	{key: "rice", unit: "USD/kg", blsSeries: "APU0000701312", perPound: true},
+	{key: "eggs", unit: "USD/dozen", blsSeries: "APU0000708111"},
+	{key: "beef", unit: "USD/kg", blsSeries: "APU0000703613", perPound: true},
 }
 
 // headlineCPISeries is the US CPI-U all-items NSA index — the single total
-// inflation measure the Hearthstone tracks. The six basket series exist so
+// inflation measure the Hearthstone tracks. The basket series exist so
 // miners can vote on the physical cost of living, not to measure inflation.
 const headlineCPISeries = "CUUR0000SA0"
 
@@ -83,33 +95,73 @@ func periodOf(year, period string) string {
 	return year + "-" + strings.TrimPrefix(period, "M")
 }
 
+type fetcher struct {
+	client *http.Client
+	blsKey string
+	out    string
+	log    io.Writer
+	now    func() time.Time
+}
+
+func (f fetcher) once() error {
+	report, err := build(f.client, f.blsKey, f.now())
+	if err != nil {
+		return err
+	}
+	if err := replaceFile(f.out, report); err != nil {
+		return err
+	}
+	fmt.Fprintf(f.log, "fci-oracle: wrote %s\n", f.out)
+	return nil
+}
+
+// Renaming over the old file means the daemon never reads a partial one.
+func replaceFile(path string, content []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".fci_oracle-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(content)
+	err = errors.Join(err, tmp.Chmod(0o644), tmp.Sync(), tmp.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
 func main() {
 	out := flag.String("out", "fci_oracle.json", "path to write")
 	blsKey := flag.String("bls-key", os.Getenv("BLS_REGISTRATION_KEY"), "BLS registration key; unregistered access is sufficient at this volume")
 	timeout := flag.Duration("timeout", 30*time.Second, "per-request timeout")
 	flag.Parse()
 
-	client := &http.Client{Timeout: *timeout}
-	report, err := build(client, *blsKey)
-	if err != nil {
+	f := fetcher{
+		client: &http.Client{Timeout: *timeout},
+		blsKey: *blsKey,
+		out:    *out,
+		log:    os.Stderr,
+		now:    time.Now,
+	}
+	if err := f.once(); err != nil {
 		fmt.Fprintln(os.Stderr, "fci-oracle:", err)
 		os.Exit(1)
 	}
-
-	if dir := filepath.Dir(*out); dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			fmt.Fprintln(os.Stderr, "fci-oracle:", err)
-			os.Exit(1)
-		}
-	}
-	if err := os.WriteFile(*out, report, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "fci-oracle:", err)
-		os.Exit(1)
-	}
-	fmt.Fprintf(os.Stderr, "fci-oracle: wrote %s\n", *out)
 }
 
-func build(client *http.Client, blsKey string) ([]byte, error) {
+func monthsBefore(period string, now time.Time) int {
+	month, err := time.Parse("2006-01", period)
+	if err != nil {
+		return maxAgeMonths + 1
+	}
+	return (now.Year()-month.Year())*12 + int(now.Month()) - int(month.Month())
+}
+
+func build(client *http.Client, blsKey string, now time.Time) ([]byte, error) {
 	ids := []string{headlineCPISeries}
 	for _, c := range categories {
 		ids = append(ids, c.blsSeries)
@@ -137,19 +189,23 @@ func build(client *http.Client, blsKey string) ([]byte, error) {
 	provenance := map[string]any{}
 
 	for _, c := range categories {
-		now, ok := bls[c.blsSeries].latestOnOrBefore(latest)
+		observed, ok := bls[c.blsSeries].latestOnOrBefore(latest)
 		if !ok {
 			notes[c.key] = "BLS returned no observation on or before " + latest
 			continue
 		}
-		value := now.value
+		if monthsBefore(observed.period, now) > maxAgeMonths {
+			notes[c.key] = fmt.Sprintf("left out: the latest BLS month is %s, more than %d months old", observed.period, maxAgeMonths)
+			continue
+		}
+		value := observed.value
 		if c.perPound {
 			value *= poundsPerKilogram
 		}
 		prices[c.key] = value
 		provenance[c.key+"_bls_series"] = c.blsSeries
-		provenance[c.key+"_bls_period"] = now.period
-		provenance[c.key+"_bls_value"] = now.value
+		provenance[c.key+"_bls_period"] = observed.period
+		provenance[c.key+"_bls_value"] = observed.value
 		provenance[c.key+"_unit"] = c.unit
 	}
 
@@ -219,7 +275,7 @@ func fetchBLS(client *http.Client, ids []string, registrationKey string) (map[st
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "FuegoSuite-FCIOracle/1.0 (https://github.com/usexfg/fuego-suite)")
+	req.Header.Set("User-Agent", "fuego-fci-oracle/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -227,8 +283,15 @@ func fetchBLS(client *http.Client, ids []string, registrationKey string) (map[st
 	}
 	defer resp.Body.Close()
 
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("BLS read: %w", err)
+	}
+	if len(answer) > maxResponseBytes {
+		return nil, fmt.Errorf("BLS answer is larger than 4 MiB")
+	}
 	var decoded blsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+	if err := json.Unmarshal(answer, &decoded); err != nil {
 		return nil, fmt.Errorf("BLS decode: %w", err)
 	}
 	if decoded.Status != "REQUEST_SUCCEEDED" {

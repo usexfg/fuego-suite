@@ -1,3 +1,111 @@
+## FCI seven items, two-group gate, votes in templates, price fetcher
+
+**Started**: 2026-12-25
+**Agent**: Claude Sonnet 5.6 (Thread FB)
+**Status**: DONE (local commits, not pushed)
+**Owner decision**: 2026-12-25, beef is sirloin only, eggs return, the reference moves only when energy and food are both fresh, miners get a price fetcher that is not a project server.
+
+Consensus changes: seven basket items and new weights; the re-base gate; the built-in template carries the vote from v11.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| A | Seven items: beef sirloin only, eggs, weights, exact arithmetic bound | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| B | Gate: one fresh energy item and one fresh food item | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| C | Vote carried by every v11 block template; getblocktemplate reserved_offset corrected | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| D | FciVoteSource: reread on change, expiry (--fci-stale-days), 20x band, 64 KiB limit, thread safe | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| E | fci-oracle: atomic replace, four-month limit, response cap (refetch loop removed by H) | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| G | Vote the price change since November 2026 in USD; built-in exchange rate table removed | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| F | Packaging of fci-oracle removed by H (release.yml, Makefile, .gitignore restored) | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| H | set_fci and show_fci console commands, per-item dates and expiry, daily reminder; fetcher not offered | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| I | A price file without rates needs a USD node; usd_rate expires; dates accepted one day ahead of UTC | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| J | Paradio vote left after the size loop: core cannot tell the built-in miner apart without a wider interface | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | TODO |
+| K | Review fixes: bad dates survive set_fci; price file must be a regular file; thread-safe date formatting; two stale comments | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| L | A rejected date is written back as the fixed text "invalid", so its content cannot change the price file | Claude Opus 5.6 | 2026-12-25 | DONE |
+| M | Per-epoch price limit of 10% (consensus) | Claude Sonnet 5.6 (Thread FB) | 2026-12-26 | DONE |
+| N | Review of the price limit: the v11-switch reorg test catches wrong vote handling again; two document lines | Claude Opus 5.6 | 2026-12-26 | DONE |
+
+| Gate | Result | Sign-off |
+|---|---|---|
+| Build compiles | full ninja build, exit 0 | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Tests pass | ctest 103/103 (three live-network or argument tests excluded), core_tests 2606/2606, fci-oracle go vet and go test | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| All tasks done | A to H, independent review still to come | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Build, tests and review, rows I to N | full build exit 0; ctest 103/103 (same three excluded); core_tests 2781/2781; independent review: SHIP; row J stays TODO | Claude Opus 5.6, 2026-12-26 |
+
+
+---
+
+## FCI guardian findings on the beef change
+
+**Started**: 2026-12-25
+**Agent**: Claude Sonnet 5.6 (Thread FB)
+**Status**: DONE (local commits, not pushed)
+**Scope**: `Blockchain.{h,cpp}`, `FuegoCostIndex.{h,cpp}`, `MinerConfig.cpp`, `CryptoNoteConfig.h` comment, `tools/fci-oracle/`, tests, FCI documents
+
+Consensus changes: coinbase votes count from the first v11 block; the index and the re-base target are rounded to nearest from the exact basket value.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | F1 votes count from v11 (add, replay, remove) | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 2 | F2 exact basket value, round to nearest | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 3 | F3 beef price usable only on the vote grid | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 4 | F4 oracle beef prices from a shared month | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 5 | F5 oracle file read as USD | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 6 | F6 and F7 documents and config comment | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 7 | `static_assert` that index par equals the weight total; native and emulated 128-bit builds of `FuegoCostIndex.cpp` compared on 200,000 baskets: identical | Claude Opus 5.6 | 2026-12-25 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS, full `ninja` in `build/` | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Tests pass | PASS, ctest 103 of 103 (same three live targets excluded), core_tests 2606 of 2606, FCI targets 24 and 17, go vet and go test | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| All tasks done | PASS | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+
+---
+## FCI basket: beef replaces eggs, November 2026 starting prices
+
+**Started**: 2026-12-25
+**Agent**: Claude Sonnet 5.6 (Thread FB)
+**Status**: DONE (local commits, not pushed; guardian review pending)
+**Scope**: `CryptoNoteConfig.h`, `FuegoCostIndex.cpp`, `TransactionExtra.{h,cpp}`, `Miner.cpp`, `MinerConfig.{h,cpp}`, `tools/fci-oracle/`, FCI tests and documents
+**Owner decision**: 2026-12-25, beef replaces eggs, and a choice steak cut is counted with ground beef.
+
+Consensus change: the six `FCI_BASELINE_*` values. The vote's byte format is unchanged (beef takes eggs' mask bit 3).
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Pin the six-item vote bytes on the unchanged code | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 2 | Baselines, beef field and weight, `--fci-beef-ground` and `--fci-beef-sirloin`, oracle keys, tests | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 3 | fci-oracle beef series and `main_test.go` | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 4 | FCI page, release notes, AGENTS.md, launch to-do | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 5 | Full build, test runs, mutations, daemon log check | Claude Sonnet 5.6 (Thread FB) | 2026-12-25 | DONE |
+| 6 | FCI page: freshness and partial-vote lines corrected to match `FuegoCostIndex.cpp` | Claude Opus 5.6 | 2026-12-25 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS, full `ninja` in `build/` | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| Tests pass | PASS, ctest 103 of 103; `test_price_status`, `test_sol_e2e`, `test_xmr_live_e2e` excluded (live network or arguments) | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+| All tasks done | PASS | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
+
+---
+## v12 CD start schedule recorded: every 6 epochs
+
+**Started**: 2026-12-22
+**Agent**: Claude Opus 5.6
+**Status**: DONE (documents only, no source change)
+**Scope**: `docs/V12_LAUNCH_TODO.md`, `.claude/skills/hearth-notes/SKILL.md`
+**Owner decision**: 2026-12-22, a CD starts every 6 epochs (30 days). CDs open at v12.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | V12 to-do item 3b: start schedule, amounts, terms, computed interest, no change of owner | Claude Opus 5.6 | 2026-12-22 | DONE |
+| 2 | hearth-notes skill: schedule moved from open to decided | Claude Opus 5.6 | 2026-12-22 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Not applicable, no source change | Claude Opus 5.6, 2026-12-22 |
+| Tests pass | Not applicable, no source change | Claude Opus 5.6, 2026-12-22 |
+| All tasks done | PASS | Claude Opus 5.6, 2026-12-22 |
+
+---
 ## Phase 0 moves from v12 to v11: merge of claude/epic-knuth-uki43q into claude/v11-pq-package
 
 **Started**: 2026-12-15
@@ -9105,3 +9213,21 @@ Start date: 2026-12-24
 | H2 | A claim or cooperative refund signed again with other ring members gets other output keys | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
 | H3 | Remove the unused fee search from the node and client; bound the list of superseded refunds; correct the fee-note sentence in the fees and timeouts page; the reorged-fee test fails on a shallow fee by itself | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
 | H4 | A refund leaves out a funding that is no longer on the chain, so the rest still comes back; tests for a lost, a mispriced and a misaddressed fee funding | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
+
+## Skill: hearth-notes
+
+**Started**: 2026-12-22
+**Agent**: Claude Opus 5.6
+**Status**: DONE
+**Scope**: `.claude/skills/hearth-notes/SKILL.md`; no source code
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Skill on Hearth Notes from the owner's text: definition, maturity classes, pricing, privacy, design rules, open decisions, wording. Statements of the text that do not match the v12 rules or the position design are corrected in it | Claude Opus 5.6 | 2026-12-22 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | Not applicable, no source change | Claude Opus 5.6 2026-12-22 |
+| Tests pass | Skill package validation passed; the skill was not tried on test prompts | Claude Opus 5.6 2026-12-22 |
+| All tasks done | Row 1 DONE | Claude Opus 5.6 2026-12-22 |
+| OKOC gates | Applied | Claude Opus 5.6 2026-12-22 |

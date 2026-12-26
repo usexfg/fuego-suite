@@ -85,4 +85,6 @@ private:
   bool ban(const std::vector<std::string>& args);
   bool unban(const std::vector<std::string>& args);
   bool get_burned_xfg(const std::vector<std::string>& args);
+  bool set_fci(const std::vector<std::string>& args);
+  bool show_fci(const std::vector<std::string>& args);
 };

@@ -74,6 +74,15 @@ The Bonus Vault is the protocol's minimum CD yield for lean epochs. The code alr
 ### 3. Re-mint burn and quarterly re-mint — DONE (2026-11-12)
 `TX_EXTRA_REMINT_BURN` is its own burn type and counter; alias registrations pay their fee with one. Each FCI quarter boundary (from v11) the coinbase must end with one output paying the not-yet-re-minted total to the dev fund (`Blockchain::remintDue` / `coinbasePaysRemint`). `testBlockConnectEnforcesHearthStateAndRemint` mines testnet blocks through `pushBlock` / `popBlock` across the quarter boundary.
 
+### 3b. CD start schedule, amounts and terms: TODO
+CDs do not exist before v12. Owner decisions of 2026-12-22, for v12 blocks:
+- A CD starts only at an epoch number that is a multiple of 6 (every 30 days). One opened between two starts waits for the next, earns nothing while it waits, and its term counts from the start.
+- Four amounts (8, 80, 800, 8,000 HEAT) and four terms (6, 18, 36, 72 epochs). Blocks enforce them, not only wallets.
+- Consensus computes start, maturity and interest. No transaction declares them.
+- CDs cannot change owner until Hearth Notes ship.
+- Wallets show the start date and the maturity date before the user confirms.
+- Verify: CDs opened in the first and last block of one window start and mature together and pay the same; a CD opened in a start block goes to the next window; block reversal and cache rebuild give the same result.
+
 ### 4. Aliases open at v12 (owner decision 2026-11-27) — DONE
 Rule: `aliasTagsRefused(v)` for v11 (every 0xEA/0xEC/0xED tag invalid in blocks, pool, template); `aliasOwnerRulesApply(v)` from v12 (funsa owner, owner hash binding, `aliasTagsApply` claim checks, re-mint burn fee). Wallets refuse before v12 (`ALIASES_NOT_ACTIVE`, `planAliasRegistration`). Owners are `(0, ALIAS_MINOR_BASE + k)`; payment subaddresses never reach `ALIAS_MINOR_BASE` (`docs/developer/funsa-subaddress-rollout-plan.md` 4.4). The e2e alias scenarios run from `TESTNET_UPGRADE_HEIGHT_V12 + 2`. Verify: `alias_owner_rule_test`, `wallet_operations_test`, `core_tests` (`testAliasTagsRefusedInV11Settlement`, `testPoolDropsRegistrationFailingTheOwnerRule`), e2e `HeatWalletScenario`.
 - Testnet wipe: `pushTransaction` refuses alias tags at v11, but a testnet chain that already holds v11 blocks with alias tags (registered under the earlier v11 rule) replays them as unregistered and no longer matches the aliases its wallets and peers saw. Wipe such testnet chains before v12.

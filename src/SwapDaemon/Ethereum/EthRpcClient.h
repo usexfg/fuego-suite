@@ -89,6 +89,9 @@ public:
 
   // Basic queries
   bool getBlockNumber(uint64_t& blockNum);
+  // The parent chain's block number in the newest block of an Arbitrum chain; false when
+  // the node does not report it.
+  bool getParentChainBlockNumber(uint64_t& blockNum);
   bool getBalance(const std::string& address, AtomicAmount& balanceWei);
   bool getTransactionReceipt(const std::string& txHash, EthTxReceipt& receipt);
   bool getNonce(const std::string& address, uint64_t& nonce);

@@ -27,6 +27,8 @@ constexpr uint64_t SWAP_SETUP_ALLOWANCE_SEC = 14400;
 // as unspent may already be refunded.
 constexpr uint64_t MAX_TIP_AGE_SEC = DEFAULT_SAFETY_MARGIN_SEC;
 constexpr uint64_t MIN_XFG_WINDOW_BLOCKS = 180;
+// Seven days at the 480 s target. No pair may tie up XFG for longer.
+constexpr uint64_t MAX_XFG_WINDOW_BLOCKS = 1260;
 constexpr uint64_t MIN_CLAIM_RUNWAY_MS = 3600ULL * 1000ULL;
 constexpr uint64_t MIN_CLAIM_RUNWAY_BLOCKS = 30;
 
@@ -81,6 +83,9 @@ bool automaticXfgWindowBlocks(SwapPair pair,
                               uint64_t requiredConfirmations,
                               uint64_t ctrWindowBlocks,
                               uint64_t& out);
+
+// True when the XFG refund height is ahead by at most MAX_XFG_WINDOW_BLOCKS.
+bool xfgWindowWithinLimit(uint64_t xfgCurrentHeight, uint64_t xfgTimeoutHeight);
 
 // Returns true if the XFG refund window at the fastest XFG interval outlasts the
 // counterparty timeout by at least marginSec wall-clock seconds.

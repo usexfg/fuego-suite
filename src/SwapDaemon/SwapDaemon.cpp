@@ -362,7 +362,7 @@ SwapDaemon::SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
     applyPtlcConfig(*rpc, pointRegistry, m_logger, descriptor->symbol);
     m_chainRegistry.registerChain(evmCfg.pair,
         std::make_unique<EthChainClient>(std::move(rpc), evmCfg.address,
-                                         descriptor->symbol));
+                                         descriptor->symbol, evmTimeoutClock(evmCfg.pair)));
     m_logger(Logging::INFO) << descriptor->symbol
       << " generic EVM client registered (chainId=" << evmCfg.chainId << ")";
   }
@@ -1015,6 +1015,11 @@ static uint32_t requiredCounterpartyConfirmations(const SwapParams& params) {
   return params.requiredConfirmations ? params.requiredConfirmations : 6;
 }
 
+static std::string xfgWindowLimitError(SwapPair pair, uint64_t windowBlocks) {
+  return swapPairToString(pair) + (" needs an XFG refund window of " + std::to_string(windowBlocks)) +
+         " blocks; the limit is " + std::to_string(MAX_XFG_WINDOW_BLOCKS);
+}
+
 bool SwapDaemon::initiate(SwapParams& params) {
   const auto* amountDescriptor = swapPairDescriptor(params.pair);
   if (!amountDescriptor || params.xfgAmount == 0 || params.ctrAmount == 0 ||
@@ -1177,6 +1182,10 @@ bool SwapDaemon::initiate(SwapParams& params) {
         << (params.xfgTimeoutHeight - currentHeight) << " blocks) must outlast "
         << swapPairToString(params.pair) << " timeout by >= "
         << marginSec << " s in wall-clock";
+      return false;
+    }
+    if (!xfgWindowWithinLimit(currentHeight, params.xfgTimeoutHeight)) {
+      m_logger(Logging::ERROR) << xfgWindowLimitError(params.pair, params.xfgTimeoutHeight - currentHeight);
       return false;
     }
   }
@@ -1409,6 +1418,11 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
                              ctrCurrentHeight, params.ctrTimeoutBlock,
                              timelockMarginSec(params.pair, requiredCounterpartyConfirmations(params)))) {
       const std::string msg = "Timelock ordering violation: XFG window must outlast counterparty timeout";
+      m_logger(Logging::ERROR) << msg;
+      return {false, msg};
+    }
+    if (!xfgWindowWithinLimit(currentHeight, params.xfgTimeoutHeight)) {
+      const std::string msg = xfgWindowLimitError(params.pair, params.xfgTimeoutHeight - currentHeight);
       m_logger(Logging::ERROR) << msg;
       return {false, msg};
     }

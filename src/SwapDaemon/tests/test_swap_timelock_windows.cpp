@@ -68,8 +68,8 @@ int main() {
     CHECK(timelockMarginSec(SwapPair::BTC, 6) > DEFAULT_SAFETY_MARGIN_SEC,
           "BTC at 6 confirmations needs more than the fixed hour");
     CHECK(timelockMarginSec(SwapPair::SOL, 6) == DEFAULT_SAFETY_MARGIN_SEC,
-          "a 400 ms chain at 6 confirmations keeps the one-hour floor");
-    CHECK(timelockMarginSec(SwapPair::SOL, 1000000) == 1000000ULL * 400 / 1000 + xfgClaimRunwaySec,
+          "a 300 ms chain at 6 confirmations keeps the one-hour floor");
+    CHECK(timelockMarginSec(SwapPair::SOL, 1000000) == 1000000ULL * 300 / 1000 + xfgClaimRunwaySec,
           "a fast chain with a huge confirmation count outgrows the floor");
     CHECK(timelockMarginSec(SwapPair::BTC, 12) > timelockMarginSec(SwapPair::BTC, 6),
           "more confirmations widen the margin");
@@ -95,8 +95,23 @@ int main() {
   std::cout << "automatic windows\n";
   {
     struct Expected { SwapPair pair; const char* name; uint64_t xfgBlocks; };
-    const Expected expected[] = {{SwapPair::BTC, "BTC", 505}, {SwapPair::BCH, "BCH", 505}, {SwapPair::LTC, "LTC", 270},
-                                 {SwapPair::ETH, "ETH", 180}, {SwapPair::SOL, "SOL", 180}};
+    const Expected expected[] = {
+        {SwapPair::BTC, "BTC", 505},           {SwapPair::BCH, "BCH", 505},         {SwapPair::LTC, "LTC", 270},
+        {SwapPair::ETH, "ETH", 180},           {SwapPair::ARB, "ARB", 180},         {SwapPair::ROBINHOOD, "ROBINHOOD", 180},
+        {SwapPair::PLUME, "PLUME", 180},       {SwapPair::PULSECHAIN, "PULSECHAIN", 180},
+        {SwapPair::OPTIMISM, "OPTIMISM", 180}, {SwapPair::BOB, "BOB", 180},         {SwapPair::UNICHAIN, "UNICHAIN", 180},
+        {SwapPair::DOMA, "DOMA", 180},         {SwapPair::SOL, "SOL", 192},         {SwapPair::BASE, "BASE", 192},
+        {SwapPair::PLASMA, "PLASMA", 192},     {SwapPair::MONAD, "MONAD", 192},     {SwapPair::POLYGON, "POLYGON", 192},
+        {SwapPair::BNB, "BNB", 198},           {SwapPair::GLEEC, "GLEEC", 220},     {SwapPair::CRO, "CRO", 234},
+        {SwapPair::AVAX, "AVAX", 276},         {SwapPair::GNOSIS, "GNOSIS", 248},   {SwapPair::HYPEREVM, "HYPEREVM", 273},
+        {SwapPair::FLARE, "FLARE", 361},       {SwapPair::KAIA, "KAIA", 473},       {SwapPair::SCROLL, "SCROLL", 473},
+        {SwapPair::SONEIUM, "SONEIUM", 473},   {SwapPair::MOONRIVER, "MOONRIVER", 473},
+        {SwapPair::ROOTSTOCK, "ROOTSTOCK", 475}, {SwapPair::SEI, "SEI", 586},       {SwapPair::PEAQ, "PEAQ", 699},
+        {SwapPair::INK, "INK", 923},           {SwapPair::ABSTRACT, "ABSTRACT", 923},
+        {SwapPair::LINEA, "LINEA", 6775},      {SwapPair::ZKSYNC, "ZKSYNC", 13525}, {SwapPair::BEAM, "BEAM", 13527}};
+    size_t executablePairs = 0;
+    for (uint8_t id = 0; id < SWAP_PAIR_COUNT; ++id) executablePairs += isExecutableSwapPair(id);
+    CHECK(sizeof(expected) / sizeof(expected[0]) == executablePairs, "every executable pair has an expected window");
     for (const Expected& e : expected) {
       uint64_t ctrWindow = 0;
       uint64_t xfgWindow = 0;
@@ -114,7 +129,15 @@ int main() {
       if (xfgWindow > MIN_XFG_WINDOW_BLOCKS)
         CHECK(!timelockOrderingOk(e.pair, 1000, 999 + xfgWindow, 5000, 5000 + ctrWindow, marginSec),
               e.name << " one XFG block less does not");
+      const bool idleChain = e.pair == SwapPair::LINEA || e.pair == SwapPair::ZKSYNC || e.pair == SwapPair::BEAM;
+      CHECK(xfgWindowWithinLimit(1000, 1000 + xfgWindow) == !idleChain,
+            e.name << (idleChain ? " needs more than the window limit" : " fits the window limit"));
     }
+    CHECK(MAX_XFG_WINDOW_BLOCKS == 1260 && xfgWindowWithinLimit(1000, 2260) && !xfgWindowWithinLimit(1000, 2261),
+          "1260 blocks pass and 1261 are refused");
+    CHECK(!xfgWindowWithinLimit(1000, 1000) && !xfgWindowWithinLimit(1000, 999) &&
+              !xfgWindowWithinLimit(0, UINT64_MAX),
+          "a passed refund height and a far one are refused");
     uint64_t ignored = 0;
     CHECK(!automaticXfgWindowBlocks(SwapPair::BTC, 6, UINT64_MAX / 2, ignored), "an overflowing window is refused");
     CHECK(XFG_ESCROW_LOCK_CONFIRMATIONS == 10 && XFG_URGENT_CLAIM_BLOCKS == 12 && FUNDING_ATTEMPT_EXPIRY_BLOCKS == 180,

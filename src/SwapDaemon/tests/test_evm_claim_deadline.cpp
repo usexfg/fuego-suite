@@ -68,6 +68,12 @@ public:
       const std::string method = call("method").getString();
       std::string result = "null";
       if (method == "eth_blockNumber") result = "\"0x" + hexOf(tip.load()) + "\"";
+      if (method == "eth_getBlockByNumber")
+        result = "{\"number\":\"0x" + hexOf(tip.load()) + "\"" +
+                 (parentTip == 0 ? "" : ",\"l1BlockNumber\":\"0x" + hexOf(parentTip.load()) + "\"") + "}";
+      if (method == "eth_getTransactionReceipt")
+        result = "{\"transactionHash\":\"" + call("params")[0].getString() + "\",\"blockNumber\":\"0x" +
+                 hexOf(tip.load() - 4) + "\",\"gasUsed\":\"0x1\",\"status\":\"0x1\"}";
       if (method == "eth_call") result = "\"0x" + contract() + "\"";
       response.set_content("{\"jsonrpc\":\"2.0\",\"id\":" + call("id").toString() + ",\"result\":" + result + "}",
                            "application/json");
@@ -82,6 +88,7 @@ public:
   std::string url() const { return "http://127.0.0.1:" + std::to_string(m_port); }
 
   std::atomic<uint64_t> tip{1000000};
+  std::atomic<uint64_t> parentTip{0};
   std::atomic<uint64_t> timeoutBlock{0};
   std::atomic<bool> claimed{false};
 
@@ -101,6 +108,31 @@ private:
   int m_port = 0;
   std::string m_hashLock;
 };
+
+static void checkParentChainClock(ScriptedEvmNode& node, SwapParams params) {
+  auto rpc = std::make_unique<EthRpcClient>(node.url(), 0);
+  rpc->setHtlcRegistry(REGISTRY);
+  EthChainClient arbitrum(std::move(rpc), RECIPIENT, "ARB", evmTimeoutClock(SwapPair::ARB));
+  params.pair = SwapPair::ARB;
+  const uint64_t runway = claimRunwayBlocks(SwapPair::ARB);
+  uint64_t height = 0;
+
+  node.tip = 400000000;
+  node.parentTip = 24000000;
+  check(arbitrum.getCurrentHeight(height) && height == 24000000, "timeouts count the parent chain's blocks");
+  node.timeoutBlock = 24000000 + runway;
+  check(arbitrum.claimDeadlineError(params).empty(), "the claim runway is measured in parent blocks");
+  node.parentTip = 24000001;
+  check(!arbitrum.claimDeadlineError(params).empty(), "one parent block inside the runway, t is not published");
+
+  ChainClientResult claim;
+  arbitrum.getTransactionDetails("0x" + std::string(64, 'd'), claim);
+  check(claim.success && claim.confirmations == 5, "confirmations count the chain's own blocks");
+
+  node.parentTip = 0;
+  check(!arbitrum.getCurrentHeight(height), "without the parent block number there is no height");
+  check(!arbitrum.claimDeadlineError(params).empty(), "without the parent block number nothing is claimed");
+}
 
 int main() {
   Crypto::SecretKey secret;
@@ -127,6 +159,12 @@ int main() {
   node.claimed = true;
   check(!bob.claimDeadlineError(params).empty(), "a lock that is no longer open is not claimed");
   node.claimed = false;
+  uint64_t height = 0;
+  node.parentTip = 24000000;
+  check(bob.getCurrentHeight(height) && height == node.tip, "Ethereum counts its own blocks");
+  checkParentChainClock(node, params);
+  node.tip = 1000000;
+  node.timeoutBlock = node.tip + runway + 100;
   Crypto::SecretKey other;
   std::memset(&other, 0x5b, sizeof(other));
   params.adaptorSecret = other;

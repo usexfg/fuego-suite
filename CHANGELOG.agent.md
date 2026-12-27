@@ -1,3 +1,29 @@
+## Swap block times and the XFG window limit
+
+**Started**: 2026-12-27
+**Agent**: Claude
+**Status**: DONE, not merged
+**Scope**: `src/SwapDaemon`. No change in `src/CryptoNoteCore`, `src/crypto`, `CryptoNoteConfig.h` or a contract. No pair changes its support level.
+**Base**: `claude/v11-note-escrow-daemon` at a18a37b8.
+
+Assumptions:
+- Values are published or measured figures from 2026-12-20 to 2026-12-27. The minimum sits at or under the fastest average found, the maximum over the slowest sustained one.
+- Linea, ZKsync Era and Beam make blocks on demand, so their maximum covers quiet hours.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `SwapPairCatalog.h`: new block-time bounds for 24 of 46 pairs | Claude | 2026-12-27 | DONE |
+| 2 | `EthChainClient`: on ARB, ROBINHOOD and PLUME a timeout is compared with `l1BlockNumber` of the newest block, as the contracts do; a node that leaves it out gives no height. Confirmations keep the chain's own count | Claude | 2026-12-27 | DONE |
+| 3 | `MAX_XFG_WINDOW_BLOCKS` = 1260 for every pair: `initiate`, `accept` and Alice's acceptance of the note terms refuse a longer window. LINEA (6775), ZKSYNC (13525) and BEAM (13527) need more at 6 confirmations | Claude | 2026-12-27 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Timelock and catalog tests | PASS, compiled alone with the constants from `CryptoNoteConfig.h`: `test_swap_timelock_windows` 231 checks, with an expected window for all 36 executable pairs | Claude, 2026-12-27 |
+| Mutation | 7 of 7 caught (BASE, PULSECHAIN and ARB back to the old values, PLUME off the parent clock, limit 1261, limit exclusive, passed height accepted). The parent-clock checks in `test_evm_claim_deadline` were not mutated | Claude, 2026-12-27 |
+| Full build and suite | Left to CI: Boost is not installed on the machine that wrote this | Claude, 2026-12-27 |
+| Not proven | No live chain was queried by the daemon. The refusals in `initiate` and `accept` sit behind the live price check and have no test of their own | Claude, 2026-12-27 |
+| All tasks done | YES. OKOC gates applied | Claude, 2026-12-27 |
+
 ## swapd drives the v11 note escrow (SE2 task 13)
 
 **Started**: 2026-12-25

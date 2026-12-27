@@ -8,10 +8,18 @@
 
 namespace XfgSwap {
 
+// Whose block number a timeout on this chain is compared with.
+enum class EvmTimeoutClock { OWN_CHAIN, PARENT_CHAIN };
+
+constexpr EvmTimeoutClock evmTimeoutClock(SwapPair pair) {
+  return contractsCountParentChainBlocks(pair) ? EvmTimeoutClock::PARENT_CHAIN : EvmTimeoutClock::OWN_CHAIN;
+}
+
 class EthChainClient : public IChainClient {
 public:
   EthChainClient(std::unique_ptr<EthRpcClient> rpc, const std::string& address,
-                 const std::string& chainName = "ETH");
+                 const std::string& chainName = "ETH",
+                 EvmTimeoutClock timeoutClock = EvmTimeoutClock::OWN_CHAIN);
 
   std::string chainName() const override { return m_chainName; }
   std::string readinessError() override;
@@ -56,6 +64,7 @@ public:
   ChainClientResult verifyReserveProofWide(const std::string& expectedMessage,
                                            const AtomicAmount& minAmount,
                                            const std::string& proof) override;
+  // The height timeouts are compared with; confirmations count this chain's own blocks.
   bool getCurrentHeight(uint64_t& height) override;
   std::string tryExtractClaimedSecret(const SwapParams& params) override;
   bool hasConfirmedClaim(const SwapParams& params) override;
@@ -67,6 +76,7 @@ private:
   std::unique_ptr<EthRpcClient> m_rpc;
   std::string m_address;
   std::string m_chainName;
+  EvmTimeoutClock m_timeoutClock;
   mutable std::mutex m_pointLockMutex;
   mutable bool m_pointLockConfirmed = false;
 };

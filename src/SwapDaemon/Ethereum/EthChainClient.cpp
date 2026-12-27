@@ -62,8 +62,8 @@ std::string EthChainClient::secretLeHexFromBe(const std::string& beHex64) {
 }
 
 EthChainClient::EthChainClient(std::unique_ptr<EthRpcClient> rpc, const std::string& address,
-                               const std::string& chainName)
-  : m_rpc(std::move(rpc)), m_address(address), m_chainName(chainName) {}
+                               const std::string& chainName, EvmTimeoutClock timeoutClock)
+  : m_rpc(std::move(rpc)), m_address(address), m_chainName(chainName), m_timeoutClock(timeoutClock) {}
 
 std::string EthChainClient::readinessError() {
   if (!m_rpc) return "RPC client is not configured";
@@ -216,7 +216,7 @@ bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minTimeout
 // missing tip or an overflowing bound.
 bool EthChainClient::timeoutFloor(uint64_t blocks, uint64_t& floor, std::string& error) {
   uint64_t tip = 0;
-  if (!m_rpc || !m_rpc->getBlockNumber(tip)) {
+  if (!getCurrentHeight(tip)) {
     error = "chain tip unavailable for timeout safety check";
     return false;
   }
@@ -432,7 +432,9 @@ ChainClientResult EthChainClient::verifyReserveProofWide(const std::string& expe
 }
 
 bool EthChainClient::getCurrentHeight(uint64_t& height) {
-  return m_rpc->getBlockNumber(height);
+  if (!m_rpc) return false;
+  return m_timeoutClock == EvmTimeoutClock::PARENT_CHAIN ? m_rpc->getParentChainBlockNumber(height)
+                                                        : m_rpc->getBlockNumber(height);
 }
 
 std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {

@@ -544,6 +544,15 @@ bool EthRpcClient::getBlockNumber(uint64_t& blockNum) {
   return blockNum != UINT64_MAX;
 }
 
+bool EthRpcClient::getParentChainBlockNumber(uint64_t& blockNum) {
+  const std::string response = jsonRpc("eth_getBlockByNumber", "[\"latest\",false]");
+  if (response.empty() || jsonHasError(response)) return false;
+  const uint64_t reported = hexToUint64(jsonGetString(jsonGetResult(response), "l1BlockNumber"));
+  if (reported == 0 || reported == UINT64_MAX) return false;
+  blockNum = reported;
+  return true;
+}
+
 bool EthRpcClient::getBalance(const std::string& address, AtomicAmount& balanceWei) {
   std::string params = "[\"" + address + "\",\"latest\"]";
   std::string resp = jsonRpc("eth_getBalance", params);

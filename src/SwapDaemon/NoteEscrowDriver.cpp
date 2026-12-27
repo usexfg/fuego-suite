@@ -609,6 +609,7 @@ std::string NoteEscrowDriver::acceptTerms(SwapStateMachine& sm, const MsgNoteTer
                               params.ctrTimeoutBlock - heights.counterpartyHeight, minimumWindow) ||
       minimumWindow > std::numeric_limits<uint32_t>::max() - uint64_t(heights.xfgHeight))
     return "the counterparty window has passed or is out of range";
+  if (minimumWindow > MAX_XFG_WINDOW_BLOCKS) return "this swap needs a longer XFG refund window than the limit";
   const std::string refusal = session(params).acceptTerms(terms, heights.xfgHeight + minimumWindow, heights.xfgHeight);
   if (refusal.empty()) params.xfgTimeoutHeight = terms.refundHeight;
   return refusal;

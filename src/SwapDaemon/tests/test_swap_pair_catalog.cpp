@@ -94,6 +94,18 @@ static void testDerivedMetadata() {
   assert(maxMsPerBlock(SwapPair::SEI) == 1000);
   assert(minMsPerBlock(SwapPair::ROOTSTOCK) == 15000);
   assert(maxMsPerBlock(SwapPair::ROOTSTOCK) == 60000);
+  assert(minMsPerBlock(SwapPair::BASE) == 200);
+  assert(minMsPerBlock(SwapPair::PULSECHAIN) == 10000);
+  assert(maxMsPerBlock(SwapPair::PULSECHAIN) == 12000);
+  for (uint8_t id = 0; id < SWAP_PAIR_COUNT; ++id) {
+    const auto pair = static_cast<SwapPair>(id);
+    const bool arbitrumChain = pair == SwapPair::ARB || pair == SwapPair::ROBINHOOD || pair == SwapPair::PLUME;
+    assert(contractsCountParentChainBlocks(pair) == arbitrumChain);
+    if (arbitrumChain) {
+      assert(minMsPerBlock(pair) == minMsPerBlock(SwapPair::ETH));
+      assert(maxMsPerBlock(pair) == maxMsPerBlock(SwapPair::ETH));
+    }
+  }
   assert(msPerBlock(SwapPair::PEAQ) == maxMsPerBlock(SwapPair::PEAQ));
   assert(claimRunwayBlocks(SwapPair::SEI) == 18000);
   uint64_t minimumWindow = 0;

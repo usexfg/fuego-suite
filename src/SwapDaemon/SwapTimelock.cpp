@@ -103,6 +103,10 @@ bool automaticXfgWindowBlocks(SwapPair pair, uint64_t requiredConfirmations, uin
   return true;
 }
 
+bool xfgWindowWithinLimit(uint64_t xfgCurrentHeight, uint64_t xfgTimeoutHeight) {
+  return xfgTimeoutHeight > xfgCurrentHeight && xfgTimeoutHeight - xfgCurrentHeight <= MAX_XFG_WINDOW_BLOCKS;
+}
+
 bool timelockOrderingOk(SwapPair pair,
                         uint64_t xfgCurrentHeight,
                         uint64_t xfgTimeoutHeight,

@@ -116,9 +116,11 @@ bool NoteSwapSession::planAsFunder(uint32_t refundHeight, MsgNoteTerms& terms) {
   Crypto::SecretKey refundSecret;
   const bool derived = deriveSwapRefundKey(m_params.ourSwapSecKey, swapHash, refundSecret, keys.refundKey);
   OPENSSL_cleanse(&refundSecret, sizeof(refundSecret));
-  std::vector<uint64_t> amounts;
+  SwapNotePlan plan;
   std::vector<SwapNote> notes;
-  if (!derived || !planSwapNotes(m_params.xfgAmount, amounts) || !deriveSwapNotes(keys, amounts, notes)) return false;
+  if (!derived || !planSwapNotes(m_params.xfgAmount, plan)) return false;
+  const std::vector<uint64_t> amounts = plan.amounts();
+  if (!deriveSwapNotes(keys, amounts, notes)) return false;
   adoptNotes(notes, keys);
   terms = MsgNoteTerms();
   terms.refundKey = keys.refundKey;

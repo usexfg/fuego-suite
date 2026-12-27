@@ -3481,8 +3481,10 @@ std::string SwapDaemon::newSwapRefusalFromNode() {
 std::string SwapDaemon::newSwapTermsRefusal(const SwapParams& params) {
   if (params.pair == SwapPair::XMR) return "New XMR swaps are refused: the note escrow has no XMR leg";
   if (params.peerEndpoint.empty()) return "New swaps need the peer's endpoint";
-  std::vector<uint64_t> notes;
-  if (!planSwapNotes(params.xfgAmount, notes)) return "The XFG amount does not split into swap notes";
+  SwapNotePlan plan;
+  if (!planSwapNotes(params.xfgAmount, plan))
+    return "The XFG amount does not split into swap notes: it needs at least 1 XFG, at most two significant digits "
+           "and at most 32 swap and fee notes";
   return "";
 }
 

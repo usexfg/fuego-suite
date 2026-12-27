@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -28,26 +29,83 @@ constexpr uint64_t COIN = 10000000ULL;
 
 bool same(const Crypto::Hash& a, const Crypto::Hash& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
 
-void testNotePlanning() {
-  std::vector<uint64_t> amounts;
-  CHECK(planSwapNotes(10 * COIN, amounts) && amounts == std::vector<uint64_t>({10 * COIN}));
-  CHECK(planSwapNotes(13 * COIN, amounts) && amounts == std::vector<uint64_t>({10 * COIN, 3 * COIN}));
-  CHECK(planSwapNotes(1444000000ULL, amounts) && amounts.size() == 7);
-  CHECK(!planSwapNotes(0, amounts) && amounts.empty());
-  CHECK(!planSwapNotes(10 * COIN + 1, amounts));
-  CHECK(!planSwapNotes(10 * COIN + 500, amounts));
+uint64_t sumOfNotes(const std::vector<uint64_t>& amounts) {
+  uint64_t total = 0;
+  for (uint64_t amount : amounts) total += amount;
+  return total;
+}
 
-  const uint64_t largestNote = 10000000000ULL;
-  const uint64_t thirtyThree = 33 * largestNote;
-  const uint64_t thirtyTwoOrFewer = 32 * largestNote;
-  std::vector<uint64_t> notes;
-  CryptoNote::splitIntoNotes(CryptoNote::AssetType::XFG, thirtyThree, notes);
-  CHECK(notes.size() > MAX_SWAP_NOTES);
-  CHECK(!planSwapNotes(thirtyThree, amounts));
-  notes.clear();
-  CryptoNote::splitIntoNotes(CryptoNote::AssetType::XFG, thirtyTwoOrFewer, notes);
-  CHECK(notes.size() == MAX_SWAP_NOTES);
-  CHECK(planSwapNotes(thirtyTwoOrFewer, amounts) && amounts.size() == notes.size());
+std::vector<uint64_t> everyTwoDigitSizeUpTo(uint64_t largest) {
+  std::vector<uint64_t> sizes;
+  for (uint64_t scale = 1; scale <= largest; scale *= 10) {
+    for (uint64_t digits = 1; digits < 100; ++digits) {
+      const uint64_t size = digits * scale;
+      if (size >= COIN && size <= largest) sizes.push_back(size);
+    }
+  }
+  std::sort(sizes.begin(), sizes.end());
+  sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+  return sizes;
+}
+
+void testEveryRoundSizePlansItsNotesAndFee() {
+  using Amount = boost::multiprecision::uint256_t;
+  const std::vector<uint64_t> sizes = everyTwoDigitSizeUpTo(9900 * COIN);
+  CHECK(sizes.size() == 360);
+  CHECK(sizes.front() == COIN && sizes.back() == 9900 * COIN);
+  size_t wrong = 0;
+  for (uint64_t size : sizes) {
+    SwapNotePlan plan;
+    SwapFeeQuote quote;
+    const Amount counter = Amount(size) * 7 + 1;
+    bool right = planSwapNotes(size, plan) && quoteSwapFees(size, counter, quote);
+    right = right && sumOfNotes(plan.swapNotes) == size && plan.protocolFee == size / 50 &&
+            sumOfNotes(plan.feeNotes) == size / 50 + 10000 && plan.feeNotes.back() == 10000 &&
+            plan.amounts().size() == plan.swapNotes.size() + plan.feeNotes.size() &&
+            plan.amounts().size() <= MAX_SWAP_NOTES;
+    for (uint64_t note : plan.amounts())
+      right = right && note >= 10000 && CryptoNote::isCanonicalNote(CryptoNote::AssetType::XFG, note);
+    right = right && quote.feeEach == size / 100 && quote.protocolFee == plan.protocolFee &&
+            quote.counterToLock == counter + (counter + 99) / 100;
+    if (!right) {
+      ++wrong;
+      std::printf("FAIL: size %llu\n", static_cast<unsigned long long>(size));
+    }
+  }
+  CHECK(wrong == 0);
+}
+
+void testSizeRule() {
+  SwapNotePlan plan;
+  CHECK(planSwapNotes(10 * COIN, plan) && plan.swapNotes == std::vector<uint64_t>({10 * COIN}));
+  CHECK(plan.feeNotes == std::vector<uint64_t>({1000000, 1000000, 10000}));
+  CHECK(planSwapNotes(13 * COIN, plan) && plan.swapNotes == std::vector<uint64_t>({10 * COIN, 3 * COIN}));
+  CHECK(planSwapNotes(COIN, plan));
+  CHECK(!planSwapNotes(0, plan) && plan.amounts().empty());
+  CHECK(!planSwapNotes(COIN - COIN / 10, plan) && !planSwapNotes(99 * COIN / 100, plan));
+  CHECK(!planSwapNotes(101 * COIN, plan));
+  CHECK(!planSwapNotes(101 * COIN / 100, plan));
+  CHECK(!planSwapNotes(144 * COIN / 10, plan));
+  CHECK(!planSwapNotes(1444000000ULL, plan));
+  CHECK(!planSwapNotes(10 * COIN + 1, plan));
+  CHECK(planSwapNotes(26000 * COIN, plan) && plan.amounts().size() == MAX_SWAP_NOTES);
+  CHECK(!planSwapNotes(27000 * COIN, plan));
+  CHECK(!planSwapNotes(99 * 100000000000000000ULL, plan));
+}
+
+void testCounterAmountOverflow() {
+  using Amount = boost::multiprecision::uint256_t;
+  const Amount largest = (std::numeric_limits<Amount>::max)();
+  SwapFeeQuote quote;
+  CHECK(quoteSwapFees(10 * COIN, 1, quote) && quote.counterToLock == 2);
+  CHECK(quoteSwapFees(10 * COIN, 100, quote) && quote.counterToLock == 101);
+  CHECK(quoteSwapFees(10 * COIN, 101, quote) && quote.counterToLock == 103);
+  CHECK(!quoteSwapFees(10 * COIN, 0, quote));
+  CHECK(!quoteSwapFees(101 * COIN, 100, quote) && quote.counterToLock == 0);
+  CHECK(!quoteSwapFees(10 * COIN, largest, quote));
+  CHECK(!quoteSwapFees(10 * COIN, largest - largest / 200, quote));
+  const Amount fits = largest / 101 * 100;
+  CHECK(quoteSwapFees(10 * COIN, fits, quote) && quote.counterToLock == fits + (fits + 99) / 100);
 }
 
 struct OfferFixture {
@@ -65,7 +123,9 @@ struct OfferFixture {
     deriveSwapRefundKey(partyBSecret, swapId, refundSecret, offer.keys.refundKey);
     offer.keys.binding = swapNoteBinding(swapId);
     offer.keys.refundHeight = 5000;
-    planSwapNotes(13 * COIN, offer.amounts);
+    SwapNotePlan plan;
+    planSwapNotes(13 * COIN, plan);
+    offer.amounts = plan.amounts();
     std::vector<SwapNote> notes;
     deriveSwapNotes(offer.keys, offer.amounts, notes);
     for (const SwapNote& note : notes) offer.noteKeys.push_back(note.key);
@@ -105,7 +165,7 @@ void testAliceRefusesBadNoteTerms() {
       {"no notes", "outside 1..32", [](OfferFixture& f) { f.offer.amounts.clear(); f.offer.noteKeys.clear(); }},
       {"note keys missing", "note key count differs", [](OfferFixture& f) { f.offer.noteKeys.pop_back(); }},
       {"amount not canonical", "not a canonical denomination", [](OfferFixture& f) { f.offer.amounts[0] += 1; }},
-      {"amounts sum differs", "do not add up", [](OfferFixture& f) { f.agreement.xfgAmount += 1000; }},
+      {"amounts sum differs", "do not add up", [](OfferFixture& f) { f.agreement.xfgAmount += COIN; }},
       {"amounts not the agreed split", "not the agreed split", [](OfferFixture& f) { std::swap(f.offer.amounts[0], f.offer.amounts[1]); }},
       {"note key of another note", "differs from the key the terms derive", [](OfferFixture& f) { std::swap(f.offer.noteKeys[0], f.offer.noteKeys[1]); }},
       {"note key flipped", "differs from the key the terms derive", [](OfferFixture& f) { f.offer.noteKeys[1].data[2] ^= 1; }},
@@ -377,7 +437,9 @@ void testSignerRefusesTorsionNoncesAndSigningBeforeReveal() {
 }  // namespace
 
 int main() {
-  testNotePlanning();
+  testEveryRoundSizePlansItsNotesAndFee();
+  testSizeRule();
+  testCounterAmountOverflow();
   testAliceRefusesBadNoteTerms();
   testSignerEnforcesCommitThenRevealThenSingleUse();
   testRingMembersMustCarryTheNoteAndBeSorted();

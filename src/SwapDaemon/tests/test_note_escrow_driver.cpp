@@ -210,7 +210,7 @@ static void checkLockConditions(Swap& swap, const SwapParams& params) {
     check(entry.ring.keys.size() == RING_SIZE, "a lock needs rings of 9");
     paid += entry.note.terms.amount;
   }
-  check(paid == SWAP_AMOUNT, "a lock needs the full amount");
+  check(paid == SWAP_AMOUNT + SWAP_AMOUNT / 50 + SWAP_FEE_NETWORK_NOTE, "a lock needs the full amount and the fee notes");
   check(counterpartyWindowSufficient(PAIR, CONFIRMATIONS, chain.counterpartyHeight, params.ctrTimeoutBlock),
         "a lock needs a long enough counterparty window");
   check(params.ctrLockAttempted, "the lock intent is on record");
@@ -326,6 +326,8 @@ static void testFundingGate() {
   refuses("node below v11", "v11", [](Swap& s) { s.world.chain.majorVersion = 10; });
   refuses("stalled node", "too old", [](Swap& s) { s.world.chain.secondsSinceBlock = MAX_TIP_AGE_SEC + 60; });
   refuses("balance short by the fee", "does not cover", [](Swap& s) { s.world.bobBalance = SWAP_AMOUNT; });
+  refuses("balance short by the protocol fee", "does not cover",
+          [](Swap& s) { s.world.bobBalance = SWAP_AMOUNT + SWAP_AMOUNT / 100; });
   refuses("too few decoys", "decoys", [](Swap& s) { s.world.chain.outputs[3 * COIN].resize(7); });
   refuses("a spent image", "unspent", [](Swap& s) {
     for (const NoteEscrowNote& e : s.alice.current().params().noteEscrow.notes)
@@ -340,7 +342,7 @@ static void testFundingGate() {
   refuses("our swap key does not match", "our swap key", [](Swap& s) {
     Swap::edit(s.bob, [](SwapParams& p) { p.ourSwapPubKey = FakeChain::randomKey(); });
   });
-  refuses("a refund that cannot pay its fee", "refund transaction does not build", [](Swap& s) { s.bob.feeFloor = SWAP_AMOUNT; });
+  refuses("a refund that cannot pay its fee", "refund transaction does not build", [](Swap& s) { s.bob.feeFloor = 2 * SWAP_AMOUNT; });
   refuses("a wallet without an address", "refund transaction does not build", [](Swap& s) { s.bob.name = "stranger"; });
 
   auto swap = newSwap("funding gate: every condition holds");
@@ -392,7 +394,7 @@ static void testUnknownFundingOutcome() {
 
 static void testSaveConflictSendsNothing() {
   auto swap = newSwap("a save conflict before funding");
-  check(swap->runUntil([&] { return !swap->bob.inbox.empty() && swap->bob.current().params().noteEscrow.notes.size() == 2; }, 3),
+  check(swap->runUntil([&] { return !swap->bob.inbox.empty() && swap->bob.current().params().noteEscrow.notes.size() == 7; }, 3),
         "Alice's images are on their way");
   swap->bob.receiveAll();
   swap->bob.conflictOnNextSave = true;

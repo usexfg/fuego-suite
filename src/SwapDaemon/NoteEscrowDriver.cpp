@@ -256,7 +256,11 @@ std::string NoteEscrowDriver::fundingRefusal(const SwapParams& params, const Not
   if (!timelocks.empty()) return timelocks;
   if (imagesState(record) != SpentState::Unspent) return "a note key image is not known to be unspent";
   std::set<uint64_t> amounts;
-  for (const NoteEscrowNote& entry : record.notes) amounts.insert(entry.note.terms.amount);
+  uint64_t escrowed = 0;
+  for (const NoteEscrowNote& entry : record.notes) {
+    amounts.insert(entry.note.terms.amount);
+    escrowed += entry.note.terms.amount;
+  }
   for (uint64_t amount : amounts) {
     std::vector<RandomOutputEntry> decoys;
     if (!chooseDecoys(amount, keysOf(record), decoys))
@@ -271,7 +275,7 @@ std::string NoteEscrowDriver::fundingRefusal(const SwapParams& params, const Not
   uint64_t balance = 0;
   const uint64_t fee = m_host.minimumFee(record.notes.size() + MAX_SWAP_NOTES);
   if (!m_wallet.spendableBalance(balance)) return "the wallet balance is unavailable";
-  if (balance < fee || balance - fee < params.xfgAmount) return "the wallet balance does not cover the notes and the fee";
+  if (balance < fee || balance - fee < escrowed) return "the wallet balance does not cover the notes and the fee";
   if (!swapFeeSatisfied(hashOfSwapId(params.swapId), params.xfgAmount)) return "the swap fee is not settled";
   return m_host.fundingRefusal(params);
 }

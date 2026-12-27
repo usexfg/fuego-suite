@@ -124,7 +124,9 @@ struct FakeChain {
       for (size_t i = 0; i < 40; ++i) keys.push_back(randomKey());
       return keys;
     }();
-    for (uint64_t amount : {1 * COIN, 3 * COIN}) outputs[amount] = decoys;
+    SwapNotePlan plan;
+    planSwapNotes(SWAP_AMOUNT, plan);
+    for (uint64_t amount : plan.amounts()) outputs[amount] = decoys;
   }
 
   void place(FakeTx& tx) {

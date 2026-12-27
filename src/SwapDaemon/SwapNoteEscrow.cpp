@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 
 #include <openssl/crypto.h>
 
+#include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/NoteDenominations.h"
@@ -48,13 +50,52 @@ Crypto::EllipticCurvePoint asPoint(const Crypto::PublicKey& key) {
 
 }  // namespace
 
-bool planSwapNotes(uint64_t xfgAmount, std::vector<uint64_t>& amounts) {
-  amounts.clear();
-  if (xfgAmount == 0 || xfgAmount % SWAP_NOTE_UNIT != 0) return false;
-  std::vector<uint64_t> split;
-  if (CryptoNote::splitIntoNotes(AssetType::XFG, xfgAmount, split) != 0) return false;
-  if (split.empty() || split.size() > MAX_SWAP_NOTES) return false;
-  amounts = split;
+namespace {
+
+uint64_t feeOfOneSide(uint64_t xfgAmount) {
+  return xfgAmount / CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR * CryptoNote::parameters::SWAP_FEE_RATE_BPS;
+}
+
+}  // namespace
+
+bool isRoundSwapSize(uint64_t xfgAmount) {
+  if (xfgAmount < CryptoNote::parameters::COIN) return false;
+  while (xfgAmount % 10 == 0) xfgAmount /= 10;
+  return xfgAmount < 100;
+}
+
+bool quoteSwapFees(uint64_t xfgAmount, const boost::multiprecision::uint256_t& counterAmount, SwapFeeQuote& quote) {
+  using Amount = boost::multiprecision::uint256_t;
+  quote = SwapFeeQuote{};
+  if (!isRoundSwapSize(xfgAmount) || counterAmount == 0) return false;
+  const uint64_t bps = CryptoNote::parameters::SWAP_FEE_RATE_BPS;
+  const uint64_t divisor = CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
+  const Amount largest = (std::numeric_limits<Amount>::max)();
+  const Amount surcharge = counterAmount / divisor * bps + (counterAmount % divisor * bps + divisor - 1) / divisor;
+  if (surcharge > largest - counterAmount) return false;
+  quote.feeEach = feeOfOneSide(xfgAmount);
+  quote.protocolFee = 2 * quote.feeEach;
+  quote.counterToLock = counterAmount + surcharge;
+  return true;
+}
+
+std::vector<uint64_t> SwapNotePlan::amounts() const {
+  std::vector<uint64_t> all = swapNotes;
+  all.insert(all.end(), feeNotes.begin(), feeNotes.end());
+  return all;
+}
+
+bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan) {
+  plan = SwapNotePlan{};
+  if (!isRoundSwapSize(xfgAmount)) return false;
+  SwapNotePlan planned;
+  planned.protocolFee = 2 * feeOfOneSide(xfgAmount);
+  if (CryptoNote::splitIntoNotes(AssetType::XFG, xfgAmount, planned.swapNotes) != 0 ||
+      CryptoNote::splitIntoNotes(AssetType::XFG, planned.protocolFee, planned.feeNotes) != 0)
+    return false;
+  planned.feeNotes.push_back(SWAP_FEE_NETWORK_NOTE);
+  if (planned.swapNotes.size() + planned.feeNotes.size() > MAX_SWAP_NOTES) return false;
+  plan = planned;
   return true;
 }
 
@@ -122,12 +163,11 @@ std::string swapNoteOfferRefusal(const SwapNoteOffer& offer, const SwapNoteAgree
   for (uint64_t amount : offer.amounts) {
     if (!CryptoNote::isCanonicalNote(AssetType::XFG, amount)) return "note amount is not a canonical denomination";
   }
-  if (sumOf(offer.amounts) != agreement.xfgAmount) return "note amounts do not add up to the agreed swap amount";
-  std::vector<uint64_t> expected;
-  if (!planSwapNotes(agreement.xfgAmount, expected) || expected.size() != offer.amounts.size() ||
-      !std::equal(expected.begin(), expected.end(), offer.amounts.begin())) {
-    return "note amounts are not the agreed split";
-  }
+  SwapNotePlan plan;
+  if (!planSwapNotes(agreement.xfgAmount, plan)) return "the agreed swap amount is not a round size that splits into notes";
+  const std::vector<uint64_t> expected = plan.amounts();
+  if (sumOf(offer.amounts) != sumOf(expected)) return "note amounts do not add up to the swap amount and its fee";
+  if (expected != offer.amounts) return "note amounts are not the agreed split";
   std::vector<SwapNote> derived;
   if (!deriveSwapNotes(offer.keys, offer.amounts, derived)) return "note keys cannot be derived";
   for (size_t i = 0; i < derived.size(); ++i) {

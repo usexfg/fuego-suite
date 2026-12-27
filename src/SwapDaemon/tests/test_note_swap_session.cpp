@@ -1008,11 +1008,11 @@ static void testRefusedPresigDoesNotFixTheFeeTable() {
 }
 
 int main() {
-  testFullFlow(10 * COIN, 1, 1, false);
-  testFullFlow(13 * COIN, 2, 3, false);
-  testFullFlow(1444000000ULL, 7, 3, false);
-  testFullFlow(13 * COIN, 2, 3, true);
-  testFullFlow(1444000000ULL, 7, 1, true);
+  testFullFlow(10 * COIN, 4, 1, false);
+  testFullFlow(13 * COIN, 7, 3, false);
+  testFullFlow(58 * COIN, 12, 3, false);
+  testFullFlow(13 * COIN, 7, 3, true);
+  testFullFlow(58 * COIN, 12, 1, true);
   testCrashAfterSigningKeepsTheSession();
   testConsumedNonceWithoutStoredResponseNeverSigns();
   testCommitmentsAreStableAndRestartIsRefusedOnceSigned();

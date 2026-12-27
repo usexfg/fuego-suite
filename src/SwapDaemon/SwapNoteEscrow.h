@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <boost/multiprecision/cpp_int.hpp>
+
 #include "CryptoNote.h"
 #include "CryptoNoteCore/CryptoNoteBasic.h"
 #include "crypto/SwapNote.h"
@@ -19,9 +21,32 @@ namespace XfgSwap {
 
 constexpr size_t MAX_SWAP_NOTES = 32;
 constexpr size_t CLAIM_FEE_TABLE_SIZE = 128;
-constexpr uint64_t SWAP_NOTE_UNIT = 1000;
 
-bool planSwapNotes(uint64_t xfgAmount, std::vector<uint64_t>& amounts);
+constexpr uint64_t SWAP_FEE_NETWORK_NOTE = 10000;
+
+// At least 1 XFG and at most two significant digits.
+bool isRoundSwapSize(uint64_t xfgAmount);
+
+struct SwapFeeQuote {
+  uint64_t feeEach = 0;
+  uint64_t protocolFee = 0;
+  boost::multiprecision::uint256_t counterToLock = 0;
+};
+
+// The XFG fee is 1% of each side; the buyer pays theirs as a surcharge on the counterparty lock.
+bool quoteSwapFees(uint64_t xfgAmount, const boost::multiprecision::uint256_t& counterAmount, SwapFeeQuote& quote);
+
+// The notes of one escrow: the swap notes, then the fee notes, the last of which pays the
+// network fee of the fee transaction.
+struct SwapNotePlan {
+  std::vector<uint64_t> swapNotes;
+  std::vector<uint64_t> feeNotes;
+  uint64_t protocolFee = 0;
+
+  std::vector<uint64_t> amounts() const;
+};
+
+bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan);
 
 // The single place where swapd decides the protocol fee is settled before Alice locks her side.
 // Until the fee design is final it reproduces today's behaviour: no fee transaction is required.

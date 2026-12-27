@@ -77,7 +77,7 @@ Assumptions:
 |---|------|-------|------|--------|
 | S | Spec: 2% fee paid through 0x1D when a swap completes, 1% borne by each side, one claim per note | Claude Opus 5.6 | 2026-12-27 | DONE |
 | 0 | Chain proof of the fee transaction form. Done: consensus accepts the form on the core harness: the epoch counter moves by the tag amount and the miner gets the 0.001 note | Claude Sonnet 5.6 | 2026-12-27 | DONE |
-| 1 | Fee quote, note plan and size rule | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 1 | Fee quote, note plan and size rule. Done: quoteSwapFees, the swap and fee note plan and the round size rule; the escrow now funds the fee notes | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 2 | Spend groups: one claim per note | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | 3 | Fee group and its transaction | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | 4 | Storage and peer protocol 5 | Claude Sonnet 5.6 | 2026-12-27 | TODO |
@@ -92,6 +92,8 @@ Assumptions:
 | Task 0: build, tests | PASS. `swap_note_refund_tests` 882 of 882 | Claude Sonnet 5.6, 2026-12-27 |
 | Task 0: mutation | 2 of 2 caught (tag one unit short of the counted amount, over-tag replaced by an exact tag) | Claude Sonnet 5.6, 2026-12-27 |
 | Task 0: not proven | Ring size 1 on the harness; rings of chain decoys for the fee transaction are exercised by the live script (task 7) | Claude Sonnet 5.6, 2026-12-27 |
+| Task 1: build, tests | PASS. Note, handshake and escrow tests; 360 two-digit sizes from 1 to 9900 XFG | Claude Sonnet 5.6, 2026-12-27 |
+| Task 1: mutation | 7 of 7 caught (CTR floor, fee on one side, three-digit size, note limit on swap notes only, no 1 XFG floor, no overflow check, balance check ignores fee notes) | Claude Sonnet 5.6, 2026-12-27 |
 
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

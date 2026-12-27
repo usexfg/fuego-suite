@@ -1064,9 +1064,9 @@ NoteSwap makeNoteSwap(uint32_t refundHeight, uint64_t xfgAmount) {
   keys.partyBKey = swap.partyBPublic;
   keys.refundHeight = refundHeight;
   XfgSwap::deriveSwapRefundKey(swap.partyBKey, swap.swapId, swap.refundSecret, keys.refundKey);
-  std::vector<uint64_t> amounts;
-  XfgSwap::planSwapNotes(xfgAmount, amounts);
-  XfgSwap::deriveSwapNotes(keys, amounts, swap.aliceNotes);
+  XfgSwap::SwapNotePlan plan;
+  XfgSwap::planSwapNotes(xfgAmount, plan);
+  XfgSwap::deriveSwapNotes(keys, plan.amounts(), swap.aliceNotes);
   swap.bobNotes = swap.aliceNotes;
   return swap;
 }
@@ -1497,13 +1497,13 @@ int main() {
   testTorsionShiftedKeyImageWithGroundProofIsRefused();
   testTwoClaimsOfOneSwapEscrowNeverShareATemplate();
   testExplorerDescribesABlockWithARefund();
-  testNoteSwapClaimRoundTrip(1, 100000000ULL);
-  testNoteSwapClaimRoundTrip(2, 130000000ULL);
-  testNoteSwapClaimRoundTrip(7, 1444000000ULL);
+  testNoteSwapClaimRoundTrip(4, 100000000ULL);
+  testNoteSwapClaimRoundTrip(7, 130000000ULL);
+  testNoteSwapClaimRoundTrip(12, 580000000ULL);
   testNoteSwapClaimWithChainDecoys(130000000ULL);
-  testNoteSwapUnilateralRefundRoundTrip(1, 100000000ULL);
-  testNoteSwapUnilateralRefundRoundTrip(2, 130000000ULL);
-  testNoteSwapUnilateralRefundRoundTrip(7, 1444000000ULL);
+  testNoteSwapUnilateralRefundRoundTrip(4, 100000000ULL);
+  testNoteSwapUnilateralRefundRoundTrip(7, 130000000ULL);
+  testNoteSwapUnilateralRefundRoundTrip(12, 580000000ULL);
   testNoteSwapRefundAfterClaimIsRefused();
   testFeeTransactionWithNoOutputsCountsItsTag();
   testClaimAndRefundOfOneNoteExcludeEachOther();

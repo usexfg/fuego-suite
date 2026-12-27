@@ -1009,6 +1009,21 @@ static uint32_t requiredCounterpartyConfirmations(const SwapParams& params) {
   return params.requiredConfirmations ? params.requiredConfirmations : 6;
 }
 
+std::vector<std::pair<std::string, std::string>> swapFeeStatement(const SwapParams& params) {
+  SwapFeeQuote quote;
+  if (!quoteSwapFees(params.xfgAmount, params.agreedPrice(), quote)) return {};
+  return {{"ctr_quoted", atomicAmountToString(params.agreedPrice())},
+          {"ctr_amount", atomicAmountToString(quote.counterToLock)},
+          {"protocol_fee", std::to_string(quote.protocolFee)},
+          {"network_note", std::to_string(SWAP_FEE_NETWORK_NOTE)}};
+}
+
+std::string afkFillRefusal(uint64_t fillAmount) {
+  SwapNotePlan plan;
+  if (planSwapNotes(fillAmount, plan)) return std::string();
+  return "a fill of " + std::to_string(fillAmount) + " atomic XFG does not split into swap and fee notes";
+}
+
 bool SwapDaemon::initiate(SwapParams& params) {
   // The caller's amount is the agreed price; the counterparty lock also carries their side of the fee.
   const AtomicAmount quoted = params.agreedPrice();
@@ -4555,6 +4570,12 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   }
   if (fillAmount == 0) {
     m_logger(Logging::ERROR) << "Offer " << offerId << " has no remaining amount";
+    return false;
+  }
+
+  const std::string unsplittable = afkFillRefusal(fillAmount);
+  if (!unsplittable.empty()) {
+    m_logger(Logging::WARNING) << "Rejecting fill of offer " << offerId << ": " << unsplittable;
     return false;
   }
 

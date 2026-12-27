@@ -27,13 +27,13 @@ constexpr uint64_t SWAP_FEE_NETWORK_NOTE = 10000;
 // At least 1 XFG and at most two significant digits.
 bool isRoundSwapSize(uint64_t xfgAmount);
 
+// The XFG fee is 1% of each side; the buyer pays theirs as a surcharge on the counterparty lock.
 struct SwapFeeQuote {
   uint64_t feeEach = 0;
   uint64_t protocolFee = 0;
   boost::multiprecision::uint256_t counterToLock = 0;
 };
 
-// The XFG fee is 1% of each side; the buyer pays theirs as a surcharge on the counterparty lock.
 // The agreed price plus the counterparty's side of the swap fee, rounded up.
 bool counterToLockFor(const boost::multiprecision::uint256_t& quoted, boost::multiprecision::uint256_t& lock);
 bool quoteSwapFees(uint64_t xfgAmount, const boost::multiprecision::uint256_t& counterAmount, SwapFeeQuote& quote);
@@ -51,9 +51,6 @@ struct SwapNotePlan {
 };
 
 bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan);
-
-// The single place where swapd decides the protocol fee is settled before Alice locks her side.
-// Until the fee design is final it reproduces today's behaviour: no fee transaction is required.
 
 Crypto::Hash swapNoteBinding(const Crypto::Hash& swapId);
 Crypto::Hash swapFeeBinding(const Crypto::Hash& swapId);

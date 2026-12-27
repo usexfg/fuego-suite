@@ -85,7 +85,7 @@ Assumptions:
 | 6 | Counterparty lock amount carries Alice's 1%. Done: the agreed price is kept as ctrQuoted beside the lock amount, which adds the counterparty's 1% rounded up; both are signed in the key exchange; initiate requires the XFG of every swap and fee note; the offer-fill path reserves against the lock amount | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 7 | Live script money rules. Done: the live script seeds a ring of decoys for every note size, checks the claims, the fee transaction and the amounts, and requires both nodes to count 2% once per completed swap | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 8 | Docs | Claude Sonnet 5.6 | 2026-12-27 | TODO |
-| F | Review fixes: show the fee before a swap starts, refuse offer fills that cannot split, compare note amounts when grouping, remove an orphaned comment | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| F | Review fixes: show the fee before a swap starts, refuse offer fills that cannot split, compare note amounts when grouping, remove an orphaned comment. Done: the initiate command and RPC reply state the agreed price, the lock, the XFG fee and the network note; the TUI record shows price and lock; an offer fill that cannot split is refused before the reserve proof; grouping compares note amounts; the orphaned comment is gone | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | G | Guardian review of the whole diff before any code is pushed | Claude Opus 5.6 | 2026-12-27 | TODO |
 
 | Gate | Status | Signed |
@@ -109,6 +109,9 @@ Assumptions:
 | Task 7: mutation | 2 of 2 caught, on binaries built before the review fixes (fee sent twice: 3440000 counted; fee sent on refund: 2580000 counted). The refund one first survived because the script read get_epoch_history, which omits the newest closed epoch; the script now reads the node log | Claude Sonnet 5.6, 2026-12-27 |
 | Task 7: found, not fixed | RPC get_epoch_history leaves out the newest closed epoch: src/Rpc/RpcServer.cpp:2896 starts at getEpochCount() - 1 while epoch numbers start at 1. Proposed fix: start at totalEpochs and stop above startEpoch. It also only ever has the last ten reports | Claude Sonnet 5.6, 2026-12-27 |
 | Task 7: not proven | The counterparty chain is a shared directory, so no counterparty adapter runs. Fee note sizes that coinbases pay rarely need other users or the seller to create decoys; funding is refused until a ring exists | Claude Sonnet 5.6, 2026-12-27 |
+| Review fixes: build, tests | PASS. ctest -LE manual 122 of 122, Go tests in tui pass | Claude Sonnet 5.6, 2026-12-27 |
+| Review fixes: mutation | 4 of 4 caught (lock reported as the agreed price; no fill refused; only the note count compared; TUI price line reading the lock) | Claude Sonnet 5.6, 2026-12-27 |
+| Review fixes: not proven | No test goes through SwapDaemon::handleSwapRequest: AFK_SOFT_ORDER_EXECUTION_ENABLED is false, so it returns first and deleting the fill check call would go unnoticed. The command line and RPC output were not run end to end: the test daemons have no price feed, so initiate is refused | Claude Sonnet 5.6, 2026-12-27 |
 
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

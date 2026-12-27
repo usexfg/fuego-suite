@@ -536,8 +536,10 @@ bool NoteSwapSession::allNoncesAccepted() const {
 
 std::vector<std::vector<size_t>> NoteSwapSession::spendGroups() const {
   SwapNotePlan plan;
-  if (!planSwapNotes(m_params.xfgAmount, plan) || plan.amounts().size() != m_params.noteEscrow.notes.size())
-    return {};
+  if (!planSwapNotes(m_params.xfgAmount, plan)) return {};
+  std::vector<uint64_t> held;
+  for (const NoteEscrowNote& entry : m_params.noteEscrow.notes) held.push_back(entry.note.terms.amount);
+  if (held != plan.amounts()) return {};
   return plan.spendGroups();
 }
 

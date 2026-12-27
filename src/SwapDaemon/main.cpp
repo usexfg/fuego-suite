@@ -136,6 +136,7 @@ void printUsage() {
     "\n"
     "Commands:\n"
     "  initiate <pair> <xfg_amount> <ctr_amount> <peer>  -- start a swap\n"
+    "      ctr_amount is the agreed price; the buyer locks 1% more (their swap fee)\n"
     "  accept <swap_id>                                    -- accept incoming swap\n"
     "  status [swap_id]                                    -- show swap(s) status\n"
     "  refund <swap_id> [--ctr-claim-lost]                 -- force refund (if timeout elapsed)\n"
@@ -774,6 +775,8 @@ int main(int argc, char* argv[]) {
         return 1;
       }
       std::cout << "our_swap_pubkey=" << Common::podToHex(params.ourSwapPubKey) << std::endl;
+      for (const auto& field : XfgSwap::swapFeeStatement(params))
+        std::cout << field.first << "=" << field.second << std::endl;
 
     } else if (command == "accept") {
       if (argIdx >= argc) {

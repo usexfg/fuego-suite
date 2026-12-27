@@ -416,6 +416,15 @@ static bool sameResponses(const MsgNotePresig& a, const MsgNotePresig& b) {
   return true;
 }
 
+static void testOtherNotesAreNeverGrouped() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && swap.alice.session().groupCount() > 0, "the agreed notes are grouped");
+  swap.alice.params.noteEscrow.notes.front().note.terms.amount += 1;
+  check(swap.alice.session().groupCount() == 0, "the same count of other notes is not grouped");
+}
+
 // Alice signs another fee transaction than the agreed one; Bob must refuse her presignature.
 static void testFeeTransactionCannotBeRedirected() {
   Swap swap;
@@ -1187,6 +1196,7 @@ static void testRefusedPresigDoesNotFixTheFeeTable() {
 }
 
 int main() {
+  testOtherNotesAreNeverGrouped();
   testFeeTransactionCannotBeRedirected();
   testFeeNotesAreSignedLikeTheOthers();
   testFullFlow(10 * COIN, 1, 1, false);

@@ -576,6 +576,21 @@ static void testTheLockCarriesTheCounterpartySideOfTheFee() {
   }
 }
 
+static void testTheFeeIsStatedBeforeTheSwapStarts() {
+  DaemonSwap swap("the fee is stated and fills without notes are refused");
+  SwapParams terms = newSwapTerms(swap, SwapRole::ALICE);
+  terms.ctrQuoted = 100000001;
+  terms.ctrAmount = 101000002;
+  const std::vector<std::pair<std::string, std::string>> expected = {
+      {"ctr_quoted", "100000001"},
+      {"ctr_amount", "101000002"},
+      {"protocol_fee", std::to_string(SWAP_AMOUNT / 50)},
+      {"network_note", std::to_string(SWAP_FEE_NETWORK_NOTE)}};
+  check(swapFeeStatement(terms) == expected, "the price, the lock, the XFG fee and the network note are stated");
+  check(afkFillRefusal(SWAP_AMOUNT).empty(), "a round fill is taken");
+  check(afkFillRefusal(SWAP_AMOUNT + 1).find("swap and fee notes") != std::string::npos, "an uneven fill is refused");
+}
+
 static void testOldRecordsAreNeverFunded() {
   DaemonSwap swap("records of the retired escrow");
   const std::vector<std::string> READS = {"getinfo", "getheight", "gettransactions", "getbalance"};
@@ -755,7 +770,7 @@ int main(int argc, char** argv) {
   const std::map<std::string, std::vector<void (*)()>> parts = {
       {"lock", {testSwapReachesTheLock}},
       {"gates", {testAliceKeepsAnUnfinishedRecord, testLockTermsAreChecked, testFundingWaitsForTheHost, testFundingNoticeNeedsNotes}},
-      {"newswaps", {testNodeTipCarriesItsBlockTime, testNewSwapTermsAreChecked, testTheLockCarriesTheCounterpartySideOfTheFee, testAcceptChecksTheTerms, testOldRecordsAreNeverFunded}},
+      {"newswaps", {testNodeTipCarriesItsBlockTime, testNewSwapTermsAreChecked, testTheLockCarriesTheCounterpartySideOfTheFee, testTheFeeIsStatedBeforeTheSwapStarts, testAcceptChecksTheTerms, testOldRecordsAreNeverFunded}},
       {"claim", {testClaim}},
       {"spv", {testClaimWithHeaderProofs}},
       {"refund", {testRefundWhenAliceIsGone, testBobStopsOnceHeRefunds}},

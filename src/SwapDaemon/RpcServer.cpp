@@ -541,7 +541,10 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
     std::ostringstream oss;
     oss << R"({"swap_id": ")" << swapParams.swapId
         << R"(", "our_swap_pubkey": ")" << Common::podToHex(swapParams.ourSwapPubKey)
-        << R"("})";
+        << R"(")";
+    for (const auto& field : swapFeeStatement(swapParams))
+      oss << R"(, ")" << field.first << R"(": ")" << field.second << R"(")";
+    oss << "}";
     return oss.str();
   } catch (const std::exception& e) {
     return rpcError(-32602, std::string("Parameter error: ") + e.what());

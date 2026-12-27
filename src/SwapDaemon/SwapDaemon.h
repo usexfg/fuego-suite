@@ -51,6 +51,12 @@ namespace CryptoNote {
 
 namespace XfgSwap {
 
+// The amounts both sides see before a swap starts, as decimal strings; empty when the size has no fee quote.
+std::vector<std::pair<std::string, std::string>> swapFeeStatement(const SwapParams& params);
+
+// Empty when an offer fill of this size can be escrowed as notes.
+std::string afkFillRefusal(uint64_t fillAmount);
+
 // Generic EVM adapter configuration. Chain identity, decimals, transaction
 // envelope, and protocol status come from SwapPairCatalog; operators provide
 // only deployment-specific runtime values here.

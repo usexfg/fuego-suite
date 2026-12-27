@@ -449,8 +449,6 @@ protected:
     return true;
   }
 
-  // The wallet gives every input the ring size of its scarcest one, so a payment that happens to
-  // pick a rare coinbase note is refused; another pick goes through.
   void send(ScenarioWallet& from, std::vector<WalletLegacyTransfer> transfers) {
     WalletLegacyTransaction tx;
     for (int attempt = 0; attempt < 5 && !HasFatalFailure(); ++attempt) {

@@ -89,7 +89,13 @@ Requires Go 1.24+. The TUI connects to `fuegod` via HTTP RPC.
 ```bash
 cd build
 make tests
-ctest --output-on-failure
+ctest --output-on-failure -LE manual
+```
+
+Before a release, also run the full swap suite, three shards that take about two hours in total:
+
+```bash
+ctest --output-on-failure -L manual
 ```
 
 Integration tests require a running testnet node. See `tests/EndToEnd/` for setup.

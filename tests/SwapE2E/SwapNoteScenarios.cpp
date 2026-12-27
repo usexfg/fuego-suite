@@ -3560,6 +3560,62 @@ protected:
     return {};
   }
 
+  // From the moment `lying` is set the node answers a zero key for the output `key`.
+  void zeroLater(Party& party, const Crypto::PublicKey& key) {
+    const std::string hex = Common::podToHex(key);
+    proxyNode(party, [this, hex](std::string& body) {
+      const size_t at = lying && body.find("\"unlocked\":") != std::string::npos ? body.find(hex) : std::string::npos;
+      if (at == std::string::npos) return;
+      body.replace(at, hex.size(), hex.size(), '0');
+      ++lied;
+    });
+  }
+
+  void oneBadAnswerStillCompletes(const std::string& swapId, bool absent) {
+    createSwap(swapId);
+    const Crypto::PublicKey key = feeNoteKey(swapId);
+    ASSERT_FALSE(HasNonfatalFailure());
+    absent ? zeroLater(bob, key) : lockLater(bob, key);
+    lying = true;
+    for (int i = 0; i < 40 && lied == 0; ++i) {
+      tick(alice, swapId);
+      tick(bob, swapId);
+    }
+    ASSERT_NE(0, lied) << describe(swapId);
+    lying = false;
+    EXPECT_FALSE(record(bob, swapId).params().noteEscrow.cooperativeRefundRequested);
+    ASSERT_TRUE(runUntil(swapId, [&] {
+      return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+    }, 160)) << describe(swapId);
+  }
+
+  void aStandingBadAnswerEndsInARefund(const std::string& swapId, bool absent) {
+    createSwap(swapId);
+    const uint64_t before = balance(*bob.wallet);
+    const uint64_t collected = feesCollected();
+    const Crypto::PublicKey key = feeNoteKey(swapId);
+    ASSERT_FALSE(HasNonfatalFailure());
+    absent ? zeroLater(bob, key) : lockLater(bob, key);
+    lying = true;
+    for (int i = 0; i < 40 && lied < 3; ++i) {
+      tick(alice, swapId);
+      tick(bob, swapId);
+    }
+    ASSERT_LE(3, lied) << describe(swapId);
+    EXPECT_FALSE(record(bob, swapId).params().noteEscrow.cooperativeRefundRequested) << "no block has passed";
+    for (int i = 0; i < 10 && !record(bob, swapId).params().noteEscrow.cooperativeRefundRequested; ++i) turn(swapId);
+    EXPECT_TRUE(record(bob, swapId).params().noteEscrow.cooperativeRefundRequested);
+    EXPECT_FALSE(sellerSigned(swapId));
+    // The node's answer stands, so no cooperative refund is signed either.
+    const uint32_t refundHeight = record(bob, swapId).params().xfgTimeoutHeight;
+    if (height() < refundHeight) mine(refundHeight - height());
+    runUntil(swapId, [&] { return record(bob, swapId).isTerminal(); });
+    EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId)) << describe(swapId);
+    EXPECT_EQ(0u, chain.lockCalls);
+    mine(12);
+    expectNoFeeAndAllReturned(swapId, before, collected);
+  }
+
   // True once the seller has been given the buyer's presignatures.
   bool sellerHasPresignatures(const std::string& swapId) {
     const SwapParams params = record(bob, swapId).params();
@@ -3695,52 +3751,25 @@ TEST_F(RingSoundness, ARingMemberFoundLockedAfterSigningIsNotClaimedAgainst) {
 TEST_F(RingSoundness, OneStaleLockedAnswerIsAskedAgainAndTheSwapCompletes) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
-  const std::string swapId(64, '7');
-  createSwap(swapId);
-  const Crypto::PublicKey key = feeNoteKey(swapId);
-  ASSERT_FALSE(HasNonfatalFailure());
-  lockLater(bob, key);
-  lying = true;
-  for (int i = 0; i < 40 && lied == 0; ++i) {
-    tick(alice, swapId);
-    tick(bob, swapId);
-  }
-  ASSERT_NE(0, lied) << describe(swapId);
-  lying = false;
-  EXPECT_FALSE(record(bob, swapId).params().noteEscrow.cooperativeRefundRequested);
-  ASSERT_TRUE(runUntil(swapId, [&] {
-    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
-  }, 160)) << describe(swapId);
+  oneBadAnswerStillCompletes(std::string(64, '7'), false);
 }
 
 TEST_F(RingSoundness, AMemberStillLockedThreeBlocksLaterEndsInARefund) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
-  const std::string swapId(64, '8');
-  createSwap(swapId);
-  const uint64_t before = balance(*bob.wallet);
-  const uint64_t collected = feesCollected();
-  const Crypto::PublicKey key = feeNoteKey(swapId);
-  ASSERT_FALSE(HasNonfatalFailure());
-  lockLater(bob, key);
-  lying = true;
-  for (int i = 0; i < 40 && lied < 3; ++i) {
-    tick(alice, swapId);
-    tick(bob, swapId);
-  }
-  ASSERT_LE(3, lied) << describe(swapId);
-  EXPECT_FALSE(record(bob, swapId).params().noteEscrow.cooperativeRefundRequested) << "no block has passed";
-  for (int i = 0; i < 10 && !record(bob, swapId).params().noteEscrow.cooperativeRefundRequested; ++i) turn(swapId);
-  EXPECT_TRUE(record(bob, swapId).params().noteEscrow.cooperativeRefundRequested);
-  EXPECT_FALSE(sellerSigned(swapId));
-  // The node's answer stands, so no cooperative refund is signed either.
-  const uint32_t refundHeight = record(bob, swapId).params().xfgTimeoutHeight;
-  if (height() < refundHeight) mine(refundHeight - height());
-  runUntil(swapId, [&] { return record(bob, swapId).isTerminal(); });
-  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId)) << describe(swapId);
-  EXPECT_EQ(0u, chain.lockCalls);
-  mine(12);
-  expectNoFeeAndAllReturned(swapId, before, collected);
+  aStandingBadAnswerEndsInARefund(std::string(64, '8'), false);
+}
+
+TEST_F(RingSoundness, OneZeroKeyAnswerIsAskedAgainAndTheSwapCompletes) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  oneBadAnswerStillCompletes(std::string(64, 'c'), true);
+}
+
+TEST_F(RingSoundness, AMemberStillAbsentThreeBlocksLaterEndsInARefund) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  aStandingBadAnswerEndsInARefund(std::string(64, 'f'), true);
 }
 
 TEST_F(RingSoundness, AMemberWhoseKeyIsNotTheChainsEndsTheSwapAtOnce) {
@@ -3834,7 +3863,7 @@ TEST_F(RingSoundness, ANodeThatDoesNotReportLocksStartsNoSwap) {
 }
 
 // The fee funding gone while the escrow funding stays, or never what was asked.
-TEST_F(SwapNoteScenario, D1AFeeFundingLostInAReorgStopsTheBuyer) {
+TEST_F(RingSoundness, D1AFeeFundingLostInAReorgStopsTheBuyer) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, 'd');
@@ -3869,6 +3898,17 @@ TEST_F(SwapNoteScenario, D1AFeeFundingLostInAReorgStopsTheBuyer) {
   bob.daemon->showSwap(swapId);
   EXPECT_NE(std::string::npos, ::testing::internal::GetCapturedStdout().find(
                                    "escrow refunded, waiting for the fee funding to reappear"));
+  // The search for the funding fails; the node still says the escrow notes are spent.
+  proxyNode(bob, [this](std::string& body) {
+    if (lying && body.find("next_height") != std::string::npos) body = "{}";
+  });
+  lying = true;
+  ::testing::internal::CaptureStdout();
+  bob.daemon->showSwap(swapId);
+  const std::string unanswered = ::testing::internal::GetCapturedStdout();
+  EXPECT_NE(std::string::npos, unanswered.find("Swap Details"));
+  EXPECT_EQ(std::string::npos, unanswered.find("waiting for the fee funding"));
+  lying = false;
   submit(lost);
   for (int i = 0; i < 40 && !record(bob, swapId).isTerminal(); ++i) turn(swapId);
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId)) << describe(swapId);

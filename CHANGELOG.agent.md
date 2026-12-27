@@ -9241,3 +9241,11 @@ Start date: 2026-12-24
 | I1 | A ring member the node reports locked is asked about again; the swap is given up only when the same member is still locked three blocks later. A ring over the mixin limit, a repeated member or a key that differs from the chain ends it at once | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
 | I2 | `status` says when the escrow is refunded and the fee funding is still missing; one line in the fees and timeouts page | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
 | I3 | Tests: tighter bound on returned fee notes, rings that cannot be checked, a funding only in the pool, a fee height fixed by the test, refunded notes moved on every run, debug output removed, no loop over a temporary record | Claude Sonnet 5.6 (Thread SE) | 2026-12-26 | DONE |
+
+## Note-split swap: review fixes, round 9
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| J1 | A ring member the node does not have yet (zero key) is asked about again like a locked one | Claude Sonnet 5.6 (Thread SE) | 2026-12-27 | DONE |
+| J2 | `status` prints the waiting line only when the search for the fee funding answers that it is not on the chain | Claude Sonnet 5.6 (Thread SE) | 2026-12-27 | DONE |
+| J3 | The full swap scenarios take longer than a hosted runner allows: ctest runs a short list, the full suite is three shards labelled manual | Claude Sonnet 5.6 (Thread SE) | 2026-12-27 | DONE |

@@ -376,9 +376,10 @@ SwapDaemon::RingState SwapDaemon::checkNoteRings(const NoteEscrowRecord& record,
       return RingState::Unknown;
     for (size_t i = 0; i < indexes.size(); ++i) {
       if (!found[i].unlockKnown) return RingState::Unknown;
-      if (std::memcmp(&found[i].outKey, &round.ring.keys[i], sizeof(Crypto::PublicKey)) != 0)
+      const bool absent = isZeroBytes(&found[i].outKey, sizeof(Crypto::PublicKey));
+      if (!absent && std::memcmp(&found[i].outKey, &round.ring.keys[i], sizeof(Crypto::PublicKey)) != 0)
         differs = true;
-      else if (!found[i].unlocked && !unspendable) {
+      else if ((absent || !found[i].unlocked) && !unspendable) {
         unspendable = true;
         if (locked) *locked = RingMember(entry.note.terms.amount, round.ring.globalIndices[i]);
       }
@@ -390,7 +391,8 @@ SwapDaemon::RingState SwapDaemon::checkNoteRings(const NoteEscrowRecord& record,
 }
 
 // A node that is a block behind reports a member that has just matured as locked,
-// so that answer ends a swap only once it has stood for some blocks.
+// or one it does not have yet as a zero key, so that answer ends a swap only once
+// it has stood for some blocks.
 bool SwapDaemon::ringFaultIsFinal(const std::string& swapId, RingState rings, const RingMember& locked) {
   if (rings == RingState::Unusable || rings == RingState::Differs) return true;
   if (rings == RingState::Sound) m_lockedRingMembers.erase(swapId);
@@ -423,8 +425,12 @@ bool SwapDaemon::giveUpNoteSwap(SwapStateMachine& sm) {
 
 bool SwapDaemon::waitingForFeeFunding(const SwapParams& params) {
   if (claimWasStarted(params) || !fundingAttempted(params, true)) return false;
-  SwapPayment payment;
-  if (findNotePayment(params, true, payment) && !payment.inPool) return false;
+  // A search that fails says nothing about where the funding is.
+  std::vector<SwapPayment> found;
+  if (!m_rpc.findSwapPayments(Common::podToHex(params.noteEscrow.feeFundingTxHash), {},
+                              params.noteEscrow.feeFundingIntentHeight, found) ||
+      (!found.empty() && !found.front().inPool))
+    return false;
   bool escrowRefunded = false;
   for (const NoteEscrowNote& entry : params.noteEscrow.notes) {
     if (entry.fee) continue;

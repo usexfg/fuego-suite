@@ -583,8 +583,23 @@ else()
   add_dependencies(swap_note_e2e_tests swap_note_swapd)
   target_compile_definitions(swap_note_e2e_tests PRIVATE SWAP_NOTE_SWAPD="$<TARGET_FILE:swap_note_swapd>"
     CPPHTTPLIB_OPENSSL_SUPPORT)
-  add_test(NAME swap_note_e2e_tests COMMAND swap_note_e2e_tests --gtest_filter=-*Killed*)
-  set_tests_properties(swap_note_e2e_tests PROPERTIES TIMEOUT 3600)
+  # The whole suite takes about two hours, so ctest runs a short list and the
+  # rest is three shards labelled manual.
+  set(SWAP_NOTE_SHORT_TESTS
+    SwapNoteScenario.M1ACompletedSwapCreditsTheFeeOnceAndBothSidesPayOnePercent
+    SwapNoteScenario.M2AnAbandonedSwapIsRefundedByTheFunderAloneAfterTheTimeout
+    BuyerCounterpartyRefund.IsReadFromTheChainWhenTheAnswerWasLost
+    SwapNoteScenario.AReorganisedFundingIsSignedAgainBeforeAnythingIsLocked
+    RingSoundness.OneZeroKeyAnswerIsAskedAgainAndTheSwapCompletes
+    RingSoundness.AMemberStillAbsentThreeBlocksLaterEndsInARefund)
+  list(JOIN SWAP_NOTE_SHORT_TESTS ":" SWAP_NOTE_SHORT_FILTER)
+  add_test(NAME swap_note_e2e_tests COMMAND swap_note_e2e_tests --gtest_filter=${SWAP_NOTE_SHORT_FILTER})
+  set_tests_properties(swap_note_e2e_tests PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
+  foreach(shard RANGE 2)
+    add_test(NAME swap_note_e2e_full_${shard} COMMAND swap_note_e2e_tests --gtest_filter=-*Killed*)
+    set_tests_properties(swap_note_e2e_full_${shard} PROPERTIES TIMEOUT 5400 RUN_SERIAL TRUE LABELS manual
+      ENVIRONMENT "GTEST_TOTAL_SHARDS=3;GTEST_SHARD_INDEX=${shard}")
+  endforeach()
   add_test(NAME swap_note_kill_tests COMMAND swap_note_e2e_tests --gtest_filter=*Killed*)
   set_tests_properties(swap_note_kill_tests PROPERTIES TIMEOUT 1800)
   add_test(NAME heat_e2e_tests COMMAND heat_e2e_tests)

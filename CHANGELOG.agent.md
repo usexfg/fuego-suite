@@ -71,7 +71,7 @@ Assumptions:
 
 **Started**: 2026-12-27
 **Base**: `claude/v11-note-escrow-daemon` at a18a37b8. Spec: `docs/plans/2026-12-27-swap-fee-and-per-note-claims.md`.
-**Status**: IN PROGRESS
+**Status**: tasks done; guardian review open
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
@@ -84,7 +84,7 @@ Assumptions:
 | 5 | Driver: claims, fee send, final state, refund. Done: claims spread over 0 to 5 blocks and all sent when the refund is near; both sides pay the fee, Bob only once their counterparty claim is buried and leaving Alice's claims to Alice until they are late; final only with the fee confirmed; swapFeeSatisfied removed; the protocol 4 check in test_ctr_lock_notice moved to 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 6 | Counterparty lock amount carries Alice's 1%. Done: the agreed price is kept as ctrQuoted beside the lock amount, which adds the counterparty's 1% rounded up; both are signed in the key exchange; initiate requires the XFG of every swap and fee note; the offer-fill path reserves against the lock amount | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 7 | Live script money rules. Done: the live script seeds a ring of decoys for every note size, checks the claims, the fee transaction and the amounts, and requires both nodes to count 2% once per completed swap | Claude Sonnet 5.6 | 2026-12-27 | DONE |
-| 8 | Docs | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 8 | Docs. Done: README, AGENTS.md and the swap docs describe the fee, who pays each side and the claim per note | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | F | Review fixes: show the fee before a swap starts, refuse offer fills that cannot split, compare note amounts when grouping, remove an orphaned comment. Done: the initiate command and RPC reply state the agreed price, the lock, the XFG fee and the network note; the TUI record shows price and lock; an offer fill that cannot split is refused before the reserve proof; grouping compares note amounts; the orphaned comment is gone | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | G | Guardian review of the whole diff before any code is pushed | Claude Opus 5.6 | 2026-12-27 | TODO |
 
@@ -112,6 +112,9 @@ Assumptions:
 | Review fixes: build, tests | PASS. ctest -LE manual 122 of 122, Go tests in tui pass | Claude Sonnet 5.6, 2026-12-27 |
 | Review fixes: mutation | 4 of 4 caught (lock reported as the agreed price; no fill refused; only the note count compared; TUI price line reading the lock) | Claude Sonnet 5.6, 2026-12-27 |
 | Review fixes: not proven | No test goes through SwapDaemon::handleSwapRequest: AFK_SOFT_ORDER_EXECUTION_ENABLED is false, so it returns first and deleting the fill check call would go unnoticed. The command line and RPC output were not run end to end: the test daemons have no price feed, so initiate is refused | Claude Sonnet 5.6, 2026-12-27 |
+| Task 8: build, tests | PASS. tests/docs/test_docs_fee_routing_alignment.py, 7 tests | Claude Sonnet 5.6, 2026-12-27 |
+| Task 8: mutation | none: documentation only | Claude Sonnet 5.6, 2026-12-27 |
+| Task 8: not proven | Mintlify validate and broken-link checks were not run here | Claude Sonnet 5.6, 2026-12-27 |
 
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

@@ -201,7 +201,7 @@ There are exactly **two** protocol earnings streams
 | # | Stream | Rate | Split |
 |---|--------|------|-------|
 | 1 | **Hearth swap fee** — on-chain Hearth DEX fills | **1%** per trade (`HEARTH_FEE_BPS = 100`) | **30% CD yield / 70% maker rebate** at v11; **70/30** at v12 |
-| 2 | **Atomic swap fee** — cross-chain swaps (SwapXFG TUI or DeXFG tab in Fuego-Wallet GUI) | **1% + 1% = 2%** per swap (`SWAP_FEE_RATE_BPS = 100` initiation + claim) | **80% CD Yield / 20% Bonus Vault** at v11+ (pre-v11 replay: 69/11/20); paid to AuntPoL via `TX_EXTRA_AUNTPOL_FEE`, counted by consensus; swapd does not yet pay it (swap redesign pending) |
+| 2 | **Atomic swap fee** — cross-chain swaps (SwapXFG TUI or DeXFG tab in Fuego-Wallet GUI) | **1% + 1% = 2%** per swap (`SWAP_FEE_RATE_BPS = 100` initiation + claim) | **80% CD Yield / 20% Bonus Vault** at v11+ (pre-v11 replay: 69/11/20); paid to AuntPoL via `TX_EXTRA_AUNTPOL_FEE`, counted by consensus; paid by swapd in its own transaction once per completed swap, 1% borne by each side |
 
 NOT protocol earnings:
 - **Mint premium** — 1% of the declared burn (`HEAT_MINT_PREMIUM_BPS = 100`, v11+). A haircut **inside** the burn, not a surcharge: the withheld `premiumXfg` is the **AuntPoLHearth XFG leg** (`m_auntPolHearthPendingXfg`, not burned) and the `heat(premiumXfg)` it buys is the **AuntPoLHearth HEAT leg**. Protocol LP inventory, not revenue.

@@ -30,7 +30,11 @@ State is persisted by the swap daemon so restarts resume non-terminal swaps.
 |----------|-------|
 | `SWAP_FEE_RATE_BPS` | **100** = **1%** of XFG swap amount per side |
 
-Charged **twice** per completed swap: **1% on initiation + 1% on claim = 2% total** (Alice and Bob each pay 1%). Initiated from the SwapXFG TUI or the DeXFG tab in the Fuego-Wallet GUI.
+Each completed swap pays **2% total**, 1% for each side. Initiated from the SwapXFG TUI or the DeXFG tab in the Fuego-Wallet GUI.
+
+**Each side bears 1%.** The XFG seller funds the 2% with the escrow, plus a 0.001 XFG network fee for the fee transaction. The XFG buyer locks 1% more of the counterparty coin than the agreed price. A swap that fails or is refunded pays no protocol fee.
+
+The swap daemon pays the fee in one transaction after the XFG buyer's claims, or as soon as the seller's counterparty claim is confirmed. The buyer receives the XFG note by note, one claim transaction for each, up to five blocks apart, and pays the network fee of each claim. Swap sizes have at most two significant digits (for example 43 or 4300 XFG) and are at least 1 XFG.
 
 ### Fee split (not 100% to CDs)
 

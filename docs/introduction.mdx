@@ -59,7 +59,7 @@ Source: `src/CryptoNoteConfig.h`.
 
 | Fee | Rate | Routing |
 |-----|------|---------|
-| **Atomic swap (XFG side)** | **1%** (`SWAP_FEE_RATE_BPS = 100`) | **80%** CD yield · **20%** Bonus Vault (v11+) |
+| **Atomic swap** | **2%**, 1% for each side (`SWAP_FEE_RATE_BPS = 100`) | **80%** CD yield · **20%** Bonus Vault (v11+) |
 | **Hearth trade** | **1%** (`HEARTH_FEE_BPS = 100`) | **30%** CD yield · **70%** maker rebate (v11; flips to 70/30 at v12) |
 | **HEAT mint** | **1%** of the burn (`HEAT_MINT_PREMIUM_BPS = 100`) | Premium XFG → AuntPoL XFG leg; the HEAT it buys → AuntPoL HEAT leg |
 | **CD creation** | **0.1%** of the deposit, in XFG | Dev fund |

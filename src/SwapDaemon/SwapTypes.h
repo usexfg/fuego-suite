@@ -209,7 +209,10 @@ struct SwapParams {
   SwapPair pair;
   SwapRole role;
   uint64_t xfgAmount;           // atomic units
-  AtomicAmount ctrAmount;       // counterparty amount in native atomic units
+  AtomicAmount ctrAmount;       // counterparty amount in native atomic units, as locked and verified
+  // The price the parties agreed, before the counterparty's side of the swap fee was added to ctrAmount.
+  AtomicAmount ctrQuoted = 0;
+  const AtomicAmount& agreedPrice() const { return ctrQuoted != 0 ? ctrQuoted : ctrAmount; }
   // Version 1 records predate full-width counterparty amounts. New swaps use
   // version 2 and bind the amount in the signed key exchange before funding.
   uint8_t amountProtocolVersion = 2;
@@ -400,5 +403,17 @@ SwapPair swapPairFromString(const std::string& s);
 bool swapPairFromString(const std::string& s, SwapPair& out);
 const char* swapLockTypeToString(SwapLockType t);
 bool swapLockTypeFromString(const std::string& s, SwapLockType& out);
+
+// Whole XFG per whole counterparty coin at the agreed price; false when it cannot be computed.
+inline bool agreedXfgPerCounterCoin(const SwapParams& params, double& rate) {
+  const SwapPairDescriptor* descriptor = swapPairDescriptor(params.pair);
+  if (!descriptor || descriptor->decimals > 38 || params.agreedPrice() == 0) return false;
+  long double divisor = 1.0L;
+  for (uint8_t i = 0; i < descriptor->decimals; ++i) divisor *= 10.0L;
+  const long double wholeCounterparty = params.agreedPrice().convert_to<long double>() / divisor;
+  const long double wholeXfg = static_cast<long double>(params.xfgAmount) / 1.0e7L;
+  rate = static_cast<double>(wholeXfg / wholeCounterparty);
+  return true;
+}
 
 } // namespace XfgSwap

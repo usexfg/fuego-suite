@@ -629,7 +629,7 @@ static bool test_amount_protocol_rejects_downgrade_mismatch_and_replay() {
   const AtomicAmount ctrAmount = AtomicAmount("100000000000000000000");
 
   auto rejectedWithoutAdvance = [&](const std::string& id, bool replay,
-                                    bool downgrade, bool mismatch) {
+                                    bool downgrade, bool mismatch, bool otherQuote = false) {
     const fs::path dir = base / id;
     SwapParams params{};
     params.swapId = id;
@@ -637,6 +637,8 @@ static bool test_amount_protocol_rejects_downgrade_mismatch_and_replay() {
     params.role = SwapRole::BOB;
     params.xfgAmount = 1000000000;
     params.ctrAmount = ctrAmount;
+    Crypto::SecretKey ourSecret{};
+    Crypto::generate_keys(params.ourSwapPubKey, ourSecret);
     if (replay) params.peerSwapPubKey.data[0] = 1;
     {
       SwapDatabase db(dir.string());
@@ -652,12 +654,18 @@ static bool test_amount_protocol_rejects_downgrade_mismatch_and_replay() {
     message.keyExchange.pair = SwapPair::ETH;
     message.keyExchange.xfgAmount = params.xfgAmount;
     message.keyExchange.ctrAmount = ctrAmount + (mismatch ? 1 : 0);
+    if (otherQuote) message.keyExchange.ctrQuoted = ctrAmount - 1;
+    Crypto::SecretKey peerSecret{};
+    Crypto::generate_keys(message.keyExchange.swapPubKey, peerSecret);
+    signPeerMessage(message, message.keyExchange.swapPubKey, peerSecret);
     {
       SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
-      if (SwapDaemonTestAccess::handlePeerMessage(daemon, message)) {
-        std::cout << " [" << id << ":unexpected-accept]";
+      const bool honest = !replay && !downgrade && !mismatch && !otherQuote;
+      if (SwapDaemonTestAccess::handlePeerMessage(daemon, message) != honest) {
+        std::cout << " [" << id << (honest ? ":honest-refused]" : ":unexpected-accept]");
         return false;
       }
+      if (honest) return true;
     }
     SwapDatabase db(dir.string());
     SwapStateMachine restored;
@@ -671,10 +679,12 @@ static bool test_amount_protocol_rejects_downgrade_mismatch_and_replay() {
   const bool downgradeOk = rejectedWithoutAdvance("downgrade", false, true, false);
   const bool mismatchOk = rejectedWithoutAdvance("mismatch", false, false, true);
   const bool replayOk = rejectedWithoutAdvance("replay", true, false, false);
-  const bool ok = downgradeOk && mismatchOk && replayOk;
+  const bool honestOk = rejectedWithoutAdvance("honest", false, false, false);
+  const bool quoteOk = rejectedWithoutAdvance("quote", false, false, false, true);
+  const bool ok = downgradeOk && mismatchOk && replayOk && quoteOk && honestOk;
   if (!ok) {
     std::cout << " (downgrade=" << downgradeOk << ", mismatch=" << mismatchOk
-              << ", replay=" << replayOk << ")";
+              << ", replay=" << replayOk << ", quote=" << quoteOk << ", honest=" << honestOk << ")";
   }
   fs::remove_all(base);
   if (!ok) { std::cout << "FAIL\n"; return false; }

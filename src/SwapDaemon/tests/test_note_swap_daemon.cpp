@@ -559,6 +559,23 @@ static void testAcceptChecksTheTerms() {
   check(swap.bob.daemon->accept("early").warning.find("block version 11") != std::string::npos, "a node before v11 is refused");
 }
 
+static void testTheLockCarriesTheCounterpartySideOfTheFee() {
+  DaemonSwap swap("the counterparty lock carries one percent more than the agreed price");
+  for (SwapRole role : {SwapRole::BOB, SwapRole::ALICE}) {
+    SwapParams terms = newSwapTerms(swap, role);
+    terms.ctrAmount = 100000001;
+    DaemonParty& party = role == SwapRole::BOB ? swap.bob : swap.alice;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      check(!party.daemon->initiate(terms), "the price feed refuses the swap");
+      check(terms.ctrQuoted == 100000001 && terms.ctrAmount == 101000002,
+            "the lock is the agreed price plus one percent rounded up, also on a second attempt");
+    }
+    double rate = 0.0;
+    check(agreedXfgPerCounterCoin(terms, rate) && rate == static_cast<double>((SWAP_AMOUNT / 1.0e7L) / (100000001 / 1.0e8L)),
+          "the rate check prices the agreed amount, not the lock");
+  }
+}
+
 static void testOldRecordsAreNeverFunded() {
   DaemonSwap swap("records of the retired escrow");
   const std::vector<std::string> READS = {"getinfo", "getheight", "gettransactions", "getbalance"};
@@ -738,7 +755,7 @@ int main(int argc, char** argv) {
   const std::map<std::string, std::vector<void (*)()>> parts = {
       {"lock", {testSwapReachesTheLock}},
       {"gates", {testAliceKeepsAnUnfinishedRecord, testLockTermsAreChecked, testFundingWaitsForTheHost, testFundingNoticeNeedsNotes}},
-      {"newswaps", {testNodeTipCarriesItsBlockTime, testNewSwapTermsAreChecked, testAcceptChecksTheTerms, testOldRecordsAreNeverFunded}},
+      {"newswaps", {testNodeTipCarriesItsBlockTime, testNewSwapTermsAreChecked, testTheLockCarriesTheCounterpartySideOfTheFee, testAcceptChecksTheTerms, testOldRecordsAreNeverFunded}},
       {"claim", {testClaim}},
       {"spv", {testClaimWithHeaderProofs}},
       {"refund", {testRefundWhenAliceIsGone, testBobStopsOnceHeRefunds}},

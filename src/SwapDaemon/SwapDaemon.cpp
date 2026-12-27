@@ -677,12 +677,12 @@ void SwapDaemon::onP2pMessage(const SwapMessage& msg) {
 
 void SwapDaemon::recordCompletedTrade(const SwapStateMachine& sm) {
   const auto& p = sm.params();
-  if (p.xfgAmount == 0 || p.ctrAmount == 0) return;
+  if (p.xfgAmount == 0 || p.agreedPrice() == 0) return;
 
   double rate = 0.0;
   double div = PriceOracle::ctrDivisor(p.pair);
-  if (div > 0.0 && p.ctrAmount > 0) {
-    double wholeCtr = p.ctrAmount.convert_to<double>() / div;
+  if (div > 0.0 && p.agreedPrice() > 0) {
+    double wholeCtr = p.agreedPrice().convert_to<double>() / div;
     if (wholeCtr > 0.0)
       rate = (static_cast<double>(p.xfgAmount) / 1e7) / wholeCtr;
   }
@@ -690,14 +690,14 @@ void SwapDaemon::recordCompletedTrade(const SwapStateMachine& sm) {
   // drops such trades so they cannot weight the TWAP as rate*volume == 0.
   if (rate <= 0.0) {
     m_logger(Logging::WARNING) << "SwapTrade: cannot compute rate for pair="
-      << static_cast<int>(p.pair) << " (ctrAmount=" << p.ctrAmount
+      << static_cast<int>(p.pair) << " (ctrAmount=" << p.agreedPrice()
       << " divisor=" << div << "); excluded from the TWAP";
   }
 
   CompletedSwapTrade local;
   local.pair = p.pair;
   local.xfgAmount = p.xfgAmount;
-  local.ctrAmount = p.ctrAmount;
+  local.ctrAmount = p.agreedPrice();
   local.rate = rate;
   local.blockHeight = 0;
   local.timestamp = std::time(nullptr);
@@ -708,8 +708,8 @@ void SwapDaemon::recordCompletedTrade(const SwapStateMachine& sm) {
     CryptoNote::SwapTradeRecord trade;
     trade.pair = static_cast<uint8_t>(p.pair);
     trade.xfgAmount = p.xfgAmount;
-    trade.ctrAmountAtomic = atomicAmountToString(p.ctrAmount);
-    if (!atomicAmountToUint64(p.ctrAmount, trade.ctrAmount))
+    trade.ctrAmountAtomic = atomicAmountToString(p.agreedPrice());
+    if (!atomicAmountToUint64(p.agreedPrice(), trade.ctrAmount))
       trade.ctrAmount = 0; // legacy numeric field is never truncated
     trade.rate = rate;
     trade.timestamp = static_cast<uint64_t>(local.timestamp);
@@ -752,17 +752,11 @@ bool SwapDaemon::validateNewSwapRate(const SwapParams& params,
     return false;
   }
 
-  const auto* descriptor = swapPairDescriptor(params.pair);
-  if (!descriptor || descriptor->decimals > 38 || params.ctrAmount == 0) {
+  double proposedRate = 0.0;
+  if (!agreedXfgPerCounterCoin(params, proposedRate)) {
     reason = "counterparty amount cannot be converted for the live price check";
     return false;
   }
-  long double divisor = 1.0L;
-  for (uint8_t i = 0; i < descriptor->decimals; ++i) divisor *= 10.0L;
-  const long double wholeCounterparty =
-      params.ctrAmount.convert_to<long double>() / divisor;
-  const long double wholeXfg = static_cast<long double>(params.xfgAmount) / 1.0e7L;
-  const double proposedRate = static_cast<double>(wholeXfg / wholeCounterparty);
   if (!withinRateGuard(proposedRate, quote.referenceRate)) {
     reason = "proposed rate is outside the live reference guard";
     return false;
@@ -1016,6 +1010,16 @@ static uint32_t requiredCounterpartyConfirmations(const SwapParams& params) {
 }
 
 bool SwapDaemon::initiate(SwapParams& params) {
+  // The caller's amount is the agreed price; the counterparty lock also carries their side of the fee.
+  const AtomicAmount quoted = params.agreedPrice();
+  AtomicAmount lockAmount = 0;
+  if (!counterToLockFor(quoted, lockAmount)) {
+    m_logger(Logging::ERROR) << "Invalid counterparty amount";
+    return false;
+  }
+  params.ctrQuoted = quoted;
+  params.ctrAmount = lockAmount;
+
   const auto* amountDescriptor = swapPairDescriptor(params.pair);
   if (!amountDescriptor || params.xfgAmount == 0 || params.ctrAmount == 0 ||
       params.amountProtocolVersion != 2) {
@@ -1036,23 +1040,13 @@ bool SwapDaemon::initiate(SwapParams& params) {
   // persisted or broadcast. Refreshed because the amount is only known here.
   // Alice pays in the counterparty coin and needs no XFG.
   if (params.role == SwapRole::BOB) {
-    // Same fee constant the rest of the daemon uses. Nothing else
-    // in this file selects a testnet variant, so this does not invent one either.
-    const uint64_t bps = CryptoNote::parameters::SWAP_FEE_RATE_BPS;
-    // The multiply needs its own guard. xfgAmount * 100 overflows above ~1.8e17 atomic,
-    // which would understate the fee; guarding only the addition would then validate a
-    // requirement built from a wrapped fee.
-    if (params.xfgAmount > UINT64_MAX / bps) {
-      m_logger(Logging::ERROR) << "Escrow amount is too large to compute a fee; refusing";
+    SwapNotePlan plan;
+    if (!planSwapNotes(params.xfgAmount, plan)) {
+      m_logger(Logging::ERROR) << "Escrow amount does not split into swap and fee notes";
       return false;
     }
-    const uint64_t fee = (params.xfgAmount * bps) /
-                        CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-    if (fee > UINT64_MAX - params.xfgAmount) {
-      m_logger(Logging::ERROR) << "Escrow amount plus fee overflows; refusing";
-      return false;
-    }
-    const uint64_t required = params.xfgAmount + fee + SwapTxBuilder::MIN_FEE;
+    uint64_t required = SwapTxBuilder::MIN_FEE;
+    for (uint64_t amount : plan.amounts()) required += amount;
 
     const FundingReadiness funding = getFundingReadiness(required, true);
     if (!funding.funded) {
@@ -1185,7 +1179,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
   // completed trades exist, retain the local TWAP as an additional market check.
   if (m_oracle.getTwap(params.pair) > 0.0) {
     const RateCheck rc =
-        m_oracle.validateSwapAmounts(params.pair, params.xfgAmount, params.ctrAmount);
+        m_oracle.validateSwapAmounts(params.pair, params.xfgAmount, params.agreedPrice());
     if (rc == RateCheck::BELOW_FLOOR) {
       m_logger(Logging::ERROR)
         << "Swap rate rejected by completed-trade TWAP. "
@@ -1474,6 +1468,7 @@ void SwapDaemon::sendKeyExchange(const SwapParams& params) {
   message.keyExchange.pair = params.pair;
   message.keyExchange.xfgAmount = params.xfgAmount;
   message.keyExchange.ctrAmount = params.ctrAmount;
+  message.keyExchange.ctrQuoted = params.agreedPrice();
   if (!signPeerMessage(message, params.ourSwapPubKey, params.ourSwapSecKey) || !deliverPeerMessage(message))
     m_logger(Logging::WARNING) << "KEY_EXCHANGE delivery failed; it is sent again on the next tick";
 }
@@ -2980,7 +2975,7 @@ void SwapDaemon::showSwap(const std::string& swapId) {
   std::cout << "  Role:             " << (p.role == SwapRole::BOB ? "BOB (selling XFG)" : "ALICE (buying XFG)") << std::endl;
   std::cout << "  XFG amount:       " << p.xfgAmount << " atomic ("
             << (static_cast<double>(p.xfgAmount) / 10000000.0) << " XFG)" << std::endl;
-  std::cout << "  CTR amount:       " << p.ctrAmount << " atomic" << std::endl;
+  std::cout << "  CTR amount:       " << p.ctrAmount << " atomic (agreed price " << p.agreedPrice() << ")" << std::endl;
 
   // Adaptor sig fields
   std::cout << "  Our swap pubkey:  " << Common::podToHex(p.ourSwapPubKey) << std::endl;
@@ -3919,7 +3914,8 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
             (params.amountProtocolVersion == 2 &&
              (msg.keyExchange.pair != params.pair ||
               msg.keyExchange.xfgAmount != params.xfgAmount ||
-              msg.keyExchange.ctrAmount != params.ctrAmount))) {
+              msg.keyExchange.ctrAmount != params.ctrAmount ||
+              msg.keyExchange.agreedPrice() != params.agreedPrice()))) {
           m_logger(Logging::WARNING) << "KEY_EXCHANGE amount/version mismatch for " << msg.swapId;
           return false;
         }
@@ -4586,8 +4582,11 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
     if (requiredCtrAmount == 0) return false;
   }
 
+  AtomicAmount lockCtrAmount = 0;
+  if (!counterToLockFor(requiredCtrAmount, lockCtrAmount)) return false;
+
   // Bind the reserve proof to this offer (proof message must equal offerId).
-  ChainClientResult proofResult = client->verifyReserveProofWide(offerId, requiredCtrAmount, proofOfFunds);
+  ChainClientResult proofResult = client->verifyReserveProofWide(offerId, lockCtrAmount, proofOfFunds);
   if (!proofResult.success) {
     m_logger(Logging::ERROR) << "Reserve proof failed for offer " << offerId << ": " << proofResult.error;
     recordTakerFailure(takerPubKey);
@@ -4623,7 +4622,8 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
       afkParams.pair = pair;
       afkParams.role = SwapRole::BOB;
       afkParams.xfgAmount = fillAmount;
-      afkParams.ctrAmount = requiredCtrAmount;
+      afkParams.ctrAmount = lockCtrAmount;
+      afkParams.ctrQuoted = requiredCtrAmount;
       Common::podFromHex(adaptorPoint, afkParams.adaptorPoint);
       Common::podFromHex(hashLock, afkParams.hashLock);
       afkParams.afkPreSigHex = preSig;

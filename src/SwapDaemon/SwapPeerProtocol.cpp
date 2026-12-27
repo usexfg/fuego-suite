@@ -241,6 +241,8 @@ Crypto::Hash peerMessageDigest(const PeerMessage& msg) {
         appendU64LE(buf, msg.keyExchange.xfgAmount);
         const auto amountBytes = atomicAmountToBigEndian(msg.keyExchange.ctrAmount);
         buf.insert(buf.end(), amountBytes.begin(), amountBytes.end());
+        const auto quotedBytes = atomicAmountToBigEndian(msg.keyExchange.agreedPrice());
+        buf.insert(buf.end(), quotedBytes.begin(), quotedBytes.end());
         buf.push_back(kNoteSettlementMarker);
       }
       break;
@@ -438,6 +440,7 @@ std::string serializePeerMessage(const PeerMessage& msg) {
         payload.insert("pair", static_cast<int64_t>(static_cast<uint8_t>(msg.keyExchange.pair)));
         payload.insert("xfgAmountAtomic", std::to_string(msg.keyExchange.xfgAmount));
         payload.insert("ctrAmountAtomic", atomicAmountToString(msg.keyExchange.ctrAmount));
+        payload.insert("ctrQuotedAtomic", atomicAmountToString(msg.keyExchange.agreedPrice()));
       }
       break;
 
@@ -587,7 +590,7 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
           if (!p("amountProtocolVersion").isInteger() ||
               p("amountProtocolVersion").getInteger() != 2 ||
               !p.contains("pair") || !p("pair").isInteger() ||
-              !p.contains("xfgAmountAtomic") || !p.contains("ctrAmountAtomic"))
+              !p.contains("xfgAmountAtomic") || !p.contains("ctrAmountAtomic") || !p.contains("ctrQuotedAtomic"))
             return false;
           if (!p.contains("swapPeerProtocol") || !p("swapPeerProtocol").isInteger() ||
               p("swapPeerProtocol").getInteger() != SWAP_PEER_PROTOCOL_VERSION)
@@ -602,7 +605,8 @@ bool deserializePeerMessage(const std::string& json, PeerMessage& msg) {
           AtomicAmount xfgWide = 0;
           if (!parseAtomicAmount(xfgText, xfgWide) ||
               !atomicAmountToUint64(xfgWide, msg.keyExchange.xfgAmount) ||
-              !parseAtomicAmount(p("ctrAmountAtomic").getString(), msg.keyExchange.ctrAmount))
+              !parseAtomicAmount(p("ctrAmountAtomic").getString(), msg.keyExchange.ctrAmount) ||
+              !parseAtomicAmount(p("ctrQuotedAtomic").getString(), msg.keyExchange.ctrQuoted))
             return false;
         }
         break;

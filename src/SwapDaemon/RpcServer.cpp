@@ -135,6 +135,7 @@ Common::JsonValue buildPublicSwapRecord(SwapDaemon& daemon,
     record.insert("xfgAmount", std::to_string(params.xfgAmount));
   }
   record.insert("ctrAmount", atomicAmountToString(params.ctrAmount));
+  record.insert("ctrQuoted", atomicAmountToString(params.agreedPrice()));
   record.insert("amountProtocolVersion", static_cast<int64_t>(params.amountProtocolVersion));
   record.insert("state", static_cast<int64_t>(static_cast<uint8_t>(stateMachine.currentState())));
   record.insert("stateName", std::string(swapStateToString(stateMachine.currentState())));

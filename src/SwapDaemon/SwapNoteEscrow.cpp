@@ -65,18 +65,22 @@ bool isRoundSwapSize(uint64_t xfgAmount) {
   return xfgAmount < 100;
 }
 
-bool quoteSwapFees(uint64_t xfgAmount, const boost::multiprecision::uint256_t& counterAmount, SwapFeeQuote& quote) {
+bool counterToLockFor(const boost::multiprecision::uint256_t& quoted, boost::multiprecision::uint256_t& lock) {
   using Amount = boost::multiprecision::uint256_t;
-  quote = SwapFeeQuote{};
-  if (!isRoundSwapSize(xfgAmount) || counterAmount == 0) return false;
+  if (quoted == 0) return false;
   const uint64_t bps = CryptoNote::parameters::SWAP_FEE_RATE_BPS;
   const uint64_t divisor = CryptoNote::parameters::SWAP_FEE_RATE_DIVISOR;
-  const Amount largest = (std::numeric_limits<Amount>::max)();
-  const Amount surcharge = counterAmount / divisor * bps + (counterAmount % divisor * bps + divisor - 1) / divisor;
-  if (surcharge > largest - counterAmount) return false;
+  const Amount surcharge = quoted / divisor * bps + (quoted % divisor * bps + divisor - 1) / divisor;
+  if (surcharge > (std::numeric_limits<Amount>::max)() - quoted) return false;
+  lock = quoted + surcharge;
+  return true;
+}
+
+bool quoteSwapFees(uint64_t xfgAmount, const boost::multiprecision::uint256_t& counterAmount, SwapFeeQuote& quote) {
+  quote = SwapFeeQuote{};
+  if (!isRoundSwapSize(xfgAmount) || !counterToLockFor(counterAmount, quote.counterToLock)) return false;
   quote.feeEach = feeOfOneSide(xfgAmount);
   quote.protocolFee = 2 * quote.feeEach;
-  quote.counterToLock = counterAmount + surcharge;
   return true;
 }
 

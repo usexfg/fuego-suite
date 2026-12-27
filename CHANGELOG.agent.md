@@ -82,7 +82,7 @@ Assumptions:
 | 3 | Fee group and its transaction. Done: the fee group is a transaction with no outputs and one 0x1D tag of 2% bound to the swap, presigned by both parties like the claims | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 4 | Storage and peer protocol 5. Done: spends stored per group in the swap record, older records load and relay their one saved claim, peer protocol 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 5 | Driver: claims, fee send, final state, refund. Done: claims spread over 0 to 5 blocks and all sent when the refund is near; both sides pay the fee, Bob only once their counterparty claim is buried and leaving Alice's claims to Alice until they are late; final only with the fee confirmed; swapFeeSatisfied removed; the protocol 4 check in test_ctr_lock_notice moved to 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
-| 6 | Counterparty lock amount carries Alice's 1% | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 6 | Counterparty lock amount carries Alice's 1%. Done: the agreed price is kept as ctrQuoted beside the lock amount, which adds the counterparty's 1% rounded up; both are signed in the key exchange; initiate requires the XFG of every swap and fee note; the offer-fill path reserves against the lock amount | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 7 | Live script money rules | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | 8 | Docs | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | G | Guardian review of the whole diff before any code is pushed | Claude Opus 5.6 | 2026-12-27 | TODO |
@@ -102,6 +102,8 @@ Assumptions:
 | Task 4: mutation | 3 of 3 caught (one group hex not written by the record; one group hex not stored by the driver; protocol 4 peer accepted) | Claude Sonnet 5.6, 2026-12-27 |
 | Task 5: build, tests | PASS. ctest -LE manual: 121 of 122, the one failure a protocol number the test still held at 4; that test passes after the change. Driver fault injection (crash, failed read, silent party, party that never sends the fee, reorganization) 5 of 5 | Claude Sonnet 5.6, 2026-12-27 |
 | Task 5: mutation | 6 of 6 caught (Bob signs before the claim is buried; confirmed without the fee; waiting claims not sent when the refund is near; Bob waits for claims before the fee; claims sent 20 blocks late; Bob sends claims early). A seventh, removing a second refusal to confirm, changed nothing and that line was deleted | Claude Sonnet 5.6, 2026-12-27 |
+| Task 6: build, tests | PASS. ctest -LE manual 122 of 122 | Claude Sonnet 5.6, 2026-12-27 |
+| Task 6: mutation | 3 of 3 caught (adapter given the agreed price; rate check on the lock amount; peer sending another price accepted). The last one survived until the key exchange test signed its message and gained an accepted case | Claude Sonnet 5.6, 2026-12-27 |
 
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

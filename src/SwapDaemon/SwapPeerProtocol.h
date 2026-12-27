@@ -110,6 +110,8 @@ struct MsgKeyExchange {
   SwapPair pair = SwapPair::SOL;
   uint64_t xfgAmount = 0;
   AtomicAmount ctrAmount = 0;
+  AtomicAmount ctrQuoted = 0;
+  const AtomicAmount& agreedPrice() const { return ctrQuoted != 0 ? ctrQuoted : ctrAmount; }
   uint8_t peerProtocolVersion = SWAP_PEER_PROTOCOL_VERSION;
 };
 

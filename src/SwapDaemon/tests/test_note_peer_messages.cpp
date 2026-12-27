@@ -295,9 +295,22 @@ static void testKeyExchangeCarriesProtocolFive() {
   a.keyExchange.swapPubKey = randomKey();
   a.keyExchange.amountProtocolVersion = 2;
   a.keyExchange.xfgAmount = 1000;
-  a.keyExchange.ctrAmount = 5;
+  a.keyExchange.ctrAmount = 101;
+  a.keyExchange.ctrQuoted = 100;
   PeerMessage received;
   std::string wire = serializePeerMessage(a);
+  check(deserializePeerMessage(wire, received) && received.keyExchange.ctrAmount == 101 &&
+            received.keyExchange.ctrQuoted == 100,
+        "the lock and the agreed price travel");
+  Crypto::PublicKey publicKey;
+  Crypto::SecretKey secretKey;
+  Crypto::generate_keys(publicKey, secretKey);
+  PeerMessage signedMessage = a;
+  signPeerMessage(signedMessage, publicKey, secretKey);
+  check(deserializePeerMessage(serializePeerMessage(signedMessage), received) && verifyPeerMessage(received, publicKey),
+        "the signed message verifies");
+  received.keyExchange.ctrQuoted = 99;
+  check(!verifyPeerMessage(received, publicKey), "a changed price breaks the signature");
   check(wire.find("\"swapPeerProtocol\":5") != std::string::npos, "key exchange advertises protocol 5");
   for (const char* older : {"\"swapPeerProtocol\":2", "\"swapPeerProtocol\":3", "\"swapPeerProtocol\":4"}) {
     std::string outdated = wire;

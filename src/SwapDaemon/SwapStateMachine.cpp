@@ -284,6 +284,7 @@ std::string SwapStateMachine::serialize() const {
   // String encoding is mandatory: old readers call getInteger() and reject a
   // v6 record instead of silently truncating an EVM amount during recovery.
   root.insert("ctrAmount", atomicAmountToString(m_params.ctrAmount));
+  if (m_params.ctrQuoted != 0) root.insert("ctrQuoted", atomicAmountToString(m_params.ctrQuoted));
   root.insert("amountProtocolVersion",
               static_cast<int64_t>(m_params.amountProtocolVersion));
   root.insert("state", static_cast<int64_t>(static_cast<uint8_t>(m_state)));
@@ -535,6 +536,10 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.ctrAmount = static_cast<uint64_t>(root("ctrAmount").getInteger());
     params.amountProtocolVersion = 1;
   }
+
+  if (root.contains("ctrQuoted") &&
+      (!root("ctrQuoted").isString() || !parseAtomicAmount(root("ctrQuoted").getString(), params.ctrQuoted)))
+    throw std::runtime_error("invalid agreed counterparty amount");
 
   // Adaptor sig fields
   if (root.contains("ourSwapPubKey"))

@@ -255,6 +255,20 @@ static void testMigrationDefaults() {
   check(SwapParams{}.escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "a swap is not note-split until it adopts notes");
 }
 
+static void testTheAgreedPriceSurvives() {
+  SwapParams params = paramsWithNotes(1);
+  params.ctrAmount = 101;
+  params.ctrQuoted = 100;
+  SwapStateMachine sm(params);
+  sm.setEncryptionKey(ENCRYPTION_KEY);
+  const SwapParams after = reload(sm).params();
+  check(after.ctrAmount == 101 && after.ctrQuoted == 100, "the lock and the agreed price survive");
+  Common::JsonValue root = Common::JsonValue::fromString(sm.serialize());
+  root.erase("ctrQuoted");
+  check(SwapStateMachine::deserialize(root.toString()).params().agreedPrice() == 101,
+        "an older record's one amount is its price");
+}
+
 static void testSpendsOfEveryGroupSurvive() {
   SwapParams params = paramsWithNotes(3);
   params.noteEscrow.spends = {{"aa", "11"}, {"", ""}, {"bbcc", "22"}};
@@ -362,6 +376,7 @@ static void testCorruptRecordsAreRefused() {
 int main() {
   testLegacySwapPersistsAsLegacy();
   testRoundTrip();
+  testTheAgreedPriceSurvives();
   testSpendsOfEveryGroupSurvive();
   testNonceSecretIsNotWrittenInTheClear();
   testSpentSessionRestarts();

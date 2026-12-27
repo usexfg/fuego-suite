@@ -34,6 +34,8 @@ struct SwapFeeQuote {
 };
 
 // The XFG fee is 1% of each side; the buyer pays theirs as a surcharge on the counterparty lock.
+// The agreed price plus the counterparty's side of the swap fee, rounded up.
+bool counterToLockFor(const boost::multiprecision::uint256_t& quoted, boost::multiprecision::uint256_t& lock);
 bool quoteSwapFees(uint64_t xfgAmount, const boost::multiprecision::uint256_t& counterAmount, SwapFeeQuote& quote);
 
 // The notes of one escrow: the swap notes, then the fee notes, the last of which pays the

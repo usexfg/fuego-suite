@@ -99,19 +99,20 @@ public:
   bool signedOurPresig() const;
 
 private:
-  struct ClaimContext;
+  struct SpendContext;
 
   Crypto::SwapNoteRole ourRole() const;
   Crypto::Hash binding() const;
   std::vector<std::vector<size_t>> spendGroups() const;
-  bool buildClaimContext(const std::vector<size_t>& group, uint32_t groupIndex, ClaimContext& context) const;
+  bool buildSpendContext(const std::vector<size_t>& group, uint32_t groupIndex, bool feeGroup,
+                         SpendContext& context) const;
   bool anyCommitmentExists() const;
   bool everyNote(bool (*holds)(const NoteEscrowNote&)) const;
   enum class SessionAge { Older, Current, Newer };
   SessionAge ageOf(uint32_t sessionNumber) const;
   MinimumFee fixedMinimumFee() const;
   void fixMinimumFee(const MinimumFee& minimumFee);
-  bool noteChallenge(const ClaimContext& context, size_t position, Crypto::SwapNoteRingChallenge& challenge) const;
+  bool noteChallenge(const SpendContext& context, size_t position, Crypto::SwapNoteRingChallenge& challenge) const;
   bool everyChallenge(std::vector<Crypto::SwapNoteRingChallenge>& challenges) const;
   void adoptNotes(const std::vector<SwapNote>& notes, const SwapNoteKeys& keys);
 

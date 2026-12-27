@@ -457,6 +457,9 @@ static void testLockGate() {
   refuses("a spent image", "unspent", [](Swap& s) {
     s.world.chain.spentImages[Common::podToHex(s.alice.current().params().noteEscrow.notes[1].note.keyImage)] = "other";
   });
+  refuses("a missing fee presignature", "do not assemble", [](Swap& s) {
+    Swap::edit(s.alice, [](SwapParams& p) { p.noteEscrow.notes.back().peerResponseReceived = false; });
+  });
   refuses("a missing presignature", "do not assemble", [](Swap& s) {
     Swap::edit(s.alice, [](SwapParams& p) { p.noteEscrow.notes[1].peerResponseReceived = false; });
   });

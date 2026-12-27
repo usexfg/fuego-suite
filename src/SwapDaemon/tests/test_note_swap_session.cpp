@@ -339,6 +339,25 @@ static bool shareNothing(const std::vector<CryptoNote::Transaction>& spends) {
   return true;
 }
 
+static Crypto::Hash swapHashOf(const Party& party) {
+  Crypto::Hash hash;
+  Crypto::cn_fast_hash(party.params.swapId.data(), party.params.swapId.size(), hash);
+  return hash;
+}
+
+static void checkFeeTransaction(const Swap& swap, const CryptoNote::Transaction& tx, uint64_t xfgAmount) {
+  std::vector<CryptoNote::TransactionExtraField> fields;
+  check(CryptoNote::parseTransactionExtra(tx.extra, fields) && fields.size() == 1, "the fee transaction carries one tag");
+  CryptoNote::TransactionExtraAuntPolFee fee;
+  check(CryptoNote::findTransactionExtraFieldByType(fields, fee), "and it is the AuntPoL fee tag");
+  check(fee.amount == xfgAmount / 50, "the tag claims 2% of the swap");
+  check(sameHash(fee.binding, swapFeeBinding(swapHashOf(swap.alice))), "the tag is bound to this swap");
+  check(tx.outputs.empty(), "the fee transaction pays no output");
+  uint64_t inputTotal = 0;
+  for (const CryptoNote::TransactionInput& input : tx.inputs) inputTotal += boost::get<CryptoNote::KeyInput>(input).amount;
+  check(inputTotal == xfgAmount / 50 + SWAP_FEE_NETWORK_NOTE, "the miner gets the 0.001 XFG note");
+}
+
 static void testFullFlow(uint64_t xfgAmount, size_t swapNotes, size_t ringSize, bool crashMidway) {
   Swap swap;
   setUp(swap, xfgAmount);
@@ -379,6 +398,7 @@ static void testFullFlow(uint64_t xfgAmount, size_t swapNotes, size_t ringSize, 
     check(swapClaimVerifies(claims[group], grouped[group]), "every claim verifies alone as a ring signature");
     check(claims[group].inputs.size() == (group < swapNotes ? 1 : plan.feeNotes.size()), "a claim spends its own notes");
   }
+  checkFeeTransaction(swap, claims.back(), xfgAmount);
   check(shareNothing(claims), "no two claims share a public key, output key, key image or ring response");
   Crypto::SecretKey wrongSecret;
   Crypto::PublicKey wrongPublic;
@@ -394,6 +414,96 @@ static bool sameResponses(const MsgNotePresig& a, const MsgNotePresig& b) {
     if (std::memcmp(&a.responses[i], &b.responses[i], sizeof(a.responses[i])) != 0) return false;
   }
   return true;
+}
+
+// Alice signs another fee transaction than the agreed one; Bob must refuse her presignature.
+static void testFeeTransactionCannotBeRedirected() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "setup reaches the signing step");
+  const SwapParams before = swap.alice.params;
+  MsgNotePresig honest;
+  check(swap.alice.session().makePresig(feeFloor, honest), "Alice signs");
+
+  SwapNotePlan plan;
+  check(planSwapNotes(13 * COIN, plan), "the size plans");
+  const std::vector<size_t> feeGroup = plan.spendGroups().back();
+  std::vector<SwapNote> notes;
+  std::vector<SwapNoteRingMembers> feeRings;
+  for (size_t index : feeGroup) {
+    notes.push_back(before.noteEscrow.notes[index].note);
+    feeRings.push_back(before.noteEscrow.notes[index].ring);
+  }
+  CryptoNote::Transaction agreed;
+  Crypto::Hash agreedPrefix;
+  const Crypto::Hash binding = swapFeeBinding(swapHashOf(swap.alice));
+  check(buildSwapFeeSkeleton(notes, feeRings, plan.protocolFee, binding, agreed, agreedPrefix), "the fee transaction builds");
+
+  const auto signedOver = [&](const CryptoNote::Transaction& tx) {
+    Crypto::Hash prefix;
+    CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(tx), prefix);
+    Crypto::EllipticCurvePoint shared;
+    check(Crypto::swapNoteSharedPoint(before.ourSwapSecKey, before.peerSwapPubKey, shared), "a shared point");
+    MsgNotePresig message = honest;
+    for (size_t position = 0; position < feeGroup.size(); ++position) {
+      const NoteEscrowNote& entry = before.noteEscrow.notes[feeGroup[position]];
+      SwapNoteSigner signer(entry.signer);
+      Crypto::PublicKey aggregate;
+      Crypto::PublicKey aggregateHashed;
+      Crypto::SwapNoteRingTerms terms;
+      Crypto::SwapNoteRingChallenge challenge;
+      Crypto::SecretKey partialSecret;
+      check(aggregateNoteNonces(signer.ourPublicNonce(), signer.peerPublicNonce(), before.adaptorPoint, entry.adaptorHashed,
+                                aggregate, aggregateHashed) &&
+                makeNoteRingTerms(prefix, entry.ring, entry.note, shared, aggregate, aggregateHashed, terms) &&
+                Crypto::swapNoteRingChallenge(terms, aggregate, aggregateHashed, challenge) &&
+                ourPartialSecretOfNote(Crypto::SwapNoteRole::PartyA, before.ourSwapSecKey, entry.note, partialSecret) &&
+                signer.partialResponse(challenge.realChallenge, partialSecret, message.responses[feeGroup[position]]),
+            "Alice signs the altered transaction");
+    }
+    return message;
+  };
+  const auto bobAccepts = [&](const MsgNotePresig& message) {
+    Party bob = swap.bob;
+    return bob.session().acceptPresig(message, feeFloor).empty();
+  };
+  check(sameResponses(signedOver(agreed), honest) && bobAccepts(honest), "the agreed fee transaction is accepted");
+
+  const auto withTag = [&](uint64_t amount, const Crypto::Hash& tagBinding) {
+    CryptoNote::Transaction tx = agreed;
+    tx.extra.clear();
+    check(CryptoNote::addAuntPolFeeToExtra(tx.extra, amount, tagBinding), "a tag");
+    return tx;
+  };
+  check(!bobAccepts(signedOver(withTag(plan.protocolFee - 1000, binding))), "a changed amount is refused");
+  Crypto::Hash otherBinding = binding;
+  otherBinding.data[0] ^= 1;
+  check(!bobAccepts(signedOver(withTag(plan.protocolFee, otherBinding))), "a changed binding is refused");
+  CryptoNote::Transaction fewerInputs = agreed;
+  fewerInputs.inputs.pop_back();
+  check(!bobAccepts(signedOver(fewerInputs)), "a changed input is refused");
+  CryptoNote::Transaction withOutput = agreed;
+  CryptoNote::TransactionOutput output;
+  output.amount = SWAP_FEE_NETWORK_NOTE;
+  output.target = CryptoNote::KeyOutput{randomKey()};
+  withOutput.outputs.push_back(output);
+  check(!bobAccepts(signedOver(withOutput)), "an added output is refused");
+}
+
+static void testFeeNotesAreSignedLikeTheOthers() {
+  Swap swap;
+  setUp(swap, 13 * COIN);
+  std::vector<SwapNoteRingMembers> rings;
+  check(agreeOnNotes(swap, 3, rings) && revealNonces(swap), "setup reaches the signing step");
+  Presigs presigs;
+  check(signBoth(swap, presigs) && exchangePresigs(swap, presigs), "both sign");
+  check(swap.alice.session().allPeerPresigsAccepted(), "every presignature is held");
+  swap.alice.params.noteEscrow.notes.back().peerResponseReceived = false;
+  check(!swap.alice.session().allPeerPresigsAccepted(), "a missing fee presignature leaves the set incomplete");
+  CryptoNote::Transaction early;
+  check(!swap.alice.session().spendTransaction(0, &swap.bob.params.adaptorSecret, early),
+        "no claim is assembled while a fee presignature is missing");
 }
 
 static bool sameReveal(const MsgNoteNonceReveal& a, const MsgNoteNonceReveal& b) {
@@ -905,7 +1015,7 @@ static void testDifferentClaimsShareNoDecoyResponses() {
   check(spendAll(alice, &second.bob.params.adaptorSecret, secondClaims), "the second claims complete");
   const std::vector<std::string> firstPrefixes = prefixHashes(firstClaims);
   const std::vector<std::string> secondPrefixes = prefixHashes(secondClaims);
-  for (size_t group = 0; group < firstPrefixes.size(); ++group)
+  for (size_t group = 0; group < alice.claimCount(); ++group)
     check(firstPrefixes[group] != secondPrefixes[group], "the claims differ");
   for (size_t i = 0; i < rings.size(); ++i) {
     for (size_t j = 0; j < rings[i].keys.size(); ++j) {
@@ -963,7 +1073,8 @@ static void testClaimFeeIsFixedAtPresig() {
   std::vector<CryptoNote::Transaction> reloadedClaims;
   check(spendAll(swap.alice.session(), &swap.bob.params.adaptorSecret, reloadedClaims), "a reloaded session still claims");
   check(prefixHashes(claims) == prefixHashes(reloadedClaims), "the fee table survives a reload");
-  for (const CryptoNote::Transaction& claim : claims) {
+  for (size_t group = 0; group < alice.claimCount(); ++group) {
+    const CryptoNote::Transaction& claim = claims[group];
     uint64_t inputTotal = 0;
     for (const CryptoNote::TransactionInput& input : claim.inputs) inputTotal += boost::get<CryptoNote::KeyInput>(input).amount;
     uint64_t outputTotal = 0;
@@ -1076,6 +1187,8 @@ static void testRefusedPresigDoesNotFixTheFeeTable() {
 }
 
 int main() {
+  testFeeTransactionCannotBeRedirected();
+  testFeeNotesAreSignedLikeTheOthers();
   testFullFlow(10 * COIN, 1, 1, false);
   testFullFlow(13 * COIN, 2, 3, false);
   testFullFlow(58 * COIN, 7, 3, false);

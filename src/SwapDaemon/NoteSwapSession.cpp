@@ -65,11 +65,10 @@ bool sameKeyImages(const NoteEscrowRecord& record, Crypto::SwapNoteRole sender, 
 
 }  // namespace
 
-struct NoteSwapSession::ClaimContext {
+struct NoteSwapSession::SpendContext {
   std::vector<size_t> noteIndexes;
   std::vector<SwapNote> notes;
   std::vector<SwapNoteRingMembers> rings;
-  SwapPayout payout;
   CryptoNote::Transaction skeleton;
   Crypto::Hash prefixHash;
   Crypto::EllipticCurvePoint sharedPoint;
@@ -549,25 +548,36 @@ size_t NoteSwapSession::claimCount() const {
   return groups == 0 ? 0 : groups - 1;
 }
 
-bool NoteSwapSession::buildClaimContext(const std::vector<size_t>& group, uint32_t groupIndex,
-                                        ClaimContext& context) const {
+bool NoteSwapSession::buildSpendContext(const std::vector<size_t>& group, uint32_t groupIndex, bool feeGroup,
+                                        SpendContext& context) const {
   const NoteEscrowRecord& record = m_params.noteEscrow;
-  if (!ringsAgreed() || !allImagesKnown() || !m_parseAddress(record.payoutAddress, context.payout.address)) return false;
+  if (!ringsAgreed() || !allImagesKnown()) return false;
   context.noteIndexes = group;
   for (size_t index : group) {
     context.notes.push_back(record.notes[index].note);
     context.rings.push_back(record.notes[index].ring);
   }
-  if (!swapClaimTxKey(m_params.ourSwapSecKey, m_params.peerSwapPubKey, record.notes[0].note.terms.binding, groupIndex,
-                      context.payout.address, context.payout.txKey))
-    return false;
-  if (!buildSwapClaimSkeleton(context.notes, context.rings, context.payout, fixedMinimumFee(), context.skeleton,
+  if (feeGroup) {
+    Crypto::Hash swapHash;
+    Crypto::cn_fast_hash(m_params.swapId.data(), m_params.swapId.size(), swapHash);
+    SwapNotePlan plan;
+    if (!planSwapNotes(m_params.xfgAmount, plan) ||
+        !buildSwapFeeSkeleton(context.notes, context.rings, plan.protocolFee, swapFeeBinding(swapHash), context.skeleton,
                               context.prefixHash))
-    return false;
+      return false;
+  } else {
+    SwapPayout payout;
+    if (!m_parseAddress(record.payoutAddress, payout.address) ||
+        !swapClaimTxKey(m_params.ourSwapSecKey, m_params.peerSwapPubKey, record.notes[0].note.terms.binding, groupIndex,
+                        payout.address, payout.txKey) ||
+        !buildSwapClaimSkeleton(context.notes, context.rings, payout, fixedMinimumFee(), context.skeleton,
+                                context.prefixHash))
+      return false;
+  }
   return Crypto::swapNoteSharedPoint(m_params.ourSwapSecKey, m_params.peerSwapPubKey, context.sharedPoint);
 }
 
-bool NoteSwapSession::noteChallenge(const ClaimContext& context, size_t position,
+bool NoteSwapSession::noteChallenge(const SpendContext& context, size_t position,
                                     Crypto::SwapNoteRingChallenge& challenge) const {
   const NoteEscrowNote& entry = m_params.noteEscrow.notes[context.noteIndexes[position]];
   if (!entry.signer.peerNonceAccepted || !entry.adaptorKnown) return false;
@@ -587,8 +597,8 @@ bool NoteSwapSession::everyChallenge(std::vector<Crypto::SwapNoteRingChallenge>&
   const std::vector<std::vector<size_t>> groups = spendGroups();
   challenges.assign(m_params.noteEscrow.notes.size(), Crypto::SwapNoteRingChallenge{});
   for (size_t group = 0; group < groups.size(); ++group) {
-    ClaimContext context;
-    if (!buildClaimContext(groups[group], static_cast<uint32_t>(group), context)) return false;
+    SpendContext context;
+    if (!buildSpendContext(groups[group], static_cast<uint32_t>(group), group + 1 == groups.size(), context)) return false;
     for (size_t position = 0; position < groups[group].size(); ++position) {
       if (!noteChallenge(context, position, challenges[groups[group][position]])) return false;
     }
@@ -700,9 +710,9 @@ bool NoteSwapSession::spendTransaction(size_t group, const Crypto::SecretKey* ad
                                        CryptoNote::Transaction& tx) {
   const NoteEscrowRecord& record = m_params.noteEscrow;
   const std::vector<std::vector<size_t>> groups = spendGroups();
-  ClaimContext context;
+  SpendContext context;
   if (group >= groups.size() || !allPeerPresigsAccepted() || !signedOurPresig() ||
-      !buildClaimContext(groups[group], static_cast<uint32_t>(group), context))
+      !buildSpendContext(groups[group], static_cast<uint32_t>(group), group + 1 == groups.size(), context))
     return false;
   std::vector<std::vector<Crypto::Signature>> signatures;
   for (size_t position = 0; position < context.noteIndexes.size(); ++position) {

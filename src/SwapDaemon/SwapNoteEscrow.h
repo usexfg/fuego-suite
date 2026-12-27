@@ -55,6 +55,7 @@ bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan);
 bool swapFeeSatisfied(const Crypto::Hash& swapId, uint64_t xfgAmount);
 
 Crypto::Hash swapNoteBinding(const Crypto::Hash& swapId);
+Crypto::Hash swapFeeBinding(const Crypto::Hash& swapId);
 bool deriveSwapRefundKey(const Crypto::SecretKey& funderSwapSecret, const Crypto::Hash& swapId,
                          Crypto::SecretKey& refundSecret, Crypto::PublicKey& refundPublic);
 
@@ -173,6 +174,10 @@ bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey&
 bool buildSwapClaimSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
                             const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx,
                             Crypto::Hash& prefixHash);
+// Spends every fee note into no output: the AuntPoL tag claims `protocolFee` and the rest is the network fee.
+bool buildSwapFeeSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
+                          uint64_t protocolFee, const Crypto::Hash& feeBinding, CryptoNote::Transaction& tx,
+                          Crypto::Hash& prefixHash);
 bool attachNoteRingSignatures(CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings,
                               const std::vector<std::vector<Crypto::Signature>>& signatures);
 bool swapClaimVerifies(const CryptoNote::Transaction& tx, const std::vector<SwapNoteRingMembers>& rings);

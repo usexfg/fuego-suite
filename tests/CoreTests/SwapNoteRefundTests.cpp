@@ -1143,7 +1143,8 @@ struct ClaimOutcome {
 };
 
 ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool revealAdaptor,
-                               const std::vector<XfgSwap::SwapNoteRingMembers>* chosenRings = nullptr) {
+                               const std::vector<XfgSwap::SwapNoteRingMembers>* chosenRings = nullptr,
+                               uint64_t feeTagAmount = 0) {
   ClaimOutcome outcome;
   const size_t count = swap.aliceNotes.size();
   for (size_t i = 0; i < count; ++i) {
@@ -1173,10 +1174,14 @@ ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool re
   Crypto::Hash alicePrefix;
   Crypto::Hash bobPrefix;
   const XfgSwap::MinimumFee floor = feeFloorOf(scenario.node);
-  if (!XfgSwap::buildSwapClaimSkeleton(swap.aliceNotes, outcome.rings, alicePayout, floor, aliceTx, alicePrefix) ||
-      !XfgSwap::buildSwapClaimSkeleton(swap.bobNotes, outcome.rings, bobPayout, floor, bobTx, bobPrefix)) {
-    return outcome;
-  }
+  const Crypto::Hash feeBinding = XfgSwap::swapFeeBinding(swap.swapId);
+  const bool built =
+      feeTagAmount != 0
+          ? XfgSwap::buildSwapFeeSkeleton(swap.aliceNotes, outcome.rings, feeTagAmount, feeBinding, aliceTx, alicePrefix) &&
+                XfgSwap::buildSwapFeeSkeleton(swap.bobNotes, outcome.rings, feeTagAmount, feeBinding, bobTx, bobPrefix)
+          : XfgSwap::buildSwapClaimSkeleton(swap.aliceNotes, outcome.rings, alicePayout, floor, aliceTx, alicePrefix) &&
+                XfgSwap::buildSwapClaimSkeleton(swap.bobNotes, outcome.rings, bobPayout, floor, bobTx, bobPrefix);
+  if (!built) return outcome;
   if (std::memcmp(&alicePrefix, &bobPrefix, sizeof(Crypto::Hash)) != 0) return outcome;
 
   Crypto::EllipticCurvePoint sharedAlice;
@@ -1483,6 +1488,34 @@ void testFeeTransactionWithNoOutputsCountsItsTag() {
   for (const EscrowNote& note : scenario.notes) TEST(keyImageSpent(scenario.node, note.keyImage));
 }
 
+void testNoteSwapFeeRoundTrip() {
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  constexpr uint64_t SWAP_AMOUNT = 130000000ULL;
+  NoteSwap swap = makeNoteSwap(scenarioRefundHeight(scenario.node, 40), SWAP_AMOUNT);
+  XfgSwap::SwapNotePlan plan;
+  TEST(XfgSwap::planSwapNotes(SWAP_AMOUNT, plan));
+  TEST(fundNoteSwap(scenario, swap));
+  TEST(exchangeNoteImages(swap));
+  NoteSwap fees = swap;
+  fees.aliceNotes.clear();
+  fees.bobNotes.clear();
+  const std::vector<size_t> feeGroup = plan.spendGroups().back();
+  for (size_t index : feeGroup) {
+    fees.aliceNotes.push_back(swap.aliceNotes[index]);
+    fees.bobNotes.push_back(swap.bobNotes[index]);
+  }
+  const ClaimOutcome outcome = signNoteSwapClaim(scenario, fees, true, nullptr, plan.protocolFee);
+  TEST(outcome.built);
+  TEST(XfgSwap::swapClaimVerifies(outcome.claim, outcome.rings));
+  const uint64_t counted = scenario.node.chain().getCurrentEpochAuntPolFees();
+  TEST(scenario.node.poolAccepts(outcome.claim));
+  TEST(scenario.node.mineNext());
+  TEST(scenario.node.chain().getCurrentEpochAuntPolFees() == counted + SWAP_AMOUNT / 50);
+}
+
 }  // namespace
 
 int main() {
@@ -1506,6 +1539,7 @@ int main() {
   testNoteSwapUnilateralRefundRoundTrip(12, 580000000ULL);
   testNoteSwapRefundAfterClaimIsRefused();
   testFeeTransactionWithNoOutputsCountsItsTag();
+  testNoteSwapFeeRoundTrip();
   testClaimAndRefundOfOneNoteExcludeEachOther();
   testDoubleRefundIsRefused();
   testRefundWaitsForTheFundingTransactionToUnlock();

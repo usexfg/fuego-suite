@@ -287,8 +287,8 @@ static void testMalformedMessagesAreRefused() {
   check(!deserializePeerMessage(negativeHeight, received), "negative refund height is refused");
 }
 
-static void testKeyExchangeCarriesProtocolFour() {
-  check(SWAP_PEER_PROTOCOL_VERSION == 4, "peer protocol is version 4");
+static void testKeyExchangeCarriesProtocolFive() {
+  check(SWAP_PEER_PROTOCOL_VERSION == 5, "peer protocol is version 5");
   PeerMessage a;
   a.type = PeerMessageType::KEY_EXCHANGE;
   a.swapId = "swap";
@@ -298,10 +298,10 @@ static void testKeyExchangeCarriesProtocolFour() {
   a.keyExchange.ctrAmount = 5;
   PeerMessage received;
   std::string wire = serializePeerMessage(a);
-  check(wire.find("\"swapPeerProtocol\":4") != std::string::npos, "key exchange advertises protocol 4");
-  for (const char* older : {"\"swapPeerProtocol\":2", "\"swapPeerProtocol\":3"}) {
+  check(wire.find("\"swapPeerProtocol\":5") != std::string::npos, "key exchange advertises protocol 5");
+  for (const char* older : {"\"swapPeerProtocol\":2", "\"swapPeerProtocol\":3", "\"swapPeerProtocol\":4"}) {
     std::string outdated = wire;
-    outdated.replace(outdated.find("\"swapPeerProtocol\":4"), 20, older);
+    outdated.replace(outdated.find("\"swapPeerProtocol\":5"), 20, older);
     check(!deserializePeerMessage(outdated, received), "a key exchange of an older protocol is refused");
   }
 }
@@ -341,7 +341,7 @@ int main() {
   testRoundTripAndSignature();
   testTamperingBreaksTheSignature();
   testMalformedMessagesAreRefused();
-  testKeyExchangeCarriesProtocolFour();
+  testKeyExchangeCarriesProtocolFive();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

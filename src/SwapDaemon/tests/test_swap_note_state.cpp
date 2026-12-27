@@ -255,6 +255,36 @@ static void testMigrationDefaults() {
   check(SwapParams{}.escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "a swap is not note-split until it adopts notes");
 }
 
+static void testSpendsOfEveryGroupSurvive() {
+  SwapParams params = paramsWithNotes(3);
+  params.noteEscrow.spends = {{"aa", "11"}, {"", ""}, {"bbcc", "22"}};
+  SwapStateMachine sm(params);
+  sm.setEncryptionKey(ENCRYPTION_KEY);
+  const std::vector<NoteSpend> after = reload(sm).params().noteEscrow.spends;
+  check(after.size() == 3, "one entry per group survives");
+  for (size_t i = 0; i < after.size(); ++i) {
+    check(after[i].txHex == params.noteEscrow.spends[i].txHex && after[i].txId == params.noteEscrow.spends[i].txId,
+          "the transaction and its id survive in place");
+  }
+
+  Common::JsonValue root = Common::JsonValue::fromString(sm.serialize());
+  Common::JsonValue record = root("noteEscrow");
+  record.erase("spends");
+  root.erase("noteEscrow");
+  root.insert("noteEscrow", record);
+  const SwapStateMachine older = SwapStateMachine::deserialize(root.toString());
+  check(older.params().noteEscrow.spends.empty() && older.params().noteEscrow.notes.size() == 3,
+        "a record written before the spends loads");
+
+  for (const char* broken : {"{}", "[1]", "[{\"txHex\":\"aa\"}]", "[{\"txHex\":1,\"txId\":\"11\"}]"}) {
+    Common::JsonValue damaged = record;
+    damaged.erase("spends");
+    damaged.insert("spends", Common::JsonValue::fromString(broken));
+    NoteEscrowRecord loaded;
+    check(!noteEscrowFromJson(damaged, loaded), "a damaged spend list is refused");
+  }
+}
+
 static void testLegacySwapPersistsAsLegacy() {
   check(SwapParams{}.escrowFormat == EscrowFormat::LEGACY_KEYOUTPUT, "a swap is not note-split until it adopts notes");
   SwapParams params{};
@@ -332,6 +362,7 @@ static void testCorruptRecordsAreRefused() {
 int main() {
   testLegacySwapPersistsAsLegacy();
   testRoundTrip();
+  testSpendsOfEveryGroupSurvive();
   testNonceSecretIsNotWrittenInTheClear();
   testSpentSessionRestarts();
   testRestartClearsTheFeeTable();

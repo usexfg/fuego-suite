@@ -762,7 +762,11 @@ NoteSpendProgress NoteEscrowDriver::relaySaved(const std::string& txHex, const s
 }
 
 bool NoteEscrowDriver::claimIsConfirmed(const SwapParams& params) {
-  if (params.noteEscrow.spends.empty()) return false;
+  if (params.noteEscrow.spends.empty()) {
+    uint32_t confirmations = 0;
+    return !params.escrowClaimTxId.empty() && m_node.confirmations(params.escrowClaimTxId, confirmations) &&
+           confirmations >= SPEND_CONFIRMATIONS;
+  }
   return std::all_of(params.noteEscrow.spends.begin(), params.noteEscrow.spends.end(), [this](const NoteSpend& spend) {
     uint32_t confirmations = 0;
     return m_node.confirmations(spend.txId, confirmations) && confirmations >= SPEND_CONFIRMATIONS;
@@ -790,6 +794,8 @@ NoteSpendProgress NoteEscrowDriver::relaySpends(const NoteEscrowRecord& record) 
 }
 
 NoteSpendProgress NoteEscrowDriver::claim(SwapStateMachine& sm) {
+  // A record from before the per-note claims holds its one claim here.
+  if (!sm.params().escrowClaimTxHex.empty()) return relaySaved(sm.params().escrowClaimTxHex, sm.params().escrowClaimTxId);
   if (sm.params().noteEscrow.spends.empty()) {
     const SwapParams& params = sm.params();
     std::vector<NoteSpend> spends;

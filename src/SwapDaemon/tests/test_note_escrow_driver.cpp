@@ -550,8 +550,23 @@ static void testClaimIsSavedFirst() {
   sm = stale;
   check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending && swap->claimedInFull(), "the claim still goes out");
   const SwapParams stored = swap->alice.current().params();
+  check(std::all_of(stored.noteEscrow.spends.begin(), stored.noteEscrow.spends.end(),
+                    [](const NoteSpend& spend) { return !spend.txHex.empty() && !spend.txId.empty(); }),
+        "every group's transaction is on record");
   check(stored.noteEscrow.spends.size() == Swap::claimTransactions() && Common::podToHex(stored.adaptorSecret) == Common::podToHex(swap->world.counterparty.revealed),
         "the claim and t are on record");
+
+  g_run = "a claim saved by an older record";
+  Swap::edit(swap->alice, [](SwapParams& p) {
+    p.escrowClaimTxHex = p.noteEscrow.spends[0].txHex;
+    p.escrowClaimTxId = p.noteEscrow.spends[0].txId;
+    p.noteEscrow.spends.clear();
+  });
+  sm = swap->alice.current();
+  const size_t onChain = swap->world.chain.spends.size();
+  check(swap->alice.driver->claim(sm) != NoteSpendProgress::Refused && sm.params().noteEscrow.spends.empty() &&
+            swap->world.chain.spends.size() == onChain,
+        "it is relayed as it is and nothing else is signed");
 }
 
 static void testRefundWhileThePeerWrites() {

@@ -80,7 +80,7 @@ Assumptions:
 | 1 | Fee quote, note plan and size rule. Done: quoteSwapFees, the swap and fee note plan and the round size rule; the escrow now funds the fee notes | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 2 | Spend groups: one claim per note. Done: one claim per swap note with its own skeleton and transaction key; finished spends are stored per group (brought forward from task 4) so the driver can save and relay them all | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 3 | Fee group and its transaction. Done: the fee group is a transaction with no outputs and one 0x1D tag of 2% bound to the swap, presigned by both parties like the claims | Claude Sonnet 5.6 | 2026-12-27 | DONE |
-| 4 | Storage and peer protocol 5 | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 4 | Storage and peer protocol 5. Done: spends stored per group in the swap record, older records load and relay their one saved claim, peer protocol 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 5 | Driver: claims, fee send, final state, refund | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | 6 | Counterparty lock amount carries Alice's 1% | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | 7 | Live script money rules | Claude Sonnet 5.6 | 2026-12-27 | TODO |
@@ -98,6 +98,8 @@ Assumptions:
 | Task 2: mutation | 3 of 3 caught (group left out of the key preimage, two groups sharing one transaction, challenges taken against another key) | Claude Sonnet 5.6, 2026-12-27 |
 | Task 3: build, tests | PASS. Note, handshake, escrow and state tests 26 of 26; a changed amount, binding, input or added output is refused by the peer; the fee transaction is accepted and counted on the core harness | Claude Sonnet 5.6, 2026-12-27 |
 | Task 3: mutation | 2 of 2 caught (fee presignature not required; fee of 1%) | Claude Sonnet 5.6, 2026-12-27 |
+| Task 4: build, tests | PASS. Note, handshake, escrow and state tests 26 of 26 | Claude Sonnet 5.6, 2026-12-27 |
+| Task 4: mutation | 3 of 3 caught (one group hex not written by the record; one group hex not stored by the driver; protocol 4 peer accepted) | Claude Sonnet 5.6, 2026-12-27 |
 
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

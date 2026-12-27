@@ -98,7 +98,7 @@ enum class PeerMessageType : uint8_t {
 // Builds before this field existed sent none (version 1). Version 2 claim and
 // refund transactions carry no protocol-fee output, so peers on different
 // versions cannot agree on the signed message and must not start a swap.
-constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 4;
+constexpr uint8_t SWAP_PEER_PROTOCOL_VERSION = 5;
 constexpr size_t MAX_NOTE_MESSAGE_ENTRIES = 32;
 constexpr size_t MAX_NOTE_RING_MEMBERS = 64;
 constexpr size_t MAX_NOTE_PAYOUT_ADDRESS = 256;

@@ -15,6 +15,7 @@
 #include "SwapDaemon/NoteSwapSession.h"
 #include "SwapDaemon/SwapStateMachine.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
+#include "CryptoNoteCore/TransactionExtra.h"
 #include "crypto/SwapNote.h"
 #include "crypto/SwapNoteRing.h"
 #include "crypto/crypto.h"
@@ -23,6 +24,7 @@ extern "C" {
 #include "crypto/crypto-ops.h"
 }
 
+#include <set>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -268,12 +270,84 @@ static bool exchangePresigs(Swap& swap, const Presigs& presigs) {
 
 static bool sameHash(const Crypto::Hash& a, const Crypto::Hash& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; }
 
-static void testFullFlow(uint64_t xfgAmount, size_t expectedNotes, size_t ringSize, bool crashMidway) {
+static bool spendAll(NoteSwapSession session, const Crypto::SecretKey* secret, std::vector<CryptoNote::Transaction>& spends) {
+  spends.assign(session.groupCount(), CryptoNote::Transaction());
+  for (size_t group = 0; group < spends.size(); ++group) {
+    if (!session.spendTransaction(group, secret, spends[group])) return false;
+  }
+  return !spends.empty();
+}
+
+static std::vector<std::vector<SwapNoteRingMembers>> ringsByGroup(uint64_t xfgAmount,
+                                                                 const std::vector<SwapNoteRingMembers>& rings) {
+  SwapNotePlan plan;
+  std::vector<std::vector<SwapNoteRingMembers>> grouped;
+  if (!planSwapNotes(xfgAmount, plan)) return grouped;
+  for (const std::vector<size_t>& group : plan.spendGroups()) {
+    grouped.emplace_back();
+    for (size_t note : group) grouped.back().push_back(rings[note]);
+  }
+  return grouped;
+}
+
+static bool allVerify(const std::vector<CryptoNote::Transaction>& spends, uint64_t xfgAmount,
+                      const std::vector<SwapNoteRingMembers>& rings) {
+  const std::vector<std::vector<SwapNoteRingMembers>> grouped = ringsByGroup(xfgAmount, rings);
+  if (spends.size() != grouped.size()) return false;
+  for (size_t group = 0; group < spends.size(); ++group) {
+    if (!swapClaimVerifies(spends[group], grouped[group])) return false;
+  }
+  return !spends.empty();
+}
+
+static std::vector<std::vector<Crypto::Signature>> signaturesInNoteOrder(const std::vector<CryptoNote::Transaction>& spends) {
+  std::vector<std::vector<Crypto::Signature>> signatures;
+  for (const CryptoNote::Transaction& tx : spends)
+    signatures.insert(signatures.end(), tx.signatures.begin(), tx.signatures.end());
+  return signatures;
+}
+
+static std::vector<std::string> prefixHashes(const std::vector<CryptoNote::Transaction>& spends) {
+  std::vector<std::string> hashes;
+  for (const CryptoNote::Transaction& tx : spends) {
+    Crypto::Hash hash;
+    CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(tx), hash);
+    hashes.push_back(Common::podToHex(hash));
+  }
+  return hashes;
+}
+
+// No two transactions of one swap may show a public key, an output key, a key image or a ring response in common.
+static bool shareNothing(const std::vector<CryptoNote::Transaction>& spends) {
+  std::set<std::string> seen;
+  const auto first = [&seen](const std::string& value) { return seen.insert(value).second; };
+  for (const CryptoNote::Transaction& tx : spends) {
+    if (!first("tx" + Common::podToHex(CryptoNote::getTransactionPublicKeyFromExtra(tx.extra)))) return false;
+    for (const CryptoNote::TransactionOutput& output : tx.outputs) {
+      if (!first("out" + Common::podToHex(boost::get<CryptoNote::KeyOutput>(output.target).key))) return false;
+    }
+    for (const CryptoNote::TransactionInput& input : tx.inputs) {
+      if (!first("image" + Common::podToHex(boost::get<CryptoNote::KeyInput>(input).keyImage))) return false;
+    }
+    for (const std::vector<Crypto::Signature>& ring : tx.signatures) {
+      for (const Crypto::Signature& signature : ring) {
+        const std::string bytes = Common::podToHex(signature);
+        if (!first("c" + bytes.substr(0, bytes.size() / 2)) || !first("r" + bytes.substr(bytes.size() / 2))) return false;
+      }
+    }
+  }
+  return true;
+}
+
+static void testFullFlow(uint64_t xfgAmount, size_t swapNotes, size_t ringSize, bool crashMidway) {
   Swap swap;
   setUp(swap, xfgAmount);
   std::vector<SwapNoteRingMembers> rings;
   check(agreeOnNotes(swap, ringSize, rings), "terms, funding, images, rings and commitments are agreed");
-  check(swap.alice.params.noteEscrow.notes.size() == expectedNotes && swap.bob.params.noteEscrow.notes.size() == expectedNotes,
+  SwapNotePlan plan;
+  check(planSwapNotes(xfgAmount, plan) && plan.swapNotes.size() == swapNotes, "the size splits as expected");
+  check(swap.alice.params.noteEscrow.notes.size() == plan.amounts().size() &&
+            swap.bob.params.noteEscrow.notes.size() == plan.amounts().size(),
         "both parties hold the planned notes");
   if (crashMidway) {
     reloadInPlace(swap.alice);
@@ -290,25 +364,28 @@ static void testFullFlow(uint64_t xfgAmount, size_t expectedNotes, size_t ringSi
 
   NoteSwapSession alice = swap.alice.session();
   NoteSwapSession bob = swap.bob.session();
-  CryptoNote::Transaction alicePresigned;
-  CryptoNote::Transaction bobPresigned;
-  CryptoNote::Transaction claim;
-  check(alice.claimTransaction(nullptr, alicePresigned) && bob.claimTransaction(nullptr, bobPresigned),
-        "both parties assemble the presigned claim");
-  Crypto::Hash aliceHash;
-  Crypto::Hash bobHash;
-  CryptoNote::getObjectHash(alicePresigned, aliceHash);
-  CryptoNote::getObjectHash(bobPresigned, bobHash);
-  check(sameHash(aliceHash, bobHash), "both parties assemble the same presigned claim");
-  check(!swapClaimVerifies(alicePresigned, rings), "the presigned claim does not verify without the adaptor secret");
-  check(alice.claimTransaction(&swap.bob.params.adaptorSecret, claim), "Alice completes the claim with the adaptor secret");
-  check(swapClaimVerifies(claim, rings), "the completed claim verifies as a ring signature");
+  check(alice.claimCount() == swapNotes && alice.groupCount() == swapNotes + 1, "one claim per swap note and the fee group");
+  std::vector<CryptoNote::Transaction> alicePresigned;
+  std::vector<CryptoNote::Transaction> bobPresigned;
+  std::vector<CryptoNote::Transaction> claims;
+  check(spendAll(alice, nullptr, alicePresigned) && spendAll(bob, nullptr, bobPresigned),
+        "both parties assemble the presigned claims");
+  check(prefixHashes(alicePresigned) == prefixHashes(bobPresigned), "both parties assemble the same presigned claims");
+  const std::vector<std::vector<SwapNoteRingMembers>> grouped = ringsByGroup(xfgAmount, rings);
+  for (size_t group = 0; group < alicePresigned.size(); ++group)
+    check(!swapClaimVerifies(alicePresigned[group], grouped[group]), "no presigned claim verifies without the adaptor secret");
+  check(spendAll(alice, &swap.bob.params.adaptorSecret, claims), "Alice completes every claim with the adaptor secret");
+  for (size_t group = 0; group < claims.size(); ++group) {
+    check(swapClaimVerifies(claims[group], grouped[group]), "every claim verifies alone as a ring signature");
+    check(claims[group].inputs.size() == (group < swapNotes ? 1 : plan.feeNotes.size()), "a claim spends its own notes");
+  }
+  check(shareNothing(claims), "no two claims share a public key, output key, key image or ring response");
   Crypto::SecretKey wrongSecret;
   Crypto::PublicKey wrongPublic;
   Crypto::generate_keys(wrongPublic, wrongSecret);
   CryptoNote::Transaction wrongClaim;
-  check(!alice.claimTransaction(&wrongSecret, wrongClaim), "a wrong adaptor secret does not complete the claim");
-  check(claim.inputs.size() == expectedNotes, "the claim spends every note");
+  check(!alice.spendTransaction(0, &wrongSecret, wrongClaim), "a wrong adaptor secret does not complete a claim");
+  check(!alice.spendTransaction(alice.groupCount(), &swap.bob.params.adaptorSecret, wrongClaim), "there is no claim past the groups");
 }
 
 static bool sameResponses(const MsgNotePresig& a, const MsgNotePresig& b) {
@@ -367,9 +444,9 @@ static void testCrashAfterSigningKeepsTheSession() {
   check(swap.alice.session().acceptPresig(bobResent, feeFloor).empty(), "the claimer accepts them");
   reloadInPlace(swap.alice);
 
-  CryptoNote::Transaction claim;
-  check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
-        "the claim of the first session verifies after every reload");
+  std::vector<CryptoNote::Transaction> claims;
+  check(spendAll(swap.alice.session(), &swap.bob.params.adaptorSecret, claims) && allVerify(claims, 13 * COIN, rings),
+        "the claims of the first session verify after every reload");
 }
 
 static void testConsumedNonceWithoutStoredResponseNeverSigns() {
@@ -499,9 +576,9 @@ static void testSessionNumbersOrderRestarts() {
   Presigs presigs;
   check(exchangeCommitments(swap) && revealNonces(swap) && signBoth(swap, presigs) && exchangePresigs(swap, presigs),
         "session two completes");
-  CryptoNote::Transaction claim;
-  check(alice.claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
-        "and its claim verifies");
+  std::vector<CryptoNote::Transaction> claims;
+  check(spendAll(alice, &swap.bob.params.adaptorSecret, claims) && allVerify(claims, 13 * COIN, rings),
+        "and its claims verify");
 }
 
 static void testAdversarialInputs() {
@@ -626,7 +703,7 @@ static void testAdversarialInputs() {
   MsgNotePresig ownResponses = presigs.alice;
   check(!alice.acceptPresig(ownResponses, feeFloor).empty(), "our own responses are not a peer's");
   CryptoNote::Transaction early3;
-  check(!alice.claimTransaction(nullptr, early3), "no claim is assembled before the peer's responses arrive");
+  check(!alice.spendTransaction(0, nullptr, early3), "no claim is assembled before the peer's responses arrive");
   check(alice.acceptPresig(presigs.bob, feeFloor).empty(), "the honest peer response is accepted");
 }
 
@@ -759,9 +836,9 @@ static void testNoRestartOnceThePeerPartialsAreHeld() {
   check(!alice.acceptNonceCommit(funderFresh, restartedSession).empty() && !restartedSession &&
             alice.allPeerPresigsAccepted(),
         "the claimer keeps the funder's partials and refuses the new commitment");
-  CryptoNote::Transaction claim;
-  check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
-        "the claim still completes");
+  std::vector<CryptoNote::Transaction> claims;
+  check(spendAll(swap.alice.session(), &swap.bob.params.adaptorSecret, claims) && allVerify(claims, 13 * COIN, rings),
+        "the claims still complete");
 }
 
 static void testRingChangeRestartsSigningUntilPartialsAreHeld() {
@@ -784,9 +861,9 @@ static void testRingChangeRestartsSigningUntilPartialsAreHeld() {
   check(exchangeCommitments(swap) && revealNonces(swap), "fresh nonces commit and reveal");
   Presigs presigs;
   check(signBoth(swap, presigs) && exchangePresigs(swap, presigs), "both sign over the new rings");
-  CryptoNote::Transaction claim;
-  check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, changed),
-        "the claim verifies over the new rings");
+  std::vector<CryptoNote::Transaction> claims;
+  check(spendAll(swap.alice.session(), &swap.bob.params.adaptorSecret, claims) && allVerify(claims, 13 * COIN, changed),
+        "the claims verify over the new rings");
   check(!swap.alice.session().proposeRings(rings, PAYOUT, 3, message), "rings cannot change once the peer's partials are held");
   check(swap.bob.session().acceptRings(message, 3).empty(), "a repeat of the agreed rings is a success");
   message.ringKeys[0][1] = randomKey();
@@ -801,8 +878,8 @@ static void testDifferentClaimsShareNoDecoyResponses() {
   Swap second = first;
   Presigs presigs;
   check(signBoth(first, presigs) && exchangePresigs(first, presigs), "the first claim is presigned");
-  CryptoNote::Transaction firstClaim;
-  check(first.alice.session().claimTransaction(&first.bob.params.adaptorSecret, firstClaim), "the first claim completes");
+  std::vector<CryptoNote::Transaction> firstClaims;
+  check(spendAll(first.alice.session(), &first.bob.params.adaptorSecret, firstClaims), "the first claims complete");
 
   const auto raisedFloor = [](size_t outputs) { return feeFloor(outputs) + 3000; };
   NoteSwapSession alice = second.alice.session();
@@ -824,17 +901,16 @@ static void testDifferentClaimsShareNoDecoyResponses() {
   envelope.notePresig = fromBob;
   check(deliver(second.bob, second.alice, envelope, wire) && alice.acceptPresig(wire.notePresig, raisedFloor).empty(),
         "the claimer accepts the funder's partials");
-  CryptoNote::Transaction secondClaim;
-  check(alice.claimTransaction(&second.bob.params.adaptorSecret, secondClaim), "the second claim completes");
-  Crypto::Hash firstPrefix;
-  Crypto::Hash secondPrefix;
-  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(firstClaim), firstPrefix);
-  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(secondClaim), secondPrefix);
-  check(!sameHash(firstPrefix, secondPrefix), "the claims differ");
+  std::vector<CryptoNote::Transaction> secondClaims;
+  check(spendAll(alice, &second.bob.params.adaptorSecret, secondClaims), "the second claims complete");
+  const std::vector<std::string> firstPrefixes = prefixHashes(firstClaims);
+  const std::vector<std::string> secondPrefixes = prefixHashes(secondClaims);
+  for (size_t group = 0; group < firstPrefixes.size(); ++group)
+    check(firstPrefixes[group] != secondPrefixes[group], "the claims differ");
   for (size_t i = 0; i < rings.size(); ++i) {
     for (size_t j = 0; j < rings[i].keys.size(); ++j) {
       if (j == rings[i].realIndex) continue;
-      check(std::memcmp(&firstClaim.signatures[i][j], &secondClaim.signatures[i][j], sizeof(Crypto::Signature)) != 0,
+      check(std::memcmp(&signaturesInNoteOrder(firstClaims)[i][j], &signaturesInNoteOrder(secondClaims)[i][j], sizeof(Crypto::Signature)) != 0,
             "a decoy position repeats no response across different claims");
     }
   }
@@ -877,28 +953,24 @@ static void testClaimFeeIsFixedAtPresig() {
   check(alice.makePresig(feeFloor, fromAlice) && bob.acceptPresig(fromAlice, feeFloor).empty(), "the fee table is fixed");
   check(bob.makePresig(raisedFloor, fromBob), "a changed fee callback is ignored by the funder");
   check(alice.acceptPresig(fromBob, raisedFloor).empty(), "a changed fee callback is ignored by the claimer");
-  CryptoNote::Transaction claim;
-  CryptoNote::Transaction bobClaim;
-  check(alice.claimTransaction(&swap.bob.params.adaptorSecret, claim) && swapClaimVerifies(claim, rings),
-        "the claim verifies with the fixed fee");
-  check(bob.claimTransaction(nullptr, bobClaim), "the funder assembles the presigned claim");
-  Crypto::Hash claimPrefix;
-  Crypto::Hash bobPrefix;
-  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(claim), claimPrefix);
-  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(bobClaim), bobPrefix);
-  check(sameHash(claimPrefix, bobPrefix), "both parties assemble the same claim");
+  std::vector<CryptoNote::Transaction> claims;
+  std::vector<CryptoNote::Transaction> bobClaims;
+  check(spendAll(alice, &swap.bob.params.adaptorSecret, claims) && allVerify(claims, 13 * COIN, rings),
+        "the claims verify with the fixed fee");
+  check(spendAll(bob, nullptr, bobClaims), "the funder assembles the presigned claims");
+  check(prefixHashes(claims) == prefixHashes(bobClaims), "both parties assemble the same claims");
   reloadInPlace(swap.alice);
-  CryptoNote::Transaction reloadedClaim;
-  Crypto::Hash reloadedPrefix;
-  check(swap.alice.session().claimTransaction(&swap.bob.params.adaptorSecret, reloadedClaim), "a reloaded session still claims");
-  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(reloadedClaim), reloadedPrefix);
-  check(sameHash(claimPrefix, reloadedPrefix), "the fee table survives a reload");
-  uint64_t inputTotal = 0;
-  for (const NoteEscrowNote& entry : swap.alice.params.noteEscrow.notes) inputTotal += entry.note.terms.amount;
-  uint64_t outputTotal = 0;
-  for (const CryptoNote::TransactionOutput& output : claim.outputs) outputTotal += output.amount;
-  check(inputTotal - outputTotal >= feeFloor(claim.outputs.size()) && inputTotal - outputTotal < feeFloor(claim.outputs.size()) + 5000,
-        "the claim pays the fee floor of the presig, not the changed one");
+  std::vector<CryptoNote::Transaction> reloadedClaims;
+  check(spendAll(swap.alice.session(), &swap.bob.params.adaptorSecret, reloadedClaims), "a reloaded session still claims");
+  check(prefixHashes(claims) == prefixHashes(reloadedClaims), "the fee table survives a reload");
+  for (const CryptoNote::Transaction& claim : claims) {
+    uint64_t inputTotal = 0;
+    for (const CryptoNote::TransactionInput& input : claim.inputs) inputTotal += boost::get<CryptoNote::KeyInput>(input).amount;
+    uint64_t outputTotal = 0;
+    for (const CryptoNote::TransactionOutput& output : claim.outputs) outputTotal += output.amount;
+    check(inputTotal - outputTotal >= feeFloor(claim.outputs.size()) && inputTotal - outputTotal < feeFloor(claim.outputs.size()) + 5000,
+          "every claim pays the fee floor of the presig, not the changed one");
+  }
 }
 
 static void testProvenButUncommittedNonceIsRefused() {
@@ -929,8 +1001,8 @@ static void testChangedRingKeysShareNoDecoyResponses() {
   Swap second = first;
   Presigs presigs;
   check(signBoth(first, presigs) && exchangePresigs(first, presigs), "the first claim is presigned");
-  CryptoNote::Transaction firstClaim;
-  check(first.alice.session().claimTransaction(&first.bob.params.adaptorSecret, firstClaim), "the first claim completes");
+  std::vector<CryptoNote::Transaction> firstClaims;
+  check(spendAll(first.alice.session(), &first.bob.params.adaptorSecret, firstClaims), "the first claims complete");
 
   std::vector<SwapNoteRingMembers> rebuilt = rings;
   for (SwapNoteRingMembers& ring : rebuilt) ring.keys[ring.realIndex == 1 ? 2 : 1] = randomKey();
@@ -942,12 +1014,12 @@ static void testChangedRingKeysShareNoDecoyResponses() {
   check(exchangeCommitments(second) && revealNonces(second), "fresh nonces commit and reveal");
   Presigs again;
   check(signBoth(second, again) && exchangePresigs(second, again), "the second claim is presigned");
-  CryptoNote::Transaction secondClaim;
-  check(second.alice.session().claimTransaction(&second.bob.params.adaptorSecret, secondClaim), "the second claim completes");
+  std::vector<CryptoNote::Transaction> secondClaims;
+  check(spendAll(second.alice.session(), &second.bob.params.adaptorSecret, secondClaims), "the second claims complete");
   for (size_t i = 0; i < rings.size(); ++i) {
     for (size_t j = 0; j < rings[i].keys.size(); ++j) {
       if (j == rings[i].realIndex) continue;
-      check(std::memcmp(&firstClaim.signatures[i][j], &secondClaim.signatures[i][j], sizeof(Crypto::Signature)) != 0,
+      check(std::memcmp(&signaturesInNoteOrder(firstClaims)[i][j], &signaturesInNoteOrder(secondClaims)[i][j], sizeof(Crypto::Signature)) != 0,
             "a changed ring key repeats no decoy response");
     }
   }
@@ -961,8 +1033,8 @@ static void testIdenticalClaimsFromFreshNoncesShareNoDecoyResponses() {
   Swap second = first;
   Presigs presigs;
   check(signBoth(first, presigs) && exchangePresigs(first, presigs), "the first claim is presigned");
-  CryptoNote::Transaction firstClaim;
-  check(first.alice.session().claimTransaction(&first.bob.params.adaptorSecret, firstClaim), "the first claim completes");
+  std::vector<CryptoNote::Transaction> firstClaims;
+  check(spendAll(first.alice.session(), &first.bob.params.adaptorSecret, firstClaims), "the first claims complete");
 
   NoteSwapSession alice = second.alice.session();
   NoteSwapSession bob = second.bob.session();
@@ -971,17 +1043,13 @@ static void testIdenticalClaimsFromFreshNoncesShareNoDecoyResponses() {
   check(exchangeCommitments(second) && revealNonces(second), "fresh nonces commit and reveal");
   Presigs again;
   check(signBoth(second, again) && exchangePresigs(second, again), "the second claim is presigned");
-  CryptoNote::Transaction secondClaim;
-  check(second.alice.session().claimTransaction(&second.bob.params.adaptorSecret, secondClaim), "the second claim completes");
-  Crypto::Hash firstPrefix;
-  Crypto::Hash secondPrefix;
-  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(firstClaim), firstPrefix);
-  CryptoNote::getObjectHash(static_cast<const CryptoNote::TransactionPrefix&>(secondClaim), secondPrefix);
-  check(sameHash(firstPrefix, secondPrefix), "the two claims have the same prefix");
+  std::vector<CryptoNote::Transaction> secondClaims;
+  check(spendAll(second.alice.session(), &second.bob.params.adaptorSecret, secondClaims), "the second claims complete");
+  check(prefixHashes(firstClaims) == prefixHashes(secondClaims), "the two sets of claims have the same prefixes");
   for (size_t i = 0; i < rings.size(); ++i) {
     for (size_t j = 0; j < rings[i].keys.size(); ++j) {
       if (j == rings[i].realIndex) continue;
-      check(std::memcmp(&firstClaim.signatures[i][j], &secondClaim.signatures[i][j], sizeof(Crypto::Signature)) != 0,
+      check(std::memcmp(&signaturesInNoteOrder(firstClaims)[i][j], &signaturesInNoteOrder(secondClaims)[i][j], sizeof(Crypto::Signature)) != 0,
             "fresh nonces repeat no decoy response of an identical claim");
     }
   }
@@ -1008,11 +1076,12 @@ static void testRefusedPresigDoesNotFixTheFeeTable() {
 }
 
 int main() {
-  testFullFlow(10 * COIN, 4, 1, false);
-  testFullFlow(13 * COIN, 7, 3, false);
-  testFullFlow(58 * COIN, 12, 3, false);
-  testFullFlow(13 * COIN, 7, 3, true);
-  testFullFlow(58 * COIN, 12, 1, true);
+  testFullFlow(10 * COIN, 1, 1, false);
+  testFullFlow(13 * COIN, 2, 3, false);
+  testFullFlow(58 * COIN, 7, 3, false);
+  testFullFlow(13 * COIN, 2, 3, true);
+  testFullFlow(58 * COIN, 7, 1, true);
+  testFullFlow(23000 * COIN, 23, 2, false);
   testCrashAfterSigningKeepsTheSession();
   testConsumedNonceWithoutStoredResponseNeverSigns();
   testCommitmentsAreStableAndRestartIsRefusedOnceSigned();

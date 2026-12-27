@@ -57,6 +57,12 @@ struct NoteEscrowNote {
   bool refunded = false;
 };
 
+// A finished transaction of one spend group, saved before it is first sent.
+struct NoteSpend {
+  std::string txHex;
+  std::string txId;
+};
+
 struct NoteEscrowRecord {
   EscrowFormat format = EscrowFormat::NOTE_SPLIT;
   Crypto::Hash fundingTxHash;
@@ -69,6 +75,8 @@ struct NoteEscrowRecord {
   // Chain height when the one funding call was about to be made; 0 means never attempted.
   uint32_t fundingAttemptHeight = 0;
   std::vector<NoteEscrowNote> notes;
+  // Indexed by spend group; empty until this party has built one of them.
+  std::vector<NoteSpend> spends;
 };
 
 using NonceSecretPacker = std::function<bool(const Crypto::SecretKey& secret, std::string& hexOut)>;

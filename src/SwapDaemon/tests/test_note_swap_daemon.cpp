@@ -577,6 +577,12 @@ static void testOldRecordsAreNeverFunded() {
   for (const std::string& request : swap.fuegod.requestsWithout(READS)) check(false, "only reads are expected: " + request);
 }
 
+static size_t claimTransactions() {
+  SwapNotePlan plan;
+  planSwapNotes(SWAP_AMOUNT, plan);
+  return plan.spendGroups().size();
+}
+
 static size_t noteSpends(const DaemonSwap& swap, bool refunds) {
   size_t count = 0;
   for (const auto& entry : swap.world.chain.spends) count += entry.second.isRefund == refunds;
@@ -586,7 +592,7 @@ static size_t noteSpends(const DaemonSwap& swap, bool refunds) {
 static void runToTheClaim(DaemonSwap& swap) {
   check(swap.runUntil([&] { return swap.alice.state() == SwapState::ADAPTOR_XFG_SPENT; }), "Alice ends with the notes");
   check(swap.runUntil([&] { return swap.bob.state() == SwapState::ADAPTOR_XFG_SPENT; }), "Bob's record completes");
-  check(swap.ledger.claims == 1 && noteSpends(swap, false) == 1 && noteSpends(swap, true) == 0, "one claim on each chain");
+  check(swap.ledger.claims == 1 && noteSpends(swap, false) == claimTransactions() && noteSpends(swap, true) == 0, "one claim on each chain");
   check(!swap.alice.current().params().ringTxBroadcast && !swap.bob.current().params().ringTxBroadcast,
         "no joint-key spend was tried");
 }
@@ -640,7 +646,7 @@ static void testAliceClaimsWithoutConfirmations() {
   mineTo(swap, refundHeight - XFG_URGENT_CLAIM_BLOCKS);
   keepUnconfirmed();
   swap.alice.turn();
-  check(noteSpends(swap, false) == 1, "twelve blocks before the refund height she claims on t alone");
+  check(noteSpends(swap, false) == claimTransactions(), "twelve blocks before the refund height she claims on t alone");
   check(swap.alice.state() == SwapState::ADAPTOR_CTR_LOCKED, "a sent claim is not a confirmed one");
   mineTo(swap, refundHeight);
   keepUnconfirmed();
@@ -691,7 +697,7 @@ static void testAliceClaimsWithTheRevealedSecret() {
   swap.ledger.answers = false;
   mineTo(swap, swap.alice.current().params().noteEscrow.refundHeight - XFG_URGENT_CLAIM_BLOCKS);
   swap.alice.turn();
-  check(noteSpends(swap, false) == 1, "she claims the notes");
+  check(noteSpends(swap, false) == claimTransactions(), "she claims the notes");
 }
 
 static bool refundCommand(DaemonParty& party, const std::string& flag) {

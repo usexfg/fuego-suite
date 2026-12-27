@@ -123,6 +123,11 @@ std::string tipRefusal(const NoteChainTip& tip) {
 
 bool refundStarted(const SwapParams& params) { return !params.escrowRefundTxHex.empty(); }
 
+// A transaction that spends escrow notes is on record.
+bool claimSigned(const SwapParams& params) {
+  return !params.escrowClaimTxHex.empty() || !params.noteEscrow.spends.empty();
+}
+
 bool counterpartyClaimMayBeOut(const SwapParams& params) {
   return params.ctrClaimAttempted || !params.ctrClaimTxId.empty() || params.adaptorSecretRevealedToPeer;
 }
@@ -693,8 +698,12 @@ std::string NoteEscrowDriver::lockRefusal(const SwapParams& params) {
   if (compareRings(params.noteEscrow) != RingComparison::Same) return "the ring members are not confirmed unchanged";
   if (imagesState(params.noteEscrow) != SpentState::Unspent) return "a note key image is not known to be unspent";
   SwapParams scratch = params;
-  CryptoNote::Transaction claimTx;
-  if (!session(scratch).claimTransaction(nullptr, claimTx)) return "the claim does not assemble";
+  NoteSwapSession claims = session(scratch);
+  if (claims.groupCount() == 0) return "the claims do not assemble";
+  for (size_t group = 0; group < claims.groupCount(); ++group) {
+    CryptoNote::Transaction claimTx;
+    if (!claims.spendTransaction(group, nullptr, claimTx)) return "the claims do not assemble";
+  }
   const std::string timelocks = timelockRefusal(params, tip.height);
   if (!timelocks.empty()) return timelocks;
   if (!swapFeeSatisfied(hashOfSwapId(params.swapId), params.xfgAmount)) return "the swap fee is not settled";
@@ -753,32 +762,53 @@ NoteSpendProgress NoteEscrowDriver::relaySaved(const std::string& txHex, const s
 }
 
 bool NoteEscrowDriver::claimIsConfirmed(const SwapParams& params) {
-  uint32_t confirmations = 0;
-  return !params.escrowClaimTxId.empty() && m_node.confirmations(params.escrowClaimTxId, confirmations) &&
-         confirmations >= SPEND_CONFIRMATIONS;
+  if (params.noteEscrow.spends.empty()) return false;
+  return std::all_of(params.noteEscrow.spends.begin(), params.noteEscrow.spends.end(), [this](const NoteSpend& spend) {
+    uint32_t confirmations = 0;
+    return m_node.confirmations(spend.txId, confirmations) && confirmations >= SPEND_CONFIRMATIONS;
+  });
+}
+
+bool NoteEscrowDriver::buildSpends(SwapParams params, std::vector<NoteSpend>& spends) {
+  NoteSwapSession signer = session(params);
+  spends.assign(signer.groupCount(), NoteSpend());
+  for (size_t group = 0; group < spends.size(); ++group) {
+    CryptoNote::Transaction tx;
+    if (!signer.spendTransaction(group, &params.adaptorSecret, tx) ||
+        !serializeWithId(tx, spends[group].txHex, spends[group].txId))
+      return false;
+  }
+  return !spends.empty();
+}
+
+NoteSpendProgress NoteEscrowDriver::relaySpends(const NoteEscrowRecord& record) {
+  NoteSpendProgress progress = NoteSpendProgress::Confirmed;
+  for (const NoteSpend& spend : record.spends) {
+    if (relaySaved(spend.txHex, spend.txId) != NoteSpendProgress::Confirmed) progress = NoteSpendProgress::Pending;
+  }
+  return progress;
 }
 
 NoteSpendProgress NoteEscrowDriver::claim(SwapStateMachine& sm) {
-  if (sm.params().escrowClaimTxHex.empty()) {
-    SwapParams params = sm.params();
-    CryptoNote::Transaction tx;
+  if (sm.params().noteEscrow.spends.empty()) {
+    const SwapParams& params = sm.params();
+    std::vector<NoteSpend> spends;
     if (!usesNotes(params) || refundStarted(params) || !opens(params.adaptorSecret, params.adaptorPoint) ||
-        !session(params).claimTransaction(&params.adaptorSecret, tx) ||
-        !serializeWithId(tx, params.escrowClaimTxHex, params.escrowClaimTxId)) {
-      m_logger(Logging::ERROR) << "Swap " << params.swapId << ": the claim cannot be completed";
+        !buildSpends(params, spends)) {
+      m_logger(Logging::ERROR) << "Swap " << params.swapId << ": the claims cannot be completed";
       return NoteSpendProgress::Refused;
     }
-    const bool saved = saveMerged(sm, [&params](SwapStateMachine& latest) {
+    const Crypto::SecretKey adaptorSecret = params.adaptorSecret;
+    const bool saved = saveMerged(sm, [&spends, &adaptorSecret](SwapStateMachine& latest) {
       SwapParams& stored = latest.params();
-      if (refundStarted(stored) || !stored.escrowClaimTxHex.empty()) return false;
-      stored.adaptorSecret = params.adaptorSecret;
-      stored.escrowClaimTxHex = params.escrowClaimTxHex;
-      stored.escrowClaimTxId = params.escrowClaimTxId;
+      if (refundStarted(stored) || claimSigned(stored)) return false;
+      stored.adaptorSecret = adaptorSecret;
+      stored.noteEscrow.spends = spends;
       return true;
     });
     if (!saved) return NoteSpendProgress::Refused;
   }
-  return relaySaved(sm.params().escrowClaimTxHex, sm.params().escrowClaimTxId);
+  return relaySpends(sm.params().noteEscrow);
 }
 
 std::string NoteEscrowDriver::refundHold(const SwapParams& params, bool counterpartyClaimLost) {
@@ -805,7 +835,7 @@ NoteSpendProgress NoteEscrowDriver::refund(SwapStateMachine& sm, bool counterpar
       return refuse("we hold no funded notes");
     if (!m_node.tip(tip) || tip.height < params.noteEscrow.refundHeight)
       return refuse("the refund opens at height " + std::to_string(params.noteEscrow.refundHeight));
-    if (!params.escrowClaimTxHex.empty()) return refuse("the claim to the peer was already signed");
+    if (claimSigned(params)) return refuse("the claim to the peer was already signed");
     const std::string hold = refundHold(params, counterpartyClaimLost);
     if (!hold.empty()) return refuse(hold);
     if (imagesState(params.noteEscrow) != SpentState::Unspent) return refuse("a note key image is not known to be unspent");
@@ -820,7 +850,7 @@ NoteSpendProgress NoteEscrowDriver::refund(SwapStateMachine& sm, bool counterpar
     const bool saved = saveMerged(sm, [&params, claimWasOut](SwapStateMachine& latest) {
       SwapParams& stored = latest.params();
       const bool claimWentOut = !claimWasOut && counterpartyClaimMayBeOut(stored);
-      if (claimWentOut || refundStarted(stored) || !stored.escrowClaimTxHex.empty()) return false;
+      if (claimWentOut || refundStarted(stored) || claimSigned(stored)) return false;
       stored.escrowRefundTxHex = params.escrowRefundTxHex;
       stored.escrowRefundTxId = params.escrowRefundTxId;
       return true;

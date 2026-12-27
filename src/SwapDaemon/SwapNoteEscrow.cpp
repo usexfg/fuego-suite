@@ -85,6 +85,14 @@ std::vector<uint64_t> SwapNotePlan::amounts() const {
   return all;
 }
 
+std::vector<std::vector<size_t>> SwapNotePlan::spendGroups() const {
+  std::vector<std::vector<size_t>> groups;
+  for (size_t i = 0; i < swapNotes.size(); ++i) groups.push_back({i});
+  groups.emplace_back();
+  for (size_t i = 0; i < feeNotes.size(); ++i) groups.back().push_back(swapNotes.size() + i);
+  return groups;
+}
+
 bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan) {
   plan = SwapNotePlan{};
   if (!isRoundSwapSize(xfgAmount)) return false;
@@ -357,13 +365,14 @@ bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vect
 }
 
 bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey& peerPublic, const Crypto::Hash& binding,
-                    const CryptoNote::AccountPublicAddress& destination, CryptoNote::KeyPair& txKey) {
+                    uint32_t group, const CryptoNote::AccountPublicAddress& destination, CryptoNote::KeyPair& txKey) {
   Crypto::KeyDerivation shared;
   if (!Crypto::generate_key_derivation(peerPublic, ourSecret, shared)) return false;
   std::vector<uint8_t> preimage;
   append(preimage, CLAIM_TXKEY_DOMAIN, sizeof(CLAIM_TXKEY_DOMAIN) - 1);
   append(preimage, &shared, sizeof(shared));
   append(preimage, &binding, sizeof(binding));
+  append(preimage, &group, sizeof(group));
   append(preimage, &destination.spendPublicKey, sizeof(Crypto::PublicKey));
   append(preimage, &destination.viewPublicKey, sizeof(Crypto::PublicKey));
   Crypto::EllipticCurveScalar scalar;

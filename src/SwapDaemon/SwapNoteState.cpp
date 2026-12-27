@@ -265,6 +265,14 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
   Common::JsonValue floors(Common::JsonValue::ARRAY);
   for (uint64_t floor : record.claimFeeFloors) floors.pushBack(std::to_string(floor));
   out.insert("claimFeeFloors", floors);
+  Common::JsonValue spends(Common::JsonValue::ARRAY);
+  for (const NoteSpend& spend : record.spends) {
+    Common::JsonValue entry(Common::JsonValue::OBJECT);
+    entry.insert("txHex", spend.txHex);
+    entry.insert("txId", spend.txId);
+    spends.pushBack(entry);
+  }
+  out.insert("spends", spends);
   Common::JsonValue notes(Common::JsonValue::ARRAY);
   for (const NoteEscrowNote& entry : record.notes) {
     std::string encryptedHex;
@@ -308,6 +316,18 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
     const uint64_t floor = std::strtoull(text.c_str(), nullptr, 10);
     if (std::to_string(floor) != text) return false;
     record.claimFeeFloors.push_back(floor);
+  }
+  record.spends.clear();
+  if (in.contains("spends")) {
+    const Common::JsonValue& spends = in("spends");
+    if (!spends.isArray() || spends.size() > MAX_SWAP_NOTES) return false;
+    for (size_t i = 0; i < spends.size(); ++i) {
+      const Common::JsonValue& stored = spends[i];
+      if (!stored.isObject() || !stored.contains("txHex") || !stored("txHex").isString() || !stored.contains("txId") ||
+          !stored("txId").isString())
+        return false;
+      record.spends.push_back({stored("txHex").getString(), stored("txId").getString()});
+    }
   }
   record.notes.clear();
   for (size_t i = 0; i < in("notes").size(); ++i) {

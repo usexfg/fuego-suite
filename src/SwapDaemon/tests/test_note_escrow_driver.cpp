@@ -107,7 +107,7 @@ struct Swap {
     if (sm.currentState() == SwapState::ADAPTOR_PRESIGS_READY) alice.driver->lockCounterparty(sm);
     if (world.counterparty.locks == 0) return;
     if (world.counterparty.claimed) {
-      if (sm.params().escrowClaimTxHex.empty()) sm.params().adaptorSecret = world.counterparty.revealed;
+      if (sm.params().noteEscrow.spends.empty()) sm.params().adaptorSecret = world.counterparty.revealed;
       alice.driver->claim(sm);
     } else if (world.chain.counterpartyHeight >= world.counterparty.timeout) {
       world.counterparty.refunded = true;
@@ -154,6 +154,14 @@ struct Swap {
                          [refunds](const std::pair<const std::string, Spend>& entry) { return entry.second.isRefund == refunds; });
   }
 
+  static size_t claimTransactions() {
+    SwapNotePlan plan;
+    planSwapNotes(SWAP_AMOUNT, plan);
+    return plan.spendGroups().size();
+  }
+
+  bool claimedInFull() const { return spends(false) == claimTransactions(); }
+
   bool bobCanStillRefund() {
     SwapStateMachine sm = bob.current();
     NoteSwapSession session(sm.params(), [this](const std::string& text, CryptoNote::AccountPublicAddress& address) {
@@ -178,13 +186,13 @@ struct Swap {
   void checkOutcome() {
     check(world.fundingCalls <= 1, "at most one funding call");
     check(world.counterparty.locks <= 1, "at most one counterparty lock");
-    check(world.chain.spends.size() <= 1, "the notes are spent by one transaction");
-    const bool aliceGotXfg = spends(false) == 1;
+    check(spends(true) <= 1 && spends(false) <= claimTransactions(), "one refund at most and no claim twice");
+    const bool aliceGotXfg = spends(false) != 0;
     const bool bobGotXfg = spends(true) == 1;
     check(!(world.counterparty.claimed && bobGotXfg), "Bob does not get both sides");
     check(!aliceGotXfg || world.counterparty.claimed, "Alice gets the XFG only after Bob was paid");
     if (world.chain.transactions.empty()) return;
-    if (aliceGotXfg || bobGotXfg) return;
+    if (claimedInFull() || bobGotXfg) return;
     check(bobCanStillRefund(), "unspent notes stay refundable by Bob");
     const bool bobIsPaid = world.counterparty.claimed;
     check(bob.silent || (alice.silent && bobIsPaid), "live parties do not leave the notes unspent");
@@ -232,7 +240,7 @@ static void testHappyPath(size_t& effects, size_t& reads) {
   reads = swap->faults.reads;
   swap->checkOutcome();
   check(swap->world.fundingCalls == 1 && swap->world.counterparty.locks == 1, "one funding and one lock");
-  check(swap->spends(false) == 1 && swap->world.counterparty.claimed, "both sides are paid");
+  check(swap->claimedInFull() && swap->world.counterparty.claimed, "both sides are paid");
 }
 
 static void testCrashes(size_t effects, size_t shard, size_t shards) {
@@ -283,7 +291,7 @@ static void testReorganizations() {
       swap->world.chain.reorganize(moves);
       swap->runToTheEnd();
       swap->checkOutcome();
-      const bool completed = swap->spends(false) == 1;
+      const bool completed = swap->claimedInFull();
       const bool cancelled = swap->world.counterparty.locks == 0 && swap->spends(true) == 1;
       check(completed || (moves && cancelled), "a reorganization delays the swap, or moves signed notes and cancels it before the lock");
     }
@@ -358,7 +366,7 @@ static void testUnknownFundingOutcome() {
   swap->world.walletReportsFailure = true;
   swap->runToTheEnd();
   swap->checkOutcome();
-  check(swap->spends(false) == 1, "the funding is found in the wallet and the swap completes");
+  check(swap->claimedInFull(), "the funding is found in the wallet and the swap completes");
 
   swap = newSwap("the wallet sent nothing");
   swap->world.walletSendsNothing = true;
@@ -403,7 +411,7 @@ static void testSaveConflictSendsNothing() {
   check(swap->world.fundingCalls == 0, "an attempt that was not saved is not made");
   swap->runToTheEnd();
   swap->checkOutcome();
-  check(swap->spends(false) == 1, "the swap completes after the conflict");
+  check(swap->claimedInFull(), "the swap completes after the conflict");
 
   swap = newSwap("a save conflict while planning");
   swap->bob.conflictOnNextSave = true;
@@ -449,7 +457,7 @@ static void testLockGate() {
   refuses("a spent image", "unspent", [](Swap& s) {
     s.world.chain.spentImages[Common::podToHex(s.alice.current().params().noteEscrow.notes[1].note.keyImage)] = "other";
   });
-  refuses("a missing presignature", "does not assemble", [](Swap& s) {
+  refuses("a missing presignature", "do not assemble", [](Swap& s) {
     Swap::edit(s.alice, [](SwapParams& p) { p.noteEscrow.notes[1].peerResponseReceived = false; });
   });
   refuses("a short counterparty window", "window is too short", [](Swap& s) { s.world.chain.counterpartyHeight += 90; });
@@ -537,9 +545,9 @@ static void testClaimIsSavedFirst() {
         "a stored refund forbids the claim");
   Swap::edit(swap->alice, [](SwapParams& p) { p.escrowRefundTxHex.clear(); });
   sm = stale;
-  check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending && swap->spends(false) == 1, "the claim still goes out");
+  check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending && swap->claimedInFull(), "the claim still goes out");
   const SwapParams stored = swap->alice.current().params();
-  check(!stored.escrowClaimTxHex.empty() && Common::podToHex(stored.adaptorSecret) == Common::podToHex(swap->world.counterparty.revealed),
+  check(stored.noteEscrow.spends.size() == Swap::claimTransactions() && Common::podToHex(stored.adaptorSecret) == Common::podToHex(swap->world.counterparty.revealed),
         "the claim and t are on record");
 }
 
@@ -557,9 +565,9 @@ static void testRefundWhileThePeerWrites() {
   };
   Swap::edit(swap->bob, [](SwapParams& p) { p.ctrClaimAttempted = true; });
   check(refundFromStaleRecord() == NoteSpendProgress::Refused, "a counterparty claim made meanwhile holds the refund");
-  Swap::edit(swap->bob, [](SwapParams& p) { p.ctrClaimAttempted = false; p.escrowClaimTxHex = "00"; });
+  Swap::edit(swap->bob, [](SwapParams& p) { p.ctrClaimAttempted = false; p.noteEscrow.spends = {{"00", "00"}}; });
   check(refundFromStaleRecord() == NoteSpendProgress::Refused, "a claim signed meanwhile forbids the refund");
-  Swap::edit(swap->bob, [](SwapParams& p) { p.escrowClaimTxHex.clear(); });
+  Swap::edit(swap->bob, [](SwapParams& p) { p.noteEscrow.spends.clear(); });
   check(swap->world.chain.spends.empty(), "nothing was sent");
   check(refundFromStaleRecord() == NoteSpendProgress::Pending && swap->spends(true) == 1, "the refund still goes out");
 }

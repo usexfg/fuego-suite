@@ -44,6 +44,8 @@ struct SwapNotePlan {
   uint64_t protocolFee = 0;
 
   std::vector<uint64_t> amounts() const;
+  // Note indexes of each separately signed transaction: one claim per swap note, then the fee notes.
+  std::vector<std::vector<size_t>> spendGroups() const;
 };
 
 bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan);
@@ -164,8 +166,9 @@ struct SwapPayout {
 using MinimumFee = std::function<uint64_t(size_t outputCount)>;
 
 bool planSwapPayout(uint64_t inputTotal, const MinimumFee& minimumFee, std::vector<uint64_t>& payoutAmounts);
+// Each group of one swap gets its own key, so its transactions publish nothing in common.
 bool swapClaimTxKey(const Crypto::SecretKey& ourSecret, const Crypto::PublicKey& peerPublic, const Crypto::Hash& binding,
-                    const CryptoNote::AccountPublicAddress& destination, CryptoNote::KeyPair& txKey);
+                    uint32_t group, const CryptoNote::AccountPublicAddress& destination, CryptoNote::KeyPair& txKey);
 
 bool buildSwapClaimSkeleton(const std::vector<SwapNote>& notes, const std::vector<SwapNoteRingMembers>& rings,
                             const SwapPayout& payout, const MinimumFee& minimumFee, CryptoNote::Transaction& tx,

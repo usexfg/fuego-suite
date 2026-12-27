@@ -1162,8 +1162,8 @@ ClaimOutcome signNoteSwapClaim(EscrowScenario& scenario, NoteSwap& swap, bool re
   alicePayout.address = scenario.node.minerAddress();
   XfgSwap::SwapPayout bobPayout = alicePayout;
   const Crypto::Hash binding = swap.aliceNotes[0].terms.binding;
-  if (!XfgSwap::swapClaimTxKey(swap.partyAKey, swap.partyBPublic, binding, alicePayout.address, alicePayout.txKey) ||
-      !XfgSwap::swapClaimTxKey(swap.partyBKey, swap.partyAPublic, binding, bobPayout.address, bobPayout.txKey)) {
+  if (!XfgSwap::swapClaimTxKey(swap.partyAKey, swap.partyBPublic, binding, 0, alicePayout.address, alicePayout.txKey) ||
+      !XfgSwap::swapClaimTxKey(swap.partyBKey, swap.partyAPublic, binding, 0, bobPayout.address, bobPayout.txKey)) {
     return outcome;
   }
   if (std::memcmp(&alicePayout.txKey.secretKey, &bobPayout.txKey.secretKey, sizeof(Crypto::SecretKey)) != 0) return outcome;

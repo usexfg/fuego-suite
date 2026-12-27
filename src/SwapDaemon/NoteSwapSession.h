@@ -76,9 +76,13 @@ public:
   bool makePresig(const MinimumFee& minimumFee, MsgNotePresig& message);
   std::string acceptPresig(const MsgNotePresig& message, const MinimumFee& minimumFee);
 
-  // The claim with adaptor-incomplete signatures, or complete ones once `adaptorSecret` is known.
-  bool claimTransaction(const Crypto::SecretKey* adaptorSecret,
-                        CryptoNote::Transaction& tx);
+  // Claims of the swap notes, one group each, then the group of the fee notes.
+  size_t claimCount() const;
+  size_t groupCount() const;
+
+  // The transaction of one group with adaptor-incomplete signatures, or complete ones once
+  // `adaptorSecret` is known.
+  bool spendTransaction(size_t group, const Crypto::SecretKey* adaptorSecret, CryptoNote::Transaction& tx);
 
   // Funder only: one transaction refunding every unspent note to `payoutAddress`.
   bool refundTransaction(const CryptoNote::AccountPublicAddress& payoutAddress, const MinimumFee& minimumFee,
@@ -99,14 +103,16 @@ private:
 
   Crypto::SwapNoteRole ourRole() const;
   Crypto::Hash binding() const;
-  bool buildClaimContext(ClaimContext& context) const;
+  std::vector<std::vector<size_t>> spendGroups() const;
+  bool buildClaimContext(const std::vector<size_t>& group, uint32_t groupIndex, ClaimContext& context) const;
   bool anyCommitmentExists() const;
   bool everyNote(bool (*holds)(const NoteEscrowNote&)) const;
   enum class SessionAge { Older, Current, Newer };
   SessionAge ageOf(uint32_t sessionNumber) const;
   MinimumFee fixedMinimumFee() const;
   void fixMinimumFee(const MinimumFee& minimumFee);
-  bool noteChallenge(const ClaimContext& context, size_t index, Crypto::SwapNoteRingChallenge& challenge) const;
+  bool noteChallenge(const ClaimContext& context, size_t position, Crypto::SwapNoteRingChallenge& challenge) const;
+  bool everyChallenge(std::vector<Crypto::SwapNoteRingChallenge>& challenges) const;
   void adoptNotes(const std::vector<SwapNote>& notes, const SwapNoteKeys& keys);
 
   SwapParams& m_params;

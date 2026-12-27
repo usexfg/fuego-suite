@@ -162,6 +162,8 @@ private:
   void sendOwed(const SwapParams& params);
 
   NoteSpendProgress relaySaved(const std::string& txHex, const std::string& txId);
+  NoteSpendProgress relaySpends(const NoteEscrowRecord& record);
+  bool buildSpends(SwapParams params, std::vector<NoteSpend>& spends);
   std::string refundHold(const SwapParams& params, bool counterpartyClaimLost);
 
   NoteEscrowNode& m_node;

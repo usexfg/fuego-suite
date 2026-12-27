@@ -355,27 +355,31 @@ void testClaimTxKeyIsSharedAndBoundToTheSwapAndDestination() {
 
   CryptoNote::KeyPair first;
   CryptoNote::KeyPair second;
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, destination, first));
-  CHECK(swapClaimTxKey(bobSecret, alicePublic, binding, destination, second));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, 0, destination, first));
+  CHECK(swapClaimTxKey(bobSecret, alicePublic, binding, 0, destination, second));
   CHECK(std::memcmp(&first.secretKey, &second.secretKey, sizeof(first.secretKey)) == 0);
   CHECK(std::memcmp(&first.publicKey, &second.publicKey, sizeof(first.publicKey)) == 0);
+
+  CryptoNote::KeyPair otherGroup;
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, 1, destination, otherGroup));
+  CHECK(std::memcmp(&first.secretKey, &otherGroup.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherSwap;
   Crypto::Hash otherBinding = binding;
   otherBinding.data[0] = 4;
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, otherBinding, destination, otherSwap));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, otherBinding, 0, destination, otherSwap));
   CHECK(std::memcmp(&first.secretKey, &otherSwap.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherSpend;
   CryptoNote::AccountPublicAddress changedSpend = destination;
   changedSpend.spendPublicKey = freshKey();
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedSpend, otherSpend));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, 0, changedSpend, otherSpend));
   CHECK(std::memcmp(&first.secretKey, &otherSpend.secretKey, sizeof(first.secretKey)) != 0);
 
   CryptoNote::KeyPair otherView;
   CryptoNote::AccountPublicAddress changedView = destination;
   changedView.viewPublicKey = freshKey();
-  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, changedView, otherView));
+  CHECK(swapClaimTxKey(aliceSecret, bobPublic, binding, 0, changedView, otherView));
   CHECK(std::memcmp(&first.secretKey, &otherView.secretKey, sizeof(first.secretKey)) != 0);
 }
 

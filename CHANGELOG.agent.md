@@ -67,6 +67,26 @@ Assumptions:
 | Task 12: check | Every built test binary holding the DNS lookup was compared with the `-lresolv` list: 4 missing before, 0 after. The macOS link itself is proven only by the macOS CI jobs | Claude Opus 5.6, 2026-12-26 |
 | CI, not green | `Sanitizers` aborts in `core_tests` on an assert at `Blockchain.cpp:3016`. The base commit bd8cd57c fails the same way, and `src/CryptoNoteCore` is outside this work. `macOS` 15 and 26 got no GitHub runner in 7 tries, so the task 12 link fix is not proven there | Claude Opus 5.6, 2026-12-26 |
 | All tasks done | YES. OKOC gates applied | Claude Opus 5.6, 2026-12-26 |
+## Swap protocol fee and per-note claims
+
+**Started**: 2026-12-27
+**Base**: `claude/v11-note-escrow-daemon` at a18a37b8. Spec: `docs/plans/2026-12-27-swap-fee-and-per-note-claims.md`.
+**Status**: IN PROGRESS
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| S | Spec: 2% fee paid through 0x1D when a swap completes, 1% borne by each side, one claim per note | Claude Opus 5.6 | 2026-12-27 | DONE |
+| 0 | Chain proof of the fee transaction form | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 1 | Fee quote, note plan and size rule | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 2 | Spend groups: one claim per note | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 3 | Fee group and its transaction | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 4 | Storage and peer protocol 5 | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 5 | Driver: claims, fee send, final state, refund | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 6 | Counterparty lock amount carries Alice's 1% | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 7 | Live script money rules | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 8 | Docs | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| G | Guardian review of the whole diff before any code is pushed | Claude Opus 5.6 | 2026-12-27 | TODO |
+
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25

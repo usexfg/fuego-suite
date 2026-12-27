@@ -9249,3 +9249,11 @@ Start date: 2026-12-24
 | J1 | A ring member the node does not have yet (zero key) is asked about again like a locked one | Claude Sonnet 5.6 (Thread SE) | 2026-12-27 | DONE |
 | J2 | `status` prints the waiting line only when the search for the fee funding answers that it is not on the chain | Claude Sonnet 5.6 (Thread SE) | 2026-12-27 | DONE |
 | J3 | The full swap scenarios take longer than a hosted runner allows: ctest runs a short list, the full suite is three shards labelled manual | Claude Sonnet 5.6 (Thread SE) | 2026-12-27 | DONE |
+
+## Swap daemon on Windows and macOS
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| K1 | `claimSessionMessage`: the label no longer has the name of a math header macro; the hashed bytes are the same | Claude Opus 5.6 | 2026-12-27 | DONE |
+| K2 | `SwapDatabase` on Windows: the record is flushed to disk and replaces the stored one. `rename` does not replace a file there, so a second save of a swap failed. Test: a stored record is saved again | Claude Opus 5.6 | 2026-12-27 | DONE |
+| K3 | `docs/dexfg/DEXFG_SWAP_CHAINS.md` generated again: BTC, LTC and ETH can start a swap | Claude Opus 5.6 | 2026-12-27 | DONE |

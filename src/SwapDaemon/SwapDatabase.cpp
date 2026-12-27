@@ -16,15 +16,22 @@
 
 #include <fstream>
 #include <sstream>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <sys/types.h>
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <filesystem>
 namespace fs = std::filesystem;
 #else
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 #endif
 #include <cstring>
 #include <algorithm>
@@ -62,18 +69,40 @@ std::string SwapDatabase::archiveFilePath(const std::string& swapId) const {
   return m_archiveDir + "/" + swapId + ".json";
 }
 
-static bool flushToDisk(const std::string& path) {
 #ifdef _WIN32
-  (void)path;
+static bool flushToDisk(const std::string& path) {
+  const HANDLE file = ::CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  const bool flushed = ::FlushFileBuffers(file) != 0;
+  ::CloseHandle(file);
+  return flushed;
+}
+
+static bool replaceFile(const std::string& from, const std::string& to) {
+  return ::MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+static bool flushDirectory(const std::string&) {
   return true;
+}
 #else
+static bool flushToDisk(const std::string& path) {
   const int file = open(path.c_str(), O_RDONLY);
   if (file < 0) return false;
   const bool flushed = fsync(file) == 0;
   close(file);
   return flushed;
-#endif
 }
+
+static bool replaceFile(const std::string& from, const std::string& to) {
+  return std::rename(from.c_str(), to.c_str()) == 0;
+}
+
+static bool flushDirectory(const std::string& path) {
+  return flushToDisk(path);
+}
+#endif
 
 bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
   try {
@@ -149,13 +178,13 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
 #endif
 
     // Atomic rename
-    if (std::rename(tmpPath.c_str(), path.c_str()) != 0) {
+    if (!replaceFile(tmpPath, path)) {
       // Fallback: try to remove tmp file
       std::remove(tmpPath.c_str());
       return false;
     }
 
-    if (!flushToDisk(sm.isTerminal() ? m_archiveDir : m_swapsDir)) return false;
+    if (!flushDirectory(sm.isTerminal() ? m_archiveDir : m_swapsDir)) return false;
 
     if (sm.isTerminal()) {
       // Archive was committed first. A failed unlink is harmless because

@@ -19,7 +19,6 @@
 #include "crypto/crypto.h"
 
 #include <fstream>
-#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -307,9 +306,11 @@ static void testMigrationDefaults() {
   check(loadRefusalOf(explicitDirect.toString()).find(swapId) != std::string::npos,
         "a stored direct escrow record is refused by name");
 
-  const std::string directory = "swap_note_state_refusal_" + std::to_string(::getpid());
+  const std::string directory = "swap_note_state_refusal_" + std::to_string(Crypto::rand<uint32_t>());
   SwapDatabase database(directory);
   check(database.saveSwap(legacy), "the legacy record is stored");
+  SwapStateMachine storedOnce;
+  check(database.loadSwap(swapId, storedOnce) && database.saveSwap(storedOnce), "a stored record can be saved again");
   check(database.loadRefusal(swapId).empty(), "a legacy record is not refused");
   {
     std::ofstream stored(directory + "/swaps/" + swapId + ".json", std::ios::binary | std::ios::trunc);

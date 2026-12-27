@@ -3148,8 +3148,8 @@ bool isZeroSignature(const Crypto::Signature& sig) {
 } // anonymous namespace
 
 Crypto::Hash SwapDaemon::claimSessionMessage(SwapParams& params) {
-  static const char DOMAIN[] = "fuego-swap-legacy-session-v1";
-  std::vector<uint8_t> preimage(DOMAIN, DOMAIN + sizeof(DOMAIN) - 1);
+  static const std::string sessionLabel = "fuego-swap-legacy-session-v1";
+  std::vector<uint8_t> preimage(sessionLabel.begin(), sessionLabel.end());
   preimage.insert(preimage.end(), params.escrowTxHash.data, params.escrowTxHash.data + sizeof(params.escrowTxHash.data));
   for (int shift = 0; shift < 64; shift += 8) preimage.push_back(static_cast<uint8_t>(params.xfgAmount >> shift));
   return Crypto::cn_fast_hash(preimage.data(), preimage.size());

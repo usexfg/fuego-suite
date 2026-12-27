@@ -52,7 +52,6 @@ bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan);
 
 // The single place where swapd decides the protocol fee is settled before Alice locks her side.
 // Until the fee design is final it reproduces today's behaviour: no fee transaction is required.
-bool swapFeeSatisfied(const Crypto::Hash& swapId, uint64_t xfgAmount);
 
 Crypto::Hash swapNoteBinding(const Crypto::Hash& swapId);
 Crypto::Hash swapFeeBinding(const Crypto::Hash& swapId);

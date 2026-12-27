@@ -81,7 +81,7 @@ Assumptions:
 | 2 | Spend groups: one claim per note. Done: one claim per swap note with its own skeleton and transaction key; finished spends are stored per group (brought forward from task 4) so the driver can save and relay them all | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 3 | Fee group and its transaction. Done: the fee group is a transaction with no outputs and one 0x1D tag of 2% bound to the swap, presigned by both parties like the claims | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 4 | Storage and peer protocol 5. Done: spends stored per group in the swap record, older records load and relay their one saved claim, peer protocol 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
-| 5 | Driver: claims, fee send, final state, refund | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 5 | Driver: claims, fee send, final state, refund. Done: claims spread over 0 to 5 blocks and all sent when the refund is near; both sides pay the fee, Bob only once their counterparty claim is buried and leaving Alice's claims to Alice until they are late; final only with the fee confirmed; swapFeeSatisfied removed; the protocol 4 check in test_ctr_lock_notice moved to 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 6 | Counterparty lock amount carries Alice's 1% | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | 7 | Live script money rules | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | 8 | Docs | Claude Sonnet 5.6 | 2026-12-27 | TODO |
@@ -100,6 +100,8 @@ Assumptions:
 | Task 3: mutation | 2 of 2 caught (fee presignature not required; fee of 1%) | Claude Sonnet 5.6, 2026-12-27 |
 | Task 4: build, tests | PASS. Note, handshake, escrow and state tests 26 of 26 | Claude Sonnet 5.6, 2026-12-27 |
 | Task 4: mutation | 3 of 3 caught (one group hex not written by the record; one group hex not stored by the driver; protocol 4 peer accepted) | Claude Sonnet 5.6, 2026-12-27 |
+| Task 5: build, tests | PASS. ctest -LE manual: 121 of 122, the one failure a protocol number the test still held at 4; that test passes after the change. Driver fault injection (crash, failed read, silent party, party that never sends the fee, reorganization) 5 of 5 | Claude Sonnet 5.6, 2026-12-27 |
+| Task 5: mutation | 6 of 6 caught (Bob signs before the claim is buried; confirmed without the fee; waiting claims not sent when the refund is near; Bob waits for claims before the fee; claims sent 20 blocks late; Bob sends claims early). A seventh, removing a second refusal to confirm, changed nothing and that line was deleted | Claude Sonnet 5.6, 2026-12-27 |
 
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

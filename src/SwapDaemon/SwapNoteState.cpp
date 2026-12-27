@@ -14,6 +14,7 @@
 
 #include "SwapDaemon/SwapNoteState.h"
 
+#include <limits>
 #include <cstring>
 
 #include "Common/StringTools.h"
@@ -270,6 +271,7 @@ bool noteEscrowToJson(const NoteEscrowRecord& record, const NonceSecretPacker& p
     Common::JsonValue entry(Common::JsonValue::OBJECT);
     entry.insert("txHex", spend.txHex);
     entry.insert("txId", spend.txId);
+    entry.insert("sendHeight", static_cast<Common::JsonValue::Integer>(spend.sendHeight));
     spends.pushBack(entry);
   }
   out.insert("spends", spends);
@@ -324,9 +326,12 @@ bool noteEscrowFromJson(const Common::JsonValue& in, NoteEscrowRecord& record) {
     for (size_t i = 0; i < spends.size(); ++i) {
       const Common::JsonValue& stored = spends[i];
       if (!stored.isObject() || !stored.contains("txHex") || !stored("txHex").isString() || !stored.contains("txId") ||
-          !stored("txId").isString())
+          !stored("txId").isString() || !stored.contains("sendHeight") || !stored("sendHeight").isInteger() ||
+          stored("sendHeight").getInteger() < 0 ||
+          stored("sendHeight").getInteger() > std::numeric_limits<uint32_t>::max())
         return false;
-      record.spends.push_back({stored("txHex").getString(), stored("txId").getString()});
+      record.spends.push_back({stored("txHex").getString(), stored("txId").getString(),
+                               static_cast<uint32_t>(stored("sendHeight").getInteger())});
     }
   }
   record.notes.clear();

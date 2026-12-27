@@ -83,6 +83,7 @@ struct Swap {
     }
     if (world.chain.counterpartyHeight >= world.counterparty.timeout) return;
     faults.around([&] {
+      if (!world.counterparty.claimed) world.counterparty.claimedAt = world.chain.counterpartyHeight;
       world.counterparty.claimed = true;
       world.counterparty.revealed = sm.params().adaptorSecret;
     });
@@ -95,6 +96,7 @@ struct Swap {
     bob.driver->tick(sm);
     const SwapState state = sm.currentState();
     if (state == SwapState::ADAPTOR_PRESIGS_READY || state == SwapState::ADAPTOR_CTR_LOCKED) bobClaimsCounterparty(sm);
+    if (world.counterparty.claimed && !sm.params().noteEscrow.notes.empty()) bob.driver->claim(sm);
     if (world.chain.height >= sm.params().noteEscrow.refundHeight && !sm.params().noteEscrow.notes.empty())
       bob.driver->refund(sm, false);
   }
@@ -151,13 +153,20 @@ struct Swap {
 
   size_t spends(bool refunds) const {
     return std::count_if(world.chain.spends.begin(), world.chain.spends.end(),
-                         [refunds](const std::pair<const std::string, Spend>& entry) { return entry.second.isRefund == refunds; });
+                         [refunds](const std::pair<const std::string, Spend>& entry) {
+                           return !entry.second.isFee && entry.second.isRefund == refunds;
+                         });
+  }
+
+  size_t feeSpends() const {
+    return std::count_if(world.chain.spends.begin(), world.chain.spends.end(),
+                         [](const std::pair<const std::string, Spend>& entry) { return entry.second.isFee; });
   }
 
   static size_t claimTransactions() {
     SwapNotePlan plan;
     planSwapNotes(SWAP_AMOUNT, plan);
-    return plan.spendGroups().size();
+    return plan.swapNotes.size();
   }
 
   bool claimedInFull() const { return spends(false) == claimTransactions(); }
@@ -191,6 +200,11 @@ struct Swap {
     const bool bobGotXfg = spends(true) == 1;
     check(!(world.counterparty.claimed && bobGotXfg), "Bob does not get both sides");
     check(!aliceGotXfg || world.counterparty.claimed, "Alice gets the XFG only after Bob was paid");
+    check(feeSpends() <= (world.counterparty.claimed && !bobGotXfg ? 1u : 0u),
+          "the fee is paid at most once, and only when Bob was paid");
+    const bool someoneCanPayTheFee = (!bob.silent && !bob.skipsFee) || (!alice.silent && !alice.skipsFee && claimedInFull());
+    if (world.counterparty.claimed && !bobGotXfg && someoneCanPayTheFee)
+      check(feeSpends() == 1, "a swap that paid Bob pays its fee");
     if (world.chain.transactions.empty()) return;
     if (claimedInFull() || bobGotXfg) return;
     check(bobCanStillRefund(), "unspent notes stay refundable by Bob");
@@ -224,11 +238,32 @@ static void checkLockConditions(Swap& swap, const SwapParams& params) {
   check(params.ctrLockAttempted, "the lock intent is on record");
 }
 
+// What must hold whenever a party hands a spend of the notes to the node.
+static void checkRelay(Swap& swap, const std::string& sender, const std::string& txHex) {
+  Party& party = sender == "alice" ? swap.alice : swap.bob;
+  const SwapParams params = party.current().params();
+  const bool fee = Party::isFeeTransaction(txHex);
+  const bool urgent = uint64_t(swap.world.chain.height) + XFG_URGENT_CLAIM_BLOCKS >= params.noteEscrow.refundHeight;
+  if (!params.escrowRefundTxHex.empty() || params.noteEscrow.spends.empty()) return;
+  if (sender == "bob") {
+    check(swap.world.counterpartyClaimBuried(), "Bob sends nothing that shows t before his claim is buried");
+    check(fee || urgent, "Bob leaves the claims to Alice until they are late");
+    return;
+  }
+  if (fee) {
+    check(swap.spends(false) == Swap::claimTransactions(), "Alice pays the fee after every claim is out");
+    return;
+  }
+  for (const NoteSpend& spend : params.noteEscrow.spends)
+    if (spend.txHex == txHex) check(urgent || swap.world.chain.height >= spend.sendHeight, "a claim is not sent early");
+}
+
 static std::unique_ptr<Swap> newSwap(const std::string& run) {
   g_run = run;
   std::unique_ptr<Swap> swap(new Swap());
   Swap* view = swap.get();
   swap->world.onLock = [view](const SwapParams& params) { checkLockConditions(*view, params); };
+  swap->world.onRelay = [view](const std::string& sender, const std::string& txHex) { checkRelay(*view, sender, txHex); };
   return swap;
 }
 
@@ -548,12 +583,17 @@ static void testClaimIsSavedFirst() {
         "a stored refund forbids the claim");
   Swap::edit(swap->alice, [](SwapParams& p) { p.escrowRefundTxHex.clear(); });
   sm = stale;
-  check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending && swap->claimedInFull(), "the claim still goes out");
+  check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending, "the claim still goes out");
+  for (size_t block = 0; block < 6; ++block) {
+    swap->world.chain.mine(1);
+    swap->alice.driver->claim(sm);
+  }
+  check(swap->claimedInFull() && swap->feeSpends() == 1, "every claim and the fee are on chain");
   const SwapParams stored = swap->alice.current().params();
   check(std::all_of(stored.noteEscrow.spends.begin(), stored.noteEscrow.spends.end(),
                     [](const NoteSpend& spend) { return !spend.txHex.empty() && !spend.txId.empty(); }),
         "every group's transaction is on record");
-  check(stored.noteEscrow.spends.size() == Swap::claimTransactions() && Common::podToHex(stored.adaptorSecret) == Common::podToHex(swap->world.counterparty.revealed),
+  check(stored.noteEscrow.spends.size() == Swap::claimTransactions() + 1 && Common::podToHex(stored.adaptorSecret) == Common::podToHex(swap->world.counterparty.revealed),
         "the claim and t are on record");
 
   g_run = "a claim saved by an older record";
@@ -567,6 +607,96 @@ static void testClaimIsSavedFirst() {
   check(swap->alice.driver->claim(sm) != NoteSpendProgress::Refused && sm.params().noteEscrow.spends.empty() &&
             swap->world.chain.spends.size() == onChain,
         "it is relayed as it is and nothing else is signed");
+}
+
+// Bob has claimed the counterparty coin and it is buried; neither side has yet spent a note.
+static std::unique_ptr<Swap> swapReadyToClaim(const std::string& run) {
+  auto swap = newSwap(run);
+  check(swap->runUntil([&] { return swap->world.counterparty.locks == 1; }), "Alice locks");
+  swap->alice.silent = true;
+  swap->bob.skipsFee = true;
+  check(swap->runUntil([&] { return swap->world.counterpartyClaimBuried(); }), "Bob's claim is buried");
+  swap->bob.skipsFee = false;
+  swap->bob.silent = true;
+  return swap;
+}
+
+static SwapStateMachine aliceKnowingTheSecret(Swap& swap) {
+  SwapStateMachine sm = swap.alice.current();
+  sm.params().adaptorSecret = swap.world.counterparty.revealed;
+  return sm;
+}
+
+static void testClaimsAreSpreadUntilTheRefundIsNear() {
+  std::set<uint32_t> delays;
+  for (size_t trial = 0; trial < 12; ++trial) {
+    auto swap = swapReadyToClaim("claims are spread, trial " + std::to_string(trial));
+    SwapStateMachine sm = aliceKnowingTheSecret(*swap);
+    const uint32_t start = swap->world.chain.height;
+    check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending, "the claims are pending");
+    const std::vector<NoteSpend> spends = sm.params().noteEscrow.spends;
+    check(spends.size() == Swap::claimTransactions() + 1, "all claims and the fee are saved before the first is sent");
+    for (size_t i = 0; i + 1 < spends.size(); ++i) {
+      check(spends[i].sendHeight >= start && spends[i].sendHeight <= start + 5, "a claim waits at most five blocks");
+      delays.insert(spends[i].sendHeight - start);
+    }
+    for (size_t block = 0; block < 5; ++block) {
+      swap->world.chain.mine(1);
+      swap->alice.driver->claim(sm);
+    }
+    check(swap->claimedInFull(), "every claim is out after five blocks");
+  }
+  check(delays.size() > 2, "the delays vary");
+
+  auto swap = swapReadyToClaim("claims near the refund height");
+  SwapStateMachine sm = aliceKnowingTheSecret(*swap);
+  swap->world.chain.height = swap->refundHeight() - XFG_URGENT_CLAIM_BLOCKS;
+  swap->alice.driver->claim(sm);
+  check(swap->claimedInFull() && swap->feeSpends() == 1, "near the refund height everything goes out at once");
+
+  for (size_t trial = 0; trial < 8; ++trial) {
+    swap = swapReadyToClaim("claims still waiting when the refund comes near, trial " + std::to_string(trial));
+    sm = aliceKnowingTheSecret(*swap);
+    swap->world.chain.height = swap->refundHeight() - XFG_URGENT_CLAIM_BLOCKS - 1;
+    swap->alice.driver->claim(sm);
+    swap->world.chain.mine(1);
+    swap->alice.driver->claim(sm);
+    check(swap->claimedInFull(), "a waiting claim goes out at once");
+  }
+}
+
+static void testTheSwapIsNotFinalWithoutItsFee() {
+  auto swap = swapReadyToClaim("neither side sends the fee");
+  swap->alice.skipsFee = swap->bob.skipsFee = true;
+  SwapStateMachine sm = aliceKnowingTheSecret(*swap);
+  for (size_t block = 0; block < 20; ++block) {
+    swap->alice.driver->claim(sm);
+    swap->world.chain.mine(1);
+  }
+  check(swap->claimedInFull() && swap->feeSpends() == 0, "Alice has every claim");
+  check(swap->alice.driver->claim(sm) == NoteSpendProgress::Pending && !swap->alice.driver->claimIsConfirmed(sm.params()),
+        "a swap with its fee unpaid stays open");
+  swap->alice.skipsFee = false;
+  swap->alice.driver->claim(sm);
+  swap->world.chain.mine(10);
+  check(swap->feeSpends() == 1 && swap->alice.driver->claim(sm) == NoteSpendProgress::Confirmed &&
+            swap->alice.driver->claimIsConfirmed(sm.params()),
+        "it closes once the fee is buried");
+}
+
+static void testEitherSidePaysTheFee() {
+  for (bool aliceSkips : {true, false}) {
+    auto swap = newSwap(aliceSkips ? "Alice never sends the fee" : "Bob never sends the fee");
+    (aliceSkips ? swap->alice : swap->bob).skipsFee = true;
+    swap->runToTheEnd();
+    swap->checkOutcome();
+    check(swap->claimedInFull() && swap->feeSpends() == 1, "the other side pays it");
+  }
+
+  auto swap = swapReadyToClaim("Alice is gone once Bob has claimed");
+  swap->bob.silent = false;
+  for (size_t round = 0; round < 3; ++round) swap->round();
+  check(swap->feeSpends() == 1 && swap->spends(false) == 0, "Bob pays the fee and leaves her claims to her");
 }
 
 static void testRefundWhileThePeerWrites() {
@@ -656,6 +786,9 @@ int main(int argc, char** argv) {
     testTermsAndNotices();
     testLockedFundingNeverSigns();
     testClaimIsSavedFirst();
+  testClaimsAreSpreadUntilTheRefundIsNear();
+  testTheSwapIsNotFinalWithoutItsFee();
+  testEitherSidePaysTheFee();
     testRefundWhileThePeerWrites();
     testRefundHold();
     testUrgentClaim();

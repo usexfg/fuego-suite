@@ -36,6 +36,7 @@ constexpr size_t RING_SIZE = SwapTxBuilder::MIN_RING_SIZE;
 constexpr size_t RING_DECOYS = RING_SIZE - 1;
 constexpr size_t SPARE_DECOYS = 4;
 constexpr uint32_t SPEND_CONFIRMATIONS = 6;
+constexpr uint32_t CLAIM_SPREAD_BLOCKS = 5;
 constexpr uint32_t DEFAULT_COUNTERPARTY_CONFIRMATIONS = 6;
 constexpr uint64_t FUNDING_SEARCH_MARGIN_BLOCKS = 100;
 constexpr std::chrono::minutes HEIGHT_SNAPSHOT_LIFETIME{10};
@@ -58,12 +59,6 @@ bool opens(const Crypto::SecretKey& secret, const Crypto::PublicKey& expected) {
 
 uint32_t counterpartyConfirmations(const SwapParams& params) {
   return params.requiredConfirmations ? params.requiredConfirmations : DEFAULT_COUNTERPARTY_CONFIRMATIONS;
-}
-
-Crypto::Hash hashOfSwapId(const std::string& swapId) {
-  Crypto::Hash hash;
-  Crypto::cn_fast_hash(swapId.data(), swapId.size(), hash);
-  return hash;
 }
 
 bool serializeWithId(const CryptoNote::Transaction& tx, std::string& txHex, std::string& txId) {
@@ -128,6 +123,19 @@ bool claimSigned(const SwapParams& params) {
   return !params.escrowClaimTxHex.empty() || !params.noteEscrow.spends.empty();
 }
 
+bool nearRefundHeight(const SwapParams& params, uint32_t currentHeight) {
+  return uint64_t(currentHeight) + XFG_URGENT_CLAIM_BLOCKS >= params.noteEscrow.refundHeight;
+}
+
+std::vector<size_t> shuffledIndexes(size_t count) {
+  std::vector<size_t> indexes(count);
+  for (size_t i = 0; i < count; ++i) {
+    indexes[i] = i;
+    std::swap(indexes[i], indexes[Crypto::rand<uint32_t>() % (i + 1)]);
+  }
+  return indexes;
+}
+
 bool counterpartyClaimMayBeOut(const SwapParams& params) {
   return params.ctrClaimAttempted || !params.ctrClaimTxId.empty() || params.adaptorSecretRevealedToPeer;
 }
@@ -148,7 +156,7 @@ bool NoteEscrowDriver::canStartWithNotes(const SwapParams& params) {
 
 bool NoteEscrowDriver::claimIsUrgent(const SwapParams& params, uint32_t currentHeight) {
   return params.role == SwapRole::ALICE && usesNotes(params) && opens(params.adaptorSecret, params.adaptorPoint) &&
-         uint64_t(currentHeight) + XFG_URGENT_CLAIM_BLOCKS >= params.noteEscrow.refundHeight;
+         nearRefundHeight(params, currentHeight);
 }
 
 NoteSwapSession NoteEscrowDriver::session(SwapParams& params) const {
@@ -281,7 +289,6 @@ std::string NoteEscrowDriver::fundingRefusal(const SwapParams& params, const Not
   const uint64_t fee = m_host.minimumFee(record.notes.size() + MAX_SWAP_NOTES);
   if (!m_wallet.spendableBalance(balance)) return "the wallet balance is unavailable";
   if (balance < fee || balance - fee < escrowed) return "the wallet balance does not cover the notes and the fee";
-  if (!swapFeeSatisfied(hashOfSwapId(params.swapId), params.xfgAmount)) return "the swap fee is not settled";
   return m_host.fundingRefusal(params);
 }
 
@@ -706,7 +713,6 @@ std::string NoteEscrowDriver::lockRefusal(const SwapParams& params) {
   }
   const std::string timelocks = timelockRefusal(params, tip.height);
   if (!timelocks.empty()) return timelocks;
-  if (!swapFeeSatisfied(hashOfSwapId(params.swapId), params.xfgAmount)) return "the swap fee is not settled";
   return "";
 }
 
@@ -773,34 +779,59 @@ bool NoteEscrowDriver::claimIsConfirmed(const SwapParams& params) {
   });
 }
 
-bool NoteEscrowDriver::buildSpends(SwapParams params, std::vector<NoteSpend>& spends) {
+bool NoteEscrowDriver::buildSpends(SwapParams params, uint32_t tipHeight, std::vector<NoteSpend>& spends) {
   NoteSwapSession signer = session(params);
   spends.assign(signer.groupCount(), NoteSpend());
+  const bool spreads = params.role == SwapRole::ALICE && !nearRefundHeight(params, tipHeight);
   for (size_t group = 0; group < spends.size(); ++group) {
     CryptoNote::Transaction tx;
     if (!signer.spendTransaction(group, &params.adaptorSecret, tx) ||
         !serializeWithId(tx, spends[group].txHex, spends[group].txId))
       return false;
+    if (spreads && group < signer.claimCount())
+      spends[group].sendHeight = tipHeight + Crypto::rand<uint32_t>() % (CLAIM_SPREAD_BLOCKS + 1);
   }
   return !spends.empty();
 }
 
-NoteSpendProgress NoteEscrowDriver::relaySpends(const NoteEscrowRecord& record) {
-  NoteSpendProgress progress = NoteSpendProgress::Confirmed;
-  for (const NoteSpend& spend : record.spends) {
-    if (relaySaved(spend.txHex, spend.txId) != NoteSpendProgress::Confirmed) progress = NoteSpendProgress::Pending;
+// The last spend is the swap fee. The claimer sends it once the node knows every claim. The funder
+// sends it at once, and sends the claims only when the claimer has left them too late.
+NoteSpendProgress NoteEscrowDriver::relaySpends(const SwapParams& params, uint32_t tipHeight) {
+  const std::vector<NoteSpend>& spends = params.noteEscrow.spends;
+  const bool urgent = nearRefundHeight(params, tipHeight);
+  const bool sendsClaims = params.role == SwapRole::ALICE || urgent;
+  bool confirmed = true;
+  bool claimsOut = true;
+  for (size_t index : shuffledIndexes(spends.size() - 1)) {
+    const NoteSpend& claim = spends[index];
+    uint32_t confirmations = 0;
+    const bool known = m_node.confirmations(claim.txId, confirmations);
+    if (known && confirmations >= SPEND_CONFIRMATIONS) continue;
+    confirmed = false;
+    bool sent = false;
+    if ((!known || confirmations == 0) && sendsClaims && (urgent || tipHeight >= claim.sendHeight))
+      sent = m_node.relay(claim.txHex);
+    claimsOut = claimsOut && (known || sent);
   }
-  return progress;
+  const NoteSpend& fee = spends.back();
+  if (params.role == SwapRole::BOB || claimsOut) {
+    if (relaySaved(fee.txHex, fee.txId) != NoteSpendProgress::Confirmed) confirmed = false;
+  }
+  return confirmed ? NoteSpendProgress::Confirmed : NoteSpendProgress::Pending;
 }
 
 NoteSpendProgress NoteEscrowDriver::claim(SwapStateMachine& sm) {
   // A record from before the per-note claims holds its one claim here.
   if (!sm.params().escrowClaimTxHex.empty()) return relaySaved(sm.params().escrowClaimTxHex, sm.params().escrowClaimTxId);
+  // A completed signature shows t, so the funder signs nothing before their own claim is buried.
+  if (sm.params().role == SwapRole::BOB && !m_counterparty.claimConfirmed(sm.params())) return NoteSpendProgress::Pending;
+  NoteChainTip tip;
+  if (!m_node.tip(tip)) return NoteSpendProgress::Pending;
   if (sm.params().noteEscrow.spends.empty()) {
     const SwapParams& params = sm.params();
     std::vector<NoteSpend> spends;
     if (!usesNotes(params) || refundStarted(params) || !opens(params.adaptorSecret, params.adaptorPoint) ||
-        !buildSpends(params, spends)) {
+        !buildSpends(params, tip.height, spends)) {
       m_logger(Logging::ERROR) << "Swap " << params.swapId << ": the claims cannot be completed";
       return NoteSpendProgress::Refused;
     }
@@ -814,7 +845,7 @@ NoteSpendProgress NoteEscrowDriver::claim(SwapStateMachine& sm) {
     });
     if (!saved) return NoteSpendProgress::Refused;
   }
-  return relaySpends(sm.params().noteEscrow);
+  return relaySpends(sm.params(), tip.height);
 }
 
 std::string NoteEscrowDriver::refundHold(const SwapParams& params, bool counterpartyClaimLost) {

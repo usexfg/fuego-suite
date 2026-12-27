@@ -2322,7 +2322,7 @@ bool SwapDaemon::advanceNoteClaim(SwapStateMachine& sm) {
   const NoteSpendProgress progress = m_noteEscrow->claim(sm);
   if (progress == NoteSpendProgress::Confirmed) return completeEscrowClaim(sm);
   if (progress == NoteSpendProgress::Pending)
-    m_logger(Logging::INFO) << "  " << sm.params().noteEscrow.spends.size() << " note claims pending confirmation";
+    m_logger(Logging::INFO) << "  Note claims and the swap fee are pending confirmation";
   return progress == NoteSpendProgress::Pending;
 }
 

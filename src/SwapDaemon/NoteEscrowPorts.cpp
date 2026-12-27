@@ -88,6 +88,16 @@ ChainClientResult NoteEscrowPorts::lock(const SwapParams& params) {
   return absent;
 }
 
+bool NoteEscrowPorts::claimConfirmed(const SwapParams& params) {
+  IChainClient* client = m_chains.getClient(params.pair);
+  if (!client || params.ctrClaimTxId.empty()) return false;
+  ChainClientResult claim;
+  client->getTransactionDetails(params.ctrClaimTxId, claim);
+  const uint32_t required = params.requiredConfirmations ? params.requiredConfirmations : 6;
+  return claim.success && claim.confirmed && claim.confirmations >= required &&
+         (!params.useSpvVerification || claim.spvVerified);
+}
+
 bool NoteEscrowPorts::claimHasNoConfirmation(const SwapParams& params) {
   IChainClient* client = m_chains.getClient(params.pair);
   uint64_t height = 0;

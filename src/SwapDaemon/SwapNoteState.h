@@ -61,6 +61,8 @@ struct NoteEscrowNote {
 struct NoteSpend {
   std::string txHex;
   std::string txId;
+  // The claimer holds a claim back until this XFG height, so the claims of one swap arrive apart.
+  uint32_t sendHeight = 0;
 };
 
 struct NoteEscrowRecord {

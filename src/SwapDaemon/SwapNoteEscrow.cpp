@@ -108,8 +108,6 @@ bool planSwapNotes(uint64_t xfgAmount, SwapNotePlan& plan) {
   return true;
 }
 
-bool swapFeeSatisfied(const Crypto::Hash&, uint64_t) { return true; }
-
 Crypto::Hash swapFeeBinding(const Crypto::Hash& swapId) {
   std::vector<uint8_t> preimage;
   append(preimage, FEE_BINDING_DOMAIN, sizeof(FEE_BINDING_DOMAIN) - 1);

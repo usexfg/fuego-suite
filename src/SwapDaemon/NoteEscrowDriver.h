@@ -66,6 +66,8 @@ public:
   virtual ChainClientResult lock(const SwapParams& params) = 0;
   // True only when the chain answers and shows no confirmation of our claim and no revealed secret.
   virtual bool claimHasNoConfirmation(const SwapParams& params) = 0;
+  // True only when our claim has the confirmation count the swap asks for.
+  virtual bool claimConfirmed(const SwapParams& params) = 0;
 };
 
 class NoteEscrowHost {
@@ -162,8 +164,8 @@ private:
   void sendOwed(const SwapParams& params);
 
   NoteSpendProgress relaySaved(const std::string& txHex, const std::string& txId);
-  NoteSpendProgress relaySpends(const NoteEscrowRecord& record);
-  bool buildSpends(SwapParams params, std::vector<NoteSpend>& spends);
+  NoteSpendProgress relaySpends(const SwapParams& params, uint32_t tipHeight);
+  bool buildSpends(SwapParams params, uint32_t tipHeight, std::vector<NoteSpend>& spends);
   std::string refundHold(const SwapParams& params, bool counterpartyClaimLost);
 
   NoteEscrowNode& m_node;

@@ -95,6 +95,7 @@ struct FakeTx {
 struct Spend {
   std::set<std::string> images;
   bool isRefund = false;
+  bool isFee = false;
   uint32_t minedAt = 0;
 };
 
@@ -207,6 +208,7 @@ struct FakeChain {
       }
     }
     const std::string id = Common::podToHex(hash);
+    spend.isFee = !spend.isRefund && tx.outputs.empty();
     if (spends.count(id)) return true;
     for (const std::string& image : spend.images)
       if (spentImages.count(image)) return false;
@@ -221,6 +223,7 @@ struct FakeCounterpartyChain {
   uint64_t lockedAt = 0;
   uint64_t timeout = 0;
   bool claimed = false;
+  uint64_t claimedAt = 0;
   bool refunded = false;
   bool claimConfirmed = false;
   Crypto::SecretKey revealed{};
@@ -236,6 +239,11 @@ struct World {
   uint64_t bobBalance = 100 * COIN;
   std::function<ChainClientResult()> lockOutcome;
   std::function<void(const SwapParams&)> onLock;
+  std::function<void(const std::string&, const std::string&)> onRelay;
+
+  bool counterpartyClaimBuried() const {
+    return counterparty.claimed && chain.counterpartyHeight >= counterparty.claimedAt + CONFIRMATIONS;
+  }
 };
 
 static std::map<std::string, CryptoNote::AccountPublicAddress>& addressBook() {
@@ -264,6 +272,7 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
   Party* peer = nullptr;
   bool reloadsThroughJson = true;
   bool silent = false;
+  bool skipsFee = false;
   bool conflictOnNextSave = false;
   bool conflictOnEverySave = false;
   bool diskFails = false;
@@ -331,6 +340,8 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
     return world.chain.spentImages.count(Common::podToHex(image)) ? SpentState::Spent : SpentState::Unspent;
   }
   bool relay(const std::string& txHex) override {
+    if (skipsFee && isFeeTransaction(txHex)) return false;
+    if (world.onRelay) world.onRelay(name, txHex);
     bool relayed = false;
     faults.around([&] { relayed = world.chain.relay(txHex); });
     return relayed;
@@ -401,6 +412,13 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
     return result;
   }
   bool claimHasNoConfirmation(const SwapParams&) override { return !faults.readFails() && !world.counterparty.claimConfirmed; }
+  bool claimConfirmed(const SwapParams&) override { return !faults.readFails() && world.counterpartyClaimBuried(); }
+
+  static bool isFeeTransaction(const std::string& txHex) {
+    CryptoNote::BinaryArray blob;
+    CryptoNote::Transaction tx;
+    return Common::fromHex(txHex, blob) && CryptoNote::fromBinaryArray(tx, blob) && tx.outputs.empty();
+  }
 
   bool save(const SwapStateMachine& sm) override {
     bool saved = false;

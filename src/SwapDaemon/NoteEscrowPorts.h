@@ -51,6 +51,7 @@ public:
   bool height(SwapPair pair, uint64_t& height) override;
   ChainClientResult lock(const SwapParams& params) override;
   bool claimHasNoConfirmation(const SwapParams& params) override;
+  bool claimConfirmed(const SwapParams& params) override;
 
   bool save(const SwapStateMachine& sm) override;
   bool update(SwapStateMachine& sm, const std::function<bool(SwapStateMachine&)>& change) override;

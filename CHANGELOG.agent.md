@@ -219,6 +219,7 @@ Assumptions:
 | 9 | Tests: every input judged after a small full ring; a transaction pooled while the next block is v10 is held to v11's key rule; both template size limits at the byte; the pool drops by the next block's version; a block cache of the older version is rebuilt. Each has a mutant that fails it | Claude Sonnet 5.6 (Thread OF) | 2026-12-24 | DONE |
 | 10 | Docs: the other user pages that offer a CD or tell how to open or claim one (introduction, wallet setup, both architecture pages, HEAT pages, Hearth user guide, tutorials, deposits API, wallet safety, legacy deposit note) say HEAT CDs start at v12; a comment in `WalletGreen` that no longer described `requestMixinOuts` is removed | Claude Sonnet 5.6 (Thread OF) | 2026-12-24 | DONE |
 | 11 | The ring test's template case is named for the rule it tests; a stale comment on the swap scenarios' `send` is removed | Claude Sonnet 5.6 (Thread OF) | 2026-12-27 | DONE |
+| 12 | Docs: README and DEPOSIT_ARCHITECTURE give the CD creation fee as the code charges it (0.25% to 1% by term, in XFG, to the AuntPoL XFG leg); the README swap fee row says when swapd pays it | Claude Sonnet 5.6 (Thread OF) | 2026-12-27 | DONE |
 
 | Gate | Result | Signed off |
 |------|--------|------------|

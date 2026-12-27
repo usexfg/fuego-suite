@@ -285,7 +285,7 @@ MAY NEVER FUND CD YIELD OR ANY INTEREST:
 │                    against it. Paying yield from it (bankedBurn, the Eternal
 │                    Flame share, the PWR burn tally) issues a second claim on
 │                    collateral that is already spent.
-├── CD creation fee: a dev-fund payment, not revenue.
+├── CD creation fee: it funds the AuntPoL XFG leg, not revenue.
 └── Inflation:       yield is fees earned, never newly minted unbacked HEAT.
 
 NOT protocol earnings:

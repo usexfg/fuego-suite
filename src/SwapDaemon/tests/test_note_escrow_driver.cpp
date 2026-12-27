@@ -743,9 +743,9 @@ static void testRefundHold() {
   swap->world.counterparty.claimConfirmed = true;
   check(refund(true) == NoteSpendProgress::Refused, "held when the claim confirmed");
   swap->world.counterparty.claimConfirmed = false;
-  const std::string image = Common::podToHex(swap->bob.current().params().noteEscrow.notes[0].note.keyImage);
-  swap->world.chain.spentImages[image] = "other";
-  check(refund(true) == NoteSpendProgress::Refused, "refused when a note is spent");
+  for (const NoteEscrowNote& entry : swap->bob.current().params().noteEscrow.notes)
+    swap->world.chain.spentImages[Common::podToHex(entry.note.keyImage)] = "claim";
+  check(refund(true) == NoteSpendProgress::Refused, "refused when every note is spent");
   swap->world.chain.spentImages.clear();
   check(refund(true) == NoteSpendProgress::Pending && swap->spends(true) == 1, "the operator lifts the hold");
   swap->world.chain.mine(1);
@@ -753,6 +753,71 @@ static void testRefundHold() {
   swap->world.chain.mine(5);
   check(refund(false) == NoteSpendProgress::Confirmed, "the saved refund is followed to 6 confirmations");
   check(swap->bob.current().params().escrowRefundTxHex == saved, "the refund bytes are not rebuilt");
+}
+
+// Alice has t and claims some of the notes, although Bob's counterparty claim was lost.
+static void testNotesLeftByClaimsAreRefunded() {
+  auto swap = newSwap("a refund of an escrow that is partly claimed");
+  swap->world.lockOutcome = lockThatSendsNothing;
+  check(swap->runUntilStates(SIGNED, SIGNED), "both sides signed");
+  swap->alice.silent = true;
+  Swap::edit(swap->bob, [](SwapParams& p) { p.ctrClaimAttempted = true; p.ctrClaimTxId = "ctr-claim"; });
+  FakeChain& chain = swap->world.chain;
+  chain.counterpartyHeight = swap->bob.current().params().ctrTimeoutBlock + CONFIRMATIONS + 1;
+  chain.height = swap->refundHeight();
+  const std::vector<NoteEscrowNote> notes = swap->bob.current().params().noteEscrow.notes;
+  const auto image = [&notes](size_t index) { return Common::podToHex(notes[index].note.keyImage); };
+  const auto refund = [&swap] {
+    SwapStateMachine sm = swap->bob.current();
+    return swap->bob.driver->refund(sm, true);
+  };
+  const auto savedId = [&swap] { return swap->bob.current().params().escrowRefundTxId; };
+  const auto refundedBy = [&chain](const std::string& id) { return chain.spends.at(id).images.size(); };
+
+  chain.spentImages[image(0)] = "claim";
+  check(refund() == NoteSpendProgress::Pending && refundedBy(savedId()) == notes.size() - 1,
+        "the notes nobody claimed are refunded");
+
+  const std::string overtaken = savedId();
+  chain.spends.clear();
+  chain.spentImages = {{image(0), "claim"}, {image(1), "claim"}};
+  check(refund() == NoteSpendProgress::Pending && savedId() != overtaken && refundedBy(savedId()) == notes.size() - 2,
+        "a refund that lost a note to a claim is replaced");
+
+  const std::string replacement = savedId();
+  chain.mine(6);
+  check(refund() == NoteSpendProgress::Confirmed && savedId() == replacement, "it is followed to six confirmations");
+  chain.spentImages.erase(image(1));
+  check(refund() == NoteSpendProgress::Pending && savedId() != replacement && refundedBy(savedId()) == 1,
+        "a note whose claim was reorganized away is refunded too");
+  chain.mine(6);
+  check(refund() == NoteSpendProgress::Confirmed, "the refund ends when no note is left");
+}
+
+static void testARefundMinedBetweenTwoReadsIsNotReplaced() {
+  auto swap = newSwap("a refund mined while its notes are read");
+  swap->world.lockOutcome = lockThatSendsNothing;
+  check(swap->runUntilStates(SIGNED, SIGNED), "both sides signed");
+  swap->alice.silent = true;
+  FakeChain& chain = swap->world.chain;
+  chain.height = swap->refundHeight();
+  const auto refund = [&swap] {
+    SwapStateMachine sm = swap->bob.current();
+    return swap->bob.driver->refund(sm, false);
+  };
+  check(refund() == NoteSpendProgress::Pending, "the refund is saved and sent");
+  const std::string saved = swap->bob.current().params().escrowRefundTxId;
+  const std::map<std::string, std::string> spent = chain.spentImages;
+  chain.spentImages.clear();
+  size_t reads = 0;
+  swap->world.afterImageRead = [&] {
+    if (++reads == 1) chain.spentImages = spent;
+  };
+  check(refund() == NoteSpendProgress::Pending && swap->bob.current().params().escrowRefundTxId == saved,
+        "the saved refund stays on record");
+  swap->world.afterImageRead = nullptr;
+  chain.mine(6);
+  check(refund() == NoteSpendProgress::Confirmed, "and completes");
 }
 
 static void testUrgentClaim() {
@@ -786,11 +851,13 @@ int main(int argc, char** argv) {
     testTermsAndNotices();
     testLockedFundingNeverSigns();
     testClaimIsSavedFirst();
-  testClaimsAreSpreadUntilTheRefundIsNear();
-  testTheSwapIsNotFinalWithoutItsFee();
-  testEitherSidePaysTheFee();
+    testClaimsAreSpreadUntilTheRefundIsNear();
+    testTheSwapIsNotFinalWithoutItsFee();
+    testEitherSidePaysTheFee();
     testRefundWhileThePeerWrites();
     testRefundHold();
+    testNotesLeftByClaimsAreRefunded();
+    testARefundMinedBetweenTwoReadsIsNotReplaced();
     testUrgentClaim();
   }
   if (part == "crashes") testCrashes(effects, shard, shards);

@@ -160,6 +160,7 @@ private:
   bool buildRing(const NoteEscrowRecord& record, const SwapNote& note, SwapNoteRingMembers& ring);
   RingComparison compareRings(const NoteEscrowRecord& record);
   SpentState imagesState(const NoteEscrowRecord& record);
+  bool findUnspentNotes(const NoteEscrowRecord& record, std::vector<size_t>& unspent);
   std::vector<PeerMessage> messagesOwed(const SwapParams& params) const;
   void sendOwed(const SwapParams& params);
 

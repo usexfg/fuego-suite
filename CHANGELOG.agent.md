@@ -71,7 +71,7 @@ Assumptions:
 
 **Started**: 2026-12-27
 **Base**: `claude/v11-note-escrow-daemon` at a18a37b8. Spec: `docs/plans/2026-12-27-swap-fee-and-per-note-claims.md`.
-**Status**: tasks done; guardian review open
+**Status**: DONE, not merged. `claude/v11-pq-package` at 40eaaf50 carries another implementation of the same decision, written in parallel; only one of the two can be merged and the owner chooses
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
@@ -86,7 +86,8 @@ Assumptions:
 | 7 | Live script money rules. Done: the live script seeds a ring of decoys for every note size, checks the claims, the fee transaction and the amounts, and requires both nodes to count 2% once per completed swap | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 8 | Docs. Done: README, AGENTS.md and the swap docs describe the fee, who pays each side and the claim per note | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | F | Review fixes: show the fee before a swap starts, refuse offer fills that cannot split, compare note amounts when grouping, remove an orphaned comment. Done: the initiate command and RPC reply state the agreed price, the lock, the XFG fee and the network note; the TUI record shows price and lock; an offer fill that cannot split is refused before the reserve proof; grouping compares note amounts; the orphaned comment is gone | Claude Sonnet 5.6 | 2026-12-27 | DONE |
-| G | Guardian review of the whole diff before any code is pushed | Claude Opus 5.6 | 2026-12-27 | TODO |
+| R | Refund the notes that claims have left. Found in review: with one claim per note, a single claimed note made swapd refuse the refund of all the others, and a claim that took one note of a saved refund made that refund unusable for good. A refund now covers every note still unspent, is replaced when a claim takes one of its notes, and is complete only when no note is left | Claude Opus 5.6 | 2026-12-27 | DONE |
+| G | Guardian review of the whole diff before any code is pushed: hostile peer, careless operator, crash at any step | Claude Opus 5.6 | 2026-12-27 | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -112,6 +113,10 @@ Assumptions:
 | Review fixes: build, tests | PASS. ctest -LE manual 122 of 122, Go tests in tui pass | Claude Sonnet 5.6, 2026-12-27 |
 | Review fixes: mutation | 4 of 4 caught (lock reported as the agreed price; no fill refused; only the note count compared; TUI price line reading the lock) | Claude Sonnet 5.6, 2026-12-27 |
 | Review fixes: not proven | No test goes through SwapDaemon::handleSwapRequest: AFK_SOFT_ORDER_EXECUTION_ENABLED is false, so it returns first and deleting the fill check call would go unnoticed. The command line and RPC output were not run end to end: the test daemons have no price feed, so initiate is refused | Claude Sonnet 5.6, 2026-12-27 |
+| Refund fix: build, tests | PASS. Full build; ctest -LE manual 122 of 122; `test_note_escrow_driver rules` 7766 checks; live testnet script with the fixed daemon passes (claim, refund and crash; both nodes counted 1720000) | Claude Opus 5.6, 2026-12-27 |
+| Refund fix: mutation | 5 of 5 caught (all or nothing as before; an overtaken refund kept; ending with a note left; one look at the key images instead of two; spent notes included) | Claude Opus 5.6, 2026-12-27 |
+| Refund fix: not proven | The live script has no partly claimed escrow; that case runs on the fake chain with the real note signatures. If a mined refund is reorganized out while its notes are read, the record can follow a replacement that never confirms, although the funder holds the coins | Claude Opus 5.6, 2026-12-27 |
+| Guardian review | 5 findings, all fixed: 2 medium in review fixes (fee not shown; offer fills, unreachable while AFK execution is off), 2 low, 1 medium in the refund. No change in `src/CryptoNoteCore`, `src/crypto` or `CryptoNoteConfig.h` | Claude Opus 5.6, 2026-12-27 |
 | Task 8: build, tests | PASS. tests/docs/test_docs_fee_routing_alignment.py, 7 tests | Claude Sonnet 5.6, 2026-12-27 |
 | Task 8: mutation | none: documentation only | Claude Sonnet 5.6, 2026-12-27 |
 | Task 8: not proven | Mintlify validate and broken-link checks were not run here | Claude Sonnet 5.6, 2026-12-27 |

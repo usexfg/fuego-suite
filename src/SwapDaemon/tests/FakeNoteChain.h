@@ -240,6 +240,7 @@ struct World {
   std::function<ChainClientResult()> lockOutcome;
   std::function<void(const SwapParams&)> onLock;
   std::function<void(const std::string&, const std::string&)> onRelay;
+  std::function<void()> afterImageRead;
 
   bool counterpartyClaimBuried() const {
     return counterparty.claimed && chain.counterpartyHeight >= counterparty.claimedAt + CONFIRMATIONS;
@@ -337,7 +338,9 @@ struct Party : NoteEscrowNode, NoteEscrowWallet, NoteEscrowCounterparty, NoteEsc
   }
   SpentState imageState(const Crypto::KeyImage& image) override {
     if (faults.readFails()) return SpentState::Unknown;
-    return world.chain.spentImages.count(Common::podToHex(image)) ? SpentState::Spent : SpentState::Unspent;
+    const bool spent = world.chain.spentImages.count(Common::podToHex(image)) != 0;
+    if (world.afterImageRead) world.afterImageRead();
+    return spent ? SpentState::Spent : SpentState::Unspent;
   }
   bool relay(const std::string& txHex) override {
     if (skipsFee && isFeeTransaction(txHex)) return false;

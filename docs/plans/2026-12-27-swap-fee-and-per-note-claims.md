@@ -38,7 +38,7 @@ A presignature covers the prefix hash of its own transaction, so neither side ca
 - R1. Claim transactions of one swap share no public data. `swapClaimTxKey` takes the group index in its preimage; today it derives one key per swap, and reusing it would publish the same transaction key on every claim.
 - R2. Every group has its own nonce per input. Changing any group's skeleton after a nonce is consumed starts a new session number, as today.
 - R3. Alice locks CTR only when every presignature of every group, fee group included, is accepted.
-- R4. Bob never refunds any note, fee notes included, once his CTR claim may be out (`refundHold` as today).
+- R4. Bob never refunds any note, fee notes included, once his CTR claim may be out (`refundHold` as today). Claims take notes one by one, so a refund covers every note still unspent, is replaced when a claim takes one of its notes, and is complete only when no note is left.
 - R5. Alice sends all claims at once when fewer than `urgent claim` blocks remain to the refund height. Before that she sends them in random order, each delayed by 0 to 5 blocks. All are saved before the first is sent.
 - R6. A swap is final only when every claim and the fee transaction are confirmed. A swap waiting only for its fee keeps its record, blocks nothing else, and relays on every tick.
 - R7. A size is accepted when it has at most two significant digits, is at least 1 XFG, and its swap and fee notes together number at most `MAX_SWAP_NOTES`. Both sides check. At 1 XFG and above the smallest note is 0.001 XFG, so no note is too small to pay its own way.

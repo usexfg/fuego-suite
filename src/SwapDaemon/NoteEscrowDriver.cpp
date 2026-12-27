@@ -18,6 +18,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <tuple>
 
@@ -125,6 +126,20 @@ bool claimSigned(const SwapParams& params) {
 
 bool nearRefundHeight(const SwapParams& params, uint32_t currentHeight) {
   return uint64_t(currentHeight) + XFG_URGENT_CLAIM_BLOCKS >= params.noteEscrow.refundHeight;
+}
+
+// A refund spends its notes together, so one of them spent elsewhere means it can never be mined.
+bool savedRefundIsOvertaken(const SwapParams& params, const std::vector<size_t>& unspentNotes) {
+  CryptoNote::BinaryArray blob;
+  CryptoNote::Transaction refund;
+  if (!Common::fromHex(params.escrowRefundTxHex, blob) || !CryptoNote::fromBinaryArray(refund, blob)) return false;
+  std::set<std::string> spendable;
+  for (size_t index : unspentNotes)
+    spendable.insert(Common::podToHex(params.noteEscrow.notes[index].note.keyImage));
+  return std::any_of(refund.inputs.begin(), refund.inputs.end(), [&spendable](const CryptoNote::TransactionInput& input) {
+    const auto* note = boost::get<CryptoNote::TransactionInputSwapNoteRefund>(&input);
+    return note && spendable.count(Common::podToHex(note->keyImage)) == 0;
+  });
 }
 
 std::vector<size_t> shuffledIndexes(size_t count) {
@@ -438,6 +453,25 @@ SpentState NoteEscrowDriver::imagesState(const NoteEscrowRecord& record) {
     everyoneUnspent = everyoneUnspent && state == SpentState::Unspent;
   }
   return everyoneUnspent ? SpentState::Unspent : SpentState::Unknown;
+}
+
+// False while the node leaves any note in doubt. The notes seen unspent are asked for again once
+// another is seen spent, so a transaction mined between two answers is not taken for half of itself.
+bool NoteEscrowDriver::findUnspentNotes(const NoteEscrowRecord& record, std::vector<size_t>& unspent) {
+  const auto keepUnspent = [&](const std::vector<size_t>& candidates) {
+    std::vector<size_t> kept;
+    for (size_t index : candidates) {
+      const SwapNote& note = record.notes[index].note;
+      const SpentState state = note.imagesKnown ? m_node.imageState(note.keyImage) : SpentState::Unknown;
+      if (state == SpentState::Unknown) return false;
+      if (state == SpentState::Unspent) kept.push_back(index);
+    }
+    unspent = kept;
+    return true;
+  };
+  std::vector<size_t> everyNote(record.notes.size());
+  std::iota(everyNote.begin(), everyNote.end(), size_t(0));
+  return keepUnspent(everyNote) && (unspent.size() == everyNote.size() || keepUnspent(std::vector<size_t>(unspent)));
 }
 
 // ── Rings and signatures ─────────────────────────────────────────────────
@@ -860,40 +894,52 @@ std::string NoteEscrowDriver::refundHold(const SwapParams& params, bool counterp
   return "";
 }
 
+// Refunds every note that is still unspent. A saved refund is replaced only when a claim has taken
+// one of its notes, and the refund is complete only when no note is left unspent.
 NoteSpendProgress NoteEscrowDriver::refund(SwapStateMachine& sm, bool counterpartyClaimLost) {
   const auto refuse = [&](const std::string& reason) {
     m_logger(Logging::WARNING) << "Swap " << sm.params().swapId << " not refunded: " << reason;
     return NoteSpendProgress::Refused;
   };
-  if (!refundStarted(sm.params())) {
-    SwapParams params = sm.params();
-    NoteChainTip tip;
-    if (params.role != SwapRole::BOB || !usesNotes(params) || isZero(params.noteEscrow.fundingTxHash))
-      return refuse("we hold no funded notes");
-    if (!m_node.tip(tip) || tip.height < params.noteEscrow.refundHeight)
-      return refuse("the refund opens at height " + std::to_string(params.noteEscrow.refundHeight));
-    if (claimSigned(params)) return refuse("the claim to the peer was already signed");
-    const std::string hold = refundHold(params, counterpartyClaimLost);
-    if (!hold.empty()) return refuse(hold);
-    if (imagesState(params.noteEscrow) != SpentState::Unspent) return refuse("a note key image is not known to be unspent");
-    std::string ownAddress;
-    CryptoNote::AccountPublicAddress refundAddress;
-    CryptoNote::Transaction tx;
-    if (!m_wallet.address(ownAddress) || !m_host.parseAddress(ownAddress, refundAddress) ||
-        !session(params).refundTransaction(refundAddress, feeRule(), tx) ||
-        !serializeWithId(tx, params.escrowRefundTxHex, params.escrowRefundTxId))
-      return refuse("the refund transaction does not build");
-    const bool claimWasOut = counterpartyClaimMayBeOut(params);
-    const bool saved = saveMerged(sm, [&params, claimWasOut](SwapStateMachine& latest) {
-      SwapParams& stored = latest.params();
-      const bool claimWentOut = !claimWasOut && counterpartyClaimMayBeOut(stored);
-      if (claimWentOut || refundStarted(stored) || claimSigned(stored)) return false;
-      stored.escrowRefundTxHex = params.escrowRefundTxHex;
-      stored.escrowRefundTxId = params.escrowRefundTxId;
-      return true;
-    });
-    if (!saved) return refuse("the refund could not be saved");
+  std::vector<size_t> unspent;
+  const std::string replacedTxId = sm.params().escrowRefundTxId;
+  const bool replaces = refundStarted(sm.params());
+  if (replaces) {
+    const NoteSpendProgress progress = relaySaved(sm.params().escrowRefundTxHex, replacedTxId);
+    if (!findUnspentNotes(sm.params().noteEscrow, unspent)) return NoteSpendProgress::Pending;
+    if (unspent.empty()) return progress;
+    if (!savedRefundIsOvertaken(sm.params(), unspent)) return NoteSpendProgress::Pending;
   }
+  SwapParams params = sm.params();
+  NoteChainTip tip;
+  if (params.role != SwapRole::BOB || !usesNotes(params) || isZero(params.noteEscrow.fundingTxHash))
+    return refuse("we hold no funded notes");
+  if (!m_node.tip(tip) || tip.height < params.noteEscrow.refundHeight)
+    return refuse("the refund opens at height " + std::to_string(params.noteEscrow.refundHeight));
+  if (claimSigned(params)) return refuse("the claim to the peer was already signed");
+  const std::string hold = refundHold(params, counterpartyClaimLost || replaces);
+  if (!hold.empty()) return refuse(hold);
+  if (!findUnspentNotes(params.noteEscrow, unspent)) return refuse("a note key image is not known to be spent or unspent");
+  if (unspent.empty()) return refuse("every note is already spent");
+  for (size_t i = 0; i < params.noteEscrow.notes.size(); ++i)
+    params.noteEscrow.notes[i].claimed = std::find(unspent.begin(), unspent.end(), i) == unspent.end();
+  std::string ownAddress;
+  CryptoNote::AccountPublicAddress refundAddress;
+  CryptoNote::Transaction tx;
+  if (!m_wallet.address(ownAddress) || !m_host.parseAddress(ownAddress, refundAddress) ||
+      !session(params).refundTransaction(refundAddress, feeRule(), tx) ||
+      !serializeWithId(tx, params.escrowRefundTxHex, params.escrowRefundTxId))
+    return refuse("the refund transaction does not build");
+  const bool claimWasOut = counterpartyClaimMayBeOut(params);
+  const bool saved = saveMerged(sm, [&params, &replacedTxId, claimWasOut](SwapStateMachine& latest) {
+    SwapParams& stored = latest.params();
+    const bool claimWentOut = !claimWasOut && counterpartyClaimMayBeOut(stored);
+    if (claimWentOut || stored.escrowRefundTxId != replacedTxId || claimSigned(stored)) return false;
+    stored.escrowRefundTxHex = params.escrowRefundTxHex;
+    stored.escrowRefundTxId = params.escrowRefundTxId;
+    return true;
+  });
+  if (!saved) return refuse("the refund could not be saved");
   return relaySaved(sm.params().escrowRefundTxHex, sm.params().escrowRefundTxId);
 }
 

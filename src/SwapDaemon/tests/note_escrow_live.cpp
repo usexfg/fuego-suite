@@ -26,6 +26,7 @@
 #include "SwapDaemon/SwapP2P.h"
 #include "SwapDaemon/SwapTimelock.h"
 #include "Common/StringTools.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
 #include "Logging/ConsoleLogger.h"
 
 #include <chrono>
@@ -219,11 +220,39 @@ static void killAfterFundingIntent(std::filesystem::path record, uint64_t delayM
 #endif
 }
 
+// The claim ids, what they take out of the escrow and pay the buyer, and the fee transaction's id.
+struct SpendSummary {
+  std::string claims = "-";
+  std::string fee = "-";
+  uint64_t spent = 0;
+  uint64_t received = 0;
+};
+
+static SpendSummary summarize(const SwapParams& params) {
+  SpendSummary summary;
+  const std::vector<NoteSpend>& spends = params.noteEscrow.spends;
+  if (spends.empty()) return summary;
+  summary.claims.clear();
+  summary.fee = spends.back().txId;
+  for (size_t i = 0; i + 1 < spends.size(); ++i) {
+    CryptoNote::BinaryArray blob;
+    CryptoNote::Transaction tx;
+    if (!Common::fromHex(spends[i].txHex, blob) || !CryptoNote::fromBinaryArray(tx, blob)) continue;
+    for (const CryptoNote::TransactionInput& input : tx.inputs)
+      summary.spent += boost::get<CryptoNote::KeyInput>(input).amount;
+    for (const CryptoNote::TransactionOutput& output : tx.outputs) summary.received += output.amount;
+    summary.claims += (summary.claims.empty() ? "" : ",") + spends[i].txId;
+  }
+  return summary;
+}
+
 static void report(const char* label, const SwapStateMachine& sm) {
   const SwapParams& params = sm.params();
-  std::printf("%s %s attempt=%u funding=%s claim=%s refund=%s refundHeight=%u\n", label, swapStateToString(sm.currentState()),
-              params.noteEscrow.fundingAttemptHeight, Common::podToHex(params.escrowTxHash).c_str(),
-              params.escrowClaimTxId.empty() ? "-" : params.escrowClaimTxId.c_str(),
+  const SpendSummary spends = summarize(params);
+  std::printf("%s %s attempt=%u funding=%s claims=%s fee=%s spent=%llu received=%llu refund=%s refundHeight=%u\n", label,
+              swapStateToString(sm.currentState()), params.noteEscrow.fundingAttemptHeight,
+              Common::podToHex(params.escrowTxHash).c_str(), spends.claims.c_str(), spends.fee.c_str(),
+              static_cast<unsigned long long>(spends.spent), static_cast<unsigned long long>(spends.received),
               params.escrowRefundTxId.empty() ? "-" : params.escrowRefundTxId.c_str(), params.noteEscrow.refundHeight);
   std::fflush(stdout);
 }
@@ -281,7 +310,7 @@ int main(int argc, char** argv) {
     if (daemon.database().loadSwap(swapId, sm)) {
       const std::string seen = std::string(swapStateToString(sm.currentState())) +
                                std::to_string(sm.params().noteEscrow.fundingAttemptHeight) +
-                               Common::podToHex(sm.params().escrowTxHash) + sm.params().escrowClaimTxId +
+                               Common::podToHex(sm.params().escrowTxHash) + std::to_string(sm.params().noteEscrow.spends.size()) +
                                sm.params().escrowRefundTxId;
       if (seen != lastSeen) report("STATE", sm);
       lastSeen = seen;

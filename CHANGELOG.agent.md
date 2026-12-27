@@ -83,8 +83,9 @@ Assumptions:
 | 4 | Storage and peer protocol 5. Done: spends stored per group in the swap record, older records load and relay their one saved claim, peer protocol 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 5 | Driver: claims, fee send, final state, refund. Done: claims spread over 0 to 5 blocks and all sent when the refund is near; both sides pay the fee, Bob only once their counterparty claim is buried and leaving Alice's claims to Alice until they are late; final only with the fee confirmed; swapFeeSatisfied removed; the protocol 4 check in test_ctr_lock_notice moved to 5 | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 6 | Counterparty lock amount carries Alice's 1%. Done: the agreed price is kept as ctrQuoted beside the lock amount, which adds the counterparty's 1% rounded up; both are signed in the key exchange; initiate requires the XFG of every swap and fee note; the offer-fill path reserves against the lock amount | Claude Sonnet 5.6 | 2026-12-27 | DONE |
-| 7 | Live script money rules | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| 7 | Live script money rules. Done: the live script seeds a ring of decoys for every note size, checks the claims, the fee transaction and the amounts, and requires both nodes to count 2% once per completed swap | Claude Sonnet 5.6 | 2026-12-27 | DONE |
 | 8 | Docs | Claude Sonnet 5.6 | 2026-12-27 | TODO |
+| F | Review fixes: show the fee before a swap starts, refuse offer fills that cannot split, compare note amounts when grouping, remove an orphaned comment | Claude Sonnet 5.6 | 2026-12-27 | TODO |
 | G | Guardian review of the whole diff before any code is pushed | Claude Opus 5.6 | 2026-12-27 | TODO |
 
 | Gate | Status | Signed |
@@ -104,6 +105,10 @@ Assumptions:
 | Task 5: mutation | 6 of 6 caught (Bob signs before the claim is buried; confirmed without the fee; waiting claims not sent when the refund is near; Bob waits for claims before the fee; claims sent 20 blocks late; Bob sends claims early). A seventh, removing a second refusal to confirm, changed nothing and that line was deleted | Claude Sonnet 5.6, 2026-12-27 |
 | Task 6: build, tests | PASS. ctest -LE manual 122 of 122 | Claude Sonnet 5.6, 2026-12-27 |
 | Task 6: mutation | 3 of 3 caught (adapter given the agreed price; rate check on the lock amount; peer sending another price accepted). The last one survived until the key exchange test signed its message and gained an accepted case | Claude Sonnet 5.6, 2026-12-27 |
+| Task 7: build, tests | PASS. Live two-node testnet on the current tree: claim, refund and crash; both nodes counted 1720000 AuntPoL fees for two completed swaps of 4.3 XFG and nothing for the refund | Claude Sonnet 5.6, 2026-12-27 |
+| Task 7: mutation | 2 of 2 caught, on binaries built before the review fixes (fee sent twice: 3440000 counted; fee sent on refund: 2580000 counted). The refund one first survived because the script read get_epoch_history, which omits the newest closed epoch; the script now reads the node log | Claude Sonnet 5.6, 2026-12-27 |
+| Task 7: found, not fixed | RPC get_epoch_history leaves out the newest closed epoch: src/Rpc/RpcServer.cpp:2896 starts at getEpochCount() - 1 while epoch numbers start at 1. Proposed fix: start at totalEpochs and stop above startEpoch. It also only ever has the last ten reports | Claude Sonnet 5.6, 2026-12-27 |
+| Task 7: not proven | The counterparty chain is a shared directory, so no counterparty adapter runs. Fee note sizes that coinbases pay rarely need other users or the seller to create decoys; funding is refused until a ring exists | Claude Sonnet 5.6, 2026-12-27 |
 
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 

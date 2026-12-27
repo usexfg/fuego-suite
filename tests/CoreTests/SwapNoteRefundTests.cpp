@@ -1422,6 +1422,67 @@ void testNoteSwapRefundAfterClaimIsRefused() {
   TEST(!connects(scenario.node, {refund}));
 }
 
+Transaction feeTransactionOfNotes(EscrowScenario& scenario, uint64_t taggedFee) {
+  Transaction tx;
+  tx.version = TRANSACTION_VERSION_2;
+  tx.unlockTime = 0;
+  for (const EscrowNote& note : scenario.notes) {
+    std::vector<uint32_t> globalIndexes;
+    scenario.node.chain().getTransactionOutputGlobalIndexes(note.fundingTxId, globalIndexes);
+    KeyInput input;
+    input.amount = note.terms.amount;
+    input.outputIndexes = {globalIndexes[note.outputIndex]};
+    input.keyImage = note.keyImage;
+    tx.inputs.push_back(input);
+  }
+  TEST(addAuntPolFeeToExtra(tx.extra, taggedFee, scenario.secrets.binding));
+  Crypto::Hash prefixHash;
+  getObjectHash(*static_cast<TransactionPrefix*>(&tx), prefixHash);
+  for (const EscrowNote& note : scenario.notes) {
+    const Crypto::PublicKey* ring[] = {&note.key};
+    tx.signatures.emplace_back(1);
+    Crypto::generate_ring_signature(prefixHash, note.keyImage, ring, 1, note.spendSecret, 0, tx.signatures.back().data());
+  }
+  return tx;
+}
+
+uint64_t coinbaseTotal(const Block& block) {
+  uint64_t total = 0;
+  for (const TransactionOutput& output : block.baseTransaction.outputs) total += output.amount;
+  return total;
+}
+
+void testFeeTransactionWithNoOutputsCountsItsTag() {
+  constexpr uint64_t FEE_EACH = 430000ULL;
+  constexpr uint64_t NETWORK_FEE_NOTE = 10000ULL;
+  EscrowScenario scenario;
+  TEST(scenario.node.ok);
+  const uint32_t v11Height = scenario.node.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11);
+  TEST(scenario.node.mineUpTo(v11Height + 3));
+  std::vector<uint64_t> amounts;
+  splitIntoNotes(AssetType::XFG, 2 * FEE_EACH, amounts);
+  amounts.push_back(NETWORK_FEE_NOTE);
+  TEST(fundEscrow(scenario, amounts, scenarioRefundHeight(scenario.node, 40)));
+
+  const uint64_t counted = scenario.node.chain().getCurrentEpochAuntPolFees();
+  const Transaction overTagged = feeTransactionOfNotes(scenario, 2 * FEE_EACH + NETWORK_FEE_NOTE + 1);
+  TEST(!scenario.node.poolAccepts(overTagged));
+  TEST(!connects(scenario.node, {overTagged}));
+  TEST(scenario.node.logHolds("AuntPoL fee: XFG surplus does not cover it"));
+
+  const Transaction feeTx = feeTransactionOfNotes(scenario, 2 * FEE_EACH);
+  TEST(feeTx.outputs.empty());
+  const uint64_t coinbaseWithout = coinbaseTotal(scenario.node.nextTemplate());
+  TEST(scenario.node.poolAccepts(feeTx));
+  const Block block = scenario.node.nextTemplate();
+  TEST(block.transactionHashes.size() == 1);
+  TEST(coinbaseTotal(block) == coinbaseWithout + NETWORK_FEE_NOTE);
+  TEST(scenario.node.submitBlock(block));
+  TEST(scenario.node.chain().haveTransaction(getObjectHash(feeTx)));
+  TEST(scenario.node.chain().getCurrentEpochAuntPolFees() == counted + 2 * FEE_EACH);
+  for (const EscrowNote& note : scenario.notes) TEST(keyImageSpent(scenario.node, note.keyImage));
+}
+
 }  // namespace
 
 int main() {
@@ -1444,6 +1505,7 @@ int main() {
   testNoteSwapUnilateralRefundRoundTrip(2, 130000000ULL);
   testNoteSwapUnilateralRefundRoundTrip(7, 1444000000ULL);
   testNoteSwapRefundAfterClaimIsRefused();
+  testFeeTransactionWithNoOutputsCountsItsTag();
   testClaimAndRefundOfOneNoteExcludeEachOther();
   testDoubleRefundIsRefused();
   testRefundWaitsForTheFundingTransactionToUnlock();

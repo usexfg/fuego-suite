@@ -46,6 +46,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#else
+#include <io.h>
 #endif
 
 #include "Common/StringTools.h"
@@ -147,6 +149,8 @@ void printUsage() {
     "  --wallet-rpc-user <user>  Wallet RPC user; its password is read from XFG_SWAPD_WALLET_RPC_PASSWORD\n"
     "  --swap-config <file>    JSON config with chain RPC + signer keys\n"
     "  --offer-config <file>   JSON config for managed auto-pricing offers\n"
+    "  --approve-split         With initiate: split the wallet's outputs when a sale needs it,\n"
+    "                           without asking. Nothing is started by the same run.\n"
     "  --service               Run as background service (no interactive commands)\n"
     "  --auto-complete         Automatically complete swaps when counterparty reveals secret\n"
     "  --claim-all-at-once     Send all claim transactions of a swap at once, not over 12 blocks\n"
@@ -381,6 +385,64 @@ static void generateSpvConfig() {
     << R"(})" << std::endl;
 }
 
+bool onTerminal() {
+#ifdef _WIN32
+  return _isatty(_fileno(stdin)) != 0;
+#else
+  return isatty(STDIN_FILENO) != 0;
+#endif
+}
+
+std::string xfgText(uint64_t atomic) {
+  char text[48];
+  std::snprintf(text, sizeof(text), "%llu.%07llu", static_cast<unsigned long long>(atomic / 10000000),
+                static_cast<unsigned long long>(atomic % 10000000));
+  return text;
+}
+
+// Follows a refused sale: explains it and, only with the user's approval, splits.
+void offerOutputSplit(XfgSwap::SwapDaemon& daemon, uint64_t xfgAmount,
+                      const XfgSwap::SwapDaemon::SwapFundingState& funding, bool approved) {
+  const auto minutes = [&daemon](uint64_t blocks) { return (blocks * daemon.blockSeconds() + 59) / 60; };
+  if (!funding.answered) return;
+  if (funding.report.status == CryptoNote::SwapFundingStatus::Locked) {
+    std::cerr << "Your XFG is still confirming, about " << minutes(funding.report.waitBlocks) << " minutes left."
+              << std::endl;
+    return;
+  }
+  if (funding.report.status != CryptoNote::SwapFundingStatus::NeedsSplit) return;
+
+  if (!approved) {
+    if (!onTerminal()) {
+      std::cerr << "A split is needed and there is no terminal to ask on. Run again with --approve-split to send XFG "
+                << "to yourself for up to " << xfgText(funding.report.splitFee) << " XFG." << std::endl;
+      return;
+    }
+    std::cerr << (funding.report.spendableOutputs == 1
+                      ? "Your XFG is in one piece. "
+                      : "Your XFG is not divided in a way that can fund this swap. ")
+              << "A swap needs two: one for the swap and one for the fee. Split it now? This sends XFG to yourself, costs "
+              << xfgText(funding.report.splitFee) << " XFG and takes about "
+              << minutes(CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE + 1)
+              << " minutes. Type YES to split: " << std::flush;
+    std::string answer;
+    if (!std::getline(std::cin, answer) || answer != "YES") {
+      std::cerr << "Cancelled, nothing sent." << std::endl;
+      return;
+    }
+  }
+
+  std::string txHash;
+  std::string error;
+  uint64_t fee = 0;
+  if (!daemon.splitSwapOutputs(xfgAmount, funding.report.splitFee, txHash, fee, error)) {
+    std::cerr << "Split failed: " << error << std::endl;
+    return;
+  }
+  std::cout << "split_tx_hash=" << txHash << std::endl;
+  std::cerr << "Split sent. Start the swap again when it has confirmed; nothing was started." << std::endl;
+}
+
 } // anonymous namespace
 
 int main(int argc, char* argv[]) {
@@ -414,6 +476,7 @@ int main(int argc, char* argv[]) {
   std::string walletHost = "127.0.0.1";
   uint16_t walletPort = 0;
   std::string walletUser;
+  bool approveSplit = false;
   while (argIdx < argc && argv[argIdx][0] == '-') {
     std::string opt = argv[argIdx];
 
@@ -468,6 +531,8 @@ int main(int argc, char* argv[]) {
         return 1;
       }
       offerConfigPath = argv[argIdx];
+    } else if (opt == "--approve-split") {
+      approveSplit = true;
     } else if (opt == "--service") {
       serviceMode = true;
     } else if (opt == "--auto-complete") {
@@ -738,6 +803,10 @@ int main(int argc, char* argv[]) {
       std::string ctrAmountStr = argv[argIdx++];
       std::string peer = argv[argIdx++];
       std::string expectedPeerHex = argv[argIdx++];
+      if (argIdx < argc && std::string(argv[argIdx]) == "--approve-split") {
+        approveSplit = true;
+        ++argIdx;
+      }
 
       XfgSwap::SwapParams params;
       try {
@@ -799,7 +868,9 @@ int main(int argc, char* argv[]) {
         return 1;
       }
 
-      if (!daemon.initiate(params)) {
+      XfgSwap::SwapDaemon::SwapFundingState funding;
+      if (!daemon.initiate(params, &funding)) {
+        offerOutputSplit(daemon, params.xfgAmount, funding, approveSplit);
         return 1;
       }
       std::cout << "our_swap_pubkey=" << Common::podToHex(params.ourSwapPubKey) << std::endl;

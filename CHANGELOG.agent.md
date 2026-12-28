@@ -12,6 +12,7 @@
 | 3 | Wallet RPC `swap_funding_check` | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
 | 4 | Wallet RPC `split_for_swap`: one own-address note, within `max_fee`, only when a split is needed | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
 | 5 | Swap daemon: a sale is refused before anything is saved, sent or locked unless the wallet can fund both transactions, unfunded sales counted; error -32010 with the wallet's answer; `split_swap_outputs` needs `approved`; the fee funding reserves the escrow funding; an unfundable managed offer is held back | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
+| 7 | `xfg-swapd initiate`: asks before splitting on a terminal, refuses without one unless `--approve-split`; never starts the swap after a split | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
 
 ---
 

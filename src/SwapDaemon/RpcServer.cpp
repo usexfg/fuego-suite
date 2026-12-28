@@ -150,6 +150,7 @@ Common::JsonValue buildPublicSwapRecord(SwapDaemon& daemon,
   record.insert("recordVersion", static_cast<int64_t>(stateMachine.recordVersion()));
   record.insert("xfgTimeoutHeight", static_cast<int64_t>(params.xfgTimeoutHeight));
   record.insert("ctrDeadline", static_cast<int64_t>(params.ctrDeadline));
+  record.insert("ctrDeadlineClock", std::string(deadlineClockName(params.pair)));
   record.insert("requiredConfirmations",
                 static_cast<int64_t>(params.requiredConfirmations ? params.requiredConfirmations : 6));
   record.insert("ctrLockTxId", params.ctrLockTxId);
@@ -540,7 +541,12 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
         return rpcError(-32602, "xfg_timeout_height must be a block height");
       }
       if (root.contains("ctr_deadline") && !parseUint64Param(root("ctr_deadline"), ctrDeadline)) {
-        return rpcError(-32602, "ctr_deadline must be a block number");
+        return rpcError(-32602, "ctr_deadline must be a unix time in seconds (EVM) or a block height");
+      }
+      if (root.contains("ctr_deadline_clock") &&
+          root("ctr_deadline_clock").getString() != deadlineClockName(swapParams.pair)) {
+        return rpcError(-32602, std::string("this pair counts ctr_deadline on the ") +
+                                    deadlineClockName(swapParams.pair) + " clock");
       }
       if (role == SwapRole::ALICE && (xfgTimeout == 0 || ctrDeadline == 0)) {
         return rpcError(-32602, "alice needs the seller's xfg_timeout_height and ctr_deadline");
@@ -570,7 +576,8 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
     oss << R"({"swap_id": ")" << swapParams.swapId
         << R"(", "our_swap_pubkey": ")" << Common::podToHex(swapParams.ourSwapPubKey)
         << R"(", "xfg_timeout_height": )" << swapParams.xfgTimeoutHeight
-        << R"(, "ctr_deadline": )" << swapParams.ctrDeadline << "}";
+        << R"(, "ctr_deadline": )" << swapParams.ctrDeadline
+        << R"(, "ctr_deadline_clock": ")" << deadlineClockName(swapParams.pair) << R"("})";
     return oss.str();
   } catch (const std::exception& e) {
     return rpcError(-32602, std::string("Parameter error: ") + e.what());

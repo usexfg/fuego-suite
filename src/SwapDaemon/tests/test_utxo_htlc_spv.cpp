@@ -162,7 +162,7 @@ struct Swap {
 
 static uint64_t claimWindow(SwapPair pair) {
   uint64_t window = 0;
-  minimumCounterpartyWindowBlocks(pair, 6, window);
+  minimumCounterpartyWindowTicks(pair, 6, window);
   return window;
 }
 
@@ -331,7 +331,7 @@ static void testClaimDeadline(const ChainCase& chain) {
   auto bob = chain.makeClient(spv, chain.bobWif);
   Swap swap = makeSwap(chain, *spv, static_cast<uint32_t>(spv->tip + claimWindow(chain.pair) + 10));
   check(bob->claimDeadlineError(swap.params).empty(), chain.ticker + ": a claim with its runway may proceed");
-  const uint64_t runway = claimRunwayBlocks(chain.pair);
+  const uint64_t runway = claimRunwayTicks(chain.pair);
   spv->tip = swap.timeout - runway + 1;
   spv->inclusions[swap.lockTxid] = {true, spv->tip - 9, 10, true};
   check(contains(bob->claimDeadlineError(swap.params), "claim runway"),

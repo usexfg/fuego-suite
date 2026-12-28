@@ -116,9 +116,9 @@ static void testLockTimeoutFloor() {
 
   bool allCoverAnHour = true, allAtLeastFloor = true;
   for (auto p : pairs) {
-    uint64_t minMsPer = XfgSwap::minMsPerBlock(p);
+    uint64_t minMsPer = XfgSwap::minMsPerTick(p);
     if (minMsPer == 0) { allCoverAnHour = false; continue; }
-    uint64_t runway = XfgSwap::claimRunwayBlocks(p);
+    uint64_t runway = XfgSwap::claimRunwayTicks(p);
     if (runway * minMsPer < 3600ULL * 1000ULL) allCoverAnHour = false;
     if (runway < 30) allAtLeastFloor = false;
   }
@@ -129,7 +129,7 @@ static void testLockTimeoutFloor() {
   // rejected; one beyond it is accepted. EthChainClient now refuses the
   // verification entirely when the chain tip cannot be queried.
   const uint64_t tip = 1'000'000, conf = 6;
-  const uint64_t runway = XfgSwap::claimRunwayBlocks(XfgSwap::SwapPair::ETH);
+  const uint64_t runway = XfgSwap::claimRunwayTicks(XfgSwap::SwapPair::ETH);
   const uint64_t minTimeoutBlock = tip + conf + runway;
 
   auto rejected = [&](uint64_t onChainTimeout, uint64_t minBlock) {

@@ -130,7 +130,7 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
 }
 
 // True when the lock is open on chain with exactly the agreed amount,
-// recipient and point and a timeout no earlier than minDeadline.
+// recipient and point and a deadline no earlier than minDeadline.
 bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error) {
   if (!ptlcNegotiated(params)) {
     error = m_chainName + HASH_LOCK_REFUSAL;
@@ -150,23 +150,23 @@ bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadlin
   if (m_rpc->verifyPointLock(params.ctrLockTxId, params.ctrAmount, params.ctrAddress,
                              expectedPointAddress, minDeadline))
     return true;
-  error = "lock not verified (amount/recipient/point/timeout)";
+  error = "lock not verified (amount/recipient/point/deadline)";
   return false;
 }
 
-// The earliest timeout a lock may have for this tip plus `blocks`; false on a
-// missing tip or an overflowing bound.
-bool EthChainClient::deadlineFloor(uint64_t blocks, uint64_t& floor, std::string& error) {
-  uint64_t tip = 0;
-  if (!m_rpc || !m_rpc->getBlockNumber(tip)) {
-    error = "chain tip unavailable for timeout safety check";
+// The earliest deadline a lock may have for now plus `ticks` seconds; false when
+// the time cannot be read or the bound overflows.
+bool EthChainClient::deadlineFloor(uint64_t ticks, uint64_t& floor, std::string& error) {
+  uint64_t now = 0;
+  if (!getDeadlineClockNow(now)) {
+    error = "chain time unavailable for the deadline safety check";
     return false;
   }
-  if (blocks == 0 || tip > std::numeric_limits<uint64_t>::max() - blocks) {
+  if (ticks == 0 || now > std::numeric_limits<uint64_t>::max() - ticks) {
     error = "invalid catalog block-time bound";
     return false;
   }
-  floor = tip + blocks;
+  floor = now + ticks;
   return true;
 }
 
@@ -178,15 +178,13 @@ ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {
 }
 
 ChainClientResult EthChainClient::verifyLock(const SwapParams& params) {
-  // ctrLockTxId holds the registry contractId (not a tx hash).
-  // The counterparty timeout must leave enough blocks to observe the lock,
-  // wait confirmations, and claim, at the catalog's fastest credible block
-  // interval. A lock whose remaining runway cannot be measured fails closed.
+  // ctrLockTxId holds the registry contractId (not a tx hash). The deadline must
+  // leave time to see the lock become final and then claim it.
   const uint64_t conf = params.requiredConfirmations ? params.requiredConfirmations : 6;
   uint64_t window = 0;
   uint64_t minDeadline = 0;
   std::string error;
-  if (!minimumCounterpartyWindowBlocks(params.pair, conf, window) ||
+  if (!minimumCounterpartyWindowTicks(params.pair, conf, window) ||
       !deadlineFloor(window, minDeadline, error) || !lockOpenUntil(params, minDeadline, error))
     return ChainClientResult::fail(m_chainName + " verifyLock: " +
                                    (error.empty() ? std::string("invalid catalog block-time bound") : error));
@@ -196,11 +194,11 @@ ChainClientResult EthChainClient::verifyLock(const SwapParams& params) {
 std::string EthChainClient::claimDeadlineError(const SwapParams& params) {
   uint64_t minDeadline = 0;
   std::string error;
-  if (!deadlineFloor(claimRunwayBlocks(params.pair), minDeadline, error))
+  if (!deadlineFloor(claimRunwayTicks(params.pair), minDeadline, error))
     return m_chainName + " claim check: " + error;
   if (!lockOpenUntil(params, minDeadline, error))
-    return m_chainName + " claim check: the lock is no longer open with a timeout beyond the " +
-           std::to_string(claimRunwayBlocks(params.pair)) + "-block claim runway (" + error +
+    return m_chainName + " claim check: the lock is no longer open with a deadline beyond the " +
+           std::to_string(claimRunwayTicks(params.pair)) + "-second claim runway (" + error +
            "); publishing t now could let the locker refund and claim";
   return "";
 }
@@ -358,6 +356,13 @@ ChainClientResult EthChainClient::verifyReserveProofWide(const std::string& expe
 
 bool EthChainClient::getCurrentHeight(uint64_t& height) {
   return m_rpc->getBlockNumber(height);
+}
+
+bool EthChainClient::getDeadlineClockNow(uint64_t& now) {
+  EthRpcClient::BlockStamp latest;
+  if (!m_rpc || !m_rpc->getBlockStamp("latest", latest)) return false;
+  now = latest.timestamp;
+  return true;
 }
 
 std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {

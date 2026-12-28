@@ -263,7 +263,7 @@ private:
                std::string(38, '0') + "aa" + abiWord(1000000) + ScriptedEvm::addressWord(ScriptedEvm::GENERATOR_ADDRESS) + abiWord(TIMEOUT) +
                abiWord(0) + abiWord(m_refunded ? 1 : 0) + std::string(64, '0') + "\"";
     else if (method == "eth_maxPriorityFeePerGas") result = "\"0x3b9aca00\"";
-    else if (method == "eth_getBlockByNumber") result = "{\"baseFeePerGas\":\"0x3b9aca00\"}";
+    else if (method == "eth_getBlockByNumber") result = "{\"number\":\"0xf4240\",\"timestamp\":\"0x6b49d200\",\"baseFeePerGas\":\"0x3b9aca00\"}";
     else if (method == "eth_estimateGas") result = "\"0x10000\"";
     else if (method == "eth_getBalance") result = "\"0xde0b6b3a7640000\"";
     else if (method == "eth_getTransactionCount") result = "\"0x7\"";
@@ -368,7 +368,7 @@ private:
   bool answer(const std::string& method, const Common::JsonValue& args, std::string& result) {
     if (method == "eth_maxPriorityFeePerGas") result = "\"0x3b9aca00\"";
     else if (method == "eth_getCode") result = "\"" + ScriptedEvm::pinnedRuntimeCode() + "\"";
-    else if (method == "eth_getBlockByNumber") result = "{\"baseFeePerGas\":\"0x3b9aca00\"}";
+    else if (method == "eth_getBlockByNumber") result = "{\"number\":\"0xf4240\",\"timestamp\":\"0x6b49d200\",\"baseFeePerGas\":\"0x3b9aca00\"}";
     else if (method == "eth_estimateGas") result = "\"0x10000\"";
     else if (method == "eth_getBalance") result = "\"0xde0b6b3a7640000\"";
     else if (method == "eth_getTransactionCount") {

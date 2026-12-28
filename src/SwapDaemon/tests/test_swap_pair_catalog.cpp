@@ -95,11 +95,11 @@ static void testDerivedMetadata() {
   assert(maxMsPerBlock(SwapPair::SEI) == 1000);
   assert(minMsPerBlock(SwapPair::ROOTSTOCK) == 15000);
   assert(maxMsPerBlock(SwapPair::ROOTSTOCK) == 60000);
-  assert(msPerBlock(SwapPair::PEAQ) == maxMsPerBlock(SwapPair::PEAQ));
-  assert(claimRunwayBlocks(SwapPair::SEI) == 18000);
+  assert(maxMsPerTick(SwapPair::PEAQ) == 1000);
+  assert(claimRunwayTicks(SwapPair::SEI) == 3600);
   uint64_t minimumWindow = 0;
-  assert(minimumCounterpartyWindowBlocks(SwapPair::SEI, 6, minimumWindow));
-  assert(minimumWindow == 18006);
+  assert(minimumCounterpartyWindowTicks(SwapPair::SEI, 6, minimumWindow));
+  assert(minimumWindow == 3606);
   assert(timelockOrderingOk(SwapPair::SEI, 100, 280, 1000, 44200));
   assert(!timelockOrderingOk(SwapPair::SEI, 100, 280, 0,
                              std::numeric_limits<uint64_t>::max()));
@@ -146,10 +146,10 @@ static void testTheNoteLockMargin() {
   for (SwapPair pair : {SwapPair::BTC, SwapPair::LTC, SwapPair::ETH}) {
     const std::string name = swapPairToString(pair);
     uint64_t minimum = 0;
-    expect(minimumCounterpartyWindowBlocks(pair, confirmations, minimum), name + " has a claim window");
-    const uint64_t counter = defaultCounterLockBlocks(pair, NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS, minimum);
+    expect(minimumCounterpartyWindowTicks(pair, confirmations, minimum), name + " has a claim window");
+    const uint64_t counter = defaultCounterLockTicks(pair, NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS, minimum);
     const uint64_t blockMs = CryptoNote::parameters::DIFFICULTY_TARGET * 1000ULL;
-    const uint64_t counterAsXfg = (counter * maxMsPerBlock(pair) + blockMs - 1) / blockMs;
+    const uint64_t counterAsXfg = (counter * maxMsPerTick(pair) + blockMs - 1) / blockMs;
     const auto refusal = [&](uint64_t xfgBlocks, uint64_t counterBlocks, uint32_t lead) {
       return noteTimelockRefusal(pair, confirmations, xfgNow, xfgNow + xfgBlocks, ctrNow, ctrNow + counterBlocks, lead);
     };

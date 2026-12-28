@@ -1040,7 +1040,7 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
   EXPECT_EQ("", lockRefusal([&](SwapParams& p) { p.noteEscrow.claimRingHeight = height() - 7; }));
   EXPECT_EQ("this swap was given up", lockRefusal([](SwapParams& p) { p.noteEscrow.abandoned = true; }));
   // Testnet's next upgrade is at 1000; a claim must be minable before it.
-  const uint32_t lastRefund = parameters::TESTNET_UPGRADE_HEIGHT_V12 - MIN_CLAIM_RUNWAY_BLOCKS;
+  const uint32_t lastRefund = parameters::TESTNET_UPGRADE_HEIGHT_V12 - MIN_CLAIM_RUNWAY_HEIGHT_TICKS;
   EXPECT_EQ("a network upgrade at height 1000 comes before this swap could end",
             lockRefusal([&](SwapParams& p) { p.noteEscrow.refundHeight = lastRefund; }));
   EXPECT_NE("a network upgrade at height 1000 comes before this swap could end",
@@ -1058,7 +1058,7 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
   EXPECT_EQ("the counterparty lock would run for more than 12 hours",
             lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 3601; }));
   EXPECT_EQ("", lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 3600; }));
-  EXPECT_EQ("the counterparty timeout leaves too few blocks to claim",
+  EXPECT_EQ("the counterparty deadline leaves too little time to claim",
             lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 311; }));
   EXPECT_EQ("", lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 312; }));
   EXPECT_EQ("not enough time is left for a lock", lockRefusal([&](SwapParams& p) {
@@ -1177,13 +1177,13 @@ TEST_F(SwapNoteScenario, ASwapWhoseCounterpartyLockWouldRunTooLongIsNeverFunded)
 TEST(NoteTimelock, DefaultWindowsForTheMainPairsLeaveRoomToSpare) {
   const uint64_t refundBlocks = NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS;
   for (SwapPair pair : {SwapPair::BTC, SwapPair::LTC, SwapPair::ETH}) {
-    const uint64_t ctrBlocks = NOTE_DEFAULT_COUNTER_LOCK_MS / maxMsPerBlock(pair);
+    const uint64_t ctrBlocks = NOTE_DEFAULT_COUNTER_LOCK_MS / maxMsPerTick(pair);
     uint64_t minimum = 0;
-    ASSERT_TRUE(minimumCounterpartyWindowBlocks(pair, 6, minimum));
+    ASSERT_TRUE(minimumCounterpartyWindowTicks(pair, 6, minimum));
     EXPECT_GE(ctrBlocks, minimum + minimum / 2) << swapPairToString(pair);
     EXPECT_EQ("", notePairRefusal(pair, 6));
     EXPECT_EQ("", noteTimelockRefusal(pair, 6, 1000, 1000 + refundBlocks - 1, 5000, 5000 + ctrBlocks, 14));
-    EXPECT_LT(ctrBlocks * maxMsPerBlock(pair), NOTE_MAX_COUNTER_LOCK_MS);
+    EXPECT_LT(ctrBlocks * maxMsPerTick(pair), NOTE_MAX_COUNTER_LOCK_MS);
   }
 }
 
@@ -1191,7 +1191,7 @@ TEST(NoteTimelock, BothBoundsHoldAtTheirExactEdges) {
   EXPECT_EQ("", noteTimelockRefusal(SwapPair::BTC, 6, 1000, 1000 + 173, 5000, 5000 + 42));
   EXPECT_EQ("not enough time is left for a lock",
             noteTimelockRefusal(SwapPair::BTC, 6, 1000, 1000 + 172, 5000, 5000 + 42));
-  EXPECT_EQ("the counterparty timeout leaves too few blocks to claim",
+  EXPECT_EQ("the counterparty deadline leaves too little time to claim",
             noteTimelockRefusal(SwapPair::BTC, 6, 1000, 3000, 5000, 5000 + 41));
   EXPECT_EQ("", noteTimelockRefusal(SwapPair::BTC, 6, 1000, 3000, 5000, 5000 + 72));
   EXPECT_EQ("the counterparty lock would run for more than 12 hours",
@@ -2058,7 +2058,7 @@ TEST_F(SwapNoteScenario, MoneroSwapsAreRefusedAndSaidToBeDropped) {
 TEST_F(SwapNoteScenario, ASwapThatCouldMeetAnUpgradeIsNeitherAcceptedNorFunded) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
-  const uint32_t lastRefund = parameters::TESTNET_UPGRADE_HEIGHT_V12 - MIN_CLAIM_RUNWAY_BLOCKS;
+  const uint32_t lastRefund = parameters::TESTNET_UPGRADE_HEIGHT_V12 - MIN_CLAIM_RUNWAY_HEIGHT_TICKS;
   const std::string late = "1212121212121212121212121212121212121212121212121212121212121212";
   createSwap(late, kSwapAmount, lastRefund);
   for (Party* party : {&alice, &bob}) {

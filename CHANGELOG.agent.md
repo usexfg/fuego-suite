@@ -50,7 +50,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 |---|------|-------|------|--------|
 | 1 | PointTimelock deadline in unix seconds, 7-day limit, rebuilt artifacts and pin | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 2 | EVM swaps use only the pinned PointTimelock; EVM hash-lock paths removed | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
-| 3 | Deadline units: DeadlineClock, getDeadlineClockNow, ctrDeadline rename | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 3 | Deadline units: DeadlineClock, getDeadlineClockNow, ctrDeadline rename | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 4 | EVM finality by the finalized block tag | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 5 | Clock trust: block time checked against the local clock | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 6 | Claim deadline check before every claim broadcast; refund retry | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
@@ -192,7 +192,7 @@ Assumptions:
 |---|------|-------|------|--------|
 | 1 | `outputKeysAreValid` in `check_tx_outputs` and in the coinbase check, gated on the block's major version | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 2 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
-| 3 | Guardian review | open | | TODO |
+| 3 | Guardian review | open | | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -4684,7 +4684,7 @@ remain reachable, and the testnet integration gates below pass.
 | 0 | Replace the 64-bit counterparty-amount ceiling with versioned uint256 atomics, string-safe APIs, full-width EVM ABI/RLP, and non-EVM overflow rejection | Codex | 2026-09-27 | OFFLINE VERIFIED IN INTEGRATION BRANCH; FUNDED TESTNET PENDING |
 | 1 | Add explicit mainnet/testnet/dev profiles, isolated ports/data, service-reported network identity, dashboard badge, and fail-closed write gating | Codex | 2026-09-24 | IN PROGRESS |
 | 2 | Remove Hearth mock/random fallbacks and expose honest live, stale, unavailable, and error states | Codex | 2026-09-24 | DONE |
-| 3 | Add quote-first Hearth execution, slippage/min-output protection, correct limit-order units/expiry, and order management | Codex | 2026-09-24 | TODO |
+| 3 | Add quote-first Hearth execution, slippage/min-output protection, correct limit-order units/expiry, and order management | Codex | 2026-09-24 | DONE |
 | 4 | Complete SwapXFG signed order placement/cancel/my-orders and real soft-offer fill/status flows without weakening recovery | Codex | 2026-09-24 | TODO |
 | 5 | Add deterministic fixtures, unit/UI tests, testnet integrations, and mainnet read-only smoke checks | Codex | 2026-09-24 | TODO |
 | 6 | Remove the frozen TUI only after every dashboard acceptance gate passes | Codex | 2026-09-24 | BLOCKED ON GATES |

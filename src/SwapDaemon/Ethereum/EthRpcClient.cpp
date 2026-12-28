@@ -13,6 +13,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "EthRpcClient.h"
+#include "Common/JsonValue.h"
 #include "ContractAbi.h"
 #include "Crypto/Secp256k1Signer.h"
 #include "Crypto/RlpEncoder.h"
@@ -529,6 +530,33 @@ bool EthRpcClient::getBlockNumber(uint64_t& blockNum) {
 
   blockNum = hexToUint64(result);
   return blockNum != UINT64_MAX;
+}
+
+bool EthRpcClient::getBlockStamp(const std::string& block_tag, BlockStamp& stamp) {
+  static constexpr uint64_t EARLIEST_BLOCK_TIME = 1600000000ULL;  // 2020
+  static constexpr uint64_t LATEST_BLOCK_TIME = 4102444800ULL;    // 2100
+  const std::string response = jsonRpc("eth_getBlockByNumber", "[\"" + block_tag + "\",false]");
+  if (response.empty() || jsonHasError(response)) return false;
+  try {
+    const Common::JsonValue block = Common::JsonValue::fromString(response)("result");
+    if (!block.isObject()) return false;
+    const auto quantity = [&block](const char* name, uint64_t& value) {
+      const std::string text = block(name).getString();
+      if (text.size() < 3 || text.size() > 18 || text.compare(0, 2, "0x") != 0 ||
+          text.find_first_not_of("0123456789abcdefABCDEF", 2) != std::string::npos)
+        return false;
+      value = std::stoull(text.substr(2), nullptr, 16);
+      return true;
+    };
+    BlockStamp read;
+    if (!quantity("number", read.number) || !quantity("timestamp", read.timestamp) ||
+        read.timestamp < EARLIEST_BLOCK_TIME || read.timestamp > LATEST_BLOCK_TIME)
+      return false;
+    stamp = read;
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
 }
 
 bool EthRpcClient::getBalance(const std::string& address, AtomicAmount& balanceWei) {

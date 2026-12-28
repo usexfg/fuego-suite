@@ -60,7 +60,9 @@ public:
       const Common::JsonValue call = Common::JsonValue::fromString(request.body);
       const std::string method = call("method").getString();
       std::string result = "null";
-      if (method == "eth_blockNumber") result = "\"0x" + hexOf(tip.load()) + "\"";
+      if (method == "eth_blockNumber") result = "\"0xf4240\"";
+      if (method == "eth_getBlockByNumber")
+        result = "{\"number\":\"0xf4240\",\"timestamp\":\"0x" + hexOf(now.load()) + "\"}";
       if (method == "eth_getCode") result = "\"" + ScriptedEvm::pinnedRuntimeCode() + "\"";
       if (method == "eth_call") {
         const Common::JsonValue& params = call("params");
@@ -82,7 +84,7 @@ public:
   }
   std::string url() const { return "http://127.0.0.1:" + std::to_string(m_port); }
 
-  std::atomic<uint64_t> tip{1000000};
+  std::atomic<uint64_t> now{1800000000};
   std::atomic<uint64_t> deadline{0};
   std::atomic<bool> claimed{false};
   std::atomic<bool> refunded{false};
@@ -127,13 +129,13 @@ int main() {
   params.adaptorSecret = secret;
   ScriptedEvm::usePointLock(params);
 
-  const uint64_t runway = claimRunwayBlocks(SwapPair::ETH);
-  node.deadline = node.tip + runway;
+  const uint64_t runway = claimRunwayTicks(SwapPair::ETH);
+  node.deadline = node.now + runway;
   check(bob.claimDeadlineError(params).empty(), "a lock with exactly the claim runway left may be claimed");
-  node.tip = node.tip + 1;
+  node.now = node.now + 1;
   const std::string late = bob.claimDeadlineError(params);
-  check(late.find("claim runway") != std::string::npos, "one block inside the runway, t is not published (" + late + ")");
-  node.deadline = node.tip + runway + 100;
+  check(late.find("claim runway") != std::string::npos, "one second inside the runway, t is not published (" + late + ")");
+  node.deadline = node.now + runway + 100;
   node.claimed = true;
   check(!bob.claimDeadlineError(params).empty(), "a lock that is no longer open is not claimed");
   node.claimed = false;
@@ -150,7 +152,7 @@ int main() {
 
   check(bob.lockRefunded(params) == LockRefund::NOT_REFUNDED, "an open lock is not refunded");
   std::ostringstream deep;
-  deep << "0x" << std::hex << (node.tip.load() - 6 + 1);
+  deep << "0x" << std::hex << (1000000 - 6 + 1);
   check(node.lastBlockTag() == deep.str(), "the registry is read at the required depth (" + node.lastBlockTag() + ")");
   node.refunded = true;
   check(bob.lockRefunded(params) == LockRefund::REFUNDED, "a refunded lock is reported");

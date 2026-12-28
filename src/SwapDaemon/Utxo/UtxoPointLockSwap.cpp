@@ -90,7 +90,7 @@ std::string pointLockStateError(const UtxoHtlcChain& chain, const SwapParams& pa
   if (!xOnlyOf(bobKey, ownKey) || state.terms.bobKey != ownKey) return "the lock does not pay our claim key";
   if (!adaptorPointOf(params, adaptorPoint)) return "no adaptor point T_secp for this swap";
   uint64_t window = 0;
-  if (!minimumCounterpartyWindowBlocks(chain.pair, requiredConfirmations(params), window) ||
+  if (!minimumCounterpartyWindowTicks(chain.pair, requiredConfirmations(params), window) ||
       tip > std::numeric_limits<uint64_t>::max() - window || state.terms.timeoutBlock < tip + window)
     return "lock timeout " + std::to_string(state.terms.timeoutBlock) + " leaves too few blocks to claim";
   for (const PointLockClaimOffer& offer : state.claimOffers) {

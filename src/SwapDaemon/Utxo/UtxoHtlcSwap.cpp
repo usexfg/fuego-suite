@@ -90,14 +90,14 @@ std::string lockTermsError(const UtxoHtlcChain& chain, const SwapParams& params,
     return "lock script hash differs from H(t)";
   if (terms.recipientPubKey != claimPubKey) return "lock script does not pay our claim key";
   uint64_t window = 0;
-  if (!minimumCounterpartyWindowBlocks(chain.pair, requiredConfirmations(params), window) ||
+  if (!minimumCounterpartyWindowTicks(chain.pair, requiredConfirmations(params), window) ||
       tip > std::numeric_limits<uint64_t>::max() - window || terms.timeoutBlock < tip + window)
     return "lock timeout " + std::to_string(terms.timeoutBlock) + " leaves too few blocks to claim";
   return "";
 }
 
 std::string claimDeadlineError(const UtxoHtlcChain& chain, const UtxoHtlcTerms& terms, uint64_t tip) {
-  const uint64_t runway = claimRunwayBlocks(chain.pair);
+  const uint64_t runway = claimRunwayTicks(chain.pair);
   if (runway == 0 || tip > std::numeric_limits<uint64_t>::max() - runway || terms.timeoutBlock < tip + runway)
     return "lock timeout " + std::to_string(terms.timeoutBlock) + " is within the " + std::to_string(runway) +
            "-block claim runway of tip " + std::to_string(tip) + "; publishing t now could let Alice refund and claim";

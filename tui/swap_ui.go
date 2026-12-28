@@ -259,7 +259,7 @@ func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 			m.crossSwapOffer = SwapInitiateRequest{}
 			if m.crossSwapRole == "alice" {
 				m.inputBuf = ""
-				m.inputPrompt = "Seller's line (swap ID, XFG timeout height, counterparty timeout block):"
+				m.inputPrompt = "Seller's line (swap ID, XFG timeout height, counterparty deadline):"
 				m.currentView = viewCrossSwapSellerOffer
 				return m, nil
 			}
@@ -335,10 +335,10 @@ func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 func (m model) reviewCrossSwap() model {
 	m.inputBuf = ""
 	m.inputPrompt = fmt.Sprintf(
-		"Review: %s XFG / %s %s on %s as %s\nPeer: %s\nType YES to initiate:",
+		"Review: %s XFG / %s %s on %s as %s\nPeer: %s\nCounterparty deadline: %s\nType YES to initiate:",
 		formatAtomicAmount(m.crossSwapXFG, xfgDecimals),
 		formatAtomicAmount(m.crossSwapCtr, m.swapChain.Decimals), m.swapChain.AssetTicker,
-		m.swapChain.Key, m.crossSwapRole, m.crossSwapPeer)
+		m.swapChain.Key, m.crossSwapRole, m.crossSwapPeer, describeCtrDeadline(m.crossSwapOffer.CTRDeadline))
 	m.currentView = viewCrossSwapConfirm
 	return m
 }

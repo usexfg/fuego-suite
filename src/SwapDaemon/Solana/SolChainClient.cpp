@@ -203,7 +203,7 @@ bool SolChainClient::escrowOpenThroughRunway(const SolHtlcInfo& info, const Swap
     error = "current slot unavailable";
     return false;
   }
-  if (!minimumCounterpartyWindowBlocks(SwapPair::SOL, params.requiredConfirmations, window) ||
+  if (!minimumCounterpartyWindowTicks(SwapPair::SOL, params.requiredConfirmations, window) ||
       tip > UINT64_MAX - window || info.timeoutSlot < tip + window) {
     error = "timeout slot " + std::to_string(info.timeoutSlot) + " leaves fewer than " +
             std::to_string(window) + " slots to claim from slot " + std::to_string(tip);

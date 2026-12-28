@@ -55,6 +55,7 @@ type SwapInitiateResult struct {
 	OurSwapPubKey    string `json:"our_swap_pubkey"`
 	XFGTimeoutHeight uint64 `json:"xfg_timeout_height"`
 	CTRDeadline      uint64 `json:"ctr_deadline"`
+	CTRDeadlineClock string `json:"ctr_deadline_clock"`
 }
 
 type SwapActionResult struct {
@@ -442,10 +443,23 @@ func validateExpectedPeerKey(key string) error {
 	return nil
 }
 
+// Deadlines at or above this are unix seconds: no chain height reaches it.
+const earliestUnixDeadline = 1600000000
+
+func describeCtrDeadline(deadline uint64) string {
+	if deadline == 0 {
+		return "set by the daemon"
+	}
+	if deadline < earliestUnixDeadline {
+		return fmt.Sprintf("block %d", deadline)
+	}
+	return time.Unix(int64(deadline), 0).UTC().Format("2006-01-02 15:04:05 UTC")
+}
+
 func parseSellerOffer(value string) (string, uint64, uint64, error) {
 	fields := strings.Fields(value)
 	if len(fields) != 3 {
-		return "", 0, 0, errors.New("enter the swap ID, XFG timeout height and counterparty timeout block")
+		return "", 0, 0, errors.New("enter the swap ID, XFG timeout height and counterparty deadline")
 	}
 	if err := validateSwapID(fields[0]); err != nil {
 		return "", 0, 0, err
@@ -456,7 +470,7 @@ func parseSellerOffer(value string) (string, uint64, uint64, error) {
 	}
 	ctrDeadline, err := strconv.ParseUint(fields[2], 10, 64)
 	if err != nil || ctrDeadline == 0 {
-		return "", 0, 0, errors.New("counterparty timeout must be a block number")
+		return "", 0, 0, errors.New("counterparty deadline must be a unix time (EVM) or a block number")
 	}
 	return fields[0], xfgTimeout, ctrDeadline, nil
 }

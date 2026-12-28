@@ -133,6 +133,13 @@ public:
 
   virtual bool getCurrentHeight(uint64_t& height) { (void)height; return false; }
 
+  // Now on the clock this chain's swap deadlines are counted in (see
+  // DeadlineClock), for starting, locking and claiming. False when it cannot be
+  // read or trusted.
+  virtual bool getDeadlineClockNow(uint64_t& now) { return getCurrentHeight(now); }
+  // Now as the chain's own refund rule sees it.
+  virtual bool getRefundClockNow(uint64_t& now) { return getDeadlineClockNow(now); }
+
   enum class LockSearch { FOUND, ABSENT, UNKNOWN };
   virtual LockSearch findLock(const SwapParams& params, std::string& reference) {
     (void)params;

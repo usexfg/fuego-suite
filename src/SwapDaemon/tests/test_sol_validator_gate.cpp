@@ -136,7 +136,7 @@ static void testPointLockSupport(const Validator& validator, SolChainClient& ali
 static void testPointLockHappyPath(const Validator& validator, SolChainClient& alice, SolChainClient& bob,
                                    const std::string& aliceAddress, const std::string& bobAddress) {
   uint64_t window = 0;
-  minimumCounterpartyWindowBlocks(SwapPair::SOL, 1, window);
+  minimumCounterpartyWindowTicks(SwapPair::SOL, 1, window);
   PointSwap swap = newPointSwap(bobAddress, validator.slot() + window + 600);
   const ChainClientResult locked = alice.lock(swap.alice);
   check(locked.success && locked.chainState.rfind("ptlc:", 0) == 0,

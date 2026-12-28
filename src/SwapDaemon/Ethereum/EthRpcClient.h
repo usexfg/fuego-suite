@@ -87,6 +87,13 @@ public:
 
   // Basic queries
   bool getBlockNumber(uint64_t& blockNum);
+  struct BlockStamp {
+    uint64_t number = 0;
+    uint64_t timestamp = 0;  // unix seconds
+  };
+  // The header at `block_tag`. False when the node does not answer it with a
+  // number and a plausible unix time.
+  bool getBlockStamp(const std::string& block_tag, BlockStamp& stamp);
   bool getBalance(const std::string& address, AtomicAmount& balanceWei);
   bool getTransactionReceipt(const std::string& txHash, EthTxReceipt& receipt);
   bool getNonce(const std::string& address, uint64_t& nonce);

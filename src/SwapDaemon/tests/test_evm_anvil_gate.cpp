@@ -134,7 +134,7 @@ static PointSwap newPointSwap(const std::string& bobAddress, uint64_t deadline) 
 static void testPointLockHappyPath(AnvilNode& node, EthChainClient& alice, EthChainClient& bob,
                                    const std::string& bobAddress) {
   uint64_t window = 0;
-  minimumCounterpartyWindowBlocks(SwapPair::ETH, 6, window);
+  minimumCounterpartyWindowTicks(SwapPair::ETH, 6, window);
   PointSwap swap = newPointSwap(bobAddress, node.tip() + window + 100);
   const ChainClientResult locked = alice.lock(swap.alice);
   check(locked.success, "point lock: Alice locks one ether to T_secp (" + locked.error + ")");

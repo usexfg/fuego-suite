@@ -53,13 +53,14 @@ public:
                                            const AtomicAmount& minAmount,
                                            const std::string& proof) override;
   bool getCurrentHeight(uint64_t& height) override;
+  bool getDeadlineClockNow(uint64_t& now) override;
   std::string tryExtractClaimedSecret(const SwapParams& params) override;
   bool hasConfirmedClaim(const SwapParams& params) override;
   LockRefund lockRefunded(const SwapParams& params) override;
 
 private:
   bool lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error);
-  bool deadlineFloor(uint64_t blocks, uint64_t& floor, std::string& error);
+  bool deadlineFloor(uint64_t ticks, uint64_t& floor, std::string& error);
 
   std::unique_ptr<EthRpcClient> m_rpc;
   std::string m_address;

@@ -209,7 +209,7 @@ std::string SwapDaemon::upgradeRefusal(uint32_t refundHeight) {
   if (!m_rpc.getHeight(height) || !m_rpc.getUpgradeHeights(upgrades))
     return "the node's upgrade heights are unavailable";
   for (uint32_t upgrade : upgrades) {
-    if (upgrade >= height && upgrade <= static_cast<uint64_t>(refundHeight) + MIN_CLAIM_RUNWAY_BLOCKS)
+    if (upgrade >= height && upgrade <= static_cast<uint64_t>(refundHeight) + MIN_CLAIM_RUNWAY_HEIGHT_TICKS)
       return "a network upgrade at height " + std::to_string(upgrade) + " comes before this swap could end";
   }
   return "";
@@ -794,12 +794,12 @@ std::string SwapDaemon::noteTimingRefusal(const SwapParams& params, uint32_t lea
   const std::string upgrade = upgradeRefusal(record.refundHeight);
   if (!upgrade.empty()) return upgrade;
   uint32_t height = 0;
-  uint64_t ctrHeight = 0;
+  uint64_t ctrNow = 0;
   IChainClient* client = m_chainRegistry.getClient(params.pair);
-  if (!client || !m_rpc.getHeight(height) || !client->getCurrentHeight(ctrHeight))
-    return "the chain heights are unknown";
+  if (!client || !m_rpc.getHeight(height) || !client->getDeadlineClockNow(ctrNow))
+    return "the XFG height or the counterparty clock is unknown";
   if (record.refundHeight <= height) return "the refund height has passed";
-  return noteTimelockRefusal(params.pair, params.requiredConfirmations, height, record.refundHeight, ctrHeight,
+  return noteTimelockRefusal(params.pair, params.requiredConfirmations, height, record.refundHeight, ctrNow,
                              params.ctrDeadline, leadBlocks);
 }
 

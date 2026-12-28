@@ -8,6 +8,9 @@
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | `SwapFunding`: divide outputs between the fee and escrow fundings, bounded search; split plan and status; `swap_funding_tests` (brute force to 12 outputs, 7 of 7 mutants caught) | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
+| 2 | `fund_swap_notes` takes `reserve`: inputs leave that much for the second funding, or nothing is sent | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
+| 3 | Wallet RPC `swap_funding_check` | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
+| 4 | Wallet RPC `split_for_swap`: one own-address note, within `max_fee`, only when a split is needed | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
 
 ---
 

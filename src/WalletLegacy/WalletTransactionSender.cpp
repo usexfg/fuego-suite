@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
+#include "CryptoNoteCore/SwapFunding.h"
 #include "CryptoNoteCore/SubaddressTx.h"
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "INode.h"
@@ -350,7 +351,8 @@ namespace CryptoNote
       uint64_t unlockTimestamp,
       const std::vector<TransactionMessage> &messages,
       uint64_t ttl,
-      const std::vector<Crypto::PublicKey> *fixedOutputKeys)
+      const std::vector<Crypto::PublicKey> *fixedOutputKeys,
+      uint64_t reserve)
   try
   {
     throwIf(transfers.empty(), error::ZERO_DESTINATION);
@@ -388,7 +390,13 @@ namespace CryptoNote
       const size_t destinationOutputs = destinationNoteCount(m_currency, transfers, version);
       const uint64_t reservedMoney = getSumWithOverflowCheck(getSumWithOverflowCheck(destinationMoney, withheld),
                                                              xfgFeeToReserve(m_currency, destinationOutputs, minerFee, version));
-      context->foundMoney = selectTransfersToSend(reservedMoney, false, xfgSelectionDustThreshold(m_currency, version), context->selectedTransfers);
+      context->foundMoney = selectTransfersToSend(reservedMoney, false, xfgSelectionDustThreshold(m_currency, version), context->selectedTransfers,
+                                                  reserve);
+      if (reserve != 0 && context->foundMoney < reservedMoney) {
+        throw std::system_error(make_error_code(error::WRONG_AMOUNT),
+                                "no inputs for this transaction leave " + std::to_string(reserve) +
+                                    " for the next one; nothing sent");
+      }
       throwIf(context->foundMoney < getSumWithOverflowCheck(destinationMoney, withheld), error::WRONG_AMOUNT);
       XfgChange change;
       throwIf(!settleXfgChange(m_currency, context->foundMoney - destinationMoney - withheld, destinationOutputs, minerFee, version, change),
@@ -1445,14 +1453,8 @@ namespace CryptoNote
    * based on separating the available outputs into base10 buckets and then picking outputs from
    * each bucket until have enough for the transfer. We only select outputs above the dust threshold
    * so if we want to include dust we need to set it accordingly. (Credit to TRTL)*/
-  uint64_t WalletTransactionSender::selectTransfersToSend(
-      uint64_t neededMoney,
-      bool addDust,
-      uint64_t dust,
-      std::vector<TransactionOutputInformation> &selectedTransfers)
+  std::vector<TransactionOutputInformation> WalletTransactionSender::unusedUnlockedOutputs(uint64_t dust)
   {
-    uint64_t foundMoney = 0;
-
     /** Get all the unlocked outputs from the wallet (main + sub-addresses) */
     std::vector<TransactionOutputInformation> outputs;
     m_transferDetails.getOutputs(outputs, ITransfersContainer::IncludeKeyUnlocked);
@@ -1468,61 +1470,39 @@ namespace CryptoNote
       outputs.insert(outputs.end(), subOutputs.begin(), subOutputs.end());
     }
 
+    // Skip dust, and outputs already pending in unconfirmed transactions
+    outputs.erase(std::remove_if(outputs.begin(), outputs.end(),
+                                 [&](const TransactionOutputInformation &output) {
+                                   return output.amount <= dust || m_transactionsCache.isUsed(output);
+                                 }),
+                  outputs.end());
+    return outputs;
+  }
+
+  uint64_t WalletTransactionSender::selectTransfersToSend(
+      uint64_t neededMoney,
+      bool addDust,
+      uint64_t dust,
+      std::vector<TransactionOutputInformation> &selectedTransfers,
+      uint64_t reserve)
+  {
+    std::vector<TransactionOutputInformation> outputs = unusedUnlockedOutputs(dust);
+
     /** Before picking the input buckets, lets shuffle all
      * the available outputs for privacy */
     std::shuffle(outputs.begin(), outputs.end(), std::random_device{});
 
-    /** Split the inputs into buckets based on what power of ten they are in
-     * (For example, [1, 2, 5, 7], [20, 50, 80, 80], [100, 600, 700]), though
-     * we will ignore dust for the time being. */
-    std::unordered_map<uint64_t, std::vector<TransactionOutputInformation>> buckets;
-
-    for (const auto &walletAmount : outputs)
-    {
-      // Skip outputs already pending in unconfirmed transactions
-      if (m_transactionsCache.isUsed(walletAmount)) {
-        continue;
-      }
-
-      /** Use the number of digits to determine which bucket they fit in */
-      int numberOfDigits = floor(log10(walletAmount.amount)) + 1;
-
-      /** If the amount is larger than the current dust threshold
-       * insert the amount into the correct bucket */
-      if (walletAmount.amount > dust)
-      {
-        buckets[numberOfDigits].push_back(walletAmount);
-      }
+    std::vector<uint64_t> amounts;
+    amounts.reserve(outputs.size());
+    for (const auto &output : outputs) {
+      amounts.push_back(output.amount);
     }
 
-    while (foundMoney < neededMoney && !buckets.empty())
-    {
-      /* Take one element from each bucket, smallest first. */
-      for (auto bucket = buckets.begin(); bucket != buckets.end();)
-      {
-        /* Bucket has been exhausted, remove from list */
-        if (bucket->second.empty())
-        {
-          bucket = buckets.erase(bucket);
-        }
-        else
-        {
-          /** Add the amount to the selected transfers so long as
-           * foundMoney is still less than neededMoney. This prevents
-           * larger outputs than we need when we already have enough funds */
-          if (foundMoney < neededMoney)
-          {
-            selectedTransfers.push_back(bucket->second.back());
-            foundMoney += bucket->second.back().amount;
-          }
-
-          /* Remove amount we just added */
-          bucket->second.pop_back();
-          bucket++;
-        }
-      }
+    uint64_t foundMoney = 0;
+    for (size_t index : selectInputsLeaving(amounts, neededMoney, reserve)) {
+      selectedTransfers.push_back(outputs[index]);
+      foundMoney += outputs[index].amount;
     }
-
     return foundMoney;
   }
 

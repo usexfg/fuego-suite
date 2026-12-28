@@ -16,6 +16,7 @@
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
 #include "WalletLegacy.h"
+#include "CryptoNoteCore/WalletOutputs.h"
 #include "crypto/adaptor.h"
 #include "SwapDaemon/SwapPairCatalog.h"
 
@@ -554,6 +555,47 @@ uint64_t WalletLegacy::pendingBalance() {
 }
 
 
+SwapFundingOutputs WalletLegacy::swapFundingOutputs() {
+  std::unique_lock<std::mutex> lock(m_cacheMutex);
+  throwIfNotInitialised();
+
+  SwapFundingOutputs result;
+  const uint32_t height = m_node.getLastKnownBlockHeight() + 1;
+  const uint64_t dust = xfgSelectionDustThreshold(m_currency, walletRulesVersion(m_currency, height));
+  for (const auto& output : m_sender->unusedUnlockedOutputs(dust)) {
+    result.spendable.push_back(output.amount);
+  }
+
+  std::vector<ITransfersContainer*> containers{m_transferDetails};
+  for (const auto& sa : m_subAddresses) {
+    containers.push_back(sa.container);
+  }
+  const uint32_t age = static_cast<uint32_t>(parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE);
+  for (ITransfersContainer* container : containers) {
+    std::vector<TransactionOutputInformation> outputs;
+    container->getOutputs(outputs, ITransfersContainer::IncludeKeyNotUnlocked);
+    for (const auto& output : outputs) {
+      if (output.amount <= dust) continue;
+      result.locked.push_back(output.amount);
+      TransactionInformation info;
+      uint32_t wait = age + 1;
+      if (container->getTransactionInformation(output.transactionHash, info) &&
+          info.blockHeight != WALLET_LEGACY_UNCONFIRMED_TRANSACTION_HEIGHT) {
+        const uint64_t opens = std::max<uint64_t>(uint64_t(info.blockHeight) + age,
+                                                  info.unlockTime < parameters::CRYPTONOTE_MAX_BLOCK_NUMBER ? info.unlockTime : 0);
+        wait = opens > height ? static_cast<uint32_t>(opens - height) : 1;
+      }
+      result.waitBlocks = std::max(result.waitBlocks, wait);
+    }
+  }
+  result.pendingTotal = calculatePendingBalance();
+  result.unconfirmedChange = m_transactionsCache.unconfrimedOutsAmount() - m_transactionsCache.unconfirmedTransactionsAmount();
+  if (result.unconfirmedChange != 0) {
+    result.waitBlocks = std::max(result.waitBlocks, age + 1);
+  }
+  return result;
+}
+
 uint64_t WalletLegacy::actualDepositBalance() {
   std::unique_lock<std::mutex> lock(m_cacheMutex);
   throwIfNotInitialised();
@@ -673,7 +715,7 @@ TransactionId WalletLegacy::sendTransaction(Crypto::SecretKey& transactionSK,
 }
 
 TransactionId WalletLegacy::sendSwapNotes(Crypto::SecretKey& transactionSK, const std::vector<SwapNoteDestination>& notes,
-                                          uint64_t fee, uint64_t mixIn) {
+                                          uint64_t fee, uint64_t mixIn, uint64_t reserve) {
   throwIfNotInitialised();
   const std::string refusal = swapNoteFundingRefusal(notes);
   if (!refusal.empty()) {
@@ -696,7 +738,7 @@ TransactionId WalletLegacy::sendSwapNotes(Crypto::SecretKey& transactionSK, cons
   {
     std::unique_lock<std::mutex> lock(m_cacheMutex);
     request = m_sender->makeSendRequest(transactionSK, false, txId, events, transfers, fee, "", mixIn, 0,
-                                        std::vector<TransactionMessage>(), 0, &keys);
+                                        std::vector<TransactionMessage>(), 0, &keys, reserve);
   }
   notifyClients(events);
   if (request) {

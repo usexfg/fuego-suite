@@ -40,6 +40,8 @@ class INode;
 class WalletTransactionSender
 {
 public:
+  // The outputs input selection picks from: unlocked, unused and above dust.
+  std::vector<TransactionOutputInformation> unusedUnlockedOutputs(uint64_t dust);
   WalletTransactionSender(const Currency& currency, WalletUserTransactionsCache& transactionsCache, AccountKeys keys, ITransfersContainer& transfersContainer, INode& node);
 
   static bool decoysMatchSelectedInputs(const SendTransactionContext& context);
@@ -62,7 +64,8 @@ public:
                                                  uint64_t unlockTimestamp = 0,
                                                  const std::vector<TransactionMessage>& messages = std::vector<TransactionMessage>(),
                                                  uint64_t ttl = 0,
-                                                 const std::vector<Crypto::PublicKey>* fixedOutputKeys = nullptr);
+                                                 const std::vector<Crypto::PublicKey>* fixedOutputKeys = nullptr,
+                                                 uint64_t reserve = 0);
 
   std::unique_ptr<WalletRequest> makeDepositRequest(TransactionId& transactionId,
                                                     std::deque<std::unique_ptr<WalletLegacyEvent>>& events,
@@ -305,7 +308,8 @@ private:
   bool validateDestinationAddress(const std::string& address);
 
   uint64_t selectNTransfersToSend(std::vector<TransactionOutputInformation>& selectedTransfers);
-  uint64_t selectTransfersToSend(uint64_t neededMoney, bool addDust, uint64_t dust, std::vector<TransactionOutputInformation>& selectedTransfers);
+  uint64_t selectTransfersToSend(uint64_t neededMoney, bool addDust, uint64_t dust, std::vector<TransactionOutputInformation>& selectedTransfers,
+                                 uint64_t reserve = 0);
   uint64_t selectDepositTransfers(const std::vector<DepositId>& depositIds, std::vector<TransactionOutputInformation>& selectedTransfers);
 
   void setSpendingTransactionToDeposits(TransactionId transactionId, const std::vector<DepositId>& depositIds);

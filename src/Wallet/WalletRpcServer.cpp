@@ -166,6 +166,8 @@ void wallet_rpc_server::processRequest(const CryptoNote::HttpRequest& request, C
       { "transfer", makeMemberMethod(&wallet_rpc_server::on_transfer) },
       { "auntpol_fee", makeMemberMethod(&wallet_rpc_server::on_auntpol_fee) },
       { "fund_swap_notes", makeMemberMethod(&wallet_rpc_server::on_fund_swap_notes) },
+      { "swap_funding_check", makeMemberMethod(&wallet_rpc_server::on_swap_funding_check) },
+      { "split_for_swap", makeMemberMethod(&wallet_rpc_server::on_split_for_swap) },
       { "store", makeMemberMethod(&wallet_rpc_server::on_store) },
       { "get_messages", makeMemberMethod(&wallet_rpc_server::on_get_messages) },
       { "get_payments", makeMemberMethod(&wallet_rpc_server::on_get_payments) },
@@ -536,7 +538,7 @@ bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SW
     WalletHelper::IWalletRemoveObserverGuard removeGuard(m_wallet, sent);
 
     Crypto::SecretKey transactionSK;
-    const CryptoNote::TransactionId tx = m_wallet.sendSwapNotes(transactionSK, notes, m_currency.minimumFee(), req.mixin);
+    const CryptoNote::TransactionId tx = m_wallet.sendSwapNotes(transactionSK, notes, m_currency.minimumFee(), req.mixin, req.reserve);
     if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
       throw std::runtime_error("Couldn't send transaction");
     }
@@ -554,6 +556,67 @@ bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SW
     res.tx_secret_key = Common::podToHex(transactionSK);
   } catch (const std::system_error& e) {
     logger(WARNING) << "Wallet RPC fund_swap_notes refused: " << e.what();
+    throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), e.what());
+  } catch (const std::exception& e) {
+    logger(WARNING) << "Wallet RPC handler error: " << e.what();
+    throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), "Internal wallet error");
+  }
+  return true;
+}
+//------------------------------------------------------------------------------------------------------------------------------
+bool wallet_rpc_server::on_swap_funding_check(const wallet_rpc::COMMAND_RPC_SWAP_FUNDING_CHECK::request& req, wallet_rpc::COMMAND_RPC_SWAP_FUNDING_CHECK::response& res) {
+  const CryptoNote::SwapFundingReport report =
+      CryptoNote::assessSwapFunding(m_currency, m_wallet.swapFundingOutputs(), req.escrow_total, req.fee_total);
+  res.status = CryptoNote::swapFundingStatusName(report.status);
+  res.spendable = report.spendable;
+  res.spendable_outputs = report.spendableOutputs;
+  res.locked_amount = report.lockedAmount;
+  res.split_fee = report.splitFee;
+  res.missing_amount = report.missingAmount;
+  res.wait_blocks = report.waitBlocks;
+  return true;
+}
+//------------------------------------------------------------------------------------------------------------------------------
+bool wallet_rpc_server::on_split_for_swap(const wallet_rpc::COMMAND_RPC_SPLIT_FOR_SWAP::request& req, wallet_rpc::COMMAND_RPC_SPLIT_FOR_SWAP::response& res) {
+  const CryptoNote::SwapFundingReport report =
+      CryptoNote::assessSwapFunding(m_currency, m_wallet.swapFundingOutputs(), req.escrow_total, req.fee_total);
+  if (report.status != CryptoNote::SwapFundingStatus::NeedsSplit) {
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_NOTHING_SENT,
+                                std::string("no split needed: the wallet is ") + CryptoNote::swapFundingStatusName(report.status));
+  }
+  const auto split = CryptoNote::planSwapSplit(m_currency, report.spendable, req.escrow_total, req.fee_total);
+  if (!split || split->fee > req.max_fee) {
+    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_NOTHING_SENT,
+                                "the split fee " + std::to_string(report.splitFee) + " is above max_fee " + std::to_string(req.max_fee));
+  }
+
+  std::vector<CryptoNote::WalletLegacyTransfer> transfers(1);
+  transfers[0].address = m_wallet.getAddress();
+  transfers[0].amount = static_cast<int64_t>(split->amount);
+  bool mayHaveBeenRelayed = false;
+  try {
+    CryptoNote::WalletHelper::SendCompleteResultObserver sent;
+    WalletHelper::IWalletRemoveObserverGuard removeGuard(m_wallet, sent);
+
+    Crypto::SecretKey transactionSK;
+    const CryptoNote::TransactionId tx = m_wallet.sendTransaction(transactionSK, transfers, m_currency.minimumFee(), "",
+                                                                  CryptoNote::parameters::MIN_TX_MIXIN_SIZE);
+    if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
+      throw std::runtime_error("Couldn't send transaction");
+    }
+    mayHaveBeenRelayed = true;
+    const std::error_code sendError = sent.wait(tx);
+    removeGuard.removeObserver();
+    CryptoNote::WalletLegacyTransaction txInfo;
+    const bool known = m_wallet.getTransaction(tx, txInfo);
+    if (sendError) {
+      mayHaveBeenRelayed = !known || txInfo.hash != CryptoNote::NULL_HASH;
+      throw std::system_error(sendError);
+    }
+    res.tx_hash = Common::podToHex(txInfo.hash);
+    res.fee = txInfo.fee;
+  } catch (const std::system_error& e) {
+    logger(WARNING) << "Wallet RPC split_for_swap refused: " << e.what();
     throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), e.what());
   } catch (const std::exception& e) {
     logger(WARNING) << "Wallet RPC handler error: " << e.what();

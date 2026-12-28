@@ -141,10 +141,13 @@ using CryptoNote::ISerializer;
     {
       std::list<swap_note_destination> notes;
       uint64_t mixin = 0;
+      // Above 0: the inputs picked leave at least this much untouched.
+      uint64_t reserve = 0;
 
       void serialize(ISerializer& s) {
         KV_MEMBER(notes)
         KV_MEMBER(mixin)
+        KV_MEMBER(reserve)
       }
     };
 
@@ -156,6 +159,68 @@ using CryptoNote::ISerializer;
       void serialize(ISerializer& s) {
         KV_MEMBER(tx_hash)
         KV_MEMBER(tx_secret_key)
+      }
+    };
+  };
+
+  struct COMMAND_RPC_SWAP_FUNDING_CHECK
+  {
+    struct request
+    {
+      uint64_t escrow_total = 0;
+      uint64_t fee_total = 0;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(escrow_total)
+        KV_MEMBER(fee_total)
+      }
+    };
+
+    struct response
+    {
+      std::string status;
+      uint64_t spendable = 0;
+      uint64_t spendable_outputs = 0;
+      uint64_t locked_amount = 0;
+      uint64_t split_fee = 0;
+      uint64_t missing_amount = 0;
+      uint32_t wait_blocks = 0;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(status)
+        KV_MEMBER(spendable)
+        KV_MEMBER(spendable_outputs)
+        KV_MEMBER(locked_amount)
+        KV_MEMBER(split_fee)
+        KV_MEMBER(missing_amount)
+        KV_MEMBER(wait_blocks)
+      }
+    };
+  };
+
+  struct COMMAND_RPC_SPLIT_FOR_SWAP
+  {
+    struct request
+    {
+      uint64_t escrow_total = 0;
+      uint64_t fee_total = 0;
+      uint64_t max_fee = 0;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(escrow_total)
+        KV_MEMBER(fee_total)
+        KV_MEMBER(max_fee)
+      }
+    };
+
+    struct response
+    {
+      std::string tx_hash;
+      uint64_t fee = 0;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(tx_hash)
+        KV_MEMBER(fee)
       }
     };
   };

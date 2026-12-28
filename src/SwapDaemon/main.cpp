@@ -790,7 +790,7 @@ int main(int argc, char* argv[]) {
       std::memset(&params.hashLock, 0, sizeof(params.hashLock));
       std::memset(&params.preimage, 0, sizeof(params.preimage));
       params.xfgTimeoutHeight = 0;  // will be set by daemon
-      params.ctrTimeoutBlock = 0;
+      params.ctrDeadline = 0;
       params.escrowOutputIndex = 0;
       params.htlcOutputIndex = 0;
 

@@ -81,7 +81,7 @@ func initiateSwapCmd(client *SwapDaemonClient, request SwapInitiateRequest) tea.
 		result, err := client.Initiate(ctx, request)
 		offer := ""
 		if request.Role == "bob" && result.XFGTimeoutHeight != 0 {
-			offer = fmt.Sprintf("%s %d %d", result.SwapID, result.XFGTimeoutHeight, result.CTRTimeoutBlock)
+			offer = fmt.Sprintf("%s %d %d", result.SwapID, result.XFGTimeoutHeight, result.CTRDeadline)
 		}
 		return swapMutationMsg{
 			sellerOffer:  offer,
@@ -267,12 +267,12 @@ func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 		})
 	case viewCrossSwapSellerOffer:
 		return m.editField(key, func(value string) (tea.Model, tea.Cmd) {
-			swapID, xfgTimeout, ctrTimeout, err := parseSellerOffer(value)
+			swapID, xfgTimeout, ctrDeadline, err := parseSellerOffer(value)
 			if err != nil {
 				m.statusMsg = err.Error()
 				return m, nil
 			}
-			m.crossSwapOffer = SwapInitiateRequest{SwapID: swapID, XFGTimeoutHeight: xfgTimeout, CTRTimeoutBlock: ctrTimeout}
+			m.crossSwapOffer = SwapInitiateRequest{SwapID: swapID, XFGTimeoutHeight: xfgTimeout, CTRDeadline: ctrDeadline}
 			return m.reviewCrossSwap(), nil
 		})
 	case viewCrossSwapConfirm:
@@ -292,7 +292,7 @@ func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 				ExpectedPeerKey:    m.crossSwapKey,
 				SwapID:             m.crossSwapOffer.SwapID,
 				XFGTimeoutHeight:   m.crossSwapOffer.XFGTimeoutHeight,
-				CTRTimeoutBlock:    m.crossSwapOffer.CTRTimeoutBlock,
+				CTRDeadline:        m.crossSwapOffer.CTRDeadline,
 			}
 			m.currentView = viewMenu
 			m.swapsUpdating = true

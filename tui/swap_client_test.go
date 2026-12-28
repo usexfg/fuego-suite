@@ -245,7 +245,7 @@ func TestSwapClientInitiateUsesRuntimeReadinessAndStringAmounts(t *testing.T) {
 			if _, ok := call.Params["ctr_amount"].(string); !ok {
 				t.Fatalf("ctr_amount type is %T", call.Params["ctr_amount"])
 			}
-			for _, field := range []string{"swap_id", "xfg_timeout_height", "ctr_timeout_block"} {
+			for _, field := range []string{"swap_id", "xfg_timeout_height", "ctr_deadline"} {
 				if _, ok := call.Params[field]; !ok {
 					t.Fatalf("%s was not sent", field)
 				}
@@ -266,7 +266,7 @@ func TestSwapClientInitiateUsesRuntimeReadinessAndStringAmounts(t *testing.T) {
 		ExpectedPeerKey:    strings.Repeat("ab", 32),
 		SwapID:             "abc123",
 		XFGTimeoutHeight:   500,
-		CTRTimeoutBlock:    9000,
+		CTRDeadline:        9000,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +309,7 @@ func TestSwapClientRejectsAliasAndInvalidInputsBeforeMutation(t *testing.T) {
 		ExpectedPeerKey:    strings.Repeat("ab", 32),
 		SwapID:             "abc123",
 		XFGTimeoutHeight:   500,
-		CTRTimeoutBlock:    9000,
+		CTRDeadline:        9000,
 	}
 	if _, err := client.Initiate(context.Background(), request); err == nil {
 		t.Fatal("uppercase alias should not be accepted without runtime lookup")
@@ -409,7 +409,7 @@ func TestAliceMustEnterTheSellersLine(t *testing.T) {
 	afterLine, _ := asked.handleCrossSwapInput("enter")
 	reviewed := afterLine.(model)
 	if reviewed.currentView != viewCrossSwapConfirm || reviewed.crossSwapOffer.SwapID != "abc123" ||
-		reviewed.crossSwapOffer.XFGTimeoutHeight != 500 || reviewed.crossSwapOffer.CTRTimeoutBlock != 9000 {
+		reviewed.crossSwapOffer.XFGTimeoutHeight != 500 || reviewed.crossSwapOffer.CTRDeadline != 9000 {
 		t.Fatalf("view %v offer %+v", reviewed.currentView, reviewed.crossSwapOffer)
 	}
 }

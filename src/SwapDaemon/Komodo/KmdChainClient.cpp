@@ -83,7 +83,7 @@ ChainClientResult KmdChainClient::lock(const SwapParams& params) {
       m_wif,
       recipientKey,
       hashHex,
-      static_cast<uint32_t>(params.ctrTimeoutBlock),
+      static_cast<uint32_t>(params.ctrDeadline),
       params.ctrAmount64(),
       lockTxId,
       redeemScriptHex);
@@ -316,7 +316,7 @@ ChainClientResult KmdChainClient::refund(const SwapParams& params) {
 
     auto redeemScript = KmdHtlcScript::hexToBytes(params.chainState);
 
-    uint32_t nLocktime = static_cast<uint32_t>(params.ctrTimeoutBlock);
+    uint32_t nLocktime = static_cast<uint32_t>(params.ctrDeadline);
 
     uint8_t addrVersion = 0;
     std::vector<uint8_t> pubKeyHash;
@@ -353,7 +353,7 @@ ChainClientResult KmdChainClient::refund(const SwapParams& params) {
       m_wif,
       params.ctrLockTxId, 0, params.ctrAmount64(),
       params.chainState,
-      static_cast<uint32_t>(params.ctrTimeoutBlock),
+      static_cast<uint32_t>(params.ctrDeadline),
       params.ctrAddress,
       refundTxId);
   if (!ok) return ChainClientResult::fail("KMD refundHtlc failed");

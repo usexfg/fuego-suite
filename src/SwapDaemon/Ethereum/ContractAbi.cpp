@@ -193,7 +193,7 @@ std::string encodeGetContract(const std::string& contractId) {
 }
 
 std::string encodeLockPoint(const std::string& recipientAddr, const std::string& pointAddr,
-                            uint64_t timeoutBlock) {
+                            uint64_t deadline) {
   // lock(address,address,uint256) (PointTimelock)
   std::string selector = functionSelector("lock(address,address,uint256)");
   std::string sel = selector.substr(2);
@@ -201,14 +201,14 @@ std::string encodeLockPoint(const std::string& recipientAddr, const std::string&
   std::string encoded = "0x" + sel
     + padAddress(recipientAddr)
     + padAddress(pointAddr)
-    + encodeUint256(timeoutBlock);
+    + encodeUint256(deadline);
 
   return encoded;
 }
 
 bool decodeGetContractPoint(const std::string& hexData, PointContractInfo& info) {
   // PointTimelock.getContract returns 8 values, each 32 bytes = 512 hex chars:
-  //   [0] address sender        [4] uint256 timeoutBlock
+  //   [0] address sender        [4] uint256 deadline
   //   [1] address recipient     [5] bool claimed
   //   [2] uint256 amount        [6] bool refunded
   //   [3] address pointAddress  [7] bytes32 secret (canonical BE scalar)
@@ -233,7 +233,7 @@ bool decodeGetContractPoint(const std::string& hexData, PointContractInfo& info)
   info.amount       = hexChunkToAtomicAmount(chunks[2]);
   info.pointAddress = hexChunkToAddress(chunks[3]);
   const AtomicAmount timeout = hexChunkToAtomicAmount(chunks[4]);
-  if (!atomicAmountToUint64(timeout, info.timeoutBlock)) return false;
+  if (!atomicAmountToUint64(timeout, info.deadline)) return false;
   info.claimed      = hexChunkToBool(chunks[5]);
   info.refunded     = hexChunkToBool(chunks[6]);
   info.secret       = hexChunkToHash(chunks[7]);

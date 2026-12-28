@@ -149,7 +149,7 @@ Common::JsonValue buildPublicSwapRecord(SwapDaemon& daemon,
   record.insert("updatedAt", static_cast<int64_t>(stateMachine.updatedAt()));
   record.insert("recordVersion", static_cast<int64_t>(stateMachine.recordVersion()));
   record.insert("xfgTimeoutHeight", static_cast<int64_t>(params.xfgTimeoutHeight));
-  record.insert("ctrTimeoutBlock", static_cast<int64_t>(params.ctrTimeoutBlock));
+  record.insert("ctrDeadline", static_cast<int64_t>(params.ctrDeadline));
   record.insert("requiredConfirmations",
                 static_cast<int64_t>(params.requiredConfirmations ? params.requiredConfirmations : 6));
   record.insert("ctrLockTxId", params.ctrLockTxId);
@@ -464,7 +464,7 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
     std::memset(&swapParams.hashLock, 0, sizeof(swapParams.hashLock));
     std::memset(&swapParams.preimage, 0, sizeof(swapParams.preimage));
     swapParams.xfgTimeoutHeight = 0;
-    swapParams.ctrTimeoutBlock = 0;
+    swapParams.ctrDeadline = 0;
     swapParams.escrowOutputIndex = 0;
     swapParams.htlcOutputIndex = 0;
 
@@ -534,19 +534,19 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
 
     if (!afkMode) {
       uint64_t xfgTimeout = 0;
-      uint64_t ctrTimeout = 0;
+      uint64_t ctrDeadline = 0;
       if (root.contains("xfg_timeout_height") && (!parseUint64Param(root("xfg_timeout_height"), xfgTimeout) ||
                                                   xfgTimeout > std::numeric_limits<uint32_t>::max())) {
         return rpcError(-32602, "xfg_timeout_height must be a block height");
       }
-      if (root.contains("ctr_timeout_block") && !parseUint64Param(root("ctr_timeout_block"), ctrTimeout)) {
-        return rpcError(-32602, "ctr_timeout_block must be a block number");
+      if (root.contains("ctr_deadline") && !parseUint64Param(root("ctr_deadline"), ctrDeadline)) {
+        return rpcError(-32602, "ctr_deadline must be a block number");
       }
-      if (role == SwapRole::ALICE && (xfgTimeout == 0 || ctrTimeout == 0)) {
-        return rpcError(-32602, "alice needs the seller's xfg_timeout_height and ctr_timeout_block");
+      if (role == SwapRole::ALICE && (xfgTimeout == 0 || ctrDeadline == 0)) {
+        return rpcError(-32602, "alice needs the seller's xfg_timeout_height and ctr_deadline");
       }
       swapParams.xfgTimeoutHeight = static_cast<uint32_t>(xfgTimeout);
-      swapParams.ctrTimeoutBlock = ctrTimeout;
+      swapParams.ctrDeadline = ctrDeadline;
     }
 
     if (!m_daemon.initiate(swapParams)) {
@@ -570,7 +570,7 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
     oss << R"({"swap_id": ")" << swapParams.swapId
         << R"(", "our_swap_pubkey": ")" << Common::podToHex(swapParams.ourSwapPubKey)
         << R"(", "xfg_timeout_height": )" << swapParams.xfgTimeoutHeight
-        << R"(, "ctr_timeout_block": )" << swapParams.ctrTimeoutBlock << "}";
+        << R"(, "ctr_deadline": )" << swapParams.ctrDeadline << "}";
     return oss.str();
   } catch (const std::exception& e) {
     return rpcError(-32602, std::string("Parameter error: ") + e.what());

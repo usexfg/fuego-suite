@@ -111,7 +111,7 @@ struct PointSwap {
   Crypto::SecretKey secret{};
 };
 
-static PointSwap newPointSwap(const std::string& bobAddress, uint64_t timeoutBlock) {
+static PointSwap newPointSwap(const std::string& bobAddress, uint64_t deadline) {
   PointSwap swap;
   Crypto::cross_dleq_generate_scalar(swap.secret);
   Crypto::SecpPubKey secpPoint;
@@ -120,7 +120,7 @@ static PointSwap newPointSwap(const std::string& bobAddress, uint64_t timeoutBlo
     side->pair = SwapPair::ETH;
     side->ctrAmount = AtomicAmount(ONE_ETHER);
     side->ctrAddress = bobAddress;
-    side->ctrTimeoutBlock = timeoutBlock;
+    side->ctrDeadline = deadline;
     side->requiredConfirmations = 6;
     side->lockType = SwapLockType::PTLC;
     side->secpPubHex = Crypto::secpPubKeyToHex(secpPoint);
@@ -142,7 +142,7 @@ static void testPointLockHappyPath(AnvilNode& node, EthChainClient& alice, EthCh
   swap.alice.ctrLockTxId = swap.bob.ctrLockTxId = locked.txId;
   const ChainClientResult verified = bob.verifyLock(swap.bob);
   check(verified.success, "point lock: Bob verifies the lock (" + verified.error + ")");
-  PointSwap other = newPointSwap(bobAddress, swap.bob.ctrTimeoutBlock);
+  PointSwap other = newPointSwap(bobAddress, swap.bob.ctrDeadline);
   SwapParams otherPoint = swap.bob;
   otherPoint.secpPubHex = other.bob.secpPubHex;
   check(!bob.verifyLock(otherPoint).success, "point lock: a lock to another point is refused");

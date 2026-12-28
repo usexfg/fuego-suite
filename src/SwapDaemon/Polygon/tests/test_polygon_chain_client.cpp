@@ -32,7 +32,7 @@ static void test_lock_error_contains_chain_name() {
   SwapParams params;
   params.ctrAddress = "0x0000000000000000000000000000000000000002";
   memset(&params.adaptorPoint, 0xAB, sizeof(params.adaptorPoint));
-  params.ctrTimeoutBlock = 100000;
+  params.ctrDeadline = 100000;
   params.ctrAmount = 1000000;
 
   auto result = client.lock(params);

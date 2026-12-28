@@ -505,7 +505,7 @@ static void test_kmd_spv_claim_success() {
   params.ctrAmount = 100000;
   params.chainState = chainStateHex;
   params.ctrAddress = destAddr;
-  params.ctrTimeoutBlock = timeoutBlock;
+  params.ctrDeadline = timeoutBlock;
 
   // SPV claim → should sign locally and broadcast via mock
   auto result = client.claim(params);
@@ -567,7 +567,7 @@ static void test_kmd_spv_claim_then_extract_secret() {
   params.ctrAmount = 100000;
   params.chainState = chainStateHex;
   params.ctrAddress = destAddr;
-  params.ctrTimeoutBlock = timeoutBlock;
+  params.ctrDeadline = timeoutBlock;
 
   // Step 1: SPV claim → signs + broadcasts via mock
   auto claimResult = client.claim(params);

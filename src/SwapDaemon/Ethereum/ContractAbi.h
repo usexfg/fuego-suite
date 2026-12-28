@@ -26,7 +26,7 @@ namespace EthAbi {
 std::string functionSelector(const std::string& signature);
 
 // ABI-encode parameters for lock(address,address,uint256) (PointTimelock)
-std::string encodeLockPoint(const std::string& recipientAddr, const std::string& pointAddr, uint64_t timeoutBlock);
+std::string encodeLockPoint(const std::string& recipientAddr, const std::string& pointAddr, uint64_t deadline);
 
 // ABI-encode parameters for claim(bytes32,bytes32)
 std::string encodeClaim(const std::string& contractId, const Crypto::Hash& preimage);
@@ -43,7 +43,7 @@ struct PointContractInfo {
   std::string recipient;
   AtomicAmount amount;
   std::string pointAddress;
-  uint64_t timeoutBlock;
+  uint64_t deadline;
   bool claimed;
   bool refunded;
   Crypto::Hash secret;   // canonical BIG-endian scalar as revealed on-chain

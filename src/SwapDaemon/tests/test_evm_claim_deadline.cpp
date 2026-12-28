@@ -52,7 +52,7 @@ static const char* const REGISTRY = CANONICAL_PTLC_REGISTRY_ADDRESS;
 static const char* const RECIPIENT = "0x00000000000000000000000000000000000000aa";
 static const uint64_t AMOUNT = 1000000;
 
-// A node whose PointTimelock lock times out at `timeoutBlock`.
+// A node whose PointTimelock lock times out at `deadline`.
 class ScriptedEvmNode {
 public:
   ScriptedEvmNode() {
@@ -83,7 +83,7 @@ public:
   std::string url() const { return "http://127.0.0.1:" + std::to_string(m_port); }
 
   std::atomic<uint64_t> tip{1000000};
-  std::atomic<uint64_t> timeoutBlock{0};
+  std::atomic<uint64_t> deadline{0};
   std::atomic<bool> claimed{false};
   std::atomic<bool> refunded{false};
   std::atomic<bool> silent{false};
@@ -100,7 +100,7 @@ private:
   }
   std::string contract() const {
     return addressWord("0x00000000000000000000000000000000000000bb") + addressWord(RECIPIENT) + word(AMOUNT) +
-           addressWord(ScriptedEvm::GENERATOR_ADDRESS) + word(timeoutBlock.load()) + word(claimed.load() ? 1 : 0) +
+           addressWord(ScriptedEvm::GENERATOR_ADDRESS) + word(deadline.load()) + word(claimed.load() ? 1 : 0) +
            word(refunded.load() ? 1 : 0) + std::string(64, '0');
   }
 
@@ -128,12 +128,12 @@ int main() {
   ScriptedEvm::usePointLock(params);
 
   const uint64_t runway = claimRunwayBlocks(SwapPair::ETH);
-  node.timeoutBlock = node.tip + runway;
+  node.deadline = node.tip + runway;
   check(bob.claimDeadlineError(params).empty(), "a lock with exactly the claim runway left may be claimed");
   node.tip = node.tip + 1;
   const std::string late = bob.claimDeadlineError(params);
   check(late.find("claim runway") != std::string::npos, "one block inside the runway, t is not published (" + late + ")");
-  node.timeoutBlock = node.tip + runway + 100;
+  node.deadline = node.tip + runway + 100;
   node.claimed = true;
   check(!bob.claimDeadlineError(params).empty(), "a lock that is no longer open is not claimed");
   node.claimed = false;

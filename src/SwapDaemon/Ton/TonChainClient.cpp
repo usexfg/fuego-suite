@@ -38,7 +38,7 @@ ChainClientResult TonChainClient::lock(const SwapParams& params) {
 
   std::string lockRef, err;
   bool ok = m_rpc->lockHtlc(m_walletKeyHex, params.ctrAddress, hashHex,
-                            params.ctrTimeoutBlock, params.ctrAmount64(), lockRef, err);
+                            params.ctrDeadline, params.ctrAmount64(), lockRef, err);
   if (!ok) return ChainClientResult::fail(err.empty() ? "TON lock failed" : err);
   return ChainClientResult::ok(lockRef);
 }

@@ -1076,7 +1076,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
       return false;
     }
 
-    if (params.ctrTimeoutBlock == 0) {
+    if (params.ctrDeadline == 0) {
       // Caller didn't specify a CTR timeout — auto-derive a safe one.
       // Start with 50% of the XFG window using the slow timing bound, then
       // raise it if needed to preserve a full claim runway at the fast bound.
@@ -1084,7 +1084,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
       // satisfy both sides of the invariant.
       if (!ctrHeightOk) {
         m_logger(Logging::ERROR)
-          << "ctrTimeoutBlock not set and counterparty chain height unavailable — cannot auto-derive";
+          << "ctrDeadline not set and counterparty chain height unavailable — cannot auto-derive";
         return false;
       }
       const uint64_t xfgBlocks =
@@ -1094,9 +1094,9 @@ bool SwapDaemon::initiate(SwapParams& params) {
         m_logger(Logging::ERROR) << "Counterparty timeout height overflow";
         return false;
       }
-      params.ctrTimeoutBlock = ctrCurrentHeight + ctrBlocks;
+      params.ctrDeadline = ctrCurrentHeight + ctrBlocks;
       m_logger(Logging::INFO)
-        << "Auto-derived ctrTimeoutBlock=" << params.ctrTimeoutBlock
+        << "Auto-derived ctrDeadline=" << params.ctrDeadline
         << " (" << ctrBlocks << " " << swapPairToString(params.pair)
         << " blocks; timing bounds " << minCtrBlockMs << "-"
         << maxCtrBlockMs << " ms/block)";
@@ -1109,14 +1109,14 @@ bool SwapDaemon::initiate(SwapParams& params) {
       return false;
     }
     if (ctrCurrentHeight > maxUint64 - minimumCtrBlocks ||
-        params.ctrTimeoutBlock < ctrCurrentHeight + minimumCtrBlocks) {
+        params.ctrDeadline < ctrCurrentHeight + minimumCtrBlocks) {
       m_logger(Logging::ERROR)
         << "Counterparty timeout leaves less than the required confirmations plus 1h claim runway";
       return false;
     }
     const std::string timing =
         noteTimelockRefusal(params.pair, params.requiredConfirmations, currentHeight, params.xfgTimeoutHeight,
-                            ctrCurrentHeight, params.ctrTimeoutBlock);
+                            ctrCurrentHeight, params.ctrDeadline);
     if (!timing.empty()) {
       m_logger(Logging::ERROR) << "Cannot initiate new swap for " << swapPairToString(params.pair) << ": " << timing;
       return false;
@@ -1239,7 +1239,7 @@ bool SwapDaemon::initiate(SwapParams& params) {
   m_logger(Logging::INFO) << "  Timeout height: " << params.xfgTimeoutHeight;
   if (params.role == SwapRole::BOB)
     m_logger(Logging::INFO) << "  Give the buyer this line: " << params.swapId << " " << params.xfgTimeoutHeight
-                            << " " << params.ctrTimeoutBlock;
+                            << " " << params.ctrDeadline;
   m_logger(Logging::INFO) << "  Our swap pubkey (give to peer as expected_peer_pubkey): "
     << Common::podToHex(params.ourSwapPubKey);
   m_logger(Logging::INFO) << "  Share this swap ID with your counterparty: " << params.swapId;
@@ -1381,8 +1381,8 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
 
   // Timelock ordering check
   {
-    if (params.ctrTimeoutBlock == 0) {
-      const std::string msg = "ctrTimeoutBlock not set in offer — cannot verify timelock ordering";
+    if (params.ctrDeadline == 0) {
+      const std::string msg = "ctrDeadline not set in offer — cannot verify timelock ordering";
       m_logger(Logging::ERROR) << msg;
       return {false, msg};
     }
@@ -1396,7 +1396,7 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     std::string msg = notePairRefusal(params.pair, params.requiredConfirmations ? params.requiredConfirmations : 6);
     if (msg.empty())
       msg = noteTimelockRefusal(params.pair, params.requiredConfirmations, currentHeight, params.xfgTimeoutHeight,
-                                ctrCurrentHeight, params.ctrTimeoutBlock);
+                                ctrCurrentHeight, params.ctrDeadline);
     if (!msg.empty()) {
       m_logger(Logging::ERROR) << msg;
       return {false, msg};
@@ -1491,7 +1491,7 @@ bool SwapDaemon::checkTimeouts() {
     // Alice's counterparty lock expires before the XFG escrow. Check its own
     // chain height so she can recover that lock without waiting for XFG time.
     SwapState current = sm.currentState();
-    if (params.role == SwapRole::ALICE && params.ctrTimeoutBlock > 0 &&
+    if (params.role == SwapRole::ALICE && params.ctrDeadline > 0 &&
         !params.ctrLockTxId.empty() &&
         (!params.adaptorSecretReceived || params.ctrRefundSubmitted) &&
         (current == SwapState::ADAPTOR_CTR_LOCKED ||
@@ -1500,7 +1500,7 @@ bool SwapDaemon::checkTimeouts() {
       auto* client = m_chainRegistry.getClient(params.pair);
       uint64_t ctrHeight = 0;
       if (client && client->getCurrentHeight(ctrHeight) &&
-          ctrHeight >= params.ctrTimeoutBlock) {
+          ctrHeight >= params.ctrDeadline) {
         refund(swapId);
         anyExpired = true;
         continue;
@@ -2769,7 +2769,7 @@ void SwapDaemon::showSwap(const std::string& swapId) {
   }
 
   std::cout << "  XFG timeout:      height " << p.xfgTimeoutHeight << std::endl;
-  std::cout << "  CTR timeout:      slot/block " << p.ctrTimeoutBlock << std::endl;
+  std::cout << "  CTR timeout:      slot/block " << p.ctrDeadline << std::endl;
 
   if (!p.ctrLockTxId.empty()) {
     std::cout << "  CTR lock tx:      " << p.ctrLockTxId << std::endl;
@@ -2970,7 +2970,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
 
   // Alice alone can refund the counterparty lock she funded. Its chain height
   // governs the refund; the XFG deadline is later by the safety margin.
-  if (params.ctrLockTxId.empty() || params.ctrTimeoutBlock == 0) {
+  if (params.ctrLockTxId.empty() || params.ctrDeadline == 0) {
     m_logger(Logging::ERROR) << "  No counterparty lock or refund deadline recorded";
     return false;
   }
@@ -3015,7 +3015,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     return true;
   };
   uint64_t ctrHeight = 0;
-  if (!client->getCurrentHeight(ctrHeight) || ctrHeight < params.ctrTimeoutBlock) {
+  if (!client->getCurrentHeight(ctrHeight) || ctrHeight < params.ctrDeadline) {
     m_logger(Logging::INFO) << "  Counterparty refund deadline not yet verified";
     return false;
   }
@@ -3031,8 +3031,8 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     return settleRefund();
   }
   const bool retryDue = onChain == LockRefund::NOT_REFUNDED &&
-      ctrHeight >= params.ctrRefundAttemptHeight &&
-      ctrHeight - params.ctrRefundAttemptHeight >= claimRunwayBlocks(params.pair);
+      ctrHeight >= params.ctrRefundAttemptedAt &&
+      ctrHeight - params.ctrRefundAttemptedAt >= claimRunwayBlocks(params.pair);
   if (params.ctrRefundSubmitted) {
     ChainClientResult status;
     client->getTransactionDetails(params.ctrRefundTxId, status);
@@ -3058,7 +3058,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     }
   }
   params.ctrRefundSubmitted = false;
-  params.ctrRefundAttemptHeight = ctrHeight;
+  params.ctrRefundAttemptedAt = ctrHeight;
   params.ctrRefundAttempted = true;
   if (!m_db.saveSwap(sm)) {
     m_logger(Logging::ERROR) << "  Could not persist counterparty refund intent";

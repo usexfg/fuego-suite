@@ -63,11 +63,11 @@ bool lockerTerms(const SwapParams& params, const std::vector<uint8_t>& aliceKey,
     error = "no signing key";
     return false;
   }
-  if (params.ctrTimeoutBlock == 0 || params.ctrTimeoutBlock > std::numeric_limits<uint32_t>::max()) {
+  if (params.ctrDeadline == 0 || params.ctrDeadline > std::numeric_limits<uint32_t>::max()) {
     error = "timeout height out of range";
     return false;
   }
-  terms.timeoutBlock = static_cast<uint32_t>(params.ctrTimeoutBlock);
+  terms.timeoutBlock = static_cast<uint32_t>(params.ctrDeadline);
   return true;
 }
 

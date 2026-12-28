@@ -119,7 +119,7 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
       return ChainClientResult::fail(m_chainName + " lock: point-address derivation failed");
     std::string contractId;
     if (!m_rpc->lockPoint(m_address, params.ctrAddress, pointAddress,
-                          params.ctrTimeoutBlock, params.ctrAmount, contractId))
+                          params.ctrDeadline, params.ctrAmount, contractId))
       return ChainClientResult::fail(m_chainName + " lockPoint failed");
     return ChainClientResult::ok(contractId);
   } catch (const std::runtime_error& e) {
@@ -130,8 +130,8 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
 }
 
 // True when the lock is open on chain with exactly the agreed amount,
-// recipient and point and a timeout no earlier than minTimeoutBlock.
-bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minTimeoutBlock, std::string& error) {
+// recipient and point and a timeout no earlier than minDeadline.
+bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error) {
   if (!ptlcNegotiated(params)) {
     error = m_chainName + HASH_LOCK_REFUSAL;
     return false;
@@ -148,7 +148,7 @@ bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minTimeout
   const std::string expectedPointAddress =
       EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
   if (m_rpc->verifyPointLock(params.ctrLockTxId, params.ctrAmount, params.ctrAddress,
-                             expectedPointAddress, minTimeoutBlock))
+                             expectedPointAddress, minDeadline))
     return true;
   error = "lock not verified (amount/recipient/point/timeout)";
   return false;
@@ -156,7 +156,7 @@ bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minTimeout
 
 // The earliest timeout a lock may have for this tip plus `blocks`; false on a
 // missing tip or an overflowing bound.
-bool EthChainClient::timeoutFloor(uint64_t blocks, uint64_t& floor, std::string& error) {
+bool EthChainClient::deadlineFloor(uint64_t blocks, uint64_t& floor, std::string& error) {
   uint64_t tip = 0;
   if (!m_rpc || !m_rpc->getBlockNumber(tip)) {
     error = "chain tip unavailable for timeout safety check";
@@ -172,7 +172,7 @@ bool EthChainClient::timeoutFloor(uint64_t blocks, uint64_t& floor, std::string&
 
 ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {
   std::string error;
-  if (!lockOpenUntil(params, params.ctrTimeoutBlock, error))
+  if (!lockOpenUntil(params, params.ctrDeadline, error))
     return ChainClientResult::fail(m_chainName + " " + error);
   return ChainClientResult::ok(params.ctrLockTxId);
 }
@@ -184,21 +184,21 @@ ChainClientResult EthChainClient::verifyLock(const SwapParams& params) {
   // interval. A lock whose remaining runway cannot be measured fails closed.
   const uint64_t conf = params.requiredConfirmations ? params.requiredConfirmations : 6;
   uint64_t window = 0;
-  uint64_t minTimeoutBlock = 0;
+  uint64_t minDeadline = 0;
   std::string error;
   if (!minimumCounterpartyWindowBlocks(params.pair, conf, window) ||
-      !timeoutFloor(window, minTimeoutBlock, error) || !lockOpenUntil(params, minTimeoutBlock, error))
+      !deadlineFloor(window, minDeadline, error) || !lockOpenUntil(params, minDeadline, error))
     return ChainClientResult::fail(m_chainName + " verifyLock: " +
                                    (error.empty() ? std::string("invalid catalog block-time bound") : error));
   return ChainClientResult::ok(params.ctrLockTxId);
 }
 
 std::string EthChainClient::claimDeadlineError(const SwapParams& params) {
-  uint64_t minTimeoutBlock = 0;
+  uint64_t minDeadline = 0;
   std::string error;
-  if (!timeoutFloor(claimRunwayBlocks(params.pair), minTimeoutBlock, error))
+  if (!deadlineFloor(claimRunwayBlocks(params.pair), minDeadline, error))
     return m_chainName + " claim check: " + error;
-  if (!lockOpenUntil(params, minTimeoutBlock, error))
+  if (!lockOpenUntil(params, minDeadline, error))
     return m_chainName + " claim check: the lock is no longer open with a timeout beyond the " +
            std::to_string(claimRunwayBlocks(params.pair)) + "-block claim runway (" + error +
            "); publishing t now could let the locker refund and claim";

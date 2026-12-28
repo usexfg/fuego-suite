@@ -65,7 +65,7 @@ static void testTimelock() {
   CHECK(!timelockOrderingOk(SwapPair::ETH, 100, 100, 50, 100, 0),
         "rejects xfgTimeout <= xfgCurrent");
   CHECK(!timelockOrderingOk(SwapPair::ETH, 100, 200, 50, 50, 0),
-        "rejects ctrTimeout <= ctrCurrent");
+        "rejects ctrDeadline <= ctrCurrent");
 
   // Healthy SOL: XFG 100 blocks (~13.3h) vs SOL 10000 slots (~1.1h) + 1h margin
   CHECK(timelockOrderingOk(SwapPair::SOL, 1000, 1100, 10000, 20000, 3600),

@@ -155,7 +155,7 @@ static Swap newSwap(const Node& node, IChainClient& bob, uint64_t amount, uint64
   for (SwapParams* side : {&swap.alice, &swap.bob}) {
     side->pair = node.pair();
     side->ctrAmount = amount;
-    side->ctrTimeoutBlock = timeoutBlock;
+    side->ctrDeadline = timeoutBlock;
     side->requiredConfirmations = 6;
     side->lockType = SwapLockType::PTLC_HTLC_BRIDGE;
     std::memcpy(&side->hashLock, hashLock.data(), 32);
@@ -261,7 +261,7 @@ static void testRefundAfterTimeout(const Node& node, IChainClient& alice, IChain
         prefix + "Bob never publishes t once Alice's refund is within the claim runway");
   check(!alice.refund(swap.alice).success, prefix + "refund before the timeout refused");
 
-  node.mine(static_cast<int>(swap.alice.ctrTimeoutBlock - node.tip()));
+  node.mine(static_cast<int>(swap.alice.ctrDeadline - node.tip()));
   const ChainClientResult refunded = alice.refund(swap.alice);
   check(refunded.success, prefix + "refund at the timeout (" + refunded.error + ")");
   if (!refunded.success) return;
@@ -290,7 +290,7 @@ static PointSwap newPointSwap(const Node& node, IChainClient& bob, uint64_t amou
   for (SwapParams* side : {&swap.alice, &swap.bob}) {
     side->pair = node.pair();
     side->ctrAmount = amount;
-    side->ctrTimeoutBlock = timeoutBlock;
+    side->ctrDeadline = timeoutBlock;
     side->requiredConfirmations = 6;
     side->lockType = SwapLockType::PTLC;
     side->secpPubHex = Crypto::secpPubKeyToHex(adaptorPoint);
@@ -372,7 +372,7 @@ static void testPointLockHappyPath(const Node& node, IChainClient& alice, IChain
   check(verified.success, prefix + "Bob verifies the lock and Alice's pre-signature (" + verified.error + ")");
   check(!alice.verifyLock(swap.bob).success, prefix + "a lock not paying the verifier's key is refused");
 
-  PointSwap other = newPointSwap(node, bob, 40000000, swap.bob.ctrTimeoutBlock);
+  PointSwap other = newPointSwap(node, bob, 40000000, swap.bob.ctrDeadline);
   SwapParams otherPoint = swap.bob;
   otherPoint.secpPubHex = other.bob.secpPubHex;
   check(!bob.verifyLock(otherPoint).success, prefix + "a pre-signature to another point is refused");
@@ -412,7 +412,7 @@ static void testPointLockRefund(const Node& node, IChainClient& alice, IChainCli
   const ChainClientResult lateClaim = bob.claim(swap.bob);
   check(!lateClaim.success && lateClaim.nothingSent, prefix + "Bob never publishes t inside the claim runway");
   check(!alice.refund(swap.alice).success, prefix + "refund before the timeout refused");
-  node.mine(static_cast<int>(swap.alice.ctrTimeoutBlock - node.tip()));
+  node.mine(static_cast<int>(swap.alice.ctrDeadline - node.tip()));
   const ChainClientResult refunded = alice.refund(swap.alice);
   check(refunded.success, prefix + "refund through the timeout leaf (" + refunded.error + ")");
   if (!refunded.success) return;

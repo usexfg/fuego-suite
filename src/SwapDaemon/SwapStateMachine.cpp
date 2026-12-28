@@ -131,7 +131,7 @@ SwapStateMachine::SwapStateMachine()
   m_params.xfgAmount = 0;
   m_params.ctrAmount = 0;
   m_params.xfgTimeoutHeight = 0;
-  m_params.ctrTimeoutBlock = 0;
+  m_params.ctrDeadline = 0;
   m_params.escrowOutputIndex = 0;
   m_params.htlcOutputIndex = 0;
 }
@@ -418,7 +418,7 @@ std::string SwapStateMachine::serialize() const {
   root.insert("peerXmrKeysReceived", static_cast<int64_t>(m_params.peerXmrKeysReceived ? 1 : 0));
   root.insert("peerXmrShareReceived", static_cast<int64_t>(m_params.peerXmrShareReceived ? 1 : 0));
   root.insert("xmrShareSent", static_cast<int64_t>(m_params.xmrShareSent ? 1 : 0));
-  root.insert("ctrTimeoutBlock", static_cast<int64_t>(m_params.ctrTimeoutBlock));
+  root.insert("ctrDeadline", static_cast<int64_t>(m_params.ctrDeadline));
 
   root.insert("ctrLockTxId", m_params.ctrLockTxId);
   root.insert("ctrLockVout", static_cast<int64_t>(m_params.ctrLockVout));
@@ -429,7 +429,7 @@ std::string SwapStateMachine::serialize() const {
   root.insert("ctrRefundSubmitted", static_cast<int64_t>(m_params.ctrRefundSubmitted ? 1 : 0));
   root.insert("ctrRefundTxId", m_params.ctrRefundTxId);
   root.insert("ctrRefundOnChain", static_cast<int64_t>(m_params.ctrRefundOnChain ? 1 : 0));
-  root.insert("ctrRefundAttemptHeight", static_cast<int64_t>(m_params.ctrRefundAttemptHeight));
+  root.insert("ctrRefundAttemptedAt", static_cast<int64_t>(m_params.ctrRefundAttemptedAt));
   root.insert("ctrRefundSlot", m_params.ctrRefundSlot);
   root.insert("escrowRefundBroadcast", static_cast<int64_t>(m_params.escrowRefundBroadcast ? 1 : 0));
   root.insert("escrowRefundTxHex", m_params.escrowRefundTxHex);
@@ -656,7 +656,7 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
     params.peerXmrShareReceived = root("peerXmrShareReceived").getInteger() != 0;
   if (root.contains("xmrShareSent"))
     params.xmrShareSent = root("xmrShareSent").getInteger() != 0;
-  params.ctrTimeoutBlock = static_cast<uint64_t>(root("ctrTimeoutBlock").getInteger());
+  params.ctrDeadline = static_cast<uint64_t>(root("ctrDeadline").getInteger());
 
   params.ctrLockTxId = root("ctrLockTxId").getString();
   if (root.contains("ctrLockVout"))
@@ -677,8 +677,8 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   if (root.contains("ctrRefundOnChain"))
     params.ctrRefundOnChain = root("ctrRefundOnChain").getInteger() != 0;
   if (root.contains("ctrRefundSlot")) params.ctrRefundSlot = root("ctrRefundSlot").getString();
-  if (root.contains("ctrRefundAttemptHeight"))
-    params.ctrRefundAttemptHeight = static_cast<uint64_t>(root("ctrRefundAttemptHeight").getInteger());
+  if (root.contains("ctrRefundAttemptedAt"))
+    params.ctrRefundAttemptedAt = static_cast<uint64_t>(root("ctrRefundAttemptedAt").getInteger());
   if (root.contains("escrowRefundBroadcast"))
     params.escrowRefundBroadcast = root("escrowRefundBroadcast").getInteger() != 0;
   if (root.contains("escrowRefundTxHex"))

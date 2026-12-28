@@ -112,7 +112,7 @@ public:
     ScriptedChain::Lock lock;
     lock.amount = params.ctrAmount;
     lock.hashLock = params.hashLock;
-    lock.timeout = params.ctrTimeoutBlock;
+    lock.timeout = params.ctrDeadline;
     m_chain.locks[reference(params)] = lock;
     if (m_chain.afterLock) m_chain.afterLock(params.swapId);
     if (m_chain.loseLockAnswer) return ChainClientResult::fail("the answer was lost");
@@ -137,7 +137,7 @@ public:
     ChainAccess access(m_chain);
     const auto found = m_chain.locks.find(params.ctrLockTxId);
     if (m_chain.unreadable || params.ctrLockTxId != reference(params) || found == m_chain.locks.end() ||
-        found->second.amount != params.ctrAmount || found->second.timeout != params.ctrTimeoutBlock ||
+        found->second.amount != params.ctrAmount || found->second.timeout != params.ctrDeadline ||
         std::memcmp(&found->second.hashLock, &params.hashLock, sizeof(Crypto::Hash)) != 0)
       return ChainClientResult::fail("no matching lock");
     return ChainClientResult::ok(params.ctrLockTxId);

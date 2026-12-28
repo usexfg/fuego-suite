@@ -96,7 +96,7 @@ ChainClientResult SolChainClient::lock(const SwapParams& params) {
       m_keypairBase58,
       params.ctrAddress,
       hashHex,
-      params.ctrTimeoutBlock,
+      params.ctrDeadline,
       params.ctrAmount64(),
       solResult);
   if (!ok || !solResult.confirmed)
@@ -127,7 +127,7 @@ ChainClientResult SolChainClient::lockPtlc(const SwapParams& params) {
       m_keypairBase58,
       params.ctrAddress,
       ptHex,
-      params.ctrTimeoutBlock,
+      params.ctrDeadline,
       params.ctrAmount64(),
       solResult);
   if (!ok || !solResult.confirmed)
@@ -187,7 +187,7 @@ std::string SolChainClient::openPointEscrowFor(const SwapParams& params, const s
   const bool ours = !escrow.empty() && m_rpc->getHtlcState(escrow, info) && info.lockType == 1 &&
                     !info.claimed && !info.refunded && isAccount(info.sender, ownAddress) &&
                     isAccount(info.recipient, params.ctrAddress) && lowerHex(info.ptlcPoint) == lowerHex(pointHex) &&
-                    info.timeoutSlot == params.ctrTimeoutBlock && info.amount == params.ctrAmount64();
+                    info.timeoutSlot == params.ctrDeadline && info.amount == params.ctrAmount64();
   return ours ? escrow : std::string();
 }
 
@@ -226,7 +226,7 @@ ChainClientResult SolChainClient::verifyPointLock(const SwapParams& params) {
     return ChainClientResult::fail("SOL verifyLock: the escrow is not locked to this swap's adaptor point");
   if (!isAccount(info.recipient, params.ctrAddress))
     return ChainClientResult::fail("SOL verifyLock: the escrow does not pay our claim address");
-  if (params.ctrTimeoutBlock > 0 && info.timeoutSlot != params.ctrTimeoutBlock)
+  if (params.ctrDeadline > 0 && info.timeoutSlot != params.ctrDeadline)
     return ChainClientResult::fail("SOL verifyLock: timeout_slot mismatch");
   if (!escrowOpenThroughRunway(info, params, error)) return ChainClientResult::fail("SOL verifyLock: " + error);
   return ChainClientResult::ok(params.ctrLockTxId);
@@ -265,8 +265,8 @@ ChainClientResult SolChainClient::verifyLock(const SwapParams& params) {
   if (lowerHex(info.hashLock) != lowerHex(expectedHash))
     return ChainClientResult::fail("SOL verifyLock: hash_lock mismatch");
 
-  if (params.ctrTimeoutBlock > 0 && info.timeoutSlot != 0 &&
-      info.timeoutSlot != params.ctrTimeoutBlock) {
+  if (params.ctrDeadline > 0 && info.timeoutSlot != 0 &&
+      info.timeoutSlot != params.ctrDeadline) {
     return ChainClientResult::fail("SOL verifyLock: timeout_slot mismatch");
   }
   if (!params.ctrAddress.empty() && !info.recipient.empty() && !isAccount(info.recipient, params.ctrAddress)) {

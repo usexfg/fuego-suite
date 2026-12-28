@@ -39,7 +39,7 @@ ChainClientResult SiaChainClient::lock(const SwapParams& params) {
 
   // Embed hashlock in memo so counterparties can correlate the lock.
   std::string memo = "xfg-htlc:hashlock:" + hashHex + ":timeout:" +
-                     std::to_string(params.ctrTimeoutBlock);
+                     std::to_string(params.ctrDeadline);
   std::string txid;
   // params.ctrAmount is expected in hastings (10^24 per SC) from UI conversion.
   if (!m_rpc->sendSiacoins(params.ctrAddress, params.ctrAmount64(), memo, txid))
@@ -98,7 +98,7 @@ ChainClientResult SiaChainClient::refund(const SwapParams& params) {
   uint64_t height = 0;
   if (!m_rpc->getBlockHeight(height))
     return ChainClientResult::fail("SIA refund: cannot query height");
-  if (params.ctrTimeoutBlock > 0 && height < params.ctrTimeoutBlock)
+  if (params.ctrDeadline > 0 && height < params.ctrDeadline)
     return ChainClientResult::fail("SIA refund: timeout not reached");
   // With native HTLC unlock, spend lock output to sender. Until then: no-op success
   // if lock was never co-owned; operator recovers via wallet.

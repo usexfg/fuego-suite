@@ -103,7 +103,7 @@ ChainClientResult DcrChainClient::lock(const SwapParams& params) {
 
   auto redeemScript = DcrHtlcScript::createRedeemScript(
       hashLockBytes, recipientPubKey, senderPubKey,
-      static_cast<uint32_t>(params.ctrTimeoutBlock));
+      static_cast<uint32_t>(params.ctrDeadline));
   std::string redeemScriptHex = DcrHtlcScript::bytesToHex(redeemScript);
   auto scriptHash = DcrHtlcScript::hash160(redeemScript);
   std::string htlcAddress = DcrHtlcScript::scriptHashToAddress(scriptHash);
@@ -362,7 +362,7 @@ ChainClientResult DcrChainClient::refund(const SwapParams& params) {
       m_wif,
       params.ctrLockTxId, 0, params.ctrAmount64(),
       params.chainState,
-      static_cast<uint32_t>(params.ctrTimeoutBlock),
+      static_cast<uint32_t>(params.ctrDeadline),
       params.ctrAddress,
       refundTxId);
 

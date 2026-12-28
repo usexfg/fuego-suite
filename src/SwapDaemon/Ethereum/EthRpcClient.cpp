@@ -1036,7 +1036,7 @@ std::string EthRpcClient::computePointContractId(const std::string& sender,
                                                  const std::string& recipient,
                                                  const AtomicAmount& valueWei,
                                                  const std::string& pointAddress,
-                                                 uint64_t timeoutBlock) {
+                                                 uint64_t deadline) {
   auto sendBytes  = hexToBytes(sender);
   auto recvBytes  = hexToBytes(recipient);
   auto pointBytes = hexToBytes(pointAddress);
@@ -1056,7 +1056,7 @@ std::string EthRpcClient::computePointContractId(const std::string& sender,
   {
     std::vector<uint8_t> toBuf(32, 0);
     for (int i = 0; i < 8; ++i)
-      toBuf[31 - i] = static_cast<uint8_t>((timeoutBlock >> (i * 8)) & 0xFF);
+      toBuf[31 - i] = static_cast<uint8_t>((deadline >> (i * 8)) & 0xFF);
     packed.insert(packed.end(), toBuf.begin(), toBuf.end());
   }
 
@@ -1068,7 +1068,7 @@ std::string EthRpcClient::computePointContractId(const std::string& sender,
 bool EthRpcClient::lockPoint(const std::string& fromAddress,
                              const std::string& recipientAddress,
                              const std::string& pointAddress,
-                             uint64_t timeoutBlock,
+                             uint64_t deadline,
                              const AtomicAmount& valueWei,
                              std::string& contractIdHex) {
   if (m_ptlcRegistry.empty()) {
@@ -1076,7 +1076,7 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
                              "(configure setPtlcRegistry() with the deployed PointTimelock address)");
   }
 
-  std::string calldata = EthAbi::encodeLockPoint(recipientAddress, pointAddress, timeoutBlock);
+  std::string calldata = EthAbi::encodeLockPoint(recipientAddress, pointAddress, deadline);
   auto toBytes   = hexToBytes(m_ptlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
 
@@ -1096,7 +1096,7 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
   if (!receipt.success) return false;
 
   contractIdHex = computePointContractId(fromAddress, recipientAddress, valueWei,
-                                        pointAddress, timeoutBlock);
+                                        pointAddress, deadline);
   return !contractIdHex.empty();
 }
 
@@ -1104,7 +1104,7 @@ bool EthRpcClient::verifyPointLock(const std::string& contractIdHex,
                                    const AtomicAmount& expectedWei,
                                    const std::string& expectedRecipient,
                                    const std::string& expectedPointAddress,
-                                   uint64_t minTimeoutBlock) {
+                                   uint64_t minDeadline) {
   if (m_ptlcRegistry.empty()) return false;
 
   std::string calldata = EthAbi::encodeGetContract(contractIdHex);
@@ -1116,7 +1116,7 @@ bool EthRpcClient::verifyPointLock(const std::string& contractIdHex,
   if (info.amount < expectedWei) return false;
   if (info.claimed || info.refunded) return false;
   // AUDIT 6.1: reject a lock whose on-chain timeout is too soon.
-  if (minTimeoutBlock != 0 && info.timeoutBlock < minTimeoutBlock) return false;
+  if (minDeadline != 0 && info.deadline < minDeadline) return false;
 
   if (!expectedRecipient.empty()) {
     std::string er = normalizeAddr20(expectedRecipient);

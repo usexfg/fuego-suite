@@ -800,7 +800,7 @@ std::string SwapDaemon::noteTimingRefusal(const SwapParams& params, uint32_t lea
     return "the chain heights are unknown";
   if (record.refundHeight <= height) return "the refund height has passed";
   return noteTimelockRefusal(params.pair, params.requiredConfirmations, height, record.refundHeight, ctrHeight,
-                             params.ctrTimeoutBlock, leadBlocks);
+                             params.ctrDeadline, leadBlocks);
 }
 
 std::string SwapDaemon::noteFundedRefusal(const SwapParams& params, const SwapPayment& payment) {

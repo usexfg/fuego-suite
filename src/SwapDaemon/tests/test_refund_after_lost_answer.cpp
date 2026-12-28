@@ -118,7 +118,7 @@ public:
     params.ctrLockVout = 1;
     params.chainState = encodeHex(m_script);
     params.ctrAmount = AtomicAmount(std::to_string(LOCK_VALUE));
-    params.ctrTimeoutBlock = TIMEOUT;
+    params.ctrDeadline = TIMEOUT;
     return params;
   }
 
@@ -231,7 +231,7 @@ public:
     params.role = SwapRole::ALICE;
     params.ctrLockTxId = std::string(64, 'c');
     params.ctrAmount = AtomicAmount("1000000");
-    params.ctrTimeoutBlock = TIMEOUT;
+    params.ctrDeadline = TIMEOUT;
     ScriptedEvm::usePointLock(params);
     return params;
   }

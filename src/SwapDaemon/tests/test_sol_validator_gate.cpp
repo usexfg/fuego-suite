@@ -103,7 +103,7 @@ static PointSwap newPointSwap(const std::string& bobAddress, uint64_t timeoutSlo
     side->pair = SwapPair::SOL;
     side->ctrAmount = AtomicAmount(ONE_SOL);
     side->ctrAddress = bobAddress;
-    side->ctrTimeoutBlock = timeoutSlot;
+    side->ctrDeadline = timeoutSlot;
     side->requiredConfirmations = 1;
     side->lockType = SwapLockType::PTLC;
     side->adaptorPoint = adaptorPoint;
@@ -146,7 +146,7 @@ static void testPointLockHappyPath(const Validator& validator, SolChainClient& a
   check(waitUntil([&] { return bob.verifyLock(swap.bob).success; }),
         "point lock: Bob verifies the finalized escrow (" + bob.verifyLock(swap.bob).error + ")");
 
-  PointSwap other = newPointSwap(bobAddress, swap.bob.ctrTimeoutBlock);
+  PointSwap other = newPointSwap(bobAddress, swap.bob.ctrDeadline);
   SwapParams otherPoint = swap.bob;
   otherPoint.adaptorPoint = other.bob.adaptorPoint;
   check(!bob.verifyLock(otherPoint).success, "point lock: an escrow to another point is refused");
@@ -184,7 +184,7 @@ static void testPointLockRefund(const Validator& validator, SolChainClient& alic
   const ChainClientResult lateClaim = bob.claim(swap.bob);
   check(!lateClaim.success && lateClaim.nothingSent, "point refund: Bob never publishes t inside the claim runway");
   check(!alice.refund(swap.alice).success, "point refund: refund before the timeout refused");
-  validator.waitForSlot(swap.alice.ctrTimeoutBlock + 2);
+  validator.waitForSlot(swap.alice.ctrDeadline + 2);
   const ChainClientResult refunded = alice.refund(swap.alice);
   check(refunded.success, "point refund: refund after the timeout (" + refunded.error + ")");
   check(waitUntil([&] { return bob.claimDeadlineError(swap.bob).find("settled") != std::string::npos; }),

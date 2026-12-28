@@ -132,30 +132,30 @@ public:
   // LE storage) — see PointTimelock.sol claim() and ContractAbi endianness rule.
 
   // Compute contractId = keccak256(abi.encodePacked(sender, recipient, value,
-  // pointAddress, timeoutBlock)) matching Solidity PointTimelock.lock().
+  // pointAddress, deadline)) matching Solidity PointTimelock.lock().
   static std::string computePointContractId(const std::string& sender,
                                             const std::string& recipient,
                                             const AtomicAmount& valueWei,
                                             const std::string& pointAddress,
-                                            uint64_t timeoutBlock);
+                                            uint64_t deadline);
 
   // Call lock() on the PointTimelock registry; on success sets contractIdHex.
   bool lockPoint(const std::string& fromAddress,
                  const std::string& recipientAddress,
                  const std::string& pointAddress,
-                 uint64_t timeoutBlock,
+                 uint64_t deadline,
                  const AtomicAmount& valueWei,
                  std::string& contractIdHex);
 
   // Verify via getContract(contractId): amount, recipient, pointAddress,
   // not claimed/refunded. Empty expected* args skip that comparison.
-  // AUDIT 6.1: minTimeoutBlock (0 = skip) rejects a lock whose on-chain timeout
+  // AUDIT 6.1: minDeadline (0 = skip) rejects a lock whose on-chain timeout
   // is too near: the locker could refund before we can safely claim.
   bool verifyPointLock(const std::string& contractIdHex,
                        const AtomicAmount& expectedWei,
                        const std::string& expectedRecipient = "",
                        const std::string& expectedPointAddress = "",
-                       uint64_t minTimeoutBlock = 0);
+                       uint64_t minDeadline = 0);
 
   // If claimed, returns 64-char hex of the canonical big-endian scalar t;
   // empty if not claimed / error.

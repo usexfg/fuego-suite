@@ -62,7 +62,7 @@ ChainClientResult DashChainClient::lock(const SwapParams& params) {
       m_wif,
       recipientKey,
       hashHex,
-      static_cast<uint32_t>(params.ctrTimeoutBlock),
+      static_cast<uint32_t>(params.ctrDeadline),
       params.ctrAmount64(),
       lockTxId,
       redeemScriptHex);
@@ -122,7 +122,7 @@ ChainClientResult DashChainClient::refund(const SwapParams& params) {
       m_wif,
       params.ctrLockTxId, 0, params.ctrAmount64(),
       params.chainState,
-      static_cast<uint32_t>(params.ctrTimeoutBlock),
+      static_cast<uint32_t>(params.ctrDeadline),
       params.ctrAddress,
       refundTxId);
   if (!ok) return ChainClientResult::fail("DASH refundHtlc failed");

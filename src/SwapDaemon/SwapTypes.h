@@ -265,7 +265,7 @@ struct SwapParams {
   Crypto::Hash hashLock{};
   Crypto::Hash preimage{};        // known only by initiator until claim
   uint32_t xfgTimeoutHeight = 0;
-  uint64_t ctrTimeoutBlock = 0; // counterparty chain timeout
+  uint64_t ctrDeadline = 0; // counterparty chain timeout
 
   // Chain state
   uint32_t htlcOutputIndex = 0; // global HTLC output index on Fuego
@@ -284,7 +284,7 @@ struct SwapParams {
   bool ctrRefundAttempted = false;
   bool ctrRefundSubmitted = false;
   bool ctrRefundOnChain = false;
-  uint64_t ctrRefundAttemptHeight = 0;
+  uint64_t ctrRefundAttemptedAt = 0;
   std::string ctrRefundSlot;
   // Not stored. Saves the slot before the refund it names is sent.
   std::function<bool(const std::string&)> saveRefundSlot;

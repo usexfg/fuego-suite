@@ -1,0 +1,88 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func splitTestDaemon(t *testing.T, sent *[]map[string]any) *SwapDaemonClient {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		switch request.Method {
+		case "status":
+			_, _ = w.Write([]byte(`{"id":1,"result":{"network":"mainnet","profile":"mainnet"}}`))
+		case "split_swap_outputs":
+			*sent = append(*sent, request.Params)
+			_, _ = w.Write([]byte(`{"id":1,"result":{"tx_hash":"cafe","fee":36000}}`))
+		default:
+			t.Errorf("unexpected method %s", request.Method)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := NewSwapDaemonClient(18902, strings.Repeat("a", 64), "mainnet")
+	client.rpcURL = server.URL
+	return client
+}
+
+func refusal(t *testing.T, data string) swapMutationMsg {
+	var response swapRPCResponse
+	if err := json.Unmarshal([]byte(`{"error":{"code":-32010,"message":"m","data":`+data+`}}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	return swapMutationMsg{method: "initiate_swap", err: response.Error}
+}
+
+const needsSplit = `{"status":"needs_split","xfg_amount":5000000,"spendable_outputs":1,"split_fee":36000,"block_seconds":480}`
+
+func TestASplitIsSentOnlyAfterYES(t *testing.T) {
+	for _, answer := range []string{"", "yes", "Y", "no", "YES"} {
+		var sent []map[string]any
+		start := model{swapClient: splitTestDaemon(t, &sent)}
+		asked, command := start.handleSwapMutation(refusal(t, needsSplit))
+		question := asked.(model)
+		want := "Your XFG is in one piece. A swap needs two: one for the swap and one for the fee. Split it now? " +
+			"This sends XFG to yourself, costs 0.0036 XFG and takes about 32 minutes. Type YES to split:"
+		if command != nil || question.currentView != viewCrossSwapSplitConfirm || question.inputPrompt != want {
+			t.Fatalf("view %v command %v prompt %q", question.currentView, command != nil, question.inputPrompt)
+		}
+		question.inputBuf = answer
+		answered, command := question.handleCrossSwapInput("enter")
+		if answer != "YES" {
+			if command != nil || len(sent) != 0 {
+				t.Fatalf("answer %q sent a split", answer)
+			}
+			continue
+		}
+		done, next := answered.(model).handleSwapSplit(command().(swapSplitMsg))
+		if len(sent) != 1 || sent[0]["approved"] != true || sent[0]["xfg_amount"] != "5000000" || sent[0]["max_fee"] != "36000" {
+			t.Fatalf("sent %v", sent)
+		}
+		// Nothing is started after a split.
+		if next != nil || !strings.Contains(done.(model).statusMsg, "cafe") {
+			t.Fatalf("command %v status %q", next != nil, done.(model).statusMsg)
+		}
+	}
+}
+
+func TestOtherRefusalsAskNothing(t *testing.T) {
+	several := strings.Replace(needsSplit, `"spendable_outputs":1`, `"spendable_outputs":3`, 1)
+	asked, _ := model{}.handleSwapMutation(refusal(t, several))
+	if prompt := asked.(model).inputPrompt; !strings.HasPrefix(prompt, "Your XFG is not divided in a way that can fund this swap.") {
+		t.Fatalf("prompt %q", prompt)
+	}
+	locked, _ := model{}.handleSwapMutation(refusal(t, `{"status":"locked","wait_blocks":3,"block_seconds":480}`))
+	if got := locked.(model); got.currentView != viewMenu || got.statusMsg != "Your XFG is still confirming, about 24 minutes left." {
+		t.Fatalf("view %v status %q", got.currentView, got.statusMsg)
+	}
+	short, _ := model{}.handleSwapMutation(refusal(t, `{"status":"insufficient"}`))
+	if got := short.(model); got.currentView != viewMenu || got.statusMsg != "initiate_swap failed" {
+		t.Fatalf("view %v status %q", got.currentView, got.statusMsg)
+	}
+}

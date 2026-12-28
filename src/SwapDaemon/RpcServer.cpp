@@ -791,6 +791,7 @@ std::string RpcServer::fundingError(const SwapDaemon::SwapFundingState& funding)
   data.insert("status", std::string(funding.answered ? CryptoNote::swapFundingStatusName(funding.report.status)
                                                      : "unavailable"));
   const auto number = [&data](const char* name, uint64_t value) { data.insert(name, static_cast<int64_t>(value)); };
+  number("xfg_amount", funding.xfgAmount);
   number("spendable", funding.report.spendable);
   number("spendable_outputs", funding.report.spendableOutputs);
   number("locked_amount", funding.report.lockedAmount);

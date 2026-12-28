@@ -345,6 +345,7 @@ public:
   // What the seller's wallet answered about funding a swap; `refusal` is empty when it can.
   struct SwapFundingState {
     bool answered = false;
+    uint64_t xfgAmount = 0;
     CryptoNote::SwapFundingReport report;
     std::string refusal;
     bool ready() const { return answered && report.status == CryptoNote::SwapFundingStatus::Ready; }

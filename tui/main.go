@@ -123,6 +123,7 @@ const (
 	viewCrossSwapPeerKey
 	viewCrossSwapSellerOffer
 	viewCrossSwapConfirm
+	viewCrossSwapSplitConfirm
 	viewCrossSwapActionID
 	viewCrossSwapActionConfirm
 	viewCrossSwapDetail
@@ -230,6 +231,7 @@ type model struct {
 	crossSwapPeer   string
 	crossSwapKey    string
 	crossSwapOffer  SwapInitiateRequest
+	swapSplit       swapFundingData
 	crossSwapAction string
 	crossSwapID     string
 	crossSwapDetail map[string]interface{}
@@ -340,6 +342,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleSwapStatus(msg)
 	case swapMutationMsg:
 		return m.handleSwapMutation(msg)
+	case swapSplitMsg:
+		return m.handleSwapSplit(msg)
 	case pipeDataMsg:
 		m.appendLog(fmt.Sprintf("%s: %s", msg.prefix, strings.TrimSpace(msg.data)))
 		return m, reschedulePipe(&m, msg.prefix)
@@ -507,7 +511,7 @@ func (m model) handleSubViewKey(k string) (tea.Model, tea.Cmd) {
 	case viewCrossSwapChain, viewCrossSwapRole, viewCrossSwapXFGAmount,
 		viewCrossSwapCounterpartyAmount, viewCrossSwapPeer, viewCrossSwapPeerKey,
 		viewCrossSwapConfirm, viewCrossSwapActionID, viewCrossSwapActionConfirm,
-		viewCrossSwapSellerOffer:
+		viewCrossSwapSellerOffer, viewCrossSwapSplitConfirm:
 		return m.handleCrossSwapInput(k)
 	case viewCrossSwapDetail:
 		return m.handleCrossSwapDetailKey(k)
@@ -1309,7 +1313,7 @@ func (m model) View() string {
 		viewCrossSwapChain, viewCrossSwapRole, viewCrossSwapXFGAmount,
 		viewCrossSwapCounterpartyAmount, viewCrossSwapPeer, viewCrossSwapPeerKey,
 		viewCrossSwapConfirm, viewCrossSwapActionID, viewCrossSwapActionConfirm,
-		viewCrossSwapSellerOffer:
+		viewCrossSwapSellerOffer, viewCrossSwapSplitConfirm:
 		return m.viewInput()
 	case viewNodeInfo:
 		return m.viewNodeDetails()

@@ -83,6 +83,7 @@ bool SwapDaemon::swapFundingTotals(uint64_t xfgAmount, const std::string& swapId
 
 SwapDaemon::SwapFundingState SwapDaemon::checkSwapFunding(uint64_t xfgAmount, const std::string& swapId) {
   SwapFundingState state;
+  state.xfgAmount = xfgAmount;
   SwapFundingTotals totals;
   if (!swapFundingTotals(xfgAmount, swapId, totals)) {
     state.refusal = "the swap amount cannot be split into notes";

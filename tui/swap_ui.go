@@ -160,6 +160,9 @@ func (m model) handleSwapStatus(msg swapStatusMsg) (tea.Model, tea.Cmd) {
 func (m model) handleSwapMutation(msg swapMutationMsg) (tea.Model, tea.Cmd) {
 	m.swapsUpdating = false
 	if msg.err != nil {
+		if asked, handled := m.handleSwapFundingRefusal(msg.err); handled {
+			return asked, nil
+		}
 		m.appendLog(msg.err.Error())
 		m.statusMsg = msg.method + " failed"
 		m.currentView = viewMenu
@@ -182,6 +185,8 @@ func (m model) handleSwapMutation(msg swapMutationMsg) (tea.Model, tea.Cmd) {
 
 func (m model) handleCrossSwapInput(key string) (tea.Model, tea.Cmd) {
 	switch m.currentView {
+	case viewCrossSwapSplitConfirm:
+		return m.editField(key, m.handleSwapSplitAnswer)
 	case viewCrossSwapChain:
 		return m.editField(key, func(value string) (tea.Model, tea.Cmd) {
 			for _, chain := range m.swapChains {

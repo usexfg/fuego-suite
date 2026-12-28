@@ -72,8 +72,9 @@ type SwapDaemonClient struct {
 }
 
 type swapRPCError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int              `json:"code"`
+	Message string           `json:"message"`
+	Data    *swapFundingData `json:"data,omitempty"`
 }
 
 func (e *swapRPCError) Error() string {

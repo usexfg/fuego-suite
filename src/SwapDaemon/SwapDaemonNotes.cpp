@@ -634,7 +634,15 @@ bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
   if (!m_db.saveSwap(sm)) return false;
   TransferResult sent;
   Crypto::Hash fundingHash;
-  const PaymentResult result = m_rpc.fundSwapNotes(destinations, CryptoNote::parameters::MIN_TX_MIXIN_SIZE, sent);
+  // The fee funding goes first and has to leave the escrow funding its inputs.
+  uint64_t reserve = 0;
+  if (feeNotes && isZero(params.escrowTxHash)) {
+    std::vector<uint64_t> escrowNotes;
+    for (const auto& escrow : session.fundingDestinations(false)) escrowNotes.push_back(escrow.second);
+    reserve = CryptoNote::swapFundingTarget(m_currency, escrowNotes);
+  }
+  const PaymentResult result =
+      m_rpc.fundSwapNotes(destinations, CryptoNote::parameters::MIN_TX_MIXIN_SIZE, sent, reserve);
   if (result == PaymentResult::NOTHING_SENT) {
     m_logger(ERROR) << "Swap " << swapId << ": the wallet sent no funding; trying again";
     saveSwapMerged(sm, [feeNotes](SwapStateMachine& latest) {

@@ -20,6 +20,7 @@
 #include <atomic>
 #include <memory>
 #include "../Logging/LoggerRef.h"
+#include "SwapDaemon.h"
 
 // Forward-declare httplib to avoid pulling in the massive header.
 namespace httplib { class Server; class Request; }
@@ -73,6 +74,7 @@ private:
   // Individual method handlers — return the "result" portion as a JSON string.
   std::string handleInitiateSwap(const std::string& params);
   std::string handleAccept(const std::string& params);
+  std::string handleSplitSwapOutputs(const std::string& params);
   std::string handleGetReserveProof(const std::string& params);
   // Empty when the AFK fill result in `root` is signed by the expected peer; sets ctrPubKey.
   std::string applySignedFillResult(const Common::JsonValue& root, SwapParams& params);
@@ -83,7 +85,9 @@ private:
   std::string handleListChains(const std::string& params);
 
   // Build a JSON-RPC error response.
+  static constexpr int FUNDING_NOT_READY = -32010;
   static std::string rpcError(int code, const std::string& message, int id = 0);
+  std::string fundingError(const SwapDaemon::SwapFundingState& funding);
   static std::string rpcSuccess(const std::string& result, int id = 0);
 
   SwapDaemon& m_daemon;

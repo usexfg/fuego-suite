@@ -27,7 +27,7 @@ OfferManager::OfferManager(CryptoNote::SwapOfferRelay& relay,
                            const Crypto::SecretKey& makerSecretKey,
                            const Crypto::PublicKey& makerPublicKey,
                            Logging::ILogger& logger,
-                           std::function<bool(uint8_t)> canPublishPair,
+                           std::function<bool(uint8_t, uint64_t)> canPublishPair,
                            std::function<uint64_t(uint8_t)> currentRateNum)
   : m_relay(relay),
     m_makerSecretKey(makerSecretKey),
@@ -197,7 +197,7 @@ void OfferManager::tick(uint32_t currentHeight) {
   for (auto& state : m_states) {
     // A recovery-only or disconnected client must not keep an offer live.
     // Recheck each tick so an RPC outage also withdraws previously posted offers.
-    if (!m_canPublishPair || !m_canPublishPair(state.config.pair)) {
+    if (!m_canPublishPair || !m_canPublishPair(state.config.pair, state.config.xfgAmount)) {
       cancelManagedOffer(state);
       continue;
     }

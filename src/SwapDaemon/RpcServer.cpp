@@ -338,6 +338,8 @@ std::string RpcServer::dispatch(const std::string& body) {
     result = handleInitiateSwap(params);
   } else if (method == "accept") {
     result = handleAccept(params);
+  } else if (method == "split_swap_outputs") {
+    result = handleSplitSwapOutputs(params);
   } else if (method == "get_reserve_proof") {
     result = handleGetReserveProof(params);
   } else if (method == "list_swaps") {
@@ -555,7 +557,9 @@ std::string RpcServer::handleInitiateSwap(const std::string& params) {
       swapParams.ctrDeadline = ctrDeadline;
     }
 
-    if (!m_daemon.initiate(swapParams)) {
+    SwapDaemon::SwapFundingState funding;
+    if (!m_daemon.initiate(swapParams, &funding)) {
+      if (role == SwapRole::BOB && !funding.refusal.empty()) return fundingError(funding);
       return rpcError(-32000, "Failed to initiate swap");
     }
 
@@ -657,6 +661,7 @@ std::string RpcServer::handleAccept(const std::string& params) {  try {
 
     auto result = m_daemon.accept(swapId);
     if (!result.success) {
+      if (result.funding) return fundingError(*result.funding);
       return rpcError(-32000, result.warning.empty() ? "Accept failed" : result.warning);
     }
 
@@ -778,6 +783,50 @@ std::string RpcServer::rpcError(int code, const std::string& message, int id) {
   response.insert("error", std::move(error));
   response.insert("id", static_cast<int64_t>(id));
   return response.toString();
+}
+
+std::string RpcServer::fundingError(const SwapDaemon::SwapFundingState& funding) {
+  Common::JsonValue response = Common::JsonValue::fromString(rpcError(FUNDING_NOT_READY, funding.refusal));
+  Common::JsonValue data(Common::JsonValue::OBJECT);
+  data.insert("status", std::string(funding.answered ? CryptoNote::swapFundingStatusName(funding.report.status)
+                                                     : "unavailable"));
+  const auto number = [&data](const char* name, uint64_t value) { data.insert(name, static_cast<int64_t>(value)); };
+  number("spendable", funding.report.spendable);
+  number("spendable_outputs", funding.report.spendableOutputs);
+  number("locked_amount", funding.report.lockedAmount);
+  number("split_fee", funding.report.splitFee);
+  number("missing_amount", funding.report.missingAmount);
+  number("wait_blocks", funding.report.waitBlocks);
+  number("block_seconds", m_daemon.blockSeconds());
+  Common::JsonValue error = response("error");
+  error.insert("data", std::move(data));
+  response.set("error", std::move(error));
+  return response.toString();
+}
+
+std::string RpcServer::handleSplitSwapOutputs(const std::string& params) {
+  try {
+    auto root = Common::JsonValue::fromString(params);
+    uint64_t xfgAmount = 0;
+    uint64_t maxFee = 0;
+    if (!root.isObject() || !root.contains("xfg_amount") || !parseUint64Param(root("xfg_amount"), xfgAmount) ||
+        !root.contains("max_fee") || !parseUint64Param(root("max_fee"), maxFee)) {
+      return rpcError(-32602, "xfg_amount and max_fee are required");
+    }
+    if (!root.contains("approved") || !root("approved").isBool() || !root("approved").getBool()) {
+      return rpcError(-32602, "a split needs the user's approval: approved must be true");
+    }
+    std::string txHash;
+    std::string error;
+    uint64_t fee = 0;
+    if (!m_daemon.splitSwapOutputs(xfgAmount, maxFee, txHash, fee, error)) return rpcError(-32000, error);
+    Common::JsonValue result(Common::JsonValue::OBJECT);
+    result.insert("tx_hash", txHash);
+    result.insert("fee", static_cast<int64_t>(fee));
+    return result.toString();
+  } catch (const std::exception& e) {
+    return rpcError(-32602, std::string("Parameter error: ") + e.what());
+  }
 }
 
 std::string RpcServer::rpcSuccess(const std::string& result, int id) {

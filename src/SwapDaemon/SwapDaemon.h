@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include "CryptoNoteCore/SwapFunding.h"
+#include <optional>
 #include "OfferManager.h"
 #include "StatusServer.h"
 #include "SwapTypes.h"
@@ -336,13 +338,33 @@ public:
   };
   FundingReadiness getFundingReadiness(uint64_t requiredAtomic, bool refresh = false);
 
+  struct SwapFundingTotals {
+    uint64_t escrow = 0;
+    uint64_t fee = 0;
+  };
+  // What the seller's wallet answered about funding a swap; `refusal` is empty when it can.
+  struct SwapFundingState {
+    bool answered = false;
+    CryptoNote::SwapFundingReport report;
+    std::string refusal;
+    bool ready() const { return answered && report.status == CryptoNote::SwapFundingStatus::Ready; }
+  };
+  bool swapFundingTotals(uint64_t xfgAmount, const std::string& swapId, SwapFundingTotals& totals);
+  SwapFundingState checkSwapFunding(uint64_t xfgAmount, const std::string& swapId);
+  bool offerCanBeFunded(uint64_t xfgAmount);
+  uint64_t blockSeconds() const { return m_currency.difficultyTarget(); }
+  // Sends only after the user's approval: nothing in the daemon calls it on its own.
+  bool splitSwapOutputs(uint64_t xfgAmount, uint64_t maxFee, std::string& txHash, uint64_t& fee, std::string& error);
+
   // Start a new swap as initiator (Bob: has XFG, wants counterparty coin).
-  bool initiate(SwapParams& params);
+  // `funding` receives the wallet's answer when the swap is a sale.
+  bool initiate(SwapParams& params, SwapFundingState* funding = nullptr);
 
   // Accept an incoming swap proposal.
   struct AcceptResult {
     bool success;
     std::string warning;
+    std::optional<SwapFundingState> funding = std::nullopt;
   };
   AcceptResult accept(const std::string& swapId);
   
@@ -616,6 +638,11 @@ public:
     std::chrono::steady_clock::time_point checkedAt{};
   };
   FundingCacheEntry m_fundingCache;
+  struct OfferFundingCache {
+    std::chrono::steady_clock::time_point checkedAt;
+    bool fundable = false;
+  };
+  std::map<uint64_t, OfferFundingCache> m_offerFunding;
    std::map<std::pair<SwapPair, SwapRole>, ReadinessCacheEntry> m_readinessCache;
    std::unique_ptr<SwapP2P> m_p2p;
 

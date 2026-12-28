@@ -981,7 +981,7 @@ bool SwapDaemon::preparePeerIdentity(SwapParams& params) {
   return true;
 }
 
-bool SwapDaemon::initiate(SwapParams& params) {
+bool SwapDaemon::initiate(SwapParams& params, SwapFundingState* funding) {
   const auto* amountDescriptor = swapPairDescriptor(params.pair);
   if (!amountDescriptor || params.xfgAmount == 0 || params.ctrAmount == 0 ||
       params.amountProtocolVersion != 2) {
@@ -1009,9 +1009,15 @@ bool SwapDaemon::initiate(SwapParams& params) {
       m_logger(Logging::ERROR) << "Swap amount is too large; refusing";
       return false;
     }
-    const FundingReadiness funding = getFundingReadiness(noteSwapFunderCost(params.xfgAmount), true);
-    if (!funding.funded) {
-      m_logger(Logging::ERROR) << "Refusing to start swap: " << funding.error;
+    const SwapFundingState outputs = checkSwapFunding(params.xfgAmount, params.swapId);
+    if (funding) *funding = outputs;
+    if (!outputs.ready()) {
+      m_logger(Logging::ERROR) << "Refusing to start swap: " << outputs.refusal;
+      return false;
+    }
+    const FundingReadiness balance = getFundingReadiness(noteSwapFunderCost(params.xfgAmount), true);
+    if (!balance.funded) {
+      m_logger(Logging::ERROR) << "Refusing to start swap: " << balance.error;
       return false;
     }
   }
@@ -1320,6 +1326,13 @@ SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
     if (!refusal.empty()) {
       m_logger(Logging::ERROR) << refusal;
       return {false, refusal};
+    }
+  }
+  if (sm.params().role == SwapRole::BOB) {
+    const SwapFundingState outputs = checkSwapFunding(sm.params().xfgAmount, swapId);
+    if (!outputs.ready()) {
+      m_logger(Logging::ERROR) << outputs.refusal;
+      return {false, outputs.refusal, outputs};
     }
   }
   if (!canStartNewSwap(sm.params().pair, sm.params().role, nullptr, true)) {
@@ -4277,6 +4290,11 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   }
 
   SwapPair pair = static_cast<SwapPair>(targetOffer.pair);
+  const SwapFundingState outputs = checkSwapFunding(fillAmount, "");
+  if (!outputs.ready()) {
+    m_logger(Logging::ERROR) << "Not locking funds for offer " << offerId << ": " << outputs.refusal;
+    return false;
+  }
   if (!canStartNewSwap(pair, SwapRole::BOB, nullptr, true)) {
     m_logger(Logging::ERROR) << "Chain not ready for new offer fills: " << (int)targetOffer.pair;
     return false;
@@ -4495,8 +4513,9 @@ bool SwapDaemon::loadOfferConfig(const std::string& jsonPath) {
     // readiness cache and the 30s funding cache, putting two RPCs per offer on the tick
     // thread. Every other call site is an explicit action (initiate, accept, AFK lock)
     // and keeps its fresh check.
-    [this](uint8_t pair) {
-      return canStartNewSwap(static_cast<SwapPair>(pair), SwapRole::BOB, nullptr, false);
+    [this](uint8_t pair, uint64_t xfgAmount) {
+      return canStartNewSwap(static_cast<SwapPair>(pair), SwapRole::BOB, nullptr, false) &&
+             offerCanBeFunded(xfgAmount);
     },
     [this](uint8_t pair) {
       const PairQuote quote = currentPairQuote(static_cast<SwapPair>(pair), true);

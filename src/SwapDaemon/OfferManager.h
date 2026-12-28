@@ -42,7 +42,7 @@ public:
                const Crypto::SecretKey& makerSecretKey,
                const Crypto::PublicKey& makerPublicKey,
                Logging::ILogger& logger,
-               std::function<bool(uint8_t)> canPublishPair,
+               std::function<bool(uint8_t, uint64_t)> canPublishPair,
                std::function<uint64_t(uint8_t)> currentRateNum);
 
   bool loadConfig(const std::string& jsonPath);
@@ -70,7 +70,7 @@ private:
   Crypto::SecretKey m_makerSecretKey;
   Crypto::PublicKey m_makerPublicKey;
   Logging::LoggerRef m_logger;
-  std::function<bool(uint8_t)> m_canPublishPair;
+  std::function<bool(uint8_t, uint64_t)> m_canPublishPair;
   std::function<uint64_t(uint8_t)> m_currentRateNum;
   std::vector<OfferState> m_states;
   uint32_t m_ttlBlocks = 60;

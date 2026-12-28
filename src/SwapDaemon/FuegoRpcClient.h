@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "CryptoNoteCore/SwapFunding.h"
 #include <functional>
 #include <map>
 #include <mutex>
@@ -152,9 +153,14 @@ public:
   // address: base58-encoded destination, amount: atomic units.
   // Returns true on success, fills result with tx hash and secret key.
   // Pays `notes` (key hex, amount) straight to per-note output keys via the
+  // wallet RPC swap_funding_check; false when the wallet gives no usable answer.
+  bool swapFundingCheck(uint64_t escrowTotal, uint64_t feeTotal, CryptoNote::SwapFundingReport& report);
+  // wallet RPC split_for_swap; `error` carries the wallet's refusal.
+  bool splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint64_t maxFee, std::string& txHash, uint64_t& fee,
+                    std::string& error);
   // wallet RPC fund_swap_notes; txHash and txSecretKey come back in `result`.
   PaymentResult fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,
-                              TransferResult& result);
+                              TransferResult& result, uint64_t reserve = 0);
 
 
   bool sendTransfer(const std::string& address, uint64_t amount,

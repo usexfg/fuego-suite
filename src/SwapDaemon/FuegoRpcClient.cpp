@@ -497,15 +497,67 @@ bool FuegoRpcClient::getSpendableBalance(uint64_t& atomic) {
   }
 }
 
+bool FuegoRpcClient::swapFundingCheck(uint64_t escrowTotal, uint64_t feeTotal, CryptoNote::SwapFundingReport& report) {
+  try {
+    const std::string params = "{\"escrow_total\":" + std::to_string(escrowTotal) +
+                               ",\"fee_total\":" + std::to_string(feeTotal) + "}";
+    Common::JsonValue res;
+    if (!walletResultObject(walletJsonRpc("swap_funding_check", params), res) || !res.contains("status")) return false;
+    const std::string status = res("status").getString();
+    bool known = false;
+    for (const auto candidate : {CryptoNote::SwapFundingStatus::Ready, CryptoNote::SwapFundingStatus::NeedsSplit,
+                                 CryptoNote::SwapFundingStatus::Locked, CryptoNote::SwapFundingStatus::Insufficient}) {
+      if (status == CryptoNote::swapFundingStatusName(candidate)) {
+        report.status = candidate;
+        known = true;
+      }
+    }
+    const auto number = [&res](const char* name) { return static_cast<uint64_t>(res(name).getInteger()); };
+    report.spendable = number("spendable");
+    report.spendableOutputs = number("spendable_outputs");
+    report.lockedAmount = number("locked_amount");
+    report.splitFee = number("split_fee");
+    report.missingAmount = number("missing_amount");
+    report.waitBlocks = static_cast<uint32_t>(number("wait_blocks"));
+    return known;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool FuegoRpcClient::splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint64_t maxFee, std::string& txHash,
+                                  uint64_t& fee, std::string& error) {
+  try {
+    const std::string params = "{\"escrow_total\":" + std::to_string(escrowTotal) +
+                               ",\"fee_total\":" + std::to_string(feeTotal) +
+                               ",\"max_fee\":" + std::to_string(maxFee) + "}";
+    const std::string response = walletJsonRpc("split_for_swap", params);
+    Common::JsonValue res;
+    if (!walletResultObject(response, res) || !res.contains("tx_hash")) {
+      const Common::JsonValue json = Common::JsonValue::fromString(response);
+      error = json.isObject() && json.contains("error") && json("error").isObject() && json("error").contains("message")
+                  ? json("error")("message").getString()
+                  : "the wallet did not confirm the split; check its history before trying again";
+      return false;
+    }
+    txHash = res("tx_hash").getString();
+    fee = static_cast<uint64_t>(res("fee").getInteger());
+    return true;
+  } catch (const std::exception& e) {
+    error = std::string("the wallet did not answer: ") + e.what();
+    return false;
+  }
+}
+
 PaymentResult FuegoRpcClient::fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,
-                                   TransferResult& result) {
+                                   TransferResult& result, uint64_t reserve) {
   try {
     std::ostringstream params;
     params << "{\"notes\":[";
     for (size_t i = 0; i < notes.size(); ++i) {
       params << (i ? "," : "") << "{\"key\":\"" << notes[i].first << "\",\"amount\":" << notes[i].second << "}";
     }
-    params << "],\"mixin\":" << mixin << "}";
+    params << "],\"mixin\":" << mixin << ",\"reserve\":" << reserve << "}";
     Common::JsonValue res;
     const std::string response = walletJsonRpc("fund_swap_notes", params.str());
     if (walletSentNothing(response)) return PaymentResult::NOTHING_SENT;

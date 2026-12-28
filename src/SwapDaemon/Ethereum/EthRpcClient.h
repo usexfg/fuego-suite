@@ -33,12 +33,10 @@ struct EthTxReceipt {
   uint64_t gasUsed = 0;
 };
 
-// keccak256 of the committed runtime code (HashedTimelock_sol_HashedTimelock.bin-runtime,
-// PointTimelock_sol_PointTimelock.bin-runtime), built by contracts/artifacts-build with
-// solc 0.8.34 (optimizer, 200 runs, EVM paris); neither contract has immutables, so the
-// deployed code equals it. test_htlc_registry_pin recomputes both from the artifacts.
-constexpr const char* CANONICAL_HTLC_REGISTRY_CODE_HASH =
-    "8dfdda4bf413269b38405ff8648e3143093b906f7c5441e0dc62733d139ecb68";
+// keccak256 of the committed runtime code (PointTimelock_sol_PointTimelock.bin-runtime),
+// built by contracts/artifacts-build with solc 0.8.34 (optimizer, 200 runs, EVM paris);
+// the contract has no immutables, so the deployed code equals it.
+// test_htlc_registry_pin recomputes it from the artifact.
 constexpr const char* CANONICAL_PTLC_REGISTRY_CODE_HASH =
     "aca04d42fd5feac12dbad647338ef843bf4c367e2fee6225e45a8bf37a9b0ee1";
 
@@ -48,10 +46,9 @@ bool runtimeCodeMatchesHash(const std::string& runtimeCodeHex, const std::string
 // The deterministic deployment proxy (CREATE2 factory) deployed at the same
 // address on most EVM chains. Calldata = 32-byte salt || init code.
 constexpr const char* DETERMINISTIC_DEPLOYMENT_PROXY = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
-// Each creation artifact deployed through that proxy with a zero salt: the
-// same address on every chain that has the proxy, so one address per contract
-// is pinned and audited. test_htlc_registry_pin recomputes both.
-constexpr const char* CANONICAL_HTLC_REGISTRY_ADDRESS = "0xcef71d1a85d98f0d9ce242b41bbd9fd5d99aefeb";
+// The creation artifact deployed through that proxy with a zero salt: the same
+// address on every chain that has the proxy, so one address is pinned and
+// audited. test_htlc_registry_pin recomputes it.
 constexpr const char* CANONICAL_PTLC_REGISTRY_ADDRESS = "0x5dfcff64d98e0e3b32960df72be6200856d37f6b";
 
 // keccak256(0xff || deployer || salt || keccak256(initCode))[12:], "0x" + 40 hex.
@@ -114,21 +111,7 @@ public:
   // Send raw signed transaction
   bool sendRawTransaction(const std::string& signedTxHex, std::string& txHash);
 
-  // ─── HTLC operations (HashedTimelock.sol registry model) ─────────────────
-  //
-  // The contract is deployed once. Each lock is a payable lock() call that
-  // returns contractId = keccak256(sender, recipient, amount, hashLock, timeout).
-  // claim/refund take that contractId (NOT the registry address as id).
-
-  // Set the pre-deployed HashedTimelock registry address ("0x...").
-  void setHtlcRegistry(const std::string& registryAddress) { m_htlcRegistry = registryAddress; }
-  // keccak256 of the registry's runtime code that readiness requires. Defaults
-  // to the committed HashedTimelock artifact; a chain whose VM compiles the
-  // contract differently configures its own (evm_chains htlc_registry_code_hash).
-  void setHtlcRegistryCodeHash(const std::string& codeHashHex) { m_htlcRegistryCodeHash = codeHashHex; }
-  const std::string& htlcRegistry() const { return m_htlcRegistry; }
   static bool isValidEvmAddress(const std::string& address);
-  bool hasDeployedHtlcRegistry();
 
   enum class RegistryCode { PINNED, NO_CODE, OTHER_CODE, UNREACHABLE };
   // What eth_getCode returns at `address`, judged against `codeHashHex`.
@@ -141,43 +124,10 @@ public:
   void setPtlcRegistry(const std::string& registryAddress) { m_ptlcRegistry = registryAddress; }
   const std::string& ptlcRegistry() const { return m_ptlcRegistry; }
 
-  // Optional: bytecode for one-time factory deploy (legacy path; lock uses registry).
-  void setHtlcBytecode(const std::string& bytecodeHex) { m_htlcBytecode = bytecodeHex; }
-
-  // Compute contractId = keccak256(abi.encodePacked(sender, recipient, value, hashLock, timeout))
-  // matching Solidity HashedTimelock.lock().
-  static std::string computeContractId(const std::string& sender,
-                                       const std::string& recipient,
-                                       const AtomicAmount& valueWei,
-                                       const std::string& hashLockHex,
-                                       uint64_t timeoutBlock);
-
-  // Call lock() on the registry; on success sets contractIdHex (64 hex chars).
-  bool lockHtlc(const std::string& fromAddress,
-                const std::string& recipientAddress,
-                const std::string& hashLockHex,
-                uint64_t timeoutBlock,
-                const AtomicAmount& valueWei,
-                std::string& contractIdHex);
-
-  // verify via getContract(contractId): amount, recipient, hashLock, not claimed/refunded.
-  // AUDIT 6.1: minTimeoutBlock (0 = skip) rejects a counterparty lock whose
-  // on-chain timeout is too near — otherwise they can refund before we can
-  // safely claim after revealing / locking our side.
-  bool verifyLock(const std::string& contractIdHex,
-                  const AtomicAmount& expectedWei,
-                  const std::string& expectedRecipient = "",
-                  const std::string& expectedHashLockHex = "",
-                  uint64_t minTimeoutBlock = 0);
-
-  // If claimed, returns 64-char hex preimage; empty if not claimed / error.
-  std::string getClaimedPreimage(const std::string& contractIdHex,
-                                 const std::string& block_tag = "latest");
-
   // ─── PointTimelock operations (PointTimelock.sol registry model) ──────────
   //
-  // Same registry-deployment model as the HTLC path, but locks are keyed by
-  // a secp256k1 point address instead of a hash lock. The claim secret is the
+  // The contract is deployed once; locks are keyed by a secp256k1 point address
+  // and identified by contractId. The claim secret is the
   // CryptoNote scalar t in canonical BIG-endian form (byte-reversed CryptoNote
   // LE storage) — see PointTimelock.sol claim() and ContractAbi endianness rule.
 
@@ -199,7 +149,8 @@ public:
 
   // Verify via getContract(contractId): amount, recipient, pointAddress,
   // not claimed/refunded. Empty expected* args skip that comparison.
-  // AUDIT 6.1: minTimeoutBlock (0 = skip) — see verifyLock().
+  // AUDIT 6.1: minTimeoutBlock (0 = skip) rejects a lock whose on-chain timeout
+  // is too near: the locker could refund before we can safely claim.
   bool verifyPointLock(const std::string& contractIdHex,
                        const AtomicAmount& expectedWei,
                        const std::string& expectedRecipient = "",
@@ -213,14 +164,8 @@ public:
 
   // Reads whether the registry holds `contractId` as refunded at `block_tag`.
   // False when that cannot be read or the registry holds no such lock.
-  bool getLockRefunded(const std::string& contractIdHex, bool pointLock, const std::string& block_tag,
+  bool getLockRefunded(const std::string& contractIdHex, const std::string& block_tag,
                        bool& refunded);
-
-  // Claim ETH: claim(contractId, preimage) on the HashedTimelock registry.
-  bool claimHtlc(const std::string& fromAddress,
-                 const std::string& contractIdHex,
-                 const std::string& preimageHex,
-                 std::string& claimTxHash);
 
   // Claim ETH via PointTimelock: claim(contractId, secret) on the
   // PointTimelock registry. secretHex32 is the canonical BIG-endian scalar t
@@ -232,28 +177,13 @@ public:
 
   using SlotSaver = std::function<bool(const std::string&)>;
 
-  // Refund ETH after timeout: refund(contractId) on the registry.
-  bool refundHtlc(const std::string& fromAddress,
-                   const std::string& contractIdHex,
-                   std::string& refundTxHash,
-                  std::string* slot = nullptr,
-                  const SlotSaver& save = SlotSaver());
-
   // Refund ETH after timeout via PointTimelock: refund(contractId) on the
-  // PointTimelock registry (same selector as the HTLC path).
+  // PointTimelock registry.
   bool refundPoint(const std::string& fromAddress,
                    const std::string& contractIdHex,
                    std::string& refundTxHash,
                   std::string* slot = nullptr,
                   const SlotSaver& save = SlotSaver());
-
-  // Legacy name kept for callers still wiring bytecode-only deploys.
-  bool deployHtlc(const std::string& fromAddress,
-                  const std::string& recipientAddress,
-                  const std::string& hashLockHex,
-                  uint64_t timeoutBlock,
-                  const AtomicAmount& valueWei,
-                  std::string& contractAddressOrId);
 
   // Estimate gas for a transaction (eth_estimateGas).
   bool estimateGas(const std::string& to, const std::string& data,
@@ -362,13 +292,8 @@ private:
   uint64_t                 m_chainId = 0;
   bool                     m_hasSigner = false;
 
-  // Pre-compiled HTLC contract bytecode (hex, no 0x prefix) — optional.
-  std::string m_htlcBytecode;
-  // Pre-deployed HashedTimelock registry address ("0x..." + 40 hex).
-  std::string m_htlcRegistry;
-  std::string m_htlcRegistryCodeHash = CANONICAL_HTLC_REGISTRY_CODE_HASH;
   // Pre-deployed PointTimelock registry address ("0x..." + 40 hex).
-  // Empty => pure PTLC routing disabled (BRIDGE fallback at negotiation).
+  // Empty => this chain cannot start a swap.
   std::string m_ptlcRegistry;
 
   // Transaction type: EIP-1559 (default) or Legacy.

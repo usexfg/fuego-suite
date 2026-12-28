@@ -8,6 +8,5 @@ public:
                    const std::string& address)
     : EthChainClient(std::move(rpc), address, "GLEEC") {}
 
-  bool isReadyForNewSwap() override { return hasDeployedHtlcRegistry(); }
 };
 }

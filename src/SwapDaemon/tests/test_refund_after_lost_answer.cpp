@@ -22,6 +22,7 @@
 #include "SwapDaemon/SwapPairCatalog.h"
 #include "SwapDaemon/Utxo/UtxoHtlc.h"
 #include "SwapDaemon/Utxo/UtxoHtlcSwap.h"
+#include "ScriptedPointTimelock.h"
 #include "crypto/keccak.h"
 
 using namespace XfgSwap;
@@ -218,7 +219,7 @@ public:
     }));
     auto rpc = std::make_unique<EthRpcClient>("http://127.0.0.1:" + std::to_string(m_node->port), 0,
                                               std::string(64, '1'), "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A", 1);
-    rpc->setHtlcRegistry(CANONICAL_HTLC_REGISTRY_ADDRESS);
+    rpc->setPtlcRegistry(CANONICAL_PTLC_REGISTRY_ADDRESS);
     m_client.reset(new EthChainClient(std::move(rpc), "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A", "ETH"));
   }
 
@@ -231,6 +232,7 @@ public:
     params.ctrLockTxId = std::string(64, 'c');
     params.ctrAmount = AtomicAmount("1000000");
     params.ctrTimeoutBlock = TIMEOUT;
+    ScriptedEvm::usePointLock(params);
     return params;
   }
 
@@ -255,9 +257,10 @@ public:
 private:
   bool answer(const std::string& method, std::string& result) {
     if (method == "eth_blockNumber") result = "\"0xf4240\"";
+    else if (method == "eth_getCode") result = "\"" + ScriptedEvm::pinnedRuntimeCode() + "\"";
     else if (method == "eth_call")
       result = "\"0x" + std::string(24, '0') + std::string(38, '0') + "bb" + std::string(24, '0') +
-               std::string(38, '0') + "aa" + abiWord(1000000) + std::string(64, '4') + abiWord(TIMEOUT) +
+               std::string(38, '0') + "aa" + abiWord(1000000) + ScriptedEvm::addressWord(ScriptedEvm::GENERATOR_ADDRESS) + abiWord(TIMEOUT) +
                abiWord(0) + abiWord(m_refunded ? 1 : 0) + std::string(64, '0') + "\"";
     else if (method == "eth_maxPriorityFeePerGas") result = "\"0x3b9aca00\"";
     else if (method == "eth_getBlockByNumber") result = "{\"baseFeePerGas\":\"0x3b9aca00\"}";
@@ -330,7 +333,7 @@ public:
                                          std::string& result) { return answer(method, args, result); }));
     auto rpc = std::make_unique<EthRpcClient>("http://127.0.0.1:" + std::to_string(m_node->port), 0,
                                               std::string(64, '1'), "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A", 1);
-    rpc->setHtlcRegistry(CANONICAL_HTLC_REGISTRY_ADDRESS);
+    rpc->setPtlcRegistry(CANONICAL_PTLC_REGISTRY_ADDRESS);
     m_client.reset(new EthChainClient(std::move(rpc), "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A", "ETH"));
   }
 
@@ -339,6 +342,7 @@ public:
     params.pair = SwapPair::ETH;
     params.ctrLockTxId = std::string(64, 'c');
     params.ctrRefundSlot = slot;
+    ScriptedEvm::usePointLock(params);
     params.saveRefundSlot = [this](const std::string& next) {
       if (diskFull) return false;
       saved = next;
@@ -363,6 +367,7 @@ public:
 private:
   bool answer(const std::string& method, const Common::JsonValue& args, std::string& result) {
     if (method == "eth_maxPriorityFeePerGas") result = "\"0x3b9aca00\"";
+    else if (method == "eth_getCode") result = "\"" + ScriptedEvm::pinnedRuntimeCode() + "\"";
     else if (method == "eth_getBlockByNumber") result = "{\"baseFeePerGas\":\"0x3b9aca00\"}";
     else if (method == "eth_estimateGas") result = "\"0x10000\"";
     else if (method == "eth_getBalance") result = "\"0xde0b6b3a7640000\"";

@@ -85,52 +85,13 @@
 #include "Ethereum/EthRpcClient.h"
 
 namespace {
-// Load HTLC deploy bytecode from a .bin path (hex text). Returns empty on failure.
-std::string loadHtlcBytecode(const std::string& path) {
-  if (path.empty()) return {};
-  std::ifstream ifs(path, std::ios::binary);
-  if (!ifs) return {};
-  std::ostringstream ss;
-  ss << ifs.rdbuf();
-  std::string hex = ss.str();
-  // Strip whitespace/newlines
-  hex.erase(std::remove_if(hex.begin(), hex.end(),
-                           [](unsigned char c) { return std::isspace(c) != 0; }),
-            hex.end());
-  // Drop optional 0x prefix
-  if (hex.size() >= 2 && hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X')) {
-    hex = hex.substr(2);
-  }
-  return hex;
-}
-
-// Wire an EthRpcClient with optional HTLC bytecode + registry address.
-void applyHtlcConfig(XfgSwap::EthRpcClient& rpc, const std::string& binPath,
-                     const std::string& registry,
-                     Logging::LoggerRef& logger, const char* chainLabel) {
-  if (!registry.empty()) {
-    rpc.setHtlcRegistry(registry);
-    logger(Logging::INFO) << chainLabel << " HTLC registry set: " << registry;
-  } else {
-    logger(Logging::WARNING) << chainLabel
-      << " eth_htlc_registry not set — lock/claim will fail until configured";
-  }
-  if (!binPath.empty()) {
-    std::string bytecode = loadHtlcBytecode(binPath);
-    if (!bytecode.empty()) {
-      rpc.setHtlcBytecode(bytecode);
-      logger(Logging::INFO) << chainLabel << " HTLC bytecode loaded ("
-        << (bytecode.size() / 2) << " bytes) from " << binPath;
-    }
-  }
-}
 // Point locks use the PointTimelock at `ptlcRegistry`; the client offers them
 // once that address holds the pinned runtime code.
 void applyPtlcConfig(XfgSwap::EthRpcClient& rpc, const std::string& ptlcRegistry,
                      Logging::LoggerRef& logger, const char* chainLabel) {
   rpc.setPtlcRegistry(ptlcRegistry);
   logger(Logging::INFO) << chainLabel << " PointTimelock registry: "
-                        << (ptlcRegistry.empty() ? std::string("none (hash locks only)") : ptlcRegistry);
+                        << (ptlcRegistry.empty() ? std::string("none (swaps cannot start)") : ptlcRegistry);
 }
 } // namespace
 
@@ -330,10 +291,10 @@ SwapDaemon::SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
   }
 
 
-  // Every EVM pair is registered from its evm_chains entry. Without an
-  // explicit htlc_registry the canonical CREATE2 address applies, except on
-  // EraVM chains (zkSync Era, Abstract), whose CREATE2 derivation and
-  // bytecode differ; readiness still requires the pinned code at the address.
+  // Every EVM pair is registered from its evm_chains entry. Without an explicit
+  // ptlc_registry the canonical CREATE2 address applies, except on EraVM chains
+  // (zkSync Era, Abstract), whose CREATE2 derivation and bytecode differ.
+  // Readiness requires the pinned code at the address.
   for (const auto& evmCfg : chainCfg.evmChains) {
     const auto* descriptor = swapPairDescriptor(evmCfg.pair);
     if (!descriptor || descriptor->family != SwapChainFamily::EVM ||
@@ -354,12 +315,7 @@ SwapDaemon::SwapDaemon(const std::string& fuegodHost, uint16_t fuegodPort,
     } else {
       rpc = std::make_unique<EthRpcClient>(evmCfg.rpcUrl, 0);
     }
-    if (!evmCfg.htlcRegistryCodeHash.empty())
-      rpc->setHtlcRegistryCodeHash(evmCfg.htlcRegistryCodeHash);
     const bool eraVm = evmCfg.pair == SwapPair::ZKSYNC || evmCfg.pair == SwapPair::ABSTRACT;
-    const std::string registry = !evmCfg.htlcRegistry.empty() || eraVm
-        ? evmCfg.htlcRegistry : std::string(CANONICAL_HTLC_REGISTRY_ADDRESS);
-    applyHtlcConfig(*rpc, evmCfg.htlcBinPath, registry, m_logger, descriptor->symbol);
     const std::string pointRegistry = !evmCfg.ptlcRegistry.empty() || eraVm
         ? evmCfg.ptlcRegistry : std::string(CANONICAL_PTLC_REGISTRY_ADDRESS);
     applyPtlcConfig(*rpc, pointRegistry, m_logger, descriptor->symbol);
@@ -1198,6 +1154,11 @@ bool SwapDaemon::initiate(SwapParams& params) {
       return false;
     }
     bool localPure = pointSupport == IChainClient::PointLockSupport::AVAILABLE;
+    if (isEvmPair(params.pair) && !localPure) {
+      m_logger(Logging::ERROR) << swapPairToString(params.pair)
+                               << " swaps need the pinned PointTimelock; not starting";
+      return false;
+    }
     if (isPtlcNativePair(params.pair)) localPtlc = true;
     if (localPure) {
       params.lockType = SwapLockType::PTLC;
@@ -3629,6 +3590,11 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
           return false;
         }
         const bool pointLock = pointSupport == IChainClient::PointLockSupport::AVAILABLE;
+        if (isEvmPair(params.pair) && !pointLock) {
+          m_logger(Logging::ERROR) << "ADAPTOR_EXCHANGE rejected: " << swapPairToString(params.pair)
+                                   << " swaps need the pinned PointTimelock";
+          return false;
+        }
         if (msg.adaptorExchange.lockType == SwapLockType::PTLC && !isPtlcNativePair(params.pair) && !pointLock) {
           m_logger(Logging::ERROR) << "ADAPTOR_EXCHANGE rejected: this node has no point lock for "
                                    << swapPairToString(params.pair);

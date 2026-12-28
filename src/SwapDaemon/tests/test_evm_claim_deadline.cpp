@@ -19,7 +19,7 @@
 #include "Common/StringTools.h"
 #include "SwapDaemon/Ethereum/EthChainClient.h"
 #include "SwapDaemon/Ethereum/EthRpcClient.h"
-#include "SwapDaemon/SwapHashLock.h"
+#include "ScriptedPointTimelock.h"
 #include "SwapDaemon/SwapTimelock.h"
 #include <HTTP/httplib.h>
 
@@ -45,30 +45,23 @@ static void check(bool condition, const std::string& label) {
   }
 }
 
-static std::string word(uint64_t value) {
-  std::ostringstream out;
-  out << std::hex << value;
-  const std::string digits = out.str();
-  return std::string(64 - digits.size(), '0') + digits;
-}
+using ScriptedEvm::addressWord;
+using ScriptedEvm::word;
 
-static std::string addressWord(const std::string& address) {
-  return std::string(24, '0') + address.substr(2);
-}
-
-static const char* const REGISTRY = CANONICAL_HTLC_REGISTRY_ADDRESS;
+static const char* const REGISTRY = CANONICAL_PTLC_REGISTRY_ADDRESS;
 static const char* const RECIPIENT = "0x00000000000000000000000000000000000000aa";
 static const uint64_t AMOUNT = 1000000;
 
-// A node whose HashedTimelock lock times out at `timeoutBlock`.
+// A node whose PointTimelock lock times out at `timeoutBlock`.
 class ScriptedEvmNode {
 public:
-  ScriptedEvmNode(const std::string& hashLockHex) : m_hashLock(hashLockHex) {
+  ScriptedEvmNode() {
     m_server.Post("/", [this](const httplib::Request& request, httplib::Response& response) {
       const Common::JsonValue call = Common::JsonValue::fromString(request.body);
       const std::string method = call("method").getString();
       std::string result = "null";
       if (method == "eth_blockNumber") result = "\"0x" + hexOf(tip.load()) + "\"";
+      if (method == "eth_getCode") result = "\"" + ScriptedEvm::pinnedRuntimeCode() + "\"";
       if (method == "eth_call") {
         const Common::JsonValue& params = call("params");
         if (params.size() > 1) {
@@ -107,14 +100,13 @@ private:
   }
   std::string contract() const {
     return addressWord("0x00000000000000000000000000000000000000bb") + addressWord(RECIPIENT) + word(AMOUNT) +
-           m_hashLock + word(timeoutBlock.load()) + word(claimed.load() ? 1 : 0) +
+           addressWord(ScriptedEvm::GENERATOR_ADDRESS) + word(timeoutBlock.load()) + word(claimed.load() ? 1 : 0) +
            word(refunded.load() ? 1 : 0) + std::string(64, '0');
   }
 
   httplib::Server m_server;
   std::thread m_thread;
   int m_port = 0;
-  std::string m_hashLock;
   std::mutex m_tagMutex;
   std::string m_lastTag;
 };
@@ -122,9 +114,9 @@ private:
 int main() {
   Crypto::SecretKey secret;
   std::memset(&secret, 0x5a, sizeof(secret));
-  ScriptedEvmNode node(ethHashLockHex(secret));
+  ScriptedEvmNode node;
   auto rpc = std::make_unique<EthRpcClient>(node.url(), 0);
-  rpc->setHtlcRegistry(REGISTRY);
+  rpc->setPtlcRegistry(REGISTRY);
   EthChainClient bob(std::move(rpc), RECIPIENT, "ETH");
 
   SwapParams params{};
@@ -133,6 +125,7 @@ int main() {
   params.ctrAmount = AtomicAmount(std::to_string(AMOUNT));
   params.ctrAddress = RECIPIENT;
   params.adaptorSecret = secret;
+  ScriptedEvm::usePointLock(params);
 
   const uint64_t runway = claimRunwayBlocks(SwapPair::ETH);
   node.timeoutBlock = node.tip + runway;
@@ -144,12 +137,17 @@ int main() {
   node.claimed = true;
   check(!bob.claimDeadlineError(params).empty(), "a lock that is no longer open is not claimed");
   node.claimed = false;
-  Crypto::SecretKey other;
-  std::memset(&other, 0x5b, sizeof(other));
-  params.adaptorSecret = other;
-  check(!bob.claimDeadlineError(params).empty(), "a lock for another hash is not claimed");
+  params.secpPubHex = std::string("03") + std::string(ScriptedEvm::GENERATOR_POINT_HEX).substr(2);
+  check(!bob.claimDeadlineError(params).empty(), "a lock for another point is not claimed");
+  ScriptedEvm::usePointLock(params);
 
-  params.adaptorSecret = secret;
+  params.lockType = SwapLockType::PTLC_HTLC_BRIDGE;
+  check(bob.claimDeadlineError(params).find("point locks only") != std::string::npos, "a hash lock swap is not claimed");
+  check(!bob.lock(params).success && !bob.verifyLock(params).success && !bob.claim(params).success &&
+            !bob.refund(params).success,
+        "no EVM call accepts a hash lock swap");
+  ScriptedEvm::usePointLock(params);
+
   check(bob.lockRefunded(params) == LockRefund::NOT_REFUNDED, "an open lock is not refunded");
   std::ostringstream deep;
   deep << "0x" << std::hex << (node.tip.load() - 6 + 1);

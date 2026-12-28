@@ -131,6 +131,10 @@ constexpr const SwapPairDescriptor* swapPairDescriptor(SwapPair pair) {
       : nullptr;
 }
 
+constexpr bool isEvmPair(SwapPair pair) {
+  return swapPairDescriptor(pair) != nullptr && swapPairDescriptor(pair)->family == SwapChainFamily::EVM;
+}
+
 constexpr bool isKnownSwapPair(uint8_t id) {
   return id < SWAP_PAIR_COUNT && SWAP_PAIR_CATALOG[id].id == id;
 }

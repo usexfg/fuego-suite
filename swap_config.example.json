@@ -118,13 +118,12 @@
   // lock funds, add to that entry:
   //   "private_key":   "<64_hex_private_key>",       // funded signer
   //   "address":       "<0x signer address>",        // set together with the key
-  //   "htlc_registry": "<0x HashedTimelock on THIS chain>"   // optional, see below
   //   "ptlc_registry": "<0x PointTimelock on THIS chain>"    // optional
-  // Without htlc_registry the canonical CREATE2 address applies (print it and its
-  // deployment calldata with `xfg-swapd --print-htlc-deployment <HashedTimelock .bin>`);
-  // readiness requires that address to hold exactly the committed HashedTimelock
-  // runtime code. zkSync Era and Abstract (EraVM) need an explicit htlc_registry and
-  // htlc_registry_code_hash. chain_id must equal the catalog value on mainnet.
+  // Without ptlc_registry the canonical CREATE2 address applies (print it and its
+  // deployment calldata with `xfg-swapd --print-ptlc-deployment <PointTimelock .bin>`);
+  // readiness requires that address to hold exactly the committed PointTimelock
+  // runtime code. zkSync Era and Abstract (EraVM) cannot swap. chain_id must equal
+  // the catalog value on mainnet.
   // GLEEC (gleec, 11169) and Robinhood Chain (rh, 4663) have no endpoint here: add
   // one you operate or trust. PEAQ parses, but new PEAQ swaps are refused: no
   // verified price feed. Delete unused entries.

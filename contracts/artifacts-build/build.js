@@ -1,4 +1,4 @@
-// Compiles the swap timelock contracts with the pinned solc and writes the
+// Compiles the swap timelock contract with the pinned solc and writes the
 // creation and runtime bytecode that xfg-swapd pins (EthRpcClient.h).
 // `--check` compiles and fails if the committed artifacts differ.
 const fs = require('fs');
@@ -6,7 +6,7 @@ const path = require('path');
 const solc = require('solc');
 
 const ETHEREUM_DIR = path.join(__dirname, '..', '..', 'src', 'SwapDaemon', 'Ethereum');
-const CONTRACTS = ['HashedTimelock', 'PointTimelock'];
+const CONTRACTS = ['PointTimelock'];
 const SETTINGS = {
   optimizer: { enabled: true, runs: 200 },
   evmVersion: 'paris',

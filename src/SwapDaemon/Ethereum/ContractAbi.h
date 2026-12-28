@@ -25,9 +25,6 @@ namespace EthAbi {
 // Encode a function selector: first 4 bytes of keccak256(signature)
 std::string functionSelector(const std::string& signature);
 
-// ABI-encode parameters for lock(address,bytes32,uint256) (HTLC)
-std::string encodeLock(const std::string& recipientAddr, const Crypto::Hash& hashLock, uint64_t timeoutBlock);
-
 // ABI-encode parameters for lock(address,address,uint256) (PointTimelock)
 std::string encodeLockPoint(const std::string& recipientAddr, const std::string& pointAddr, uint64_t timeoutBlock);
 
@@ -39,19 +36,6 @@ std::string encodeRefund(const std::string& contractId);
 
 // ABI-encode parameters for getContract(bytes32) -- view call
 std::string encodeGetContract(const std::string& contractId);
-
-// Decode getContract response (HTLC)
-struct ContractInfo {
-  std::string sender;
-  std::string recipient;
-  AtomicAmount amount;
-  Crypto::Hash hashLock;
-  uint64_t timeoutBlock;
-  bool claimed;
-  bool refunded;
-  Crypto::Hash preimage;
-};
-bool decodeGetContract(const std::string& hexData, ContractInfo& info);
 
 // Decode getContract response (PointTimelock)
 struct PointContractInfo {

@@ -4,7 +4,6 @@
 #include "crypto/keccak.h"
 #include "crypto/secp_adaptor.h"
 #include "../Crypto/Secp256k1Signer.h"
-#include "../SwapHashLock.h"
 #include "../SwapTimelock.h"
 #include <limits>
 #include <stdexcept>
@@ -25,11 +24,12 @@ bool isZeroSecret(const Crypto::SecretKey& s) {
   return true;
 }
 
-// True when the swap negotiated a PURE point lock on this chain (not the
-// PTLC_HTLC_BRIDGE hybrid): lockType == PTLC and Bob published T_secp.
+// lockType == PTLC and Bob published T_secp.
 bool ptlcNegotiated(const SwapParams& params) {
   return params.lockType == SwapLockType::PTLC && !params.secpPubHex.empty();
 }
+
+const char* const HASH_LOCK_REFUSAL = " swaps use point locks only; a hash lock is not bound to the adaptor point";
 } // namespace
 
 // Canonical endian rule (see PointTimelock.sol claim() and ContractAbi):
@@ -77,19 +77,14 @@ std::string EthChainClient::readinessError() {
         std::to_string(m_rpc->expectedChainId()) + ", got " +
         std::to_string(actualChainId) + ")";
   }
-  if (!EthRpcClient::isValidEvmAddress(m_rpc->htlcRegistry()))
-    return "HTLC registry address is not configured";
-  if (!m_rpc->hasDeployedHtlcRegistry())
-    return "HTLC registry runtime code does not match the pinned HashedTimelock hash, or its ABI probe failed";
-  if (pointLockSupport() == PointLockSupport::UNKNOWN)
-    return "PointTimelock registry " + m_rpc->ptlcRegistry() +
-           " is unreachable or holds code other than the pinned PointTimelock";
-  return "";
-}
-
-
-bool EthChainClient::hasDeployedHtlcRegistry() {
-  return m_rpc && m_rpc->hasDeployedHtlcRegistry();
+  switch (pointLockSupport()) {
+    case PointLockSupport::AVAILABLE: return "";
+    case PointLockSupport::NONE:
+      return "EVM swaps need the pinned PointTimelock and there is none at registry '" + m_rpc->ptlcRegistry() + "'";
+    case PointLockSupport::UNKNOWN: break;
+  }
+  return "PointTimelock registry " + m_rpc->ptlcRegistry() +
+         " is unreachable or holds code other than the pinned PointTimelock";
 }
 
 IChainClient::PointLockSupport EthChainClient::pointLockSupport() const {
@@ -111,54 +106,22 @@ IChainClient::PointLockSupport EthChainClient::pointLockSupport() const {
 
 ChainClientResult EthChainClient::lock(const SwapParams& params) {
   try {
-    // ── Pure PTLC routing (PointTimelock registry model) ────────────────────
-    // lockType == PTLC + published T_secp + registry configured => fund the
-    // point lock. Fail-closed: when pure PTLC was negotiated but the registry
-    // is missing we must NOT silently fall back to an HTLC deploy — the
-    // counterparty verified a point lock and the adaptor equation binds to it.
-    if (ptlcNegotiated(params)) {
-      if (!supportsPurePtlc())
-        return ChainClientResult::fail(m_chainName +
-            " point lock negotiated but the pinned PointTimelock is not available");
-      Crypto::SecpPubKey secpPub;
-      if (!Crypto::hexToSecpPubKey(params.secpPubHex, secpPub))
-        return ChainClientResult::fail(m_chainName + " lock: malformed secpPubHex");
-      std::string pointAddress =
-          EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
-      if (pointAddress.empty())
-        return ChainClientResult::fail(m_chainName + " lock: point-address derivation failed");
-      std::string contractId;
-      if (!m_rpc->lockPoint(m_address, params.ctrAddress, pointAddress,
-                            params.ctrTimeoutBlock, params.ctrAmount, contractId))
-        return ChainClientResult::fail(m_chainName + " lockPoint failed");
-      return ChainClientResult::ok(contractId);
-    }
-
-    // Hashlock MUST be keccak256(adaptorSecret) / params.hashLock from Bob.
-    // Alice-locks model: Alice has hashLock (H(t)) but not t; Bob has t for claim.
-    std::string hashHex;
-    if (!isZeroSecret(params.adaptorSecret)) {
-      hashHex = ethHashLockHex(params.adaptorSecret);
-    } else {
-      // Use Bob's published H(t)
-      bool nonzero = false;
-      for (size_t i = 0; i < sizeof(params.hashLock); ++i)
-        if (reinterpret_cast<const uint8_t*>(&params.hashLock)[i]) { nonzero = true; break; }
-      if (!nonzero)
-        return ChainClientResult::fail(m_chainName + " lock: no adaptor secret or hashLock");
-      hashHex = Common::podToHex(params.hashLock);
-    }
-
-    std::string contractAddress;
-    bool ok = m_rpc->deployHtlc(
-        m_address,
-        params.ctrAddress,
-        hashHex,
-        params.ctrTimeoutBlock,
-        params.ctrAmount,
-        contractAddress);
-    if (!ok) return ChainClientResult::fail(m_chainName + " deployHtlc failed");
-    return ChainClientResult::ok(contractAddress);
+    if (!ptlcNegotiated(params))
+      return ChainClientResult::fail(m_chainName + HASH_LOCK_REFUSAL);
+    if (!supportsPurePtlc())
+      return ChainClientResult::fail(m_chainName + " point lock negotiated but the pinned PointTimelock is not available");
+    Crypto::SecpPubKey secpPub;
+    if (!Crypto::hexToSecpPubKey(params.secpPubHex, secpPub))
+      return ChainClientResult::fail(m_chainName + " lock: malformed secpPubHex");
+    std::string pointAddress =
+        EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
+    if (pointAddress.empty())
+      return ChainClientResult::fail(m_chainName + " lock: point-address derivation failed");
+    std::string contractId;
+    if (!m_rpc->lockPoint(m_address, params.ctrAddress, pointAddress,
+                          params.ctrTimeoutBlock, params.ctrAmount, contractId))
+      return ChainClientResult::fail(m_chainName + " lockPoint failed");
+    return ChainClientResult::ok(contractId);
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " lock error: " + e.what());
     r.fatal = true;
@@ -167,48 +130,27 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
 }
 
 // True when the lock is open on chain with exactly the agreed amount,
-// recipient and hash (or point) and a timeout no earlier than minTimeoutBlock.
+// recipient and point and a timeout no earlier than minTimeoutBlock.
 bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minTimeoutBlock, std::string& error) {
-  // Pure PTLC: verify amount + recipient + pointAddress + not claimed/refunded
-  // against the PointTimelock registry. Fail-closed on missing registry.
-  if (ptlcNegotiated(params)) {
-    if (!supportsPurePtlc()) {
-      error = "point lock negotiated but the pinned PointTimelock is not available";
-      return false;
-    }
-    Crypto::SecpPubKey secpPub;
-    if (!Crypto::hexToSecpPubKey(params.secpPubHex, secpPub)) {
-      error = "malformed secpPubHex";
-      return false;
-    }
-    const std::string expectedPointAddress =
-        EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
-    if (m_rpc->verifyPointLock(params.ctrLockTxId, params.ctrAmount, params.ctrAddress,
-                               expectedPointAddress, minTimeoutBlock))
-      return true;
-    error = "lock not verified (amount/recipient/point/timeout)";
+  if (!ptlcNegotiated(params)) {
+    error = m_chainName + HASH_LOCK_REFUSAL;
     return false;
   }
-
-  // Prefer H(t) from adaptorSecret; Alice has only published hashLock — use that.
-  std::string expectedHash;
-  if (!isZeroSecret(params.adaptorSecret)) {
-    expectedHash = ethHashLockHex(params.adaptorSecret);
-  } else {
-    bool nonzero = false;
-    for (size_t i = 0; i < sizeof(params.hashLock); ++i)
-      if (reinterpret_cast<const uint8_t*>(&params.hashLock)[i]) { nonzero = true; break; }
-    if (nonzero)
-      expectedHash = Common::podToHex(params.hashLock);
-  }
-  if (expectedHash.empty()) {
-    error = "no hashLock or adaptorSecret";
+  if (!supportsPurePtlc()) {
+    error = "point lock negotiated but the pinned PointTimelock is not available";
     return false;
   }
-  if (m_rpc->verifyLock(params.ctrLockTxId, params.ctrAmount, params.ctrAddress, expectedHash,
-                        minTimeoutBlock))
+  Crypto::SecpPubKey secpPub;
+  if (!Crypto::hexToSecpPubKey(params.secpPubHex, secpPub)) {
+    error = "malformed secpPubHex";
+    return false;
+  }
+  const std::string expectedPointAddress =
+      EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
+  if (m_rpc->verifyPointLock(params.ctrLockTxId, params.ctrAmount, params.ctrAddress,
+                             expectedPointAddress, minTimeoutBlock))
     return true;
-  error = "lock not verified (amount/recipient/hashlock/timeout)";
+  error = "lock not verified (amount/recipient/point/timeout)";
   return false;
 }
 
@@ -266,27 +208,12 @@ std::string EthChainClient::claimDeadlineError(const SwapParams& params) {
 ChainClientResult EthChainClient::claim(const SwapParams& params) {
   try {
     std::string claimTxHash;
-    // Pure PTLC: reveal the canonical BIG-endian scalar t via
-    // claim(contractId, secret) on the PointTimelock registry.
-    if (ptlcNegotiated(params)) {
-      if (!supportsPurePtlc())
-        return ChainClientResult::fail(m_chainName +
-            " point lock negotiated but the pinned PointTimelock is not available");
-      bool ok = m_rpc->claimPoint(
-          m_address,
-          params.ctrLockTxId,
-          secretBeHex(params.adaptorSecret),
-          claimTxHash);
-      if (!ok) return ChainClientResult::fail(m_chainName + " claimPoint failed");
-      return ChainClientResult::ok(claimTxHash);
-    }
-
-    bool ok = m_rpc->claimHtlc(
-        m_address,
-        params.ctrLockTxId,
-        Common::podToHex(params.adaptorSecret),
-        claimTxHash);
-    if (!ok) return ChainClientResult::fail(m_chainName + " claimHtlc failed");
+    if (!ptlcNegotiated(params))
+      return ChainClientResult::fail(m_chainName + HASH_LOCK_REFUSAL);
+    if (!supportsPurePtlc())
+      return ChainClientResult::fail(m_chainName + " point lock negotiated but the pinned PointTimelock is not available");
+    if (!m_rpc->claimPoint(m_address, params.ctrLockTxId, secretBeHex(params.adaptorSecret), claimTxHash))
+      return ChainClientResult::fail(m_chainName + " claimPoint failed");
     return ChainClientResult::ok(claimTxHash);
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " claim error: " + e.what());
@@ -303,26 +230,12 @@ ChainClientResult EthChainClient::refund(const SwapParams& params) {
       result.chainState = slot;
       return result;
     };
-    // Pure PTLC: refund(contractId) on the PointTimelock registry. Selector is
-    // identical to the HTLC path (refund(bytes32) — verified in both .sol
-    // files), so we route to the shared encoding with the PointTimelock registry as target.
-    if (ptlcNegotiated(params)) {
-      if (!supportsPurePtlc())
-        return ChainClientResult::fail(m_chainName +
-            " point lock negotiated but the pinned PointTimelock is not available");
-      bool ok = m_rpc->refundPoint(
-          m_address,
-          params.ctrLockTxId,
-          refundTxHash, &slot, params.saveRefundSlot);
-      if (!ok) return answered(ChainClientResult::fail(m_chainName + " refundPoint failed"));
-      return answered(ChainClientResult::ok(refundTxHash));
-    }
-
-    bool ok = m_rpc->refundHtlc(
-        m_address,
-        params.ctrLockTxId,
-        refundTxHash, &slot, params.saveRefundSlot);
-    if (!ok) return answered(ChainClientResult::fail(m_chainName + " refundHtlc failed"));
+    if (!ptlcNegotiated(params))
+      return ChainClientResult::fail(m_chainName + HASH_LOCK_REFUSAL);
+    if (!supportsPurePtlc())
+      return ChainClientResult::fail(m_chainName + " point lock negotiated but the pinned PointTimelock is not available");
+    if (!m_rpc->refundPoint(m_address, params.ctrLockTxId, refundTxHash, &slot, params.saveRefundSlot))
+      return answered(ChainClientResult::fail(m_chainName + " refundPoint failed"));
     return answered(ChainClientResult::ok(refundTxHash));
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " refund error: " + e.what());
@@ -458,28 +371,22 @@ std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {
   std::ostringstream block_tag;
   block_tag << "0x" << std::hex << (tip - required + 1);
 
-  // Pure PTLC: ctrLockTxId is the PointTimelock contractId; after claim the
-  // canonical BIG-endian scalar t is stored on-chain. Reverse it back to the
-  // CryptoNote LITTLE-endian scalar our XFG adaptor consumes.
-  if (ptlcNegotiated(params)) {
-    if (!supportsPurePtlc()) return {};
-    return secretLeHexFromBe(
-        m_rpc->getClaimedPointSecret(params.ctrLockTxId, block_tag.str()));
-  }
-  // BRIDGE/HTLC: after claim, preimage is stored on-chain.
-  return m_rpc->getClaimedPreimage(params.ctrLockTxId, block_tag.str());
+  // ctrLockTxId is the PointTimelock contractId. The canonical BIG-endian scalar t
+  // is stored on chain after a claim; reverse it to the CryptoNote LITTLE-endian
+  // scalar our XFG adaptor consumes.
+  if (!ptlcNegotiated(params) || !supportsPurePtlc()) return {};
+  return secretLeHexFromBe(m_rpc->getClaimedPointSecret(params.ctrLockTxId, block_tag.str()));
 }
 
 LockRefund EthChainClient::lockRefunded(const SwapParams& params) {
   const uint32_t required = params.requiredConfirmations ? params.requiredConfirmations : 6;
-  const bool point = ptlcNegotiated(params);
   uint64_t tip = 0;
-  if (!m_rpc || (point && !supportsPurePtlc()) || !m_rpc->getBlockNumber(tip) || tip < required)
+  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc() || !m_rpc->getBlockNumber(tip) || tip < required)
     return LockRefund::UNKNOWN;
   std::ostringstream block_tag;
   block_tag << "0x" << std::hex << (tip - required + 1);
   bool refunded = false;
-  if (!m_rpc->getLockRefunded(params.ctrLockTxId, point, block_tag.str(), refunded)) return LockRefund::UNKNOWN;
+  if (!m_rpc->getLockRefunded(params.ctrLockTxId, block_tag.str(), refunded)) return LockRefund::UNKNOWN;
   return refunded ? LockRefund::REFUNDED : LockRefund::NOT_REFUNDED;
 }
 

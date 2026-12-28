@@ -520,20 +520,6 @@ EthRpcClient::RegistryCode EthRpcClient::registryCode(const std::string& address
   return runtimeCodeMatchesHash(code, codeHashHex) ? RegistryCode::PINNED : RegistryCode::OTHER_CODE;
 }
 
-bool EthRpcClient::hasDeployedHtlcRegistry() {
-  if (registryCode(m_htlcRegistry, m_htlcRegistryCodeHash) != RegistryCode::PINNED) return false;
-
-  // A deployed address is not necessarily our HTLC registry. Query the
-  // read-only getContract ABI with an unused id before enabling new swaps.
-  // The expected registry returns a zero-filled 8-word tuple for that id.
-  const std::string probeId(64, '0');
-  std::string contractData;
-  if (!callContract(m_htlcRegistry, EthAbi::encodeGetContract(probeId),
-                    contractData)) return false;
-  EthAbi::ContractInfo ignored{};
-  return EthAbi::decodeGetContract(contractData, ignored);
-}
-
 bool EthRpcClient::getBlockNumber(uint64_t& blockNum) {
   std::string resp = jsonRpc("eth_blockNumber", "[]");
   if (resp.empty() || jsonHasError(resp)) return false;
@@ -996,168 +982,15 @@ static std::string normalizeAddr20(const std::string& addr) {
   return a;
 }
 
-std::string EthRpcClient::computeContractId(const std::string& sender,
-                                            const std::string& recipient,
-                                            const AtomicAmount& valueWei,
-                                            const std::string& hashLockHex,
-                                            uint64_t timeoutBlock) {
-  // abi.encodePacked(address, address, uint256, bytes32, uint256)
-  // addresses are 20 bytes (not left-padded), uint256/bytes32 are 32 bytes.
-  auto sendBytes = hexToBytes(sender);
-  auto recvBytes = hexToBytes(recipient);
-  auto hashBytes = hexToBytes(hashLockHex);
-  if (sendBytes.size() != 20 || recvBytes.size() != 20 || hashBytes.size() != 32)
-    return {};
-
-  std::vector<uint8_t> packed;
-  packed.reserve(20 + 20 + 32 + 32 + 32);
-  packed.insert(packed.end(), sendBytes.begin(), sendBytes.end());
-  packed.insert(packed.end(), recvBytes.begin(), recvBytes.end());
-
-  // valueWei as big-endian uint256 (32 bytes)
-  const auto valueBytes = atomicAmountToBigEndian(valueWei);
-  packed.insert(packed.end(), valueBytes.begin(), valueBytes.end());
-
-  packed.insert(packed.end(), hashBytes.begin(), hashBytes.end());
-
-  // timeout as big-endian uint256 (32 bytes)
-  {
-    std::vector<uint8_t> toBuf(32, 0);
-    for (int i = 0; i < 8; ++i)
-      toBuf[31 - i] = static_cast<uint8_t>((timeoutBlock >> (i * 8)) & 0xFF);
-    packed.insert(packed.end(), toBuf.begin(), toBuf.end());
-  }
-
-  uint8_t digest[32];
-  keccak(packed.data(), static_cast<int>(packed.size()), digest, 32);
-  return bytesToHex(digest, 32, /*prefix=*/false);
-}
-
-bool EthRpcClient::lockHtlc(const std::string& fromAddress,
-                            const std::string& recipientAddress,
-                            const std::string& hashLockHex,
-                            uint64_t timeoutBlock,
-                            const AtomicAmount& valueWei,
-                            std::string& contractIdHex) {
-  if (m_htlcRegistry.empty()) {
-    throw std::runtime_error("EthRpcClient::lockHtlc: HTLC registry address not set — "
-                             "call setHtlcRegistry() with the deployed HashedTimelock address");
-  }
-  auto hashBytes = hexToBytes(hashLockHex);
-  if (hashBytes.size() != 32) return false;
-
-  Crypto::Hash hashLock;
-  std::memcpy(&hashLock, hashBytes.data(), 32);
-  std::string calldata = EthAbi::encodeLock(recipientAddress, hashLock, timeoutBlock);
-  auto toBytes   = hexToBytes(m_htlcRegistry);
-  auto dataBytes = hexToBytes(calldata.substr(2));
-
-  std::string txHash;
-  if (!signAndSend(toBytes, dataBytes, valueWei, LOCK_GAS_CEILING, txHash))
+bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, const std::string& block_tag, bool& refunded) {
+  std::string result;
+  if (m_ptlcRegistry.empty() || contractIdHex.empty() ||
+      !callContract(m_ptlcRegistry, EthAbi::encodeGetContract(contractIdHex), result, block_tag))
     return false;
-
-  // Wait for success receipt (lock does not create a new contract address)
-  EthTxReceipt receipt;
-  for (int i = 0; i < 60; ++i) {
-    if (getTransactionReceipt(txHash, receipt) && receipt.success) break;
-#ifdef _WIN32
-    Sleep(1000);
-#else
-    usleep(1000000);
-#endif
-  }
-  if (!receipt.success) return false;
-
-  contractIdHex = computeContractId(fromAddress, recipientAddress, valueWei,
-                                    hashLockHex, timeoutBlock);
-  return !contractIdHex.empty();
-}
-
-bool EthRpcClient::deployHtlc(const std::string& fromAddress,
-                               const std::string& recipientAddress,
-                               const std::string& hashLockHex,
-                               uint64_t timeoutBlock,
-                               const AtomicAmount& valueWei,
-                               std::string& contractAddressOrId) {
-  // Prefer registry lock() path (matches HashedTimelock.sol).
-  if (!m_htlcRegistry.empty()) {
-    return lockHtlc(fromAddress, recipientAddress, hashLockHex,
-                    timeoutBlock, valueWei, contractAddressOrId);
-  }
-  throw std::runtime_error(
-      "EthRpcClient::deployHtlc: set HTLC registry via setHtlcRegistry() "
-      "(HashedTimelock is a single registry, not a per-swap constructor deploy)");
-}
-
-bool EthRpcClient::verifyLock(const std::string& contractIdHex,
-                               const AtomicAmount& expectedWei,
-                               const std::string& expectedRecipient,
-                               const std::string& expectedHashLockHex,
-                               uint64_t minTimeoutBlock) {
-  if (m_htlcRegistry.empty()) return false;
-
-  std::string calldata = EthAbi::encodeGetContract(contractIdHex);
-  std::string result;
-  if (!callContract(m_htlcRegistry, calldata, result)) return false;
-
-  EthAbi::ContractInfo info;
-  if (!EthAbi::decodeGetContract(result, info)) return false;
-  if (info.amount < expectedWei) return false;
-  if (info.claimed || info.refunded) return false;
-  // AUDIT 6.1: reject a lock whose on-chain timeout is too soon — otherwise the
-  // counterparty can refund before we can safely claim after revealing t.
-  if (minTimeoutBlock != 0 && info.timeoutBlock < minTimeoutBlock) return false;
-
-  if (!expectedRecipient.empty()) {
-    std::string er = normalizeAddr20(expectedRecipient);
-    std::string ir = normalizeAddr20(info.recipient);
-    if (er != ir) return false;
-  }
-  if (!expectedHashLockHex.empty()) {
-    std::string eh = expectedHashLockHex;
-    if (eh.size() >= 2 && eh[0] == '0' && (eh[1] == 'x' || eh[1] == 'X')) eh = eh.substr(2);
-    std::string ih = bytesToHex(reinterpret_cast<const uint8_t*>(&info.hashLock), 32, false);
-    if (eh != ih) return false;
-  }
-  return true;
-}
-
-std::string EthRpcClient::getClaimedPreimage(const std::string& contractIdHex,
-                                            const std::string& block_tag) {
-  if (m_htlcRegistry.empty() || contractIdHex.empty()) return {};
-  std::string calldata = EthAbi::encodeGetContract(contractIdHex);
-  std::string result;
-  if (!callContract(m_htlcRegistry, calldata, result, block_tag)) return {};
-  EthAbi::ContractInfo info;
-  if (!EthAbi::decodeGetContract(result, info)) return {};
-  if (!info.claimed) return {};
-  // Zero preimage means not set
-  bool nonzero = false;
-  for (int i = 0; i < 32; ++i) if (info.preimage.data[i]) { nonzero = true; break; }
-  if (!nonzero) return {};
-  return bytesToHex(reinterpret_cast<const uint8_t*>(&info.preimage), 32, /*prefix=*/false);
-}
-
-bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, bool pointLock, const std::string& block_tag,
-                                   bool& refunded) {
-  const std::string& registry = pointLock ? m_ptlcRegistry : m_htlcRegistry;
-  std::string result;
-  if (registry.empty() || contractIdHex.empty() ||
-      !callContract(registry, EthAbi::encodeGetContract(contractIdHex), result, block_tag))
-    return false;
-  AtomicAmount amount;
-  if (pointLock) {
-    EthAbi::PointContractInfo info;
-    if (!EthAbi::decodeGetContractPoint(result, info)) return false;
-    amount = info.amount;
-    refunded = info.refunded && !info.claimed;
-  } else {
-    EthAbi::ContractInfo info;
-    if (!EthAbi::decodeGetContract(result, info)) return false;
-    amount = info.amount;
-    refunded = info.refunded && !info.claimed;
-  }
-  return amount != 0;
+  EthAbi::PointContractInfo info;
+  if (!EthAbi::decodeGetContractPoint(result, info)) return false;
+  refunded = info.refunded && !info.claimed;
+  return info.amount != 0;
 }
 
 bool EthRpcClient::sendClaim(const std::string& registry, const std::string& contractIdHex,
@@ -1172,27 +1005,10 @@ bool EthRpcClient::sendClaim(const std::string& registry, const std::string& con
                      claimTxHash);
 }
 
-bool EthRpcClient::claimHtlc(const std::string& /*fromAddress*/, const std::string& contractIdHex,
-                             const std::string& preimageHex, std::string& claimTxHash) {
-  return sendClaim(m_htlcRegistry, contractIdHex, preimageHex, claimTxHash);
-}
-
 // PointTimelock.claim(bytes32,bytes32) takes the canonical big-endian scalar t.
 bool EthRpcClient::claimPoint(const std::string& /*fromAddress*/, const std::string& contractIdHex,
                               const std::string& secretHex32, std::string& claimTxHash) {
   return sendClaim(m_ptlcRegistry, contractIdHex, secretHex32, claimTxHash);
-}
-
-bool EthRpcClient::refundHtlc(const std::string& /*fromAddress*/,
-                                const std::string& contractIdHex,
-                                std::string& refundTxHash,
-                              std::string* slot,
-                              const SlotSaver& save) {
-  if (m_htlcRegistry.empty()) return false;
-  std::string calldata = EthAbi::encodeRefund(contractIdHex);
-  auto toBytes   = hexToBytes(m_htlcRegistry);
-  auto dataBytes = hexToBytes(calldata.substr(2));
-  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot, save);
 }
 
 bool EthRpcClient::refundPoint(const std::string& fromAddress,
@@ -1200,8 +1016,6 @@ bool EthRpcClient::refundPoint(const std::string& fromAddress,
                                  std::string& refundTxHash,
                               std::string* slot,
                               const SlotSaver& save) {
-  // Same selector as the HTLC path: refund(bytes32) — verified identical in
-  // PointTimelock.sol and HashedTimelock.sol. Only the target registry differs.
   if (m_ptlcRegistry.empty()) return false;
   std::string calldata = EthAbi::encodeRefund(contractIdHex);
   auto toBytes   = hexToBytes(m_ptlcRegistry);
@@ -1257,9 +1071,6 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
                              uint64_t timeoutBlock,
                              const AtomicAmount& valueWei,
                              std::string& contractIdHex) {
-  // m_ptlcRegistry is the dedicated pre-deployed PointTimelock registry
-  // address (kept separate from the HashedTimelock registry so a chain can
-  // run BRIDGE and pure-PTLC locks against different deployments).
   if (m_ptlcRegistry.empty()) {
     throw std::runtime_error("EthRpcClient::lockPoint: PointTimelock registry address not set "
                              "(configure setPtlcRegistry() with the deployed PointTimelock address)");

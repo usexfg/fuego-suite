@@ -241,7 +241,7 @@ bool rejectRetiredEvmKeys(const Common::JsonValue& json, std::string& errorMsg) 
     std::string prefix;
     if (retiredEvmKey(field.first, prefix)) {
       errorMsg = field.first + " is retired; configure evm_chains." + evmChainsKeyFor(prefix) +
-                 " with rpc_url, chain_id, private_key, address and htlc_registry";
+                 " with rpc_url, chain_id, private_key and address";
       return false;
     }
   }
@@ -333,8 +333,7 @@ bool loadChainClientConfig(const std::string& path,
     }
 
     static const std::set<std::string> allowedFields = {
-      "rpc_url", "private_key", "address", "htlc_registry", "htlc_registry_code_hash",
-      "ptlc_registry", "htlc_bin_path", "chain_id"
+      "rpc_url", "private_key", "address", "ptlc_registry", "chain_id"
     };
     std::set<SwapPair> seenPairs;
     for (const auto& namedEntry : evmChains.getObject()) {
@@ -380,10 +379,7 @@ bool loadChainClientConfig(const std::string& path,
       if (!getOptionalString(entry, "rpc_url", cfg.rpcUrl, context, errorMsg) ||
           !getOptionalString(entry, "private_key", cfg.privateKeyHex, context, errorMsg) ||
           !getOptionalString(entry, "address", cfg.address, context, errorMsg) ||
-          !getOptionalString(entry, "htlc_registry", cfg.htlcRegistry, context, errorMsg) ||
-          !getOptionalString(entry, "htlc_registry_code_hash", cfg.htlcRegistryCodeHash, context, errorMsg) ||
           !getOptionalString(entry, "ptlc_registry", cfg.ptlcRegistry, context, errorMsg) ||
-          !getOptionalString(entry, "htlc_bin_path", cfg.htlcBinPath, context, errorMsg) ||
           !getOptionalUint(entry, "chain_id", cfg.chainId, hasChainId, context, errorMsg)) {
         return false;
       }
@@ -400,9 +396,7 @@ bool loadChainClientConfig(const std::string& path,
         return false;
       }
       if (!validateHex(cfg.privateKeyHex, 32, context + ".private_key", errorMsg) ||
-          !validateHex(cfg.htlcRegistryCodeHash, 32, context + ".htlc_registry_code_hash", errorMsg) ||
           !validateEvmAddress(cfg.address, context + ".address", errorMsg) ||
-          !validateEvmAddress(cfg.htlcRegistry, context + ".htlc_registry", errorMsg) ||
           !validateEvmAddress(cfg.ptlcRegistry, context + ".ptlc_registry", errorMsg)) {
         return false;
       }

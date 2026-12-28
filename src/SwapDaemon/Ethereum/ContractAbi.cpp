@@ -138,21 +138,6 @@ std::string encodeBytes32(const Crypto::Hash& h) {
   return bytesToHex(h.data, 32);
 }
 
-std::string encodeLock(const std::string& recipientAddr, const Crypto::Hash& hashLock,
-                       uint64_t timeoutBlock) {
-  // lock(address,bytes32,uint256)
-  std::string selector = functionSelector("lock(address,bytes32,uint256)");
-  // Strip 0x from selector
-  std::string sel = selector.substr(2);
-
-  std::string encoded = "0x" + sel
-    + padAddress(recipientAddr)
-    + encodeBytes32(hashLock)
-    + encodeUint256(timeoutBlock);
-
-  return encoded;
-}
-
 std::string encodeClaim(const std::string& contractId, const Crypto::Hash& preimage) {
   // claim(bytes32,bytes32)
   std::string selector = functionSelector("claim(bytes32,bytes32)");
@@ -205,48 +190,6 @@ std::string encodeGetContract(const std::string& contractId) {
   }
 
   return "0x" + sel + bytesToHex(cidBuf, 32);
-}
-
-bool decodeGetContract(const std::string& hexData, ContractInfo& info) {
-  // getContract returns 8 values, each 32 bytes = 256 bytes = 512 hex chars
-  // Return layout (ABI-encoded tuple):
-  //   [0]  address sender     (left-padded to 32 bytes)
-  //   [1]  address recipient  (left-padded to 32 bytes)
-  //   [2]  uint256 amount
-  //   [3]  bytes32 hashLock
-  //   [4]  uint256 timeoutBlock
-  //   [5]  bool    claimed
-  //   [6]  bool    refunded
-  //   [7]  bytes32 preimage
-
-  std::string data = hexData;
-  if (data.size() >= 2 && data[0] == '0' && (data[1] == 'x' || data[1] == 'X')) {
-    data = data.substr(2);
-  }
-
-  // Need at least 8 * 64 = 512 hex chars
-  if (data.size() < 512 || !std::all_of(data.begin(), data.end(), [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-               (c >= 'A' && c <= 'F');
-      })) return false;
-
-  // Extract each 64-char chunk
-  std::string chunks[8];
-  for (int i = 0; i < 8; ++i) {
-    chunks[i] = data.substr(static_cast<size_t>(i) * 64, 64);
-  }
-
-  info.sender       = hexChunkToAddress(chunks[0]);
-  info.recipient    = hexChunkToAddress(chunks[1]);
-  info.amount       = hexChunkToAtomicAmount(chunks[2]);
-  info.hashLock     = hexChunkToHash(chunks[3]);
-  const AtomicAmount timeout = hexChunkToAtomicAmount(chunks[4]);
-  if (!atomicAmountToUint64(timeout, info.timeoutBlock)) return false;
-  info.claimed      = hexChunkToBool(chunks[5]);
-  info.refunded     = hexChunkToBool(chunks[6]);
-  info.preimage     = hexChunkToHash(chunks[7]);
-
-  return true;
 }
 
 std::string encodeLockPoint(const std::string& recipientAddr, const std::string& pointAddr,

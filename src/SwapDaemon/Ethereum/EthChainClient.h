@@ -21,16 +21,11 @@ public:
   uint64_t configuredChainId() const override {
     return m_rpc ? m_rpc->expectedChainId() : 0;
   }
-  bool supportsPtlc() const override { return false; } // Phase 1: BRIDGE (HTLC on EVM, PTLC on XFG). Native Schnorr via EIP in Phase 4.
-  // Point locks need the pinned PointTimelock at the configured registry.
+  bool supportsPtlc() const override { return false; }
+  // EVM swaps are point locks on the pinned PointTimelock; there is no hash lock.
   bool supportsPurePtlc() const override { return pointLockSupport() == PointLockSupport::AVAILABLE; }
   PointLockSupport pointLockSupport() const override;
 
-
-protected:
-  bool hasDeployedHtlcRegistry();
-
-public:
 
   // Canonical endian transforms (ContractAbi endian rule): Solidity uint256 /
   // libsecp256k1 read scalars BIG-endian; CryptoNote stores LITTLE-endian;

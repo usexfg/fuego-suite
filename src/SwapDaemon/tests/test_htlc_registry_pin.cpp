@@ -45,9 +45,6 @@ struct PinnedContract {
 };
 
 static const PinnedContract PINNED_CONTRACTS[] = {
-    {"HashedTimelock", FUEGO_EVM_ARTIFACT_DIR "/HashedTimelock_sol_HashedTimelock.bin",
-     FUEGO_EVM_ARTIFACT_DIR "/HashedTimelock_sol_HashedTimelock.bin-runtime", CANONICAL_HTLC_REGISTRY_CODE_HASH,
-     CANONICAL_HTLC_REGISTRY_ADDRESS},
     {"PointTimelock", FUEGO_EVM_ARTIFACT_DIR "/PointTimelock_sol_PointTimelock.bin",
      FUEGO_EVM_ARTIFACT_DIR "/PointTimelock_sol_PointTimelock.bin-runtime", CANONICAL_PTLC_REGISTRY_CODE_HASH,
      CANONICAL_PTLC_REGISTRY_ADDRESS},
@@ -99,12 +96,12 @@ static void testPinnedContract(const PinnedContract& contract) {
 
 static void testPinComparison() {
   const std::string runtime = "0x" + readArtifact(PINNED_CONTRACTS[0].runtimePath);
-  std::string upper = CANONICAL_HTLC_REGISTRY_CODE_HASH;
+  std::string upper = CANONICAL_PTLC_REGISTRY_CODE_HASH;
   for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
   check(runtimeCodeMatchesHash(runtime, upper), "hash comparison ignores hex case");
-  check(!runtimeCodeMatchesHash("0x", CANONICAL_HTLC_REGISTRY_CODE_HASH), "empty code fails the pin");
+  check(!runtimeCodeMatchesHash("0x", CANONICAL_PTLC_REGISTRY_CODE_HASH), "empty code fails the pin");
   check(!runtimeCodeMatchesHash(runtime, "6ac1"), "short pin never matches");
-  check(!runtimeCodeMatchesHash("0xzz", CANONICAL_HTLC_REGISTRY_CODE_HASH), "non-hex code fails");
+  check(!runtimeCodeMatchesHash("0xzz", CANONICAL_PTLC_REGISTRY_CODE_HASH), "non-hex code fails");
 }
 
 static void testCreate2Address() {
@@ -130,28 +127,21 @@ static bool loadEvmChains(const std::string& linea, ChainClientConfig& cfg, std:
   return ok;
 }
 
-static void testConfigOverride() {
-  ChainClientConfig cfg;
-  std::string error;
-  const std::string override(64, 'a');
-  check(loadEvmChains("{\"rpc_url\":\"https://rpc.linea.build\",\"chain_id\":59144,"
-                      "\"htlc_registry_code_hash\":\"" + override + "\"}", cfg, error) &&
-            cfg.evmChains.size() == 1 && cfg.evmChains[0].htlcRegistryCodeHash == override,
-        "per-chain code hash override parses");
-  ChainClientConfig defaulted;
-  check(loadEvmChains("{\"rpc_url\":\"https://rpc.linea.build\",\"chain_id\":59144}", defaulted, error) &&
-            defaulted.evmChains.size() == 1 && defaulted.evmChains[0].htlcRegistryCodeHash.empty(),
-        "absent override leaves the canonical pin");
-  ChainClientConfig rejected;
-  check(!loadEvmChains("{\"rpc_url\":\"https://rpc.linea.build\",\"chain_id\":59144,"
-                       "\"htlc_registry_code_hash\":\"abcd\"}", rejected, error),
-        "short code hash override rejected");
+static void testHashLockConfigRefused() {
+  for (const char* field : {"htlc_registry", "htlc_registry_code_hash", "htlc_bin_path"}) {
+    ChainClientConfig cfg;
+    std::string error;
+    check(!loadEvmChains("{\"rpc_url\":\"https://rpc.linea.build\",\"chain_id\":59144,\"" + std::string(field) +
+                             "\":\"0x2222222222222222222222222222222222222222\"}", cfg, error) &&
+              error.find(field) != std::string::npos,
+          "a retired hash-lock field is refused by name");
+  }
 }
 
 int main() {
   for (const PinnedContract& contract : PINNED_CONTRACTS) testPinnedContract(contract);
   testPinComparison();
-  testConfigOverride();
+  testHashLockConfigRefused();
   testCreate2Address();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

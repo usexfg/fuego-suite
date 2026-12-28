@@ -1,8 +1,8 @@
 // Copyright (c) 2017-2026 Fuego Developers
 //
-// ETH HashedTimelock protocol unit tests (offline):
-//   - ethHashLockHex = keccak256(t)  (Alice-locks hashlock)
-//   - computeContractId matches Solidity abi.encodePacked layout
+// ETH PointTimelock protocol unit tests (offline):
+//   - ethHashLockHex = keccak256(t)
+//   - computePointContractId matches Solidity abi.encodePacked layout
 //   - ABI selectors for lock/claim/getContract
 //   - RLP empty access list is 0xc0 (EIP-1559)
 
@@ -189,11 +189,10 @@ int main() {
     const std::string sender = "1111111111111111111111111111111111111111";
     const std::string recip  = "2222222222222222222222222222222222222222";
     const uint64_t value = 1000000000000000000ULL; // 1 eth wei
-    const std::string hashLock =
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const std::string point = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const uint64_t timeout = 12345678ULL;
 
-    std::string id = EthRpcClient::computeContractId(sender, recip, value, hashLock, timeout);
+    std::string id = EthRpcClient::computePointContractId(sender, recip, value, point, timeout);
     CHECK(id.size() == 64, "contractId is 32-byte hex");
 
     // Independent pack + keccak
@@ -210,17 +209,17 @@ int main() {
     std::vector<uint8_t> val(32, 0);
     for (int i = 0; i < 8; ++i) val[31 - i] = static_cast<uint8_t>((value >> (i * 8)) & 0xff);
     packed.insert(packed.end(), val.begin(), val.end());
-    pushHex(hashLock);
+    pushHex(point);
     std::vector<uint8_t> to(32, 0);
     for (int i = 0; i < 8; ++i) to[31 - i] = static_cast<uint8_t>((timeout >> (i * 8)) & 0xff);
     packed.insert(packed.end(), to.begin(), to.end());
-    CHECK(packed.size() == 20 + 20 + 32 + 32 + 32, "packed size 136 bytes");
+    CHECK(packed.size() == 20 + 20 + 32 + 20 + 32, "packed size 124 bytes");
     uint8_t digest[32];
     keccak(packed.data(), static_cast<int>(packed.size()), digest, 32);
-    CHECK(id == toHex(digest, 32), "computeContractId matches independent keccak");
+    CHECK(id == toHex(digest, 32), "computePointContractId matches independent keccak");
 
     // Mutating amount must change id
-    std::string id2 = EthRpcClient::computeContractId(sender, recip, value + 1, hashLock, timeout);
+    std::string id2 = EthRpcClient::computePointContractId(sender, recip, value + 1, point, timeout);
     CHECK(id != id2, "contractId changes with amount");
   }
 
@@ -231,7 +230,7 @@ int main() {
       keccak(reinterpret_cast<const uint8_t*>(sig.data()), static_cast<int>(sig.size()), md, 32);
       return toHex(md, 4);
     };
-    std::string lockSel = EthAbi::functionSelector("lock(address,bytes32,uint256)");
+    std::string lockSel = EthAbi::functionSelector("lock(address,address,uint256)");
     // functionSelector returns 0x-prefixed 4-byte hex typically
     CHECK(lockSel.size() >= 8, "lock selector non-empty");
     std::string claimSel = EthAbi::functionSelector("claim(bytes32,bytes32)");
@@ -239,12 +238,9 @@ int main() {
     std::string getSel = EthAbi::functionSelector("getContract(bytes32)");
     CHECK(getSel.size() >= 8, "getContract selector non-empty");
 
-    // encodeLock starts with lock selector
-    Crypto::Hash hl{};
-    std::memset(hl.data, 0xab, 32);
-    std::string enc = EthAbi::encodeLock(
-        "0x2222222222222222222222222222222222222222", hl, 999);
-    CHECK(enc.size() > 10 && enc[0] == '0' && enc[1] == 'x', "encodeLock returns 0x hex");
+    const std::string enc = EthAbi::encodeLockPoint("0x2222222222222222222222222222222222222222",
+                                                    "0x3333333333333333333333333333333333333333", 999);
+    CHECK(enc.size() > 10 && enc.compare(0, lockSel.size(), lockSel) == 0, "encodeLockPoint starts with its selector");
   }
 
   // ── Full-width native EVM amounts ──────────────────────────────────
@@ -310,9 +306,8 @@ int main() {
           "EIP-1559 base-fee or tip quote above the ceiling is rejected");
     const std::string sender = "1111111111111111111111111111111111111111";
     const std::string recip = "2222222222222222222222222222222222222222";
-    const std::string hashLock(64, 'a');
-    const std::string id = EthRpcClient::computeContractId(sender, recip, hundredEth,
-                                                             hashLock, 12345678);
+    const std::string point(40, 'a');
+    const std::string id = EthRpcClient::computePointContractId(sender, recip, hundredEth, point, 12345678);
     std::vector<uint8_t> packed;
     auto pushHex = [&](const std::string& hex) {
       for (size_t i = 0; i < hex.size(); i += 2) {
@@ -325,7 +320,7 @@ int main() {
     pushHex(recip);
     const auto bytes = atomicAmountToBigEndian(hundredEth);
     packed.insert(packed.end(), bytes.begin(), bytes.end());
-    pushHex(hashLock);
+    pushHex(point);
     const auto timeout = atomicAmountToBigEndian(12345678);
     packed.insert(packed.end(), timeout.begin(), timeout.end());
     uint8_t digest[32];
@@ -336,11 +331,11 @@ int main() {
       return toHex(word.data(), word.size());
     };
     const std::string abi = "0x" + std::string(24, '0') + sender +
-        std::string(24, '0') + recip + hexWord(bytes) + hashLock +
+        std::string(24, '0') + recip + hexWord(bytes) + std::string(24, '0') + point +
         hexWord(timeout) + std::string(63, '0') + "0" +
         std::string(63, '0') + "0" + std::string(64, '0');
-    EthAbi::ContractInfo info{};
-    CHECK(EthAbi::decodeGetContract(abi, info) && info.amount == hundredEth,
+    EthAbi::PointContractInfo info{};
+    CHECK(EthAbi::decodeGetContractPoint(abi, info) && info.amount == hundredEth,
           "ABI getContract decodes high amount bits");
 
     CryptoNote::SwapDaemon::Crypto::RlpEncoder rlp;

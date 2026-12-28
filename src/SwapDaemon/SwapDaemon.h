@@ -63,10 +63,7 @@ struct EvmChainConfig {
   std::string rpcUrl;
   std::string privateKeyHex;
   std::string address;
-  std::string htlcRegistry;
-  std::string htlcRegistryCodeHash;  // empty: the canonical HashedTimelock hash
   std::string ptlcRegistry;
-  std::string htlcBinPath;
 };
 
 // Configuration for counterparty chain RPC endpoints.

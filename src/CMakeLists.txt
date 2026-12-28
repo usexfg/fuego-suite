@@ -435,7 +435,7 @@ add_executable(test_note_swap_session
 target_link_libraries(test_note_swap_session PRIVATE
     SwapDaemonLib Common Crypto CryptoNoteCore Serialization OpenSSL::SSL OpenSSL::Crypto)
 
-# HashedTimelock registry runtime-code pin (remediation R3).
+# PointTimelock runtime-code pin (remediation R3).
 add_executable(test_htlc_registry_pin
     SwapDaemon/tests/test_htlc_registry_pin.cpp)
 target_link_libraries(test_htlc_registry_pin PRIVATE
@@ -609,11 +609,15 @@ add_executable(test_evm_claim_deadline
     SwapDaemon/tests/test_evm_claim_deadline.cpp)
 target_link_libraries(test_evm_claim_deadline PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+target_compile_definitions(test_evm_claim_deadline PRIVATE
+    FUEGO_EVM_ARTIFACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/SwapDaemon/Ethereum")
 
 add_executable(test_refund_after_lost_answer
     SwapDaemon/tests/test_refund_after_lost_answer.cpp)
 target_link_libraries(test_refund_after_lost_answer PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto secp256k1)
+target_compile_definitions(test_refund_after_lost_answer PRIVATE
+    FUEGO_EVM_ARTIFACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/SwapDaemon/Ethereum")
 
 add_executable(test_payment_search
     SwapDaemon/tests/test_payment_search.cpp)

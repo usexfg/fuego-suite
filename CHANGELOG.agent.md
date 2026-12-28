@@ -49,7 +49,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | PointTimelock deadline in unix seconds, 7-day limit, rebuilt artifacts and pin | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
-| 2 | EVM swaps use only the pinned PointTimelock; EVM hash-lock paths removed | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 2 | EVM swaps use only the pinned PointTimelock; EVM hash-lock paths removed | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 3 | Deadline units: DeadlineClock, getDeadlineClockNow, ctrDeadline rename | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 4 | EVM finality by the finalized block tag | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 5 | Clock trust: block time checked against the local clock | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
@@ -4683,7 +4683,7 @@ remain reachable, and the testnet integration gates below pass.
 |---|------|-------|------|--------|
 | 0 | Replace the 64-bit counterparty-amount ceiling with versioned uint256 atomics, string-safe APIs, full-width EVM ABI/RLP, and non-EVM overflow rejection | Codex | 2026-09-27 | OFFLINE VERIFIED IN INTEGRATION BRANCH; FUNDED TESTNET PENDING |
 | 1 | Add explicit mainnet/testnet/dev profiles, isolated ports/data, service-reported network identity, dashboard badge, and fail-closed write gating | Codex | 2026-09-24 | IN PROGRESS |
-| 2 | Remove Hearth mock/random fallbacks and expose honest live, stale, unavailable, and error states | Codex | 2026-09-24 | TODO |
+| 2 | Remove Hearth mock/random fallbacks and expose honest live, stale, unavailable, and error states | Codex | 2026-09-24 | DONE |
 | 3 | Add quote-first Hearth execution, slippage/min-output protection, correct limit-order units/expiry, and order management | Codex | 2026-09-24 | TODO |
 | 4 | Complete SwapXFG signed order placement/cancel/my-orders and real soft-offer fill/status flows without weakening recovery | Codex | 2026-09-24 | TODO |
 | 5 | Add deterministic fixtures, unit/UI tests, testnet integrations, and mainnet read-only smoke checks | Codex | 2026-09-24 | TODO |

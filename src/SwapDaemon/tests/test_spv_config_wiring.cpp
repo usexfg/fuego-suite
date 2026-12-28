@@ -379,21 +379,21 @@ static void test_gleec_registry_syntax_preserves_recovery_config() {
       "nonhex registry accepted");
 
   EthRpcClient rpc("127.0.0.1", 0);
-  rpc.setHtlcRegistry("0x1234");
-  expectConfig(!rpc.hasDeployedHtlcRegistry(), "malformed registry reached RPC");
-  rpc.setHtlcRegistry(validAddress);
-  expectConfig(!rpc.hasDeployedHtlcRegistry(), "registry accepted during RPC outage");
+  expectConfig(rpc.registryCode("0x1234", CANONICAL_PTLC_REGISTRY_CODE_HASH) == EthRpcClient::RegistryCode::NO_CODE,
+      "malformed registry reached RPC");
+  expectConfig(rpc.registryCode(validAddress, CANONICAL_PTLC_REGISTRY_CODE_HASH) ==
+      EthRpcClient::RegistryCode::UNREACHABLE, "registry accepted during RPC outage");
 
   for (const std::string& registry : {std::string(), std::string("0x1234"), validAddress}) {
     const std::string path = writeTempConfig(
         "{\"evm_chains\":{\"gleec\":{\"rpc_url\":\"http://127.0.0.1:8545\",\"chain_id\":11169,"
-        "\"htlc_registry\":\"" + registry + "\"}}}");
+        "\"ptlc_registry\":\"" + registry + "\"}}}");
     ChainClientConfig cfg;
     std::string errMsg;
     const bool loaded = loadChainClientConfig(path, cfg, errMsg);
     expectConfig(loaded == (registry != "0x1234"), "GLEEC registry syntax not enforced at load");
     if (loaded) {
-      expectConfig(cfg.evmChains.size() == 1 && cfg.evmChains[0].htlcRegistry == registry,
+      expectConfig(cfg.evmChains.size() == 1 && cfg.evmChains[0].ptlcRegistry == registry,
                    "GLEEC registry value mismatch");
     }
     std::remove(path.c_str());
@@ -445,11 +445,11 @@ static void test_generic_evm_config() {
         "rpc_url": "https://peaq.api.onfinality.io/public",
         "private_key": "1111111111111111111111111111111111111111111111111111111111111111",
         "address": "0x1111111111111111111111111111111111111111",
-        "htlc_registry": "0x2222222222222222222222222222222222222222"
+        "ptlc_registry": "0x2222222222222222222222222222222222222222"
       },
       "beam": {
         "rpc_url": "https://build.onbeam.com/rpc",
-        "htlc_registry": "0x3333333333333333333333333333333333333333"
+        "ptlc_registry": "0x3333333333333333333333333333333333333333"
       }
     }
   })";
@@ -490,7 +490,7 @@ static void test_testnet_evm_config_requires_deployment_identity() {
         "rpc_url": "http://127.0.0.1:8545",
         "private_key": "1111111111111111111111111111111111111111111111111111111111111111",
         "address": "0x1111111111111111111111111111111111111111",
-        "htlc_registry": "0x2222222222222222222222222222222222222222",
+        "ptlc_registry": "0x2222222222222222222222222222222222222222",
         "chain_id": 11155111
       }
     }
@@ -513,7 +513,7 @@ static void test_testnet_evm_config_requires_deployment_identity() {
         "rpc_url": "http://127.0.0.1:8545",
         "private_key": "1111111111111111111111111111111111111111111111111111111111111111",
         "address": "0x1111111111111111111111111111111111111111",
-        "htlc_registry": "0x2222222222222222222222222222222222222222"
+        "ptlc_registry": "0x2222222222222222222222222222222222222222"
       }
     }
   })";

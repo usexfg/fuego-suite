@@ -6060,7 +6060,8 @@ bool sameFciState(const TestChain& a, const TestChain& b) {
   const auto x = VaultCoreTestAccess::fciState(a.chain);
   const auto y = VaultCoreTestAccess::fciState(b.chain);
   return x.medianPrices == y.medianPrices && x.lastQuorumEpochs == y.lastQuorumEpochs &&
-         x.indexCents == y.indexCents && x.hearthstoneCents == y.hearthstoneCents;
+         x.indexCents == y.indexCents && x.hearthstoneCents == y.hearthstoneCents &&
+         x.quarterPriceSums == y.quarterPriceSums && x.quarterEpochs == y.quarterEpochs;
 }
 
 void testFciVotesBeforeV11AreNotCounted() {
@@ -6118,6 +6119,60 @@ void testFciRollbackOfALegacyBlockLeavesTheVotes() {
   VaultCoreTestAccess::rollbackTipVoteAs(t.chain, BLOCK_MAJOR_VERSION_10);
   TEST(mineVotingUpTo(t, miner, 121, 0));
   TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
+}
+
+// A testnet quarter is 180 blocks. The quarter's price sums are not stored, so
+// a pop across its end and a restart must both rebuild them from the blocks.
+void testFciQuarterSumsAcrossAReorgAndARestart() {
+  const AccountPublicAddress miner = newMinerAddress();
+  std::filesystem::path dir;
+  std::vector<Block> mined;
+  {
+    TestChain t("fci_quarter", fciTestSchedule);
+    TEST(t.ok);
+    TEST(mineVotingUpTo(t, miner, 205, 2));
+    const auto before = VaultCoreTestAccess::fciState(t.chain);
+    TEST(before.quarterEpochs == 2);
+    TEST(before.quarterPriceSums[0] == 2 * before.medianPrices[0]);
+    for (uint32_t h = 1; h < 205; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
+
+    for (const uint32_t height : {195u, 172u}) {
+      while (t.chain.getCurrentBlockchainHeight() > height) VaultCoreTestAccess::disconnectBlock(t.chain);
+      for (uint32_t h = height; h < 205; ++h) TEST(mineAndConnect(t, mined[h - 1]));
+      const auto replayed = VaultCoreTestAccess::fciState(t.chain);
+      TEST(replayed.quarterPriceSums == before.quarterPriceSums);
+      TEST(replayed.quarterEpochs == before.quarterEpochs);
+    }
+    t.keepDirectory = true;
+    dir = t.dir;
+    TEST(t.chain.deinit());
+  }
+  {
+    TestChain fresh("fci_quarter_fresh", fciTestSchedule);
+    TEST(fresh.ok);
+    for (const Block& b : mined) TEST(mineAndConnect(fresh, b));
+    struct Restarted {
+      Logging::LoggerGroup log;
+      Currency currency;
+      RealTimeProvider timeProvider;
+      tx_memory_pool pool;
+      Blockchain chain;
+      Restarted()
+          : currency(TestChain::configuredCurrency(log, fciTestSchedule)),
+            pool(currency, chain, timeProvider, log),
+            chain(currency, pool, log, false, false) {}
+    } restarted;
+    TEST(restarted.chain.init(dir.string(), true));
+    const auto state = VaultCoreTestAccess::fciState(restarted.chain);
+    const auto synced = VaultCoreTestAccess::fciState(fresh.chain);
+    TEST(restarted.chain.getCurrentBlockchainHeight() == 205);
+    TEST(state.quarterEpochs == 2);
+    TEST(state.quarterPriceSums == synced.quarterPriceSums);
+    TEST(state.medianPrices == synced.medianPrices);
+    TEST(state.indexCents == synced.indexCents);
+    restarted.chain.deinit();
+  }
+  std::filesystem::remove_all(dir);
 }
 
 int main() {
@@ -6249,6 +6304,7 @@ int main() {
   testFciVotesBeforeV11AreNotCounted();
   testFciReorgAcrossTheV11Switch();
   testFciRollbackOfALegacyBlockLeavesTheVotes();
+  testFciQuarterSumsAcrossAReorgAndARestart();
   fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

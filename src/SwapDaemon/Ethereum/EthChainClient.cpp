@@ -29,6 +29,9 @@ bool ptlcNegotiated(const SwapParams& params) {
   return params.lockType == SwapLockType::PTLC && !params.secpPubHex.empty();
 }
 
+const char* const FINALIZED = "finalized";
+const char* const LATEST = "latest";
+
 const char* const HASH_LOCK_REFUSAL = " swaps use point locks only; a hash lock is not bound to the adaptor point";
 } // namespace
 
@@ -78,13 +81,25 @@ std::string EthChainClient::readinessError() {
         std::to_string(actualChainId) + ")";
   }
   switch (pointLockSupport()) {
-    case PointLockSupport::AVAILABLE: return "";
+    case PointLockSupport::AVAILABLE: return finalityError();
     case PointLockSupport::NONE:
       return "EVM swaps need the pinned PointTimelock and there is none at registry '" + m_rpc->ptlcRegistry() + "'";
     case PointLockSupport::UNKNOWN: break;
   }
   return "PointTimelock registry " + m_rpc->ptlcRegistry() +
          " is unreachable or holds code other than the pinned PointTimelock";
+}
+
+// A new swap needs a node that says which blocks are final.
+std::string EthChainClient::finalityError() {
+  EthRpcClient::BlockStamp finalized;
+  if (!m_rpc->getBlockStamp(FINALIZED, finalized)) return "RPC node has no \"finalized\" block";
+  uint64_t now = 0;
+  if (!getDeadlineClockNow(now)) return "chain time unavailable";
+  if (now > finalized.timestamp && now - finalized.timestamp > EVM_FINALITY_ALLOWANCE_SECONDS)
+    return "the finalized block is " + std::to_string((now - finalized.timestamp) / 60) +
+           " minutes old; new swaps allow " + std::to_string(EVM_FINALITY_ALLOWANCE_SECONDS / 60);
+  return "";
 }
 
 IChainClient::PointLockSupport EthChainClient::pointLockSupport() const {
@@ -131,7 +146,8 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
 
 // True when the lock is open on chain with exactly the agreed amount,
 // recipient and point and a deadline no earlier than minDeadline.
-bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error) {
+bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error,
+                                  const std::string& blockTag) {
   if (!ptlcNegotiated(params)) {
     error = m_chainName + HASH_LOCK_REFUSAL;
     return false;
@@ -148,9 +164,9 @@ bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadlin
   const std::string expectedPointAddress =
       EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
   if (m_rpc->verifyPointLock(params.ctrLockTxId, params.ctrAmount, params.ctrAddress,
-                             expectedPointAddress, minDeadline))
+                             expectedPointAddress, minDeadline, blockTag))
     return true;
-  error = "lock not verified (amount/recipient/point/deadline)";
+  error = "lock not verified at the " + blockTag + " block (amount/recipient/point/deadline)";
   return false;
 }
 
@@ -191,13 +207,14 @@ ChainClientResult EthChainClient::verifyLock(const SwapParams& params) {
   return ChainClientResult::ok(params.ctrLockTxId);
 }
 
+// t is published only for a lock that is final and still open now.
 std::string EthChainClient::claimDeadlineError(const SwapParams& params) {
   uint64_t minDeadline = 0;
   std::string error;
   if (!deadlineFloor(claimRunwayTicks(params.pair), minDeadline, error))
     return m_chainName + " claim check: " + error;
-  if (!lockOpenUntil(params, minDeadline, error))
-    return m_chainName + " claim check: the lock is no longer open with a deadline beyond the " +
+  if (!lockOpenUntil(params, minDeadline, error, FINALIZED) || !lockOpenUntil(params, minDeadline, error, LATEST))
+    return m_chainName + " claim check: the lock is not open with a deadline beyond the " +
            std::to_string(claimRunwayTicks(params.pair)) + "-second claim runway (" + error +
            "); publishing t now could let the locker refund and claim";
   return "";
@@ -365,38 +382,28 @@ bool EthChainClient::getDeadlineClockNow(uint64_t& now) {
   return true;
 }
 
+// ctrLockTxId is the PointTimelock contractId. The canonical BIG-endian scalar t
+// is stored on chain after a claim; reverse it to the CryptoNote LITTLE-endian
+// scalar our XFG adaptor consumes. t is checked against T by the caller, so the
+// latest block is enough to read it.
 std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {
-  // Read the registry at a block with the required depth. This proves the
-  // claimed state even if Bob withholds his transaction ID, and prevents an
-  // unrelated old transaction ID from certifying a shallow claim.
-  const uint32_t required = params.requiredConfirmations
-      ? params.requiredConfirmations : 6;
-  uint64_t tip = 0;
-  if (!m_rpc || !m_rpc->getBlockNumber(tip) || tip < required) return {};
-  std::ostringstream block_tag;
-  block_tag << "0x" << std::hex << (tip - required + 1);
-
-  // ctrLockTxId is the PointTimelock contractId. The canonical BIG-endian scalar t
-  // is stored on chain after a claim; reverse it to the CryptoNote LITTLE-endian
-  // scalar our XFG adaptor consumes.
-  if (!ptlcNegotiated(params) || !supportsPurePtlc()) return {};
-  return secretLeHexFromBe(m_rpc->getClaimedPointSecret(params.ctrLockTxId, block_tag.str()));
+  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc()) return {};
+  return secretLeHexFromBe(m_rpc->getClaimedPointSecret(params.ctrLockTxId, LATEST));
 }
 
+// Refunded only once final. Otherwise NOT_REFUNDED while the latest block still
+// shows the lock open, so that a lagging "finalized" never stops a refund.
 LockRefund EthChainClient::lockRefunded(const SwapParams& params) {
-  const uint32_t required = params.requiredConfirmations ? params.requiredConfirmations : 6;
-  uint64_t tip = 0;
-  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc() || !m_rpc->getBlockNumber(tip) || tip < required)
-    return LockRefund::UNKNOWN;
-  std::ostringstream block_tag;
-  block_tag << "0x" << std::hex << (tip - required + 1);
+  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc()) return LockRefund::UNKNOWN;
   bool refunded = false;
-  if (!m_rpc->getLockRefunded(params.ctrLockTxId, block_tag.str(), refunded)) return LockRefund::UNKNOWN;
-  return refunded ? LockRefund::REFUNDED : LockRefund::NOT_REFUNDED;
+  if (m_rpc->getLockRefunded(params.ctrLockTxId, FINALIZED, refunded) && refunded) return LockRefund::REFUNDED;
+  std::string unused;
+  return lockOpenUntil(params, 0, unused, LATEST) ? LockRefund::NOT_REFUNDED : LockRefund::UNKNOWN;
 }
 
 bool EthChainClient::hasConfirmedClaim(const SwapParams& params) {
-  return !tryExtractClaimedSecret(params).empty();
+  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc()) return false;
+  return !m_rpc->getClaimedPointSecret(params.ctrLockTxId, FINALIZED).empty();
 }
 
 } // namespace XfgSwap

@@ -28,19 +28,15 @@ uint64_t maxMsPerTick(SwapPair pair) {
 uint64_t claimRunwayTicks(SwapPair pair) {
   const uint64_t minTickMs = minMsPerTick(pair);
   if (minTickMs == 0) return 0;
-  uint64_t ticks = MIN_CLAIM_RUNWAY_MS / minTickMs;
-  if (MIN_CLAIM_RUNWAY_MS % minTickMs != 0) ++ticks;
+  const uint64_t runwayMs =
+      deadlineClock(pair) == DeadlineClock::UnixTime ? MIN_UNIX_CLAIM_RUNWAY_MS : MIN_CLAIM_RUNWAY_MS;
+  uint64_t ticks = runwayMs / minTickMs;
+  if (runwayMs % minTickMs != 0) ++ticks;
   return ticks < MIN_CLAIM_RUNWAY_HEIGHT_TICKS ? MIN_CLAIM_RUNWAY_HEIGHT_TICKS : ticks;
 }
 
 bool finalityTicks(SwapPair pair, uint64_t requiredConfirmations, uint64_t& out) {
-  if (deadlineClock(pair) == DeadlineClock::ChainHeight) {
-    out = requiredConfirmations;
-    return true;
-  }
-  const uint64_t blockMs = maxMsPerBlock(pair);
-  if (blockMs == 0 || requiredConfirmations > (std::numeric_limits<uint64_t>::max() - 999) / blockMs) return false;
-  out = (requiredConfirmations * blockMs + 999) / 1000;
+  out = deadlineClock(pair) == DeadlineClock::UnixTime ? EVM_FINALITY_ALLOWANCE_SECONDS : requiredConfirmations;
   return true;
 }
 

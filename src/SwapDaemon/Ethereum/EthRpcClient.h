@@ -162,7 +162,8 @@ public:
                        const AtomicAmount& expectedWei,
                        const std::string& expectedRecipient = "",
                        const std::string& expectedPointAddress = "",
-                       uint64_t minDeadline = 0);
+                       uint64_t minDeadline = 0,
+                       const std::string& block_tag = "latest");
 
   // If claimed, returns 64-char hex of the canonical big-endian scalar t;
   // empty if not claimed / error.

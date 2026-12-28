@@ -59,7 +59,9 @@ public:
   LockRefund lockRefunded(const SwapParams& params) override;
 
 private:
-  bool lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error);
+  bool lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error,
+                     const std::string& blockTag = "latest");
+  std::string finalityError();
   bool deadlineFloor(uint64_t ticks, uint64_t& floor, std::string& error);
 
   std::unique_ptr<EthRpcClient> m_rpc;

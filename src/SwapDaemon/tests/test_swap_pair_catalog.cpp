@@ -96,10 +96,10 @@ static void testDerivedMetadata() {
   assert(minMsPerBlock(SwapPair::ROOTSTOCK) == 15000);
   assert(maxMsPerBlock(SwapPair::ROOTSTOCK) == 60000);
   assert(maxMsPerTick(SwapPair::PEAQ) == 1000);
-  assert(claimRunwayTicks(SwapPair::SEI) == 3600);
+  assert(claimRunwayTicks(SwapPair::SEI) == 7200);
   uint64_t minimumWindow = 0;
   assert(minimumCounterpartyWindowTicks(SwapPair::SEI, 6, minimumWindow));
-  assert(minimumWindow == 3606);
+  assert(minimumWindow == 10800);
   assert(timelockOrderingOk(SwapPair::SEI, 100, 280, 1000, 44200));
   assert(!timelockOrderingOk(SwapPair::SEI, 100, 280, 0,
                              std::numeric_limits<uint64_t>::max()));

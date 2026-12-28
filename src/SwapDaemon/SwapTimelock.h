@@ -21,6 +21,10 @@ namespace XfgSwap {
 constexpr uint64_t DEFAULT_SAFETY_MARGIN_SEC = 3600;
 constexpr uint64_t MIN_CLAIM_RUNWAY_MS = 3600ULL * 1000ULL;
 constexpr uint64_t MIN_CLAIM_RUNWAY_HEIGHT_TICKS = 30;
+// An Arbitrum sequencer may set block time up to one hour ahead.
+constexpr uint64_t MIN_UNIX_CLAIM_RUNWAY_MS = 2ULL * 3600ULL * 1000ULL;
+// Seconds an EVM transaction may take to be covered by the "finalized" tag.
+constexpr uint64_t EVM_FINALITY_ALLOWANCE_SECONDS = 3600;
 
 enum class DeadlineClock { ChainHeight, UnixTime };
 
@@ -59,8 +63,8 @@ uint64_t maxMsPerTick(SwapPair pair);
 // than 30. Returns 0 for invalid catalog metadata.
 uint64_t claimRunwayTicks(SwapPair pair);
 
-// Ticks a counterparty transaction may need to become final, from the
-// confirmations the swap asks for.
+// Ticks a counterparty transaction may need to become final: the confirmations
+// the swap asks for, or on EVM the finality allowance.
 bool finalityTicks(SwapPair pair, uint64_t requiredConfirmations, uint64_t& out);
 
 // finalityTicks plus claimRunwayTicks with overflow checking.

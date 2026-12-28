@@ -951,6 +951,8 @@ bool SwapDaemon::canStartNewSwap(SwapPair pair, SwapRole role, std::string* reas
 bool SwapDaemon::hasConfirmedCounterpartyClaim(const SwapParams& params,
                                                IChainClient* client) {
   if (!client) return false;
+  // EVM finality is the client's "finalized" read; a block depth proves nothing.
+  if (isEvmPair(params.pair)) return client->hasConfirmedClaim(counterChainTerms(params));
   if (params.role == SwapRole::ALICE && client->hasConfirmedClaim(counterChainTerms(params)))
     return true;
   if (params.ctrClaimTxId.empty()) return false;
@@ -2155,7 +2157,10 @@ bool SwapDaemon::finalizeEscrowSpend(SwapStateMachine& sm, const std::string& lo
   }
   if (!params.useSpvVerification && params.pair != SwapPair::XMR) {
     auto* vClient = m_chainRegistry.getClient(params.pair);
-    if (!hasConfirmedCounterpartyClaim(params, vClient)) {
+    // Alice on EVM may spend with a t read from the latest block: it is checked
+    // against T below, and her XFG claim has its own deadline.
+    const bool aliceReadsEvmSecret = isEvmPair(params.pair) && params.role == SwapRole::ALICE;
+    if (!vClient || (!aliceReadsEvmSecret && !hasConfirmedCounterpartyClaim(params, vClient))) {
       m_logger(Logging::WARNING) << "  CTR claim no longer confirmed; holding XFG";
       return false;
     }
@@ -2997,7 +3002,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     if (!Common::podFromHex(observed, secret) ||
         !Crypto::secret_key_to_public_key(secret, derivedT) ||
         std::memcmp(&derivedT, &sm.params().adaptorPoint, sizeof(derivedT)) != 0 ||
-        (!sm.params().useSpvVerification &&
+        (!sm.params().useSpvVerification && !isEvmPair(sm.params().pair) &&
          !hasConfirmedCounterpartyClaim(sm.params(), client)) ||
         (sm.params().useSpvVerification && !sm.params().ctrClaimTxId.empty() &&
          !hasConfirmedCounterpartyClaim(sm.params(), client))) return false;
@@ -3048,7 +3053,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
     client->getTransactionDetails(params.ctrRefundTxId, status);
     const uint32_t required = params.requiredConfirmations
         ? params.requiredConfirmations : 6;
-    if (!params.ctrRefundTxId.empty() && status.success && status.confirmed &&
+    if (!isEvmPair(params.pair) && !params.ctrRefundTxId.empty() && status.success && status.confirmed &&
         (!params.useSpvVerification || status.spvVerified) &&
         status.confirmations >= required)
       return settleRefund();

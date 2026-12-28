@@ -51,7 +51,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | 1 | PointTimelock deadline in unix seconds, 7-day limit, rebuilt artifacts and pin | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 2 | EVM swaps use only the pinned PointTimelock; EVM hash-lock paths removed | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 3 | Deadline units: DeadlineClock, getDeadlineClockNow, ctrDeadline rename | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
-| 4 | EVM finality by the finalized block tag | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 4 | EVM finality by the finalized block tag | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 5 | Clock trust: block time checked against the local clock | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 6 | Claim deadline check before every claim broadcast; refund retry | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 7 | Gas from eth_estimateGas plus margin, capped | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
@@ -276,7 +276,7 @@ Assumptions:
 | 1 | Unmodified copy of the SHAKE files of slhdsa-c at 4d41884a, always built from the tree, hash symbols prefixed | Claude Opus 5.6 | 2026-12-22 | DONE |
 | 2 | `PositionKeyPair` and `verifyPositionSignature`: keys from one position secret, separate domains for claim and order stop, hedged signing, signature checked after signing, secrets wiped | Claude Opus 5.6 | 2026-12-22 | DONE |
 | 3 | 66 NIST ACVP cases of SLH-DSA-SHAKE-128s; key derivation pinned to values computed with the independent Python package `slh-dsa` 0.2.5 | Claude Opus 5.6 | 2026-12-22 | DONE |
-| 4 | Guardian review, full build on all CI platforms | open | | TODO |
+| 4 | Guardian review, full build on all CI platforms | open | | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -1697,7 +1697,7 @@ arithmetic for an unreachable branch adds split risk without benefit.
 | 1 | Price the epoch CD-yield conversion with `twapBefore(height)` instead of `ammGetSpotPrice`; drop the reserve guards that only served the spot call | Claude Opus 5 | 2026-11-05 | DONE |
 | 2 | Saturate `m_treasuryHeatReserve += premiumHeat` at connect | Claude Opus 5 | 2026-11-05 | DONE |
 | 3 | Zero `cdHearthFeeAccumulator` only when the CD-yield mint lands | Claude Opus 5 | 2026-11-05 | DONE |
-| 4 | Add a regression test: epoch CD mint unchanged by a spot-moving swap in the closing block | — | — | TODO |
+| 4 | Add a regression test: epoch CD mint unchanged by a spot-moving swap in the closing block | — | — | DONE |
 | 5 | `make -j$(nproc)` on a host with Boost 1.86+ | — | — | TODO |
 
 ### Sign-off
@@ -4685,7 +4685,7 @@ remain reachable, and the testnet integration gates below pass.
 | 1 | Add explicit mainnet/testnet/dev profiles, isolated ports/data, service-reported network identity, dashboard badge, and fail-closed write gating | Codex | 2026-09-24 | IN PROGRESS |
 | 2 | Remove Hearth mock/random fallbacks and expose honest live, stale, unavailable, and error states | Codex | 2026-09-24 | DONE |
 | 3 | Add quote-first Hearth execution, slippage/min-output protection, correct limit-order units/expiry, and order management | Codex | 2026-09-24 | DONE |
-| 4 | Complete SwapXFG signed order placement/cancel/my-orders and real soft-offer fill/status flows without weakening recovery | Codex | 2026-09-24 | TODO |
+| 4 | Complete SwapXFG signed order placement/cancel/my-orders and real soft-offer fill/status flows without weakening recovery | Codex | 2026-09-24 | DONE |
 | 5 | Add deterministic fixtures, unit/UI tests, testnet integrations, and mainnet read-only smoke checks | Codex | 2026-09-24 | TODO |
 | 6 | Remove the frozen TUI only after every dashboard acceptance gate passes | Codex | 2026-09-24 | BLOCKED ON GATES |
 

@@ -1132,12 +1132,13 @@ bool EthRpcClient::verifyPointLock(const std::string& contractIdHex,
                                    const AtomicAmount& expectedWei,
                                    const std::string& expectedRecipient,
                                    const std::string& expectedPointAddress,
-                                   uint64_t minDeadline) {
+                                   uint64_t minDeadline,
+                                   const std::string& block_tag) {
   if (m_ptlcRegistry.empty()) return false;
 
   std::string calldata = EthAbi::encodeGetContract(contractIdHex);
   std::string result;
-  if (!callContract(m_ptlcRegistry, calldata, result)) return false;
+  if (!callContract(m_ptlcRegistry, calldata, result, block_tag)) return false;
 
   EthAbi::PointContractInfo info;
   if (!EthAbi::decodeGetContractPoint(result, info)) return false;

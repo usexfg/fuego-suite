@@ -1,3 +1,16 @@
+## Seller output check and approved split before a swap
+
+**Started**: 2026-12-28
+**Agent**: Claude Sonnet 5.6 (Thread OF)
+**Status**: IN PROGRESS
+**Owner decision**: 2026-12-28, a seller whose money is in one output is told and asked before it is split; nothing splits by itself.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `SwapFunding`: divide outputs between the fee and escrow fundings, bounded search; split plan and status; `swap_funding_tests` (brute force to 12 outputs, 7 of 7 mutants caught) | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
+
+---
+
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25

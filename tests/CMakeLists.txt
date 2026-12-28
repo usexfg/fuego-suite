@@ -56,6 +56,21 @@ target_link_libraries(note_denomination_tests PRIVATE
 )
 add_test(NAME note_denomination_tests COMMAND note_denomination_tests)
 
+# Dividing a seller's outputs between the two swap fundings, and the split that makes it possible.
+add_executable(swap_funding_tests
+    UnitTests/SwapFundingTest.cpp
+)
+target_include_directories(swap_funding_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(swap_funding_tests PRIVATE
+    CryptoNoteCore Logging Common Crypto
+    gtest
+    gtest_main
+)
+add_test(NAME swap_funding_tests COMMAND swap_funding_tests)
+
 # Blocks below v11 parse tx extra exactly as the 1.10.13 release does.
 add_executable(extra_parse_parity_tests
     UnitTests/ExtraParseParityTest.cpp

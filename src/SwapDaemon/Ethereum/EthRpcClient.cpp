@@ -663,8 +663,8 @@ std::vector<uint8_t> EthRpcClient::buildLegacySignedTx(uint64_t nonce,
   signedEnc.writeUint256(valueBytes.data());
   signedEnc.writeBytes(data);
   signedEnc.writeUint(v);
-  signedEnc.writeBytes(sig.r.data(), sig.r.size());
-  signedEnc.writeBytes(sig.s.data(), sig.s.size());
+  signedEnc.writeUint256(sig.r.data());
+  signedEnc.writeUint256(sig.s.data());
   signedEnc.endList();
   return signedEnc.finalize();
 }
@@ -728,8 +728,8 @@ std::vector<uint8_t> EthRpcClient::buildEip1559SignedTx(uint64_t nonce,
   signedEnc.writeBytes(data);
   signedEnc.writeEmptyList();       // accessList (must match pre-image)
   signedEnc.writeUint(sig.recid);   // yParity
-  signedEnc.writeBytes(sig.r.data(), sig.r.size());
-  signedEnc.writeBytes(sig.s.data(), sig.s.size());
+  signedEnc.writeUint256(sig.r.data());
+  signedEnc.writeUint256(sig.s.data());
   signedEnc.endList();
   auto signedRlp = signedEnc.finalize();
 

@@ -47,12 +47,12 @@ struct EthRpcClientTestAccess {
     return EthRpcClient::buildEstimateGasParams(
         client.m_signerAddress, to, data, value);
   }
-  static std::vector<uint8_t> legacy(EthRpcClient& client, const AtomicAmount& value) {
-    return client.buildLegacySignedTx(3, 20'000'000'000ULL, 100'000,
+  static std::vector<uint8_t> legacy(EthRpcClient& client, const AtomicAmount& value, uint64_t nonce = 3) {
+    return client.buildLegacySignedTx(nonce, 20'000'000'000ULL, 100'000,
                                       std::vector<uint8_t>(20, 0x22), value, {});
   }
-  static std::vector<uint8_t> eip1559(EthRpcClient& client, const AtomicAmount& value) {
-    return client.buildEip1559SignedTx(3, 1'000'000'000ULL, 20'000'000'000ULL,
+  static std::vector<uint8_t> eip1559(EthRpcClient& client, const AtomicAmount& value, uint64_t nonce = 3) {
+    return client.buildEip1559SignedTx(nonce, 1'000'000'000ULL, 20'000'000'000ULL,
                                        100'000, std::vector<uint8_t>(20, 0x22), value, {});
   }
 };
@@ -125,8 +125,51 @@ static bool signedTxValueEquals(const std::vector<uint8_t>& tx, bool typed,
   return false;
 }
 
+static std::vector<std::vector<uint8_t>> signedTxFields(const std::vector<uint8_t>& tx, bool typed) {
+  const std::vector<uint8_t> outer(tx.begin() + (typed ? 1 : 0), tx.end());
+  std::vector<std::vector<uint8_t>> items;
+  std::vector<uint8_t> fields;
+  size_t offset = 0;
+  bool isList = false;
+  if (!readRlpItem(outer, offset, isList, fields) || !isList || offset != outer.size()) return {};
+  for (size_t fieldOffset = 0; fieldOffset < fields.size();) {
+    std::vector<uint8_t> item;
+    if (!readRlpItem(fields, fieldOffset, isList, item)) return {};
+    items.push_back(item);
+  }
+  return items;
+}
+
+// Ethereum refuses an RLP integer with a leading zero byte.
+static void testSignatureIntegersAreMinimal() {
+  EthRpcClient client("127.0.0.1", 8545, std::string(63, '0') + "1",
+                      "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf", 1);
+  for (const bool typed : {false, true}) {
+    const size_t rIndex = typed ? 10 : 7;
+    size_t shortIntegers = 0;
+    size_t leadingZeros = 0;
+    bool decoded = true;
+    for (uint64_t nonce = 0; nonce < 1500; ++nonce) {
+      const std::vector<uint8_t> tx = typed ? EthRpcClientTestAccess::eip1559(client, AtomicAmount(1), nonce)
+                                            : EthRpcClientTestAccess::legacy(client, AtomicAmount(1), nonce);
+      const auto fields = signedTxFields(tx, typed);
+      decoded = decoded && fields.size() == rIndex + 2;
+      if (!decoded) break;
+      for (size_t index = rIndex; index < rIndex + 2; ++index) {
+        if (fields[index].size() < 32) ++shortIntegers;
+        if (fields[index].empty() || fields[index][0] == 0) ++leadingZeros;
+      }
+    }
+    const std::string kind = typed ? "EIP-1559" : "legacy";
+    CHECK(decoded, kind + " transactions decode to their fields");
+    CHECK(leadingZeros == 0, kind + " signature integers have no leading zero byte");
+    CHECK(shortIntegers > 0, kind + " signatures include integers shorter than 32 bytes");
+  }
+}
+
 int main() {
   std::cout << "=== ETH protocol unit tests ===\n";
+  testSignatureIntegersAreMinimal();
 
   // ── hashlock ─────────────────────────────────────────────────────────
   {

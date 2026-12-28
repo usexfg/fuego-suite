@@ -9420,3 +9420,18 @@ Start date: 2026-12-24
 | Build compiles | PASS, Debug with ASan and UBSan | Claude Opus 5.6 2026-12-28 |
 | Tests pass | PASS with leak detection: `core_tests` 2760 of 2760, `test_orderbook` 44 of 44 | Claude Opus 5.6 2026-12-28 |
 | All tasks done | PASS | Claude Opus 5.6 2026-12-28 |
+
+## Ethereum transaction signatures
+
+**Started**: 2026-12-28
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | The two signature integers of an Ethereum transaction are written without leading zero bytes, as RLP requires. About 1.2% of signatures have one; a node refused those transactions, and a retry at the same fee signed the same bytes. Legacy and EIP-1559 | Claude Opus 5.6 | 2026-12-28 | DONE |
+| 2 | Test: 1500 signed transactions of each kind, no leading zero, short integers present. It fails on the old encoding. On a local anvil node, 36 of 36 such transactions were undecodable before and all decode now | Claude Opus 5.6 | 2026-12-28 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS | Claude Opus 5.6 2026-12-28 |
+| Tests pass | PASS, `test_eth_protocol` 43 of 43; anvil gate, 5 runs | Claude Opus 5.6 2026-12-28 |
+| All tasks done | PASS | Claude Opus 5.6 2026-12-28 |

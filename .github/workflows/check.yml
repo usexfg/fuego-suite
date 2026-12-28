@@ -180,7 +180,7 @@ jobs:
       RPC: http://127.0.0.1:8545
       DEPLOYER: "0x4e59b44847b379578588920ca78fbf26c0b4956c"
       REGISTRY: "0xcef71d1a85d98f0d9ce242b41bbd9fd5d99aefeb"
-      POINT_REGISTRY: "0x10e9f7e464f3e538b9324fb830c2d8daaf7126da"
+      POINT_REGISTRY: "0x5dfcff64d98e0e3b32960df72be6200856d37f6b"
       # anvil's published development account 0; it holds only test ether.
       ANVIL_KEY: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
     steps:

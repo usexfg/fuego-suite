@@ -39,6 +39,31 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 
 ---
 
+## Real-time deadlines for EVM swaps
+
+**Started**: 2026-12-28
+**Agent**: Claude Sonnet 5.6 (Thread EV)
+**Status**: IN PROGRESS (local commits, not pushed)
+**Why**: a block-number deadline opens the refund at the wrong time on chains whose contract-visible block number or block time differs from the catalog.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | PointTimelock deadline in unix seconds, 7-day limit, rebuilt artifacts and pin | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
+| 2 | EVM swaps use only the pinned PointTimelock; EVM hash-lock paths removed | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 3 | Deadline units: DeadlineClock, getDeadlineClockNow, ctrDeadline rename | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 4 | EVM finality by the finalized block tag | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 5 | Clock trust: block time checked against the local clock | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 6 | Claim deadline check before every claim broadcast; refund retry | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 7 | Gas from eth_estimateGas plus margin, capped | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 8 | Live gate tool and docs/dexfg/OPENING_AN_EVM_PAIR.md | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 9 | Catalog and docs | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 10 | Tests and mutation checks | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+
+| Gate | Result | Sign-off |
+|---|---|---|
+| Build compiles | pending | |
+| Tests pass | pending | |
+
 ## FCI guardian findings on the beef change
 
 **Started**: 2026-12-25

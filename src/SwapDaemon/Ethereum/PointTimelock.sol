@@ -2,12 +2,15 @@
 pragma solidity ^0.8.20;
 
 /// @title Point Time-Lock Contract for XFG PTLC atomic swaps
-/// @notice Locks ETH with a secp256k1 point lock (PTLC) and block-height timeout
+/// @notice Locks ETH with a secp256k1 point lock (PTLC) and a deadline in unix seconds.
+///         Claim is open strictly before the deadline, refund from the deadline on.
 contract PointTimelock {
 
     // secp256k1 curve parameters for t * G verification via ecrecover
     uint256 private constant G_X = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798;
     uint256 private constant N   = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+
+    uint256 public constant MAX_LOCK_DURATION = 7 days;
 
     // Minimal non-reentrancy guard — see AUDIT 6.2 note in claim()/refund().
     uint256 private _entered;
@@ -23,7 +26,7 @@ contract PointTimelock {
         address payable recipient;
         uint256 amount;
         address pointAddress; // address derived from secp256k1 point T = t * G
-        uint256 timeoutBlock;
+        uint256 deadline;
         bool claimed;
         bool refunded;
         bytes32 secret;       // secret scalar t set on claim
@@ -32,24 +35,25 @@ contract PointTimelock {
     mapping(bytes32 => LockContract) public contracts;
 
     event Locked(bytes32 indexed contractId, address indexed sender, address indexed recipient,
-                 uint256 amount, address pointAddress, uint256 timeoutBlock);
+                 uint256 amount, address pointAddress, uint256 deadline);
     event Claimed(bytes32 indexed contractId, bytes32 secret);
     event Refunded(bytes32 indexed contractId);
 
-    /// @notice Lock ETH for a recipient with a point lock and timeout
+    /// @notice Lock ETH for a recipient with a point lock and deadline
     /// @param recipient Who can claim with scalar secret t
     /// @param pointAddress ETH address of point T = t * G
-    /// @param timeoutBlock Block number after which sender can refund
-    function lock(address payable recipient, address pointAddress, uint256 timeoutBlock)
+    /// @param deadline Unix time in seconds from which the sender can refund
+    function lock(address payable recipient, address pointAddress, uint256 deadline)
         external payable returns (bytes32 contractId)
     {
         require(msg.value > 0, "Must send ETH");
-        require(timeoutBlock > block.number, "Timeout must be in future");
+        require(deadline > block.timestamp, "Deadline must be in future");
+        require(deadline <= block.timestamp + MAX_LOCK_DURATION, "Deadline too far");
         require(recipient != address(0), "Invalid recipient");
         require(pointAddress != address(0), "Invalid point address");
 
         contractId = keccak256(abi.encodePacked(
-            msg.sender, recipient, msg.value, pointAddress, timeoutBlock
+            msg.sender, recipient, msg.value, pointAddress, deadline
         ));
 
         require(contracts[contractId].amount == 0, "Contract already exists");
@@ -59,13 +63,13 @@ contract PointTimelock {
             recipient: recipient,
             amount: msg.value,
             pointAddress: pointAddress,
-            timeoutBlock: timeoutBlock,
+            deadline: deadline,
             claimed: false,
             refunded: false,
             secret: bytes32(0)
         });
 
-        emit Locked(contractId, msg.sender, recipient, msg.value, pointAddress, timeoutBlock);
+        emit Locked(contractId, msg.sender, recipient, msg.value, pointAddress, deadline);
     }
 
     /// @notice Claim locked ETH by revealing scalar secret t such that t * G = T.
@@ -88,6 +92,7 @@ contract PointTimelock {
         require(c.amount > 0, "Contract not found");
         require(!c.claimed, "Already claimed");
         require(!c.refunded, "Already refunded");
+        require(block.timestamp < c.deadline, "Deadline passed");
 
         uint256 t = uint256(secret);
         require(t > 0 && t < N, "Invalid scalar");
@@ -124,13 +129,13 @@ contract PointTimelock {
         require(ok, "ETH transfer failed");
     }
 
-    /// @notice Refund locked ETH after timeout
+    /// @notice Refund locked ETH from the deadline on
     function refund(bytes32 contractId) external nonReentrant {
         LockContract storage c = contracts[contractId];
         require(c.amount > 0, "Contract not found");
         require(!c.claimed, "Already claimed");
         require(!c.refunded, "Already refunded");
-        require(block.number >= c.timeoutBlock, "Timeout not reached");
+        require(block.timestamp >= c.deadline, "Deadline not reached");
 
         c.refunded = true;
         uint256 amount = c.amount;
@@ -144,11 +149,11 @@ contract PointTimelock {
     /// @notice Check contract details
     function getContract(bytes32 contractId) external view returns (
         address sender, address recipient, uint256 amount,
-        address pointAddress, uint256 timeoutBlock,
+        address pointAddress, uint256 deadline,
         bool claimed, bool refunded, bytes32 secret
     ) {
         LockContract storage c = contracts[contractId];
-        return (c.sender, c.recipient, c.amount, c.pointAddress, c.timeoutBlock,
+        return (c.sender, c.recipient, c.amount, c.pointAddress, c.deadline,
                 c.claimed, c.refunded, c.secret);
     }
 }

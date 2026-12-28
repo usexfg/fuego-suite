@@ -27,10 +27,10 @@ contract PointTimelockTest is Test {
         ptl = new PointTimelock();
     }
 
-    function _lock(uint256 amountEth, uint64 timeoutDelta) internal returns (bytes32 id) {
+    function _lock(uint256 amountEth, uint64 lockSeconds) internal returns (bytes32 id) {
         vm.deal(alice, amountEth);
         vm.prank(alice);
-        id = ptl.lock{value: amountEth}(payable(bob), EXPECTED_POINT_ADDR, block.number + timeoutDelta);
+        id = ptl.lock{value: amountEth}(payable(bob), EXPECTED_POINT_ADDR, block.timestamp + lockSeconds);
     }
 
     /// The lock's committed point address must equal address(t*G) derived off-chain.
@@ -52,7 +52,7 @@ contract PointTimelockTest is Test {
         assertEq(recipient, bob);
         assertEq(amount, 1 ether);
         assertEq(pointAddr, EXPECTED_POINT_ADDR);
-        assertEq(timeout, block.number + 100);
+        assertEq(timeout, block.timestamp + 100);
         assertFalse(claimed);
         assertFalse(refunded);
     }
@@ -90,9 +90,9 @@ contract PointTimelockTest is Test {
 
     function test_refund_only_after_timeout() public {
         bytes32 id = _lock(1 ether, 10);
-        vm.expectRevert("Timeout not reached");
+        vm.expectRevert("Deadline not reached");
         ptl.refund(id);
-        vm.roll(block.number + 11);
+        vm.warp(block.timestamp + 11);
         uint256 aliceBefore = alice.balance;
         ptl.refund(id);
         assertEq(alice.balance, aliceBefore + 1 ether);
@@ -108,14 +108,14 @@ contract PointTimelockTest is Test {
     function test_refund_after_claim_reverts() public {
         bytes32 id = _lock(1 ether, 10);
         ptl.claim(id, SECRET_BE);
-        vm.roll(block.number + 20);
+        vm.warp(block.timestamp + 20);
         vm.expectRevert("Already claimed");
         ptl.refund(id);
     }
 
     function test_claim_after_refund_reverts() public {
         bytes32 id = _lock(1 ether, 5);
-        vm.roll(block.number + 6);
+        vm.warp(block.timestamp + 6);
         ptl.refund(id);
         vm.expectRevert("Already refunded");
         ptl.claim(id, SECRET_BE);
@@ -125,9 +125,9 @@ contract PointTimelockTest is Test {
         vm.deal(alice, 1 ether);
         vm.startPrank(alice);
         vm.expectRevert("Must send ETH");
-        ptl.lock{value: 0}(payable(bob), EXPECTED_POINT_ADDR, block.number + 5);
+        ptl.lock{value: 0}(payable(bob), EXPECTED_POINT_ADDR, block.timestamp + 5);
         vm.expectRevert("Invalid point address");
-        ptl.lock{value: 1 ether}(payable(bob), address(0), block.number + 5);
+        ptl.lock{value: 1 ether}(payable(bob), address(0), block.timestamp + 5);
         vm.stopPrank();
     }
 
@@ -136,7 +136,7 @@ contract PointTimelockTest is Test {
         vm.deal(alice, 1 ether);
         vm.prank(alice);
         vm.expectRevert("Contract already exists");
-        ptl.lock{value: 1 ether}(payable(bob), EXPECTED_POINT_ADDR, block.number + 50);
+        ptl.lock{value: 1 ether}(payable(bob), EXPECTED_POINT_ADDR, block.timestamp + 50);
         assertNotEq(id1, bytes32(0));
     }
 
@@ -152,7 +152,7 @@ contract PointTimelockTest is Test {
         vm.deal(alice, 1 ether);
         vm.prank(alice);
         bytes32 id = ptl.lock{value: 1 ether}(
-            payable(address(wallet)), EXPECTED_POINT_ADDR, block.number + 100);
+            payable(address(wallet)), EXPECTED_POINT_ADDR, block.timestamp + 100);
 
         ptl.claim(id, SECRET_BE);
 
@@ -166,9 +166,9 @@ contract PointTimelockTest is Test {
     function test_refund_pays_contract_wallet_sender() public {
         GreedyWallet wallet = new GreedyWallet();
         vm.deal(address(wallet), 1 ether);
-        bytes32 id = wallet.doLock(ptl, EXPECTED_POINT_ADDR, block.number + 10);
+        bytes32 id = wallet.doLock(ptl, EXPECTED_POINT_ADDR, block.timestamp + 10);
 
-        vm.roll(block.number + 11);
+        vm.warp(block.timestamp + 11);
         ptl.refund(id);
 
         assertEq(address(wallet).balance, 1 ether);
@@ -184,7 +184,7 @@ contract PointTimelockTest is Test {
         vm.deal(alice, 3 ether);
         vm.prank(alice);
         bytes32 id = ptl.lock{value: 1 ether}(
-            payable(address(attacker)), EXPECTED_POINT_ADDR, block.number + 100);
+            payable(address(attacker)), EXPECTED_POINT_ADDR, block.timestamp + 100);
         attacker.arm(id, SECRET_BE);
 
         ptl.claim(id, SECRET_BE);
@@ -194,6 +194,130 @@ contract PointTimelockTest is Test {
         assertEq(address(ptl).balance, 0);
         assertTrue(attacker.reentryAttempted());
         assertFalse(attacker.reentrySucceeded());
+    }
+
+    uint256 private constant START_TIME = 1_800_000_000;
+    uint256 private constant LOCK_SECONDS = 3600;
+
+    function _lockUntil(uint256 deadline) private returns (bytes32 id) {
+        vm.deal(alice, 1 ether);
+        vm.prank(alice);
+        id = ptl.lock{value: 1 ether}(payable(bob), EXPECTED_POINT_ADDR, deadline);
+    }
+
+    function _lockAtStartTime() private returns (bytes32 id) {
+        vm.warp(START_TIME);
+        id = _lockUntil(START_TIME + LOCK_SECONDS);
+    }
+
+    function test_claim_one_second_before_deadline_pays() public {
+        bytes32 id = _lockAtStartTime();
+        vm.warp(START_TIME + LOCK_SECONDS - 1);
+        ptl.claim(id, SECRET_BE);
+        assertEq(bob.balance, 1 ether);
+    }
+
+    function test_claim_at_deadline_reverts() public {
+        bytes32 id = _lockAtStartTime();
+        vm.warp(START_TIME + LOCK_SECONDS);
+        vm.expectRevert("Deadline passed");
+        ptl.claim(id, SECRET_BE);
+    }
+
+    function test_claim_after_deadline_reverts() public {
+        bytes32 id = _lockAtStartTime();
+        vm.warp(START_TIME + LOCK_SECONDS + 1);
+        vm.expectRevert("Deadline passed");
+        ptl.claim(id, SECRET_BE);
+    }
+
+    function test_refund_one_second_before_deadline_reverts() public {
+        bytes32 id = _lockAtStartTime();
+        vm.warp(START_TIME + LOCK_SECONDS - 1);
+        vm.expectRevert("Deadline not reached");
+        ptl.refund(id);
+    }
+
+    function test_refund_at_deadline_pays() public {
+        bytes32 id = _lockAtStartTime();
+        vm.warp(START_TIME + LOCK_SECONDS);
+        ptl.refund(id);
+        assertEq(alice.balance, 1 ether);
+    }
+
+    function test_refund_after_deadline_pays() public {
+        bytes32 id = _lockAtStartTime();
+        vm.warp(START_TIME + LOCK_SECONDS + 1);
+        ptl.refund(id);
+        assertEq(alice.balance, 1 ether);
+    }
+
+    function test_lock_deadline_at_now_reverts() public {
+        vm.warp(START_TIME);
+        vm.expectRevert("Deadline must be in future");
+        this.lockExternal(START_TIME);
+    }
+
+    function test_lock_deadline_at_maximum_is_accepted() public {
+        vm.warp(START_TIME);
+        bytes32 id = _lockUntil(START_TIME + ptl.MAX_LOCK_DURATION());
+        assertNotEq(id, bytes32(0));
+        assertEq(ptl.MAX_LOCK_DURATION(), 7 days);
+    }
+
+    function test_lock_deadline_over_maximum_reverts() public {
+        vm.warp(START_TIME);
+        vm.expectRevert("Deadline too far");
+        this.lockExternal(START_TIME + 7 days + 1);
+    }
+
+    function test_lock_deadline_in_milliseconds_reverts() public {
+        vm.warp(START_TIME);
+        vm.expectRevert("Deadline too far");
+        this.lockExternal((START_TIME + LOCK_SECONDS) * 1000);
+    }
+
+    function test_lock_block_number_as_deadline_reverts() public {
+        vm.warp(START_TIME);
+        vm.roll(25_000_000);
+        vm.expectRevert("Deadline must be in future");
+        this.lockExternal(block.number + 300);
+    }
+
+    function lockExternal(uint256 deadline) external {
+        ptl.lock{value: 0.5 ether}(payable(bob), EXPECTED_POINT_ADDR, deadline);
+    }
+
+    function test_block_number_alone_opens_nothing() public {
+        bytes32 id = _lockAtStartTime();
+        vm.roll(block.number + 1_000_000_000);
+        vm.expectRevert("Deadline not reached");
+        ptl.refund(id);
+        ptl.claim(id, SECRET_BE);
+        assertEq(bob.balance, 1 ether);
+    }
+
+    function test_time_alone_opens_refund() public {
+        bytes32 id = _lockAtStartTime();
+        uint256 height = block.number;
+        vm.warp(START_TIME + LOCK_SECONDS);
+        assertEq(block.number, height);
+        ptl.refund(id);
+        assertEq(alice.balance, 1 ether);
+    }
+
+    function testFuzz_exactly_one_of_claim_or_refund_succeeds(uint256 time) public {
+        time = bound(time, START_TIME, START_TIME + 30 days);
+        bytes32 id = _lockAtStartTime();
+        vm.warp(time);
+        bool claimed;
+        bool refunded;
+        uint256 snapshot = vm.snapshotState();
+        try ptl.claim(id, SECRET_BE) { claimed = true; } catch {}
+        vm.revertToState(snapshot);
+        try ptl.refund(id) { refunded = true; } catch {}
+        assertTrue(claimed != refunded);
+        assertEq(claimed, time < START_TIME + LOCK_SECONDS);
     }
 
     // ── constants ──
@@ -210,10 +334,10 @@ contract PointTimelockTest is Test {
 contract GreedyWallet {
     uint256 public touched;
     receive() external payable { touched += 1; }
-    function doLock(PointTimelock ptl, address point, uint256 timeoutBlock)
+    function doLock(PointTimelock ptl, address point, uint256 deadline)
         external returns (bytes32)
     {
-        return ptl.lock{value: 1 ether}(payable(address(this)), point, timeoutBlock);
+        return ptl.lock{value: 1 ether}(payable(address(this)), point, deadline);
     }
 }
 

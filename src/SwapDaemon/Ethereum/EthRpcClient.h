@@ -40,7 +40,7 @@ struct EthTxReceipt {
 constexpr const char* CANONICAL_HTLC_REGISTRY_CODE_HASH =
     "8dfdda4bf413269b38405ff8648e3143093b906f7c5441e0dc62733d139ecb68";
 constexpr const char* CANONICAL_PTLC_REGISTRY_CODE_HASH =
-    "f6efcc40453542412a0daa8d60fefd9cb1dd12614e21bf5c3094f070b6af661b";
+    "aca04d42fd5feac12dbad647338ef843bf4c367e2fee6225e45a8bf37a9b0ee1";
 
 // True when `runtimeCodeHex` ("0x..." from eth_getCode) hashes to `codeHashHex`.
 bool runtimeCodeMatchesHash(const std::string& runtimeCodeHex, const std::string& codeHashHex);
@@ -52,7 +52,7 @@ constexpr const char* DETERMINISTIC_DEPLOYMENT_PROXY = "0x4e59b44847b37957858892
 // same address on every chain that has the proxy, so one address per contract
 // is pinned and audited. test_htlc_registry_pin recomputes both.
 constexpr const char* CANONICAL_HTLC_REGISTRY_ADDRESS = "0xcef71d1a85d98f0d9ce242b41bbd9fd5d99aefeb";
-constexpr const char* CANONICAL_PTLC_REGISTRY_ADDRESS = "0x10e9f7e464f3e538b9324fb830c2d8daaf7126da";
+constexpr const char* CANONICAL_PTLC_REGISTRY_ADDRESS = "0x5dfcff64d98e0e3b32960df72be6200856d37f6b";
 
 // keccak256(0xff || deployer || salt || keccak256(initCode))[12:], "0x" + 40 hex.
 std::string create2Address(const std::string& deployerHex, const std::vector<uint8_t>& salt32,

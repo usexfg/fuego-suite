@@ -107,7 +107,7 @@ a fresh build.
 | Contract | Runtime code keccak-256 | Canonical address |
 |---|---|---|
 | `HashedTimelock` (hash locks) | `8dfdda4b…ecb68` | `0xcef71d1a85d98f0d9ce242b41bbd9fd5d99aefeb` |
-| `PointTimelock` (point locks, F33) | `f6efcc40…f661b` | `0x10e9f7e464f3e538b9324fb830c2d8daaf7126da` |
+| `PointTimelock` (point locks, F33) | `aca04d42…b0ee1` | `0x5dfcff64d98e0e3b32960df72be6200856d37f6b` |
 
 - Readiness requires the HTLC registry's runtime code to hash to the pinned value. Any other
   contract at the address, including another build of the same source, reports not ready.

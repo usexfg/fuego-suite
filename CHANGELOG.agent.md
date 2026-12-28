@@ -9406,3 +9406,17 @@ Start date: 2026-12-24
 | K1 | `claimSessionMessage`: the label no longer has the name of a math header macro; the hashed bytes are the same | Claude Opus 5.6 | 2026-12-27 | DONE |
 | K2 | `SwapDatabase` on Windows: the record is flushed to disk and replaces the stored one. `rename` does not replace a file there, so a second save of a swap failed. Test: a stored record is saved again | Claude Opus 5.6 | 2026-12-27 | DONE |
 | K3 | `docs/dexfg/DEXFG_SWAP_CHAINS.md` generated again: BTC, LTC and ETH can start a swap | Claude Opus 5.6 | 2026-12-27 | DONE |
+
+## Core tests under the sanitizers
+
+**Started**: 2026-12-28
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | The fee case of `testChainMinesThroughV11` builds its transaction with one signature per ring member, so the debug build of `core_tests` runs to its end. Test data only, no source change | Claude Opus 5.6 | 2026-12-28 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS, Debug with ASan and UBSan | Claude Opus 5.6 2026-12-28 |
+| Tests pass | PASS with leak detection: `core_tests` 2760 of 2760, `test_orderbook` 44 of 44 | Claude Opus 5.6 2026-12-28 |
+| All tasks done | PASS | Claude Opus 5.6 2026-12-28 |

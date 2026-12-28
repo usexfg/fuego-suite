@@ -4540,12 +4540,14 @@ void testChainMinesThroughV11() {
   const AccountPublicAddress miner = newMinerAddress();
   const uint32_t firstV11 = t.currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1;
   // The pool asks the chain for the next block's floor; before v11 there is
-  // none beyond the pool's flat 0.0008 XFG. Its inputs are unsigned, so the
+  // none beyond the pool's flat 0.0008 XFG. Its signatures are empty bytes, so the
   // pool refuses each transaction; only the fee flag tells which rule did.
   const uint64_t twentyNotesFloor = 20 * parameters::MINIMUM_FEE_PER_OUTPUT;
   auto poolRefusesForFee = [&](uint64_t fee) {
     Transaction tx = settlementTx({20 * parameters::COIN + fee},
                                   std::vector<TransactionOutput>(20, keyOut(parameters::COIN)), {});
+    for (const TransactionInput& input : tx.inputs)
+      tx.signatures.emplace_back(boost::get<KeyInput>(input).outputIndexes.size());
     tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
     t.pool.add_tx(tx, getObjectHash(tx), toBinaryArray(tx).size(), tvc, false, t.chain.getCurrentBlockchainHeight());
     return tvc.m_tx_fee_too_small;

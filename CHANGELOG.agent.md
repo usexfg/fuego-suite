@@ -31,9 +31,9 @@
 
 | Gate | Result |
 |------|--------|
-| Build compiles | full build, `ninja -C build -j2`, rc=0 |
-| Tests pass | `ctest -LE manual` 114/114; swap e2e, 101 tests passed across three shards and a rerun of those not completed in them (two shards were stopped for lack of memory; M3 passes alone); `go test ./...` in tui ok |
-| All tasks done | 1-8 |
+| Build compiles | `ninja -C build -j2`, rc=0, no warnings in the changed files |
+| Tests pass | `ctest -LE manual -E swap_note_e2e` 113/113; swap e2e 109 tests in four shards one after the other, M3 alone, kill tests, all rc=0; `go test ./...` in tui ok |
+| All tasks done | 1-20 |
 | Signed | Claude Sonnet 5.6 (Thread OF), 2026-12-29 |
 
 ---

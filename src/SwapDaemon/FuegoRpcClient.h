@@ -158,7 +158,7 @@ public:
   // wallet RPC split_for_swap; `error` carries the wallet's refusal.
   // `mayHaveBeenSent` is set unless the answer shows that nothing left the wallet.
   bool splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint64_t maxFee, std::string& txHash, uint64_t& fee,
-                    std::string& error, bool& mayHaveBeenSent);
+                    std::string& error, bool& mayHaveBeenSent, uint64_t* neededFee = nullptr);
   // wallet RPC fund_swap_notes; txHash and txSecretKey come back in `result`.
   PaymentResult fundSwapNotes(const std::vector<std::pair<std::string, uint64_t>>& notes, uint64_t mixin,
                               TransferResult& result, uint64_t reserve = 0);

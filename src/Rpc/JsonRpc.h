@@ -55,10 +55,16 @@ public:
   void serialize(ISerializer& s) {
     s(code, "code");
     s(message, "message");
+    // Only written: other servers put anything at all under "data".
+    if (s.type() == ISerializer::OUTPUT && neededFee != 0 && s.beginObject("data")) {
+      s(neededFee, "needed_fee");
+      s.endObject();
+    }
   }
 
   int code;
   std::string message;
+  uint64_t neededFee = 0;
 };
 
 typedef boost::optional<Common::JsonValue> OptionalId;

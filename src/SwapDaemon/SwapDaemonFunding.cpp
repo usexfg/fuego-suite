@@ -148,7 +148,8 @@ void SwapDaemon::reportFundingStall(const SwapParams& params) {
 }
 
 bool SwapDaemon::splitSwapOutputs(uint64_t xfgAmount, const std::string& swapId, uint64_t maxFee,
-                                  std::string& txHash, uint64_t& fee, std::string& error, bool* mayHaveBeenSent) {
+                                  std::string& txHash, uint64_t& fee, std::string& error, bool* mayHaveBeenSent,
+                                  uint64_t* neededFee) {
   if (mayHaveBeenSent) *mayHaveBeenSent = false;
   // Two processes must not split for the same sale at once.
   std::lock_guard<SwapLock> sale(m_saleMutex);
@@ -158,7 +159,7 @@ bool SwapDaemon::splitSwapOutputs(uint64_t xfgAmount, const std::string& swapId,
     return false;
   }
   bool open = false;
-  if (!m_rpc.splitForSwap(totals.escrow, totals.fee, maxFee, txHash, fee, error, open)) {
+  if (!m_rpc.splitForSwap(totals.escrow, totals.fee, maxFee, txHash, fee, error, open, neededFee)) {
     if (mayHaveBeenSent) *mayHaveBeenSent = open;
     return false;
   }

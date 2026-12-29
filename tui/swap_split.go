@@ -31,6 +31,7 @@ type swapFundingData struct {
 	SpendableOutputs uint64 `json:"spendable_outputs"`
 	SplitFee         uint64 `json:"split_fee"`
 	WaitBlocks       uint64 `json:"wait_blocks"`
+	NeededFee        uint64 `json:"needed_fee"`
 	BlockSeconds     uint64 `json:"block_seconds"`
 }
 
@@ -145,6 +146,19 @@ func (m model) handleSwapSplitAnswer(value string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) handleSwapSplit(msg swapSplitMsg) (tea.Model, tea.Cmd) {
+	elsewhere := m.currentView != viewMenu && m.currentView != viewCrossSwapNotice
+	var refused *swapRPCError
+	if !elsewhere && errors.As(msg.err, &refused) && refused.Data != nil && refused.Data.NeededFee > m.swapSplit.SplitFee {
+		// The higher fee has its own YES; nothing raises it unasked.
+		m.inputBuf = ""
+		m.inputPrompt = fmt.Sprintf("The split needs a network fee of %s XFG, more than the %s XFG you approved. "+
+			"Nothing was sent. Type YES to split for that fee:",
+			formatAtomicAmount(strconv.FormatUint(refused.Data.NeededFee, 10), xfgDecimals),
+			formatAtomicAmount(strconv.FormatUint(m.swapSplit.SplitFee, 10), xfgDecimals))
+		m.swapSplit.SplitFee = refused.Data.NeededFee
+		m.currentView = viewCrossSwapSplitConfirm
+		return m, nil
+	}
 	lines := []string{"Split sent. Transaction:", msg.txHash,
 		"Start the swap again when it has confirmed. No swap was started."}
 	if msg.err != nil {
@@ -155,7 +169,7 @@ func (m model) handleSwapSplit(msg swapSplitMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	// Do not pull the user out of something else they have since opened.
-	if m.currentView != viewMenu && m.currentView != viewCrossSwapNotice {
+	if elsewhere {
 		for _, line := range lines {
 			m.appendLog(line)
 		}

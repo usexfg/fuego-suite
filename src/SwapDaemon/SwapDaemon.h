@@ -359,7 +359,8 @@ public:
   // `swapId` names a saved sale the split is for, or is empty for a new one.
   // `mayHaveBeenSent` says that a failure leaves it open whether the split went out.
   bool splitSwapOutputs(uint64_t xfgAmount, const std::string& swapId, uint64_t maxFee, std::string& txHash,
-                        uint64_t& fee, std::string& error, bool* mayHaveBeenSent = nullptr);
+                        uint64_t& fee, std::string& error, bool* mayHaveBeenSent = nullptr,
+                        uint64_t* neededFee = nullptr);
 
   // Start a new swap as initiator (Bob: has XFG, wants counterparty coin).
   // `funding` receives the wallet's answer when the swap is a sale.

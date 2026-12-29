@@ -404,9 +404,10 @@ namespace CryptoNote
               error::WRONG_AMOUNT);
       fee = withheld + change.fee;
       if (maxFee != 0 && fee > maxFee) {
-        throw std::system_error(make_error_code(error::WRONG_AMOUNT),
-                                "the network fee would be " + std::to_string(fee) + " atomic XFG, above max_fee " +
-                                    std::to_string(maxFee) + "; nothing sent");
+        throw SplitFeeAboveMaximum(make_error_code(error::WRONG_AMOUNT),
+                                   "the network fee would be " + std::to_string(fee) + " atomic XFG, above max_fee " +
+                                       std::to_string(maxFee) + "; nothing sent",
+                                   fee);
       }
       neededMoney = context->foundMoney - sumAmounts(change.amounts);
 

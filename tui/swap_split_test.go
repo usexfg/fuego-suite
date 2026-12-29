@@ -149,3 +149,27 @@ func TestASplitWithoutAnAnswerIsNotReportedAsFailed(t *testing.T) {
 		}
 	}
 }
+
+func TestAHigherSplitFeeIsAskedAboutAgain(t *testing.T) {
+	var sent []map[string]any
+	start := model{swapClient: splitTestDaemon(t, &sent), currentView: viewCrossSwapNotice,
+		swapSplit: swapFundingData{XFGAmount: 5000000, SplitFee: 36000}}
+	var response swapRPCResponse
+	body := `{"error":{"code":-32000,"message":"above max_fee","data":{"needed_fee":72000}}}`
+	if err := json.Unmarshal([]byte(body), &response); err != nil {
+		t.Fatal(err)
+	}
+	asked, command := start.handleSwapSplit(swapSplitMsg{err: response.Error})
+	question := asked.(model)
+	want := "The split needs a network fee of 0.0072 XFG, more than the 0.0036 XFG you approved. " +
+		"Nothing was sent. Type YES to split for that fee:"
+	if command != nil || len(sent) != 0 || question.currentView != viewCrossSwapSplitConfirm || question.inputPrompt != want {
+		t.Fatalf("view %v command %v prompt %q", question.currentView, command != nil, question.inputPrompt)
+	}
+	question.inputBuf = "YES"
+	_, command = question.handleCrossSwapInput("enter")
+	command()
+	if len(sent) != 1 || sent[0]["max_fee"] != "72000" {
+		t.Fatalf("sent %v", sent)
+	}
+}

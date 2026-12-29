@@ -829,8 +829,18 @@ std::string RpcServer::handleSplitSwapOutputs(const std::string& params) {
     std::string error;
     uint64_t fee = 0;
     bool unknown = false;
-    if (!m_daemon.splitSwapOutputs(xfgAmount, swapId, maxFee, txHash, fee, error, &unknown))
-      return rpcError(unknown ? SPLIT_OUTCOME_UNKNOWN : -32000, error);
+    uint64_t neededFee = 0;
+    if (!m_daemon.splitSwapOutputs(xfgAmount, swapId, maxFee, txHash, fee, error, &unknown, &neededFee)) {
+      const std::string refused = rpcError(unknown ? SPLIT_OUTCOME_UNKNOWN : -32000, error);
+      if (neededFee == 0) return refused;
+      Common::JsonValue response = Common::JsonValue::fromString(refused);
+      Common::JsonValue data(Common::JsonValue::OBJECT);
+      data.insert("needed_fee", static_cast<int64_t>(neededFee));
+      Common::JsonValue failure = response("error");
+      failure.insert("data", std::move(data));
+      response.set("error", std::move(failure));
+      return response.toString();
+    }
     Common::JsonValue result(Common::JsonValue::OBJECT);
     result.insert("tx_hash", txHash);
     result.insert("fee", static_cast<int64_t>(fee));

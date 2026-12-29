@@ -588,8 +588,10 @@ bool wallet_rpc_server::on_split_for_swap(const wallet_rpc::COMMAND_RPC_SPLIT_FO
   }
   const auto split = CryptoNote::planSwapSplit(m_currency, report.spendable, req.escrow_total, req.fee_total);
   if (!split || split->fee > req.max_fee) {
-    throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_NOTHING_SENT,
-                                "the split fee " + std::to_string(report.splitFee) + " is above max_fee " + std::to_string(req.max_fee));
+    JsonRpc::JsonRpcError refused(WALLET_RPC_ERROR_CODE_NOTHING_SENT, "the split fee " + std::to_string(report.splitFee) +
+                                                                          " is above max_fee " + std::to_string(req.max_fee));
+    if (split) refused.neededFee = split->fee;
+    throw refused;
   }
 
   bool mayHaveBeenRelayed = false;
@@ -614,6 +616,11 @@ bool wallet_rpc_server::on_split_for_swap(const wallet_rpc::COMMAND_RPC_SPLIT_FO
     }
     res.tx_hash = Common::podToHex(txInfo.hash);
     res.fee = txInfo.fee;
+  } catch (const CryptoNote::SplitFeeAboveMaximum& e) {
+    logger(WARNING) << "Wallet RPC split_for_swap refused: " << e.what();
+    JsonRpc::JsonRpcError refused(WALLET_RPC_ERROR_CODE_NOTHING_SENT, e.what());
+    refused.neededFee = e.neededFee;
+    throw refused;
   } catch (const std::system_error& e) {
     logger(WARNING) << "Wallet RPC split_for_swap refused: " << e.what();
     throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), e.what());

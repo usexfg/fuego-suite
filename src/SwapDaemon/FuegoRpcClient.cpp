@@ -481,8 +481,9 @@ bool FuegoRpcClient::swapFundingCheck(uint64_t escrowTotal, uint64_t feeTotal, C
 }
 
 bool FuegoRpcClient::splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint64_t maxFee, std::string& txHash,
-                                  uint64_t& fee, std::string& error, bool& mayHaveBeenSent) {
+                                  uint64_t& fee, std::string& error, bool& mayHaveBeenSent, uint64_t* neededFee) {
   mayHaveBeenSent = true;
+  if (neededFee) *neededFee = 0;
   try {
     const std::string params = "{\"escrow_total\":" + std::to_string(escrowTotal) +
                                ",\"fee_total\":" + std::to_string(feeTotal) +
@@ -494,6 +495,9 @@ bool FuegoRpcClient::splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint6
       const bool failed = json.isObject() && json.contains("error") && json("error").isObject();
       const bool noMethod = failed && json("error").contains("code") && json("error")("code").getInteger() == -32601;
       mayHaveBeenSent = !noMethod && !walletSentNothing(response);
+      if (neededFee && !mayHaveBeenSent && failed && json("error").contains("data") && json("error")("data").isObject() &&
+          json("error")("data").contains("needed_fee") && json("error")("data")("needed_fee").isInteger())
+        *neededFee = static_cast<uint64_t>(json("error")("data")("needed_fee").getInteger());
       if (noMethod) {
         error = "the wallet RPC has no split_for_swap; update the wallet. Nothing was sent";
       } else {

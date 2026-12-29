@@ -121,6 +121,13 @@ public:
   virtual void coldDepositSecretCreated(const std::string& txHash) {}
 };
 
+// Carries the fee a refused split would have needed.
+struct SplitFeeAboveMaximum : std::system_error {
+  SplitFeeAboveMaximum(std::error_code code, const std::string& what, uint64_t fee)
+      : std::system_error(code, what), neededFee(fee) {}
+  const uint64_t neededFee;
+};
+
 class IWalletLegacy {
 public:
   virtual ~IWalletLegacy() {} ;
@@ -172,7 +179,7 @@ public:
   virtual TransactionId sendSwapNotes(Crypto::SecretKey& transactionSK, const std::vector<SwapNoteDestination>& notes, uint64_t fee, uint64_t mixIn,
                                       uint64_t reserve = 0) = 0;
   // One payment to the wallet itself, refused before anything is sent if its
-  // network fee would exceed `maxFee`.
+  // network fee would exceed `maxFee` (SplitFeeAboveMaximum).
   virtual TransactionId sendSplit(Crypto::SecretKey& transactionSK, uint64_t amount, uint64_t maxFee, uint64_t mixIn) = 0;
   virtual SwapFundingOutputs swapFundingOutputs() = 0;
   virtual TransactionId sendTransaction(Crypto::SecretKey& transactionSK, std::vector<WalletLegacyTransfer>& transfers, uint64_t fee, const std::string& extra = "", uint64_t mixIn = 0, uint64_t unlockTimestamp = 0, const std::vector<TransactionMessage>& messages = std::vector<TransactionMessage>(), uint64_t ttl = 0) = 0;

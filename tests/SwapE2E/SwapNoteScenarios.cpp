@@ -687,10 +687,17 @@ protected:
 
   // `xfg-swapd refund` as a user runs it: a process of its own on the seller's directory.
   pid_t startRefundCommand(const std::string& swapId, const std::string& preload = std::string()) {
+    return startCommand({}, {"refund", swapId}, preload);
+  }
+
+  pid_t startCommand(const std::vector<std::string>& options, const std::vector<std::string>& command,
+                     const std::string& preload = std::string()) {
     const std::string config = dataDir + "/cli.json";
     std::ofstream(config) << "{\"network\":\"testnet\",\"xfg_secret_key\":\"" << Common::podToHex(bob.makerSecret) << "\"}";
     std::vector<std::string> words = {SWAP_XFGSWAPD, "--testnet", "--fuegod-port", std::to_string(kRpcPort),
-                                      "--data-dir", bob.dataDir, "--swap-config", config, "refund", swapId};
+                                      "--data-dir", bob.dataDir, "--swap-config", config};
+    words.insert(words.end(), options.begin(), options.end());
+    words.insert(words.end(), command.begin(), command.end());
     std::vector<char*> argv;
     for (std::string& word : words) argv.push_back(&word[0]);
     argv.push_back(nullptr);
@@ -698,6 +705,8 @@ protected:
     for (char** entry = environ; *entry; ++entry) env.push_back(*entry);
     std::string preloaded = "LD_PRELOAD=" + preload;
     if (!preload.empty()) env.push_back(&preloaded[0]);
+    std::string password = std::string("XFG_SWAPD_WALLET_RPC_PASSWORD=") + kRpcPassword;
+    env.push_back(&password[0]);
     env.push_back(nullptr);
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -4429,6 +4438,10 @@ TEST_F(SwapNoteScenario, ASellerInOnePieceSplitsOnlyWhenToldAndStartsAfterwards)
         amount + std::to_string(splitFee - 1) + "\",\"approved\":true}"}) {
     EXPECT_TRUE(call(0, "split_swap_outputs", unapproved).contains("error")) << unapproved;
   }
+  const Common::JsonValue low =
+      call(0, "split_swap_outputs", amount + std::to_string(splitFee - 1) + "\",\"approved\":true}");
+  ASSERT_TRUE(low.contains("error") && low("error").contains("data")) << low.toString();
+  EXPECT_EQ(static_cast<int64_t>(splitFee), low("error")("data")("needed_fee").getInteger());
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
   ASSERT_TRUE(untouched()) << "something was sent without approval";
 
@@ -4533,6 +4546,44 @@ TEST_F(SwapNoteScenario, NoSaleStartsOnOutputsThatCannotFundItOrOnASilentWallet)
   EXPECT_FALSE(silent.ready());
   EXPECT_FALSE(silent.answered);
   EXPECT_NE(std::string::npos, silent.refusal.find("did not answer")) << silent.refusal;
+}
+
+// The wallet refuses the fee --approve-split covers: the command says what is
+// needed and how to approve it, and asks the wallet no second time.
+TEST_F(SwapNoteScenario, TheCommandNeverRaisesASplitFeeItWasNotShown) {
+  funderPieces = {100000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string sale(64, '7');
+  createSwap(sale);
+  std::atomic<int> splits{0};
+  httplib::Server dear;
+  dear.Post(".*", [&](const httplib::Request& request, httplib::Response& response) {
+    if (request.body.find("\"method\":\"split_for_swap\"") != std::string::npos) {
+      ++splits;
+      response.set_content("{\"jsonrpc\":\"2.0\",\"id\":0,\"error\":{\"code\":-6,\"message\":\"above max_fee\","
+                           "\"data\":{\"needed_fee\":90000000}}}", "application/json");
+      return;
+    }
+    httplib::Client wallet("127.0.0.1", bob.walletPort);
+    httplib::Headers headers;
+    if (request.has_header("Authorization")) headers.emplace("Authorization", request.get_header_value("Authorization"));
+    const auto answer = wallet.Post(request.path, headers, request.body, "application/json");
+    response.status = answer ? answer->status : 500;
+    if (answer) response.set_content(answer->body, "application/json");
+  });
+  const uint16_t dearPort = kFirstPort + 42;
+  ASSERT_TRUE(dear.bind_to_port("127.0.0.1", dearPort));
+  std::thread serving([&] { dear.listen_after_bind(); });
+  const pid_t command = startCommand({"--wallet-rpc-port", std::to_string(dearPort), "--wallet-rpc-user", kRpcUser},
+                                     {"split-outputs", sale, "--approve-split"});
+  int status = 0;
+  ::waitpid(command, &status, 0);
+  dear.stop();
+  serving.join();
+  EXPECT_EQ(1, splits.load()) << commandOutput();
+  EXPECT_NE(std::string::npos, commandOutput().find("needs a network fee of")) << commandOutput();
+  EXPECT_NE(std::string::npos, commandOutput().find("xfg-swapd split-outputs " + sale)) << commandOutput();
 }
 
 TEST_F(SwapNoteScenario, ASellersAcceptWaitsForTheSplitAndSaysNothingToThePeerBeforeIt) {

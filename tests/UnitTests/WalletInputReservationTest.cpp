@@ -509,6 +509,11 @@ TEST(WalletSplitFee, IsHeldAgainstTheFeeReallyPaid) {
   const uint64_t needed = std::stoull(refusal.substr(at + 9));
   EXPECT_GT(needed, planned);
   EXPECT_EQ(0u, cache.getTransactionCount()) << "a refused send left a record";
-  EXPECT_THROW(send(needed - 1), std::system_error);
+  try {
+    send(needed - 1);
+    FAIL() << "sent above the limit";
+  } catch (const SplitFeeAboveMaximum& e) {
+    EXPECT_EQ(needed, e.neededFee) << "the refusal does not carry the fee as a number";
+  }
   EXPECT_NE(nullptr, send(needed));
 }

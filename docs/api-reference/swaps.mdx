@@ -53,7 +53,7 @@ The daemon uses three wallet RPC methods for this:
 | Wallet method | Request | Answer |
 |---------------|---------|--------|
 | `swap_funding_check` | `escrow_total`, `fee_total` | `status` (`ready`, `needs_split`, `locked`, `insufficient`, `fragmented`), `spendable`, `spendable_outputs`, `locked_amount`, `split_fee`, `missing_amount`, `wait_blocks`. Sends nothing. |
-| `split_for_swap` | `escrow_total`, `fee_total`, `max_fee` | `tx_hash`, `fee`. Refused unless the check says `needs_split` and the fee is within `max_fee`, both the planned fee and the one the transaction would really pay; the error names that fee. |
+| `split_for_swap` | `escrow_total`, `fee_total`, `max_fee` | `tx_hash`, `fee`. Refused unless the check says `needs_split` and the fee is within `max_fee`, both the planned fee and the one the transaction would really pay; the error names that fee and carries it as `data.needed_fee`, as does `split_swap_outputs`. The client asks the user again before sending that higher fee; `--approve-split` never covers it. |
 | `fund_swap_notes` | `notes`, `mixin`, optional `reserve` | With `reserve`, the inputs picked leave at least that much untouched, or nothing is sent. |
 
 See [How swaps work](/features/atomic-swaps/how-swaps-work) for state machine context.

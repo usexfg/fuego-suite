@@ -441,12 +441,34 @@ void offerOutputSplit(XfgSwap::SwapDaemon& daemon, const XfgSwap::SwapDaemon::Sw
   std::string error;
   uint64_t fee = 0;
   bool unknown = false;
-  if (!daemon.splitSwapOutputs(funding.xfgAmount, funding.swapId, funding.report.splitFee, txHash, fee, error,
-                               &unknown)) {
-    std::cerr << (unknown ? "The split may have been sent. Check the wallet before trying again. (" + error + ")"
-                          : "Split failed: " + error)
-              << std::endl;
-    return;
+  uint64_t offered = funding.report.splitFee;
+  for (;;) {
+    uint64_t needed = 0;
+    if (daemon.splitSwapOutputs(funding.xfgAmount, funding.swapId, offered, txHash, fee, error, &unknown, &needed)) break;
+    if (unknown || needed <= offered) {
+      std::cerr << (unknown ? "The split may have been sent. Check the wallet before trying again. (" + error + ")"
+                            : "Split failed: " + error)
+                << std::endl;
+      return;
+    }
+    // --approve-split covers the fee first shown and no more.
+    std::cerr << "The split needs a network fee of " << xfgText(needed) << " XFG, more than the " << xfgText(offered)
+              << " XFG approved. Nothing sent." << std::endl;
+    if (approved || !onTerminal()) {
+      std::cerr << "To approve the new fee, run on a terminal: "
+                << (funding.swapId.empty() ? "the same command without --approve-split"
+                                           : "xfg-swapd split-outputs " + funding.swapId)
+                << std::endl;
+      return;
+    }
+    std::cerr << "Type YES to split for that fee: " << std::flush;
+    std::string answer;
+    if (!std::getline(std::cin, answer) || std::cin.eof() || answer != "YES") {
+      if (std::cin.eof()) std::cerr << std::endl;
+      std::cerr << "Cancelled, nothing sent." << std::endl;
+      return;
+    }
+    offered = needed;
   }
   std::cout << "split_tx_hash=" << txHash << std::endl;
   std::cerr << "Split sent. " << afterwards << std::endl;

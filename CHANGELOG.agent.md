@@ -9473,3 +9473,20 @@ Start date: 2026-12-24
 | Build compiles | PASS, full build | Claude Opus 5.6 2026-12-29 |
 | Tests pass | PASS, `heat_e2e_tests`, `core_tests`, `swap_note_kill_tests` | Claude Opus 5.6 2026-12-29 |
 | All tasks done | PASS | Claude Opus 5.6 2026-12-29 |
+
+---
+
+## cpp-httplib 0.73.0
+
+**Started**: 2026-12-29
+**Agent**: Claude Sonnet 5.6
+**Assumption**: OpenSSL 3.0 or newer and Windows 10 or newer are required from this change on.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 0 | Baseline build and test counts at the base commit | Claude Sonnet 5.6 | 2026-12-29 | IN PROGRESS |
+| 1 | One copy of cpp-httplib, v0.73.0 (commit ed77289b, `httplib.h` sha256 e319edbd...), unmodified, in `src/HTTP/`; `external/httplib/` and its include paths removed; the unused local `Server::connections_count()` patch goes with the old copy; macOS links CFNetwork, CoreFoundation and Security | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+
+| Gate | Result | Sign-off |
+|---|---|---|
+| Build, tests and review | pending; final results below | Claude Sonnet 5.6, 2026-12-29 |

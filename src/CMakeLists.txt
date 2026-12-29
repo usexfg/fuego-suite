@@ -1,7 +1,6 @@
 add_definitions(-DSTATICLIB)
 add_definitions(-DCPPHTTPLIB_OPENSSL_SUPPORT)
 include_directories(${CMAKE_SOURCE_DIR}/external/parallel_hashmap)
-include_directories(${CMAKE_SOURCE_DIR}/external/httplib)
 
 # Add JSON include directories globally for all targets
 if(JSONCPP_INCLUDE_DIRS)
@@ -387,7 +386,10 @@ add_dependencies(SwapDaemonLib cross_curve_dleq_build)
 target_link_libraries(SwapDaemonLib PUBLIC cross_curve_dleq)
 if(WIN32)
   target_link_libraries(SwapDaemonLib PUBLIC ws2_32 userenv bcrypt ntdll advapi32 synchronization)
-elseif(NOT APPLE)
+elseif(APPLE)
+  target_link_libraries(SwapDaemonLib PUBLIC
+    "-framework CFNetwork" "-framework CoreFoundation" "-framework Security")
+else()
   target_link_libraries(SwapDaemonLib PUBLIC pthread dl m)
 endif()
 target_include_directories(SwapDaemonLib SYSTEM PUBLIC ${JSONCPP_INCLUDE_DIRS})
@@ -842,7 +844,6 @@ target_include_directories(test_p2p_orderbook PRIVATE
     ${CMAKE_SOURCE_DIR}/src)
 
 add_library(Rpc STATIC ${RPC_SOURCES})
-target_include_directories(Rpc PRIVATE ${CMAKE_SOURCE_DIR}/external/httplib)
 target_link_libraries(Rpc PUBLIC SwapDaemonLib)
 add_library(P2P STATIC ${CryptoNoteProtocol} ${P2p} ${Net})
 # Check if target exists to prevent duplicate definition

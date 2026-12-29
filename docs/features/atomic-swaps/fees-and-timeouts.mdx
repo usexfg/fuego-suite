@@ -79,7 +79,7 @@ A swap record saved by an earlier build that claims all notes in one transaction
 
 A restart needs nothing from you. A claim that was noted and possibly not sent is sent again while there is time left before the refund height, and a saved transaction is broadcast as it stands. If your wallet answers that it sent nothing (not enough funds, for example), the daemon tries again by itself. It asks you only when it cannot tell whether a payment left.
 
-The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. Running it when a payment was sent makes the daemon pay twice.
+The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. It searches the Fuego chain and the pool first, and refuses when it finds the funding or when your node is unreachable or still synchronizing. A payment your wallet holds but your node has never seen cannot be found this way, so check the wallet history: a second funding goes to the same note keys and one of the two can never be spent.
 
 For a counterparty lock:
 

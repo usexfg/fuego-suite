@@ -300,6 +300,17 @@ bool FuegoRpcClient::getHeight(uint32_t& height) {
   }
 }
 
+bool FuegoRpcClient::nodeHasCaughtUpPast(uint32_t height) {
+  try {
+    const Common::JsonValue json = Common::JsonValue::fromString(daemonPost("/getinfo", "{}"));
+    if (!json.isObject() || !json.contains("height") || !json.contains("last_known_block_index")) return false;
+    const int64_t blocks = json("height").getInteger();
+    return blocks > json("last_known_block_index").getInteger() && blocks > static_cast<int64_t>(height);
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 bool FuegoRpcClient::getUpgradeHeights(std::vector<uint32_t>& heights) {
   try {
     const Common::JsonValue json = Common::JsonValue::fromString(daemonPost("/getinfo", "{}"));

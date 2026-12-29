@@ -848,7 +848,7 @@ int main(int argc, char* argv[]) {
         return 1;
       }
       if (!daemon.clearPaymentIntent(argv[argIdx++])) {
-        std::cerr << "That swap has no payment waiting to be cleared" << std::endl;
+        std::cerr << "Nothing was cleared: the log gives the reason, or that swap has no payment waiting" << std::endl;
         return 1;
       }
 

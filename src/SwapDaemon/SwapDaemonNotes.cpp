@@ -586,6 +586,39 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
   return fundNotes(sm, true) && fundNotes(sm, false);
 }
 
+bool SwapDaemon::findRequestedFunding(const NoteEscrowRecord& record, bool feeNotes,
+                                      std::optional<Crypto::Hash>& funding) {
+  std::vector<std::string> keys;
+  for (const NoteEscrowNote& entry : record.notes) {
+    if (entry.fee == feeNotes) keys.push_back(Common::podToHex(entry.note.key));
+  }
+  std::vector<SwapPayment> found;
+  if (!m_rpc.findSwapPayments("", keys, feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight, found))
+    return false;
+  funding.reset();
+  for (const SwapPayment& payment : found) {
+    if (!funding && paysNotes(record, feeNotes, payment)) funding = payment.txHash;
+  }
+  return true;
+}
+
+bool SwapDaemon::requestedFundingWasNeverSent(const SwapParams& params, bool feeNotes) {
+  const NoteEscrowRecord& record = params.noteEscrow;
+  std::optional<Crypto::Hash> funding;
+  if (!m_rpc.nodeHasCaughtUpPast(feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight) ||
+      !findRequestedFunding(record, feeNotes, funding)) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": the node cannot show that no funding was sent; not clearing. "
+                    << "Try again once it is reachable and synchronized";
+    return false;
+  }
+  if (funding) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": the funding was sent in " << Common::podToHex(*funding)
+                    << "; not clearing. The daemon records it by itself";
+    return false;
+  }
+  return true;
+}
+
 bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
@@ -599,19 +632,14 @@ bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
   if (record.cooperativeRefundRequested && intent == 0) return true;
 
   if (intent != 0) {
-    std::vector<std::string> keys;
-    for (const auto& destination : destinations) keys.push_back(destination.first);
-    std::vector<SwapPayment> found;
-    if (!m_rpc.findSwapPayments("", keys, intent, found)) return false;
-    const auto funding = std::find_if(found.begin(), found.end(), [&](const SwapPayment& payment) {
-      return paysNotes(record, feeNotes, payment);
-    });
-    if (funding == found.end()) {
+    std::optional<Crypto::Hash> funding;
+    if (!findRequestedFunding(record, feeNotes, funding)) return false;
+    if (!funding) {
       m_logger(ERROR) << "Swap " << swapId << ": the wallet was asked to fund it and no funding is on the chain or in "
                       << "the pool. Check the wallet's history; if nothing was sent, run clear-payment-intent";
       return false;
     }
-    txHash = funding->txHash;
+    txHash = *funding;
     return m_db.saveSwap(sm);
   }
 
@@ -1311,8 +1339,10 @@ bool SwapDaemon::clearPaymentIntent(const std::string& swapId) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
   if (params.role == SwapRole::BOB && record.feeFundingIntentHeight != 0 && isZero(record.feeFundingTxHash)) {
+    if (!requestedFundingWasNeverSent(params, true)) return false;
     record.feeFundingIntentHeight = 0;
   } else if (params.role == SwapRole::BOB && record.fundingIntentHeight != 0 && isZero(params.escrowTxHash)) {
+    if (!requestedFundingWasNeverSent(params, false)) return false;
     record.fundingIntentHeight = 0;
   } else if (params.role == SwapRole::ALICE && record.ctrLockIntended && params.ctrLockTxId.empty()) {
     IChainClient* client = m_chainRegistry.getClient(params.pair);

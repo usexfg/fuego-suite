@@ -1,3 +1,26 @@
+## Swap daemon: payments whose answer was lost
+
+**Started**: 2026-12-28
+**Agent**: Claude Opus 5.6
+**Status**: IN PROGRESS
+**Owner decision**: 2026-12-28, keep the swap daemon of `claude/v11-pq-package` and take over what is better elsewhere.
+
+Task 5 of `docs/plans/2026-12-28-swap-hardening.md`: independent review of the note-split swap daemon.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| A | `clear-payment-intent` searches the Fuego chain and the pool before it lets the seller fund again, and refuses while the node is behind | Claude Opus 5.6 | 2026-12-28 | DONE |
+
+Open for the owner: on a pair without a point lock (ETH until `PointTimelock` is deployed) the counterparty leg is a hash lock (F33 in `docs/dexfg/CROSS_CURVE_PLAN.md`).
+
+| Gate | Result | Sign-off |
+|---|---|---|
+| Build compiles | pending | |
+| Tests pass | pending | |
+| All tasks done | pending | |
+
+---
+
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25

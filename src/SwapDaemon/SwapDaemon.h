@@ -43,6 +43,7 @@ namespace CryptoNote {
 
 #include <string>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <atomic>
 #include <condition_variable>
@@ -459,6 +460,8 @@ public:
   bool findNoteFundings(const SwapParams& params, SwapPayment& escrow, SwapPayment& fee);
   void recordPartialFunding(SwapStateMachine& sm);
   bool fundNotes(SwapStateMachine& sm, bool feeNotes);
+  bool findRequestedFunding(const NoteEscrowRecord& record, bool feeNotes, std::optional<Crypto::Hash>& funding);
+  bool requestedFundingWasNeverSent(const SwapParams& params, bool feeNotes);
   bool completeNoteSpends(SwapStateMachine& sm, uint32_t height);
   bool sendNoteFee(const SwapParams& params, uint32_t height);
   bool settleFunderFee(SwapStateMachine& sm, uint32_t height);

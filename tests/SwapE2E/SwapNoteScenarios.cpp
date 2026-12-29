@@ -48,6 +48,7 @@
 #endif
 #include <HTTP/httplib.h>
 #include <arpa/inet.h>
+#include <atomic>
 #include <csignal>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -208,6 +209,10 @@ class SynchronizedProtocolHandler : public CryptoNoteProtocolHandler {
 public:
   using CryptoNoteProtocolHandler::CryptoNoteProtocolHandler;
   bool isSynchronized() const override { return true; }
+  uint32_t getObservedHeight() const override {
+    return std::max(CryptoNoteProtocolHandler::getObservedHeight(), networkHeight ? networkHeight->load() : 0);
+  }
+  const std::atomic<uint32_t>* networkHeight = nullptr;
 };
 
 class WalletEvents : public IWalletLegacyObserver {
@@ -379,6 +384,7 @@ protected:
 
     nodeRpc.reset(new Served([this](System::Dispatcher& dispatcher, std::promise<void>& started, System::Event& stop) {
       SynchronizedProtocolHandler protocol(currency, dispatcher, core_(), nullptr, logger);
+      protocol.networkHeight = &networkHeight;
       NodeServer p2p(dispatcher, protocol, logger);
       CryptoNote::RpcServer server(dispatcher, logger, core_(), p2p, protocol);
       server.start("127.0.0.1", kRpcPort);
@@ -820,6 +826,7 @@ protected:
   const uint64_t chainClockStart = static_cast<uint64_t>(std::time(nullptr)) - kChainClockLeadSeconds;
   std::unique_ptr<Tests::InProcTestNode> node;
   std::unique_ptr<INode> inode;
+  std::atomic<uint32_t> networkHeight{0};
   std::unique_ptr<Served> nodeRpc;
   std::unique_ptr<ScenarioWallet> miner;
   std::unique_ptr<ScenarioWallet> bobWallet;
@@ -980,6 +987,54 @@ TEST_F(SwapNoteScenario, APaymentWhoseAnswerWasLostIsFoundAndNeverSentAgain) {
   EXPECT_EQ(1u, chain.claimCalls);
   EXPECT_LE(before - balance(*bob.wallet), kSwapAmount + swapProtocolFee(kSwapAmount) + 1000 +
                                                4 * currency.minimumFee(BLOCK_MAJOR_VERSION_11, 2 * MAX_SWAP_NOTES));
+}
+
+TEST_F(SwapNoteScenario, AFundingThatWasSentCannotBeClearedAndPaidTwice) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] { return !(record(bob, swapId).params().escrowTxHash == Crypto::Hash{}); }))
+      << describe(swapId);
+  const Crypto::Hash funding = record(bob, swapId).params().escrowTxHash;
+  const Crypto::Hash feeFunding = record(bob, swapId).params().noteEscrow.feeFundingTxHash;
+  const size_t sent = bob.wallet->wallet.getTransactionCount();
+
+  edit(bob, swapId, [](SwapParams& params) { params.escrowTxHash = Crypto::Hash{}; });
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "cleared although the escrow funding was sent";
+  edit(bob, swapId, [](SwapParams& params) { params.noteEscrow.feeFundingTxHash = Crypto::Hash{}; });
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "cleared although the fee funding was sent";
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.fundingIntentHeight);
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
+
+  for (int i = 0; i < 4; ++i) turn(swapId);
+  EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == funding);
+  EXPECT_TRUE(record(bob, swapId).params().noteEscrow.feeFundingTxHash == feeFunding);
+  EXPECT_EQ(sent, bob.wallet->wallet.getTransactionCount());
+  ASSERT_TRUE(runUntil(swapId, [&] {
+    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+  }, 120)) << describe(swapId);
+}
+
+TEST_F(SwapNoteScenario, AFundingIsNotClearedWhileTheNodeIsBehindTheNetwork) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  tick(alice, swapId);
+  tick(bob, swapId);
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() - 1; });
+
+  networkHeight = height() + 5;
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the network is ahead of the node";
+  networkHeight = 0;
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() + 20; });
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the node has not reached the height of the request";
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
+
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() - 1; });
+  EXPECT_TRUE(bob.daemon->clearPaymentIntent(swapId));
+  EXPECT_EQ(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
 }
 
 TEST_F(SwapNoteScenario, AReorganisedFundingIsSignedAgainBeforeAnythingIsLocked) {

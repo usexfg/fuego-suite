@@ -17,6 +17,19 @@ Every line the gate prints must read `PASS`:
 
 A chain without the CREATE2 deployer or without a `finalized` tag cannot be opened.
 
+## Rollups
+
+The gate does not test these, so check both before opening a rollup.
+
+- **Sequencer outages.** An outage longer than the claim runway (two hours)
+  that begins after t is out loses the claim: the lock reaches its deadline and
+  the sender takes the refund. Read the rollup's outage history as part of the
+  opening check.
+- **L1 data fee.** The balance check counts gas on the rollup only, not the fee
+  for posting the transaction to L1. An account that holds just enough gas
+  passes the check and the node then refuses the send. Keep a margin above the
+  gas cost on both keys.
+
 ## Command
 
 ```sh

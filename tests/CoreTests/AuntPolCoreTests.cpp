@@ -6121,6 +6121,22 @@ void testFciRollbackOfALegacyBlockLeavesTheVotes() {
   TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
 }
 
+// Five of the 15 epochs from v11 count 110% of the starting prices, so the
+// average is 103.3% of 158 cents; the last epoch alone would give 165.
+void testFciTargetIsTheAverageAtV12() {
+  const std::function<void(CurrencyBuilder&)> averageSchedule = [](CurrencyBuilder& builder) {
+    fciTestSchedule(builder);
+    builder.upgradeHeightV12(169);
+  };
+  TestChain t("fci_average", averageSchedule);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  TEST(mineVotingUpTo(t, miner, 130, 0));
+  TEST(mineVotingUpTo(t, miner, 140, 2));
+  TEST(mineVotingUpTo(t, miner, 181, 0));
+  TEST(VaultCoreTestAccess::fciState(t.chain).hearthstoneCents == 163);
+}
+
 // A testnet quarter is 180 blocks. The quarter's price sums are not stored, so
 // a pop across its end and a restart must both rebuild them from the blocks.
 void testFciQuarterSumsAcrossAReorgAndARestart() {
@@ -6304,6 +6320,7 @@ int main() {
   testFciVotesBeforeV11AreNotCounted();
   testFciReorgAcrossTheV11Switch();
   testFciRollbackOfALegacyBlockLeavesTheVotes();
+  testFciTargetIsTheAverageAtV12();
   testFciQuarterSumsAcrossAReorgAndARestart();
   fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;

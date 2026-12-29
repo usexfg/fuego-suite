@@ -106,8 +106,9 @@ A price more than 20 times above or below the starting price is refused. This ca
 - From v12, every 18 epochs, the index re-bases the hearthstone only if power or gas is fresh and at least one of milk, bread, eggs, rice or beef is fresh. The move per quarter is capped at 5.04%. Under v11 the hearthstone stays at 158¢.
 - DIGM rewards to blocks that carry an FCI vote are reserved for v12; v11 pays none.
 - The index is stored in whole points (100 = par), rounded to nearest.
-- The target uses the quarter's average, not its last epoch: every epoch from v11 adds its accepted prices, whether or not an item was voted in it, and the average is over the epochs counted (the first quarter may be short). One false epoch therefore moves the target by less than 1%.
-- Because it is an average, the target follows real prices about six weeks later, half of an 18-epoch quarter.
+- The target uses the quarter's average, not its last epoch: every epoch from v11 adds its accepted prices, whether or not an item was voted in it, and the average is over the epochs counted (the first quarter may be short). One false epoch, followed by honest votes that reach quorum, therefore moves the target by about 1¢. If no honest quorum follows, the false prices stay accepted and count in every later epoch of the quarter.
+- False prices voted across the end of a quarter count in both quarters. The 5.04% cap holds for each.
+- Because it is an average, the target reflects prices from about six weeks before the re-base, half of an 18-epoch quarter, and then holds for the next quarter.
 - The hearthstone is anchored to the Day-0 basket, not compounded: the target is `158¢ × average basket value ÷ 100`, computed exactly and rounded to nearest once. Ties round up.
 
 ## Where the numbers live

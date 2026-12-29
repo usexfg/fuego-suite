@@ -24,6 +24,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | M | Per-epoch price limit of 10% (consensus) | Claude Sonnet 5.6 (Thread FB) | 2026-12-26 | DONE |
 | N | Review of the price limit: the v11-switch reorg test catches wrong vote handling again; two document lines | Claude Opus 5.6 | 2026-12-26 | DONE |
 | O | HEAT target uses the quarter average index (consensus); FCI state still rebuilt from blocks | Claude Sonnet 5.6 (Thread FB) | 2026-12-28 | DONE |
+| P | Review of the quarter average: a chain test that reaches a v12 re-base, and corrected document wording | Claude Opus 5.6 | 2026-12-28 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|
@@ -31,6 +32,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | Tests pass | ctest 103/103 (three live-network or argument tests excluded), core_tests 2606/2606, fci-oracle go vet and go test | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 | All tasks done | A to H, independent review still to come | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 | Build, tests and review, rows I to N | full build exit 0; ctest 103/103 (same three excluded); core_tests 2781/2781; independent review: SHIP; row J stays TODO | Claude Opus 5.6, 2026-12-26 |
+| Build, tests and review, rows O and P | full build exit 0; ctest 113/113 without the manual tests; core_tests 3413/3413; independent review: SHIP | Claude Opus 5.6, 2026-12-29 |
 
 
 ---

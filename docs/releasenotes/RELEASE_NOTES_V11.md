@@ -63,8 +63,8 @@ Miner-voted consumer basket, priced in integer cents (power in milli-USD/kWh).
 - The index (whole points, 100 = par) and the re-base target are rounded to nearest; ties round up.
 - Quarterly re-base gate (applied from v12): power or gas, and at least one of milk, bread, eggs,
   rice or beef, must clear quorum within the trailing quarter. An item without quorum keeps its last
-  median at full weight. 5.04% max quarterly move.
-- The quarterly target uses the average index over the quarter's epochs, not the last epoch's, so it follows real prices about six weeks later.
+  accepted price at full weight. 5.04% max quarterly move.
+- The quarterly target uses the average index over the quarter's epochs, not the last epoch's, so it reflects prices from about six weeks before the re-base.
 - Under v11 the FCI records miner votes and runs every step (epoch close, trimmed medians, quorum, freshness, the index) but does not change the hearthstone and pays no DIGM rewards to FCI-voting blocks; both are reserved for v12.
 - Per-category last-quorum epochs carried in the reorg snapshot.
 - Every v11 block template carries the daemon's vote, including templates from `getblocktemplate`.

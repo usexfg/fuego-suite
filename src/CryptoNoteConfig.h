@@ -229,7 +229,8 @@ const uint64_t HEARTH_MAX_BLOCK_PRICE_MOVE_PCT = 100;
 //
 // Quarterly gate: the Hearthstone reference only re-bases when power or gas AND
 // one of milk, bread, eggs, rice or beef cleared quorum inside the trailing
-// quarter. A category without quorum keeps its last median at full weight.
+// quarter. A category without quorum keeps its last accepted price at full
+// weight.
 //
 // Phase 1: payouts disabled. All on-chain votes permanently recorded
 //          for auditable back-pay when Phase 2 (DIGM) activates.

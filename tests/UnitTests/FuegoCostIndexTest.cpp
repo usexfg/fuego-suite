@@ -80,10 +80,10 @@ void addRepeatedVotes(FuegoCostIndex& index, uint32_t count,
   addRepeatedVotes(index, count, ALL, prices);
 }
 
-// Seven epochs toward a price up to double or half the baseline, so that the
+// Fourteen epochs toward a price up to double or half the baseline, so that the
 // caller's next epoch lands on it. Epoch 0 leaves the quarter's freshness alone.
 void approach(FuegoCostIndex& index, uint8_t mask, const Basket& prices) {
-  for (int epoch = 0; epoch < 7; ++epoch) {
+  for (int epoch = 0; epoch < 14; ++epoch) {
     addRepeatedVotes(index, 4, mask, prices);
     index.closeEpoch(0, BLOCK_MAJOR_VERSION_11, 10);
   }
@@ -601,7 +601,7 @@ TEST(FuegoCostIndexTest, AnAbsurdEpochIsOneStepAndTheNextHonestOneUndoesIt) {
 TEST(FuegoCostIndexTest, OneAbsurdEpochHasABoundedEffectOnTheIndex) {
   using boost::multiprecision::cpp_rational;
   const struct { uint8_t mask; cpp_rational most; } cases[] = {
-      {bits({BEEF}), cpp_rational(1, 2)}, {bits({POWER}), 3}, {ALL, 10}};
+      {bits({BEEF}), cpp_rational(1, 4)}, {bits({POWER}), cpp_rational(3, 2)}, {ALL, 5}};
   for (const auto& c : cases) {
     FuegoCostIndex index;
     const cpp_rational rise =
@@ -611,9 +611,9 @@ TEST(FuegoCostIndexTest, OneAbsurdEpochHasABoundedEffectOnTheIndex) {
   }
 }
 
-TEST(FuegoCostIndexTest, ATrueDoublingIsReachedInEightEpochsAndStays) {
+TEST(FuegoCostIndexTest, ATrueDoublingIsReachedInFifteenEpochsAndStays) {
   FuegoCostIndex index;
-  for (int epoch = 1; epoch < 8; ++epoch) {
+  for (int epoch = 1; epoch < 15; ++epoch) {
     const Basket accepted = acceptedAfterVote(index, ALL, doubledPrices());
     for (size_t i = 0; i < accepted.size(); ++i)
       EXPECT_LT(accepted[i], doubledPrices()[i]) << epoch << " " << i;
@@ -651,4 +651,180 @@ TEST(FuegoCostIndexTest, RollbackAcrossALimitedEpochEqualsReplay) {
   EXPECT_EQ(first.indexCents, replayed.indexCents);
   EXPECT_EQ(first.hearthstoneCents, replayed.hearthstoneCents);
   EXPECT_EQ(2u, replayed.lastQuorumEpochs[POWER]);
+}
+
+namespace {
+
+using boost::multiprecision::cpp_int;
+using boost::multiprecision::cpp_rational;
+
+constexpr uint64_t QUARTER = parameters::FCI_EPOCHS_PER_QUARTER;
+
+FuegoCostIndex::EpochTally voteAndClose(FuegoCostIndex& index, uint64_t epoch,
+                                        const Basket& prices, uint8_t version,
+                                        uint8_t mask = ALL) {
+  addRepeatedVotes(index, 4, mask, prices);
+  return index.closeEpoch(epoch, version, 10);
+}
+
+uint64_t roundedCents(const cpp_rational& value) {
+  const cpp_rational shifted = value + cpp_rational(1, 2);
+  return static_cast<uint64_t>(boost::multiprecision::numerator(shifted) /
+                               boost::multiprecision::denominator(shifted));
+}
+
+// The reference model: averages the basket value of each epoch's accepted
+// prices, without the index's sums.
+struct QuarterModel {
+  std::vector<cpp_rational> values;
+  uint64_t reference = 158;
+
+  void close(uint64_t epoch, const Basket& accepted) {
+    values.push_back(exactValue(accepted));
+    if (epoch % QUARTER != 0) return;
+    cpp_rational total = 0;
+    for (const auto& value : values) total += value;
+    const uint64_t target = roundedCents(total / values.size() * 158 / 100);
+    const uint64_t step = reference * 504 / 10000;
+    reference = std::max(reference - step, std::min(reference + step, target));
+    values.clear();
+  }
+};
+
+Basket raised(uint32_t permille) {
+  Basket prices = baselinePrices();
+  for (auto& price : prices) price = (uint64_t(price) * (1000 + permille) + 500) / 1000;
+  return prices;
+}
+
+FuegoCostIndex startingAt(const Basket& prices, uint64_t reference = 158) {
+  FuegoCostIndex index;
+  auto state = index.snapshot();
+  state.medianPrices = prices;
+  state.hearthstoneCents = reference;
+  index.restore(state);
+  return index;
+}
+
+void expectNoSums(const FuegoCostIndex& index) {
+  EXPECT_EQ(FuegoCostIndex::PriceSums{}, index.snapshot().quarterPriceSums);
+  EXPECT_EQ(0u, index.snapshot().quarterEpochs);
+}
+
+}  // namespace
+
+TEST(FuegoCostIndexQuarterTest, OneFalseEpochMovesTheTargetByUnderOnePercent) {
+  for (uint64_t falseEpoch : {uint64_t(1), QUARTER}) {
+    FuegoCostIndex index;
+    for (uint64_t epoch = 1; epoch <= QUARTER; ++epoch) {
+      voteAndClose(index, epoch, epoch == falseEpoch ? allAt(UINT32_MAX) : baselinePrices(),
+                   BLOCK_MAJOR_VERSION_12);
+    }
+    EXPECT_EQ(158u, index.hearthstoneCents()) << falseEpoch;
+  }
+}
+
+TEST(FuegoCostIndexQuarterTest, ASteadyRiseGivesHalfThenTheFullLevel) {
+  FuegoCostIndex index;
+  QuarterModel model;
+  for (uint64_t epoch = 1; epoch <= 2 * QUARTER; ++epoch) {
+    const uint32_t permille = static_cast<uint32_t>(std::min(epoch, QUARTER) * 30 / QUARTER);
+    model.close(epoch, voteAndClose(index, epoch, raised(permille),
+                                    BLOCK_MAJOR_VERSION_12).medianPrices);
+    EXPECT_EQ(model.reference, index.hearthstoneCents()) << epoch;
+    if (epoch == QUARTER) EXPECT_EQ(160u, index.hearthstoneCents());
+  }
+  EXPECT_EQ(163u, index.hearthstoneCents());
+}
+
+TEST(FuegoCostIndexQuarterTest, MatchesTheReferenceModelOverRandomQuarters) {
+  std::mt19937 random(20261228);
+  FuegoCostIndex index;
+  QuarterModel model;
+  for (uint64_t epoch = 1; epoch <= 40 * QUARTER; ++epoch) {
+    Basket prices = baselinePrices();
+    for (auto& price : prices) price = price / 2 + random() % (price * 2);
+    model.close(epoch, voteAndClose(index, epoch, prices, BLOCK_MAJOR_VERSION_12).medianPrices);
+    ASSERT_EQ(model.reference, index.hearthstoneCents()) << epoch;
+  }
+}
+
+TEST(FuegoCostIndexQuarterTest, AnItemWithoutQuorumCountsItsLastPriceEveryEpoch) {
+  Basket start = baselinePrices();
+  start[BEEF] *= 2;
+  FuegoCostIndex index = startingAt(start, 166);
+  for (uint64_t epoch = 1; epoch < QUARTER; ++epoch)
+    voteAndClose(index, epoch, baselinePrices(), BLOCK_MAJOR_VERSION_12, bits({GAS, MILK}));
+  EXPECT_EQ((QUARTER - 1) * start[BEEF], index.snapshot().quarterPriceSums[BEEF]);
+  voteAndClose(index, QUARTER, baselinePrices(), BLOCK_MAJOR_VERSION_12, bits({GAS, MILK}));
+  EXPECT_EQ(166u, index.hearthstoneCents());
+}
+
+TEST(FuegoCostIndexQuarterTest, AShortFirstQuarterDividesByTheEpochsItHas) {
+  FuegoCostIndex index = startingAt(raised(30));
+  for (uint64_t epoch = 2 * QUARTER - 9; epoch <= 2 * QUARTER - 7; ++epoch)
+    index.closeEpoch(epoch, BLOCK_MAJOR_VERSION_10, 10);
+  expectNoSums(index);
+  for (uint64_t epoch = 2 * QUARTER - 6; epoch <= 2 * QUARTER; ++epoch)
+    voteAndClose(index, epoch, raised(30), BLOCK_MAJOR_VERSION_12);
+  EXPECT_EQ(163u, index.hearthstoneCents());
+}
+
+TEST(FuegoCostIndexQuarterTest, AQuarterThatMovesNothingStillStartsAfresh) {
+  FuegoCostIndex shut = startingAt(raised(100));
+  for (uint64_t epoch = 1; epoch <= QUARTER; ++epoch)
+    voteAndClose(shut, epoch, raised(100), BLOCK_MAJOR_VERSION_12, bits({POWER, GAS}));
+  EXPECT_EQ(158u, shut.hearthstoneCents());
+  expectNoSums(shut);
+
+  FuegoCostIndex v11 = startingAt(raised(100));
+  for (uint64_t epoch = 1; epoch <= QUARTER; ++epoch)
+    voteAndClose(v11, epoch, raised(100), BLOCK_MAJOR_VERSION_11);
+  EXPECT_EQ(158u, v11.hearthstoneCents());
+  expectNoSums(v11);
+  for (uint64_t epoch = QUARTER + 1; epoch <= 2 * QUARTER; ++epoch)
+    voteAndClose(v11, epoch, baselinePrices(), BLOCK_MAJOR_VERSION_12);
+  EXPECT_EQ(158u, v11.hearthstoneCents());
+}
+
+TEST(FuegoCostIndexQuarterTest, AV12StartInMidQuarterAveragesTheWholeQuarter) {
+  FuegoCostIndex index;
+  for (uint64_t epoch = 1; epoch <= QUARTER; ++epoch) {
+    const bool later = epoch > QUARTER / 2;
+    voteAndClose(index, epoch, later ? raised(30) : baselinePrices(),
+                 later ? BLOCK_MAJOR_VERSION_12 : BLOCK_MAJOR_VERSION_11);
+  }
+  EXPECT_EQ(160u, index.hearthstoneCents());
+}
+
+TEST(FuegoCostIndexQuarterTest, RestoreInMidQuarterThenReplayGivesTheSameState) {
+  FuegoCostIndex index;
+  for (uint64_t epoch = 1; epoch <= 5; ++epoch)
+    voteAndClose(index, epoch, raised(30), BLOCK_MAJOR_VERSION_12);
+  const auto before = index.snapshot();
+  const auto run = [&] {
+    for (uint64_t epoch = 6; epoch <= QUARTER + 3; ++epoch)
+      voteAndClose(index, epoch, raised(30), BLOCK_MAJOR_VERSION_12);
+    return index.snapshot();
+  };
+  const auto first = run();
+  index.restore(before);
+  EXPECT_EQ(before.quarterPriceSums, index.snapshot().quarterPriceSums);
+  const auto replayed = run();
+  EXPECT_EQ(first.quarterPriceSums, replayed.quarterPriceSums);
+  EXPECT_EQ(3u, replayed.quarterEpochs);
+  EXPECT_EQ(first.hearthstoneCents, replayed.hearthstoneCents);
+}
+
+TEST(FuegoCostIndexQuarterTest, AFullQuarterOfLargestPricesDoesNotOverflow) {
+  const cpp_rational exact = exactValue(allAt(UINT32_MAX)) * 158 / 100;
+  const uint64_t target = roundedCents(exact);
+  FuegoCostIndex index = startingAt(allAt(UINT32_MAX), target - 1);
+  auto state = index.snapshot();
+  state.quarterPriceSums.fill((QUARTER - 1) * uint64_t(UINT32_MAX));
+  state.quarterEpochs = QUARTER - 1;
+  state.lastQuorumEpochs.fill(QUARTER);
+  index.restore(state);
+  index.closeEpoch(QUARTER, BLOCK_MAJOR_VERSION_12, 10);
+  EXPECT_EQ(target, index.hearthstoneCents());
 }

@@ -618,6 +618,8 @@ public:
 
   // Background tick thread — runs checkTimeouts + processSwap every 30 s
   void tickLoop();
+  // What start() does with the swaps already on disk.
+  void recoverSwaps(uint32_t currentHeight);
 
   // Inbound SwapP2P callback: payload is serializePeerMessage() JSON.
   void onP2pMessage(const SwapMessage& msg);

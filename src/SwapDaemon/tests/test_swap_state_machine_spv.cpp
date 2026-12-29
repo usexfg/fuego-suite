@@ -50,6 +50,7 @@ struct SwapDaemonTestAccess {
   static void replaceStalledClaim(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
     daemon.replaceStalledClaim(sm, client);
   }
+  static void recoverSwaps(SwapDaemon& daemon, uint32_t height) { daemon.recoverSwaps(height); }
   static void shortGuardPatience(SwapDaemon& daemon) {
     daemon.m_saleMutex.setPatience(std::chrono::milliseconds(200));
     daemon.m_swapMutex.setPatience(std::chrono::milliseconds(200));
@@ -1719,12 +1720,47 @@ static bool test_a_claim_without_a_slot_was_never_sent() {
     if (ok) {
       old.replace(unknown, 21, "\"was_ClaimSlotUnknown\"");
       old.replace(at, 14, "\"was_ClaimSlot\"");
+      // Under another id, as a record not yet saved by this database.
+      old.replace(old.find("\"recordVersion\""), 15, "\"was_recordVers\"");
+      old.replace(old.find("\"no-slot\""), 9, "\"old-rec\"");
       SwapStateMachine before = SwapStateMachine::deserialize(SwapStateMachine::deserialize(old).serialize());
-      before.params().swapId = "old-record";
       ok = daemon.database().saveSwap(before);
-      daemon.processSwap("old-record");
-      ok = ok && daemon.database().loadSwap("old-record", loaded) && loaded.params().ctrClaimAttempted;
+      daemon.processSwap("old-rec");
+      ok = ok && daemon.database().loadSwap("old-rec", loaded) && loaded.params().ctrClaimAttempted;
     }
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
+static bool test_a_held_guard_does_not_end_the_service_at_start() {
+  std::cout << "  test_a_held_guard_does_not_end_the_service_at_start... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-busy-start-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  CapturingLogger logger;
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("busy-start-test-key");
+    SwapParams params{};
+    params.swapId = "expired-offer";
+    params.pair = SwapPair::BTC;
+    params.role = SwapRole::BOB;
+    params.xfgTimeoutHeight = 10;
+    SwapStateMachine sm(params);
+    ok = sm.transition(SwapState::AFK_OFFER_LOCKED) && daemon.database().saveSwap(sm);
+    SwapDaemonTestAccess::shortGuardPatience(daemon);
+    FileLock holder((dir / "swap.guard").string());
+    holder.lock(std::chrono::milliseconds(20));
+    try {
+      SwapDaemonTestAccess::recoverSwaps(daemon, 200);
+    } catch (const SwapLockError&) {
+      ok = false;
+    }
+    ok = ok && logger.text.find("still holds") != std::string::npos;
   }
   std::error_code ignored;
   fs::remove_all(dir, ignored);
@@ -1734,7 +1770,7 @@ static bool test_a_claim_without_a_slot_was_never_sent() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 38;
+  int pass = 0, total = 39;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1772,6 +1808,7 @@ int main() {
   if (test_a_command_gives_up_on_a_held_guard()) ++pass;
   if (test_nothing_is_sent_for_a_record_closed_meanwhile()) ++pass;
   if (test_a_claim_without_a_slot_was_never_sent()) ++pass;
+  if (test_a_held_guard_does_not_end_the_service_at_start()) ++pass;
   if (test_a_public_claim_goes_out_when_the_record_cannot_be_saved()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";

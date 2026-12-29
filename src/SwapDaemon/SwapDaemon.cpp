@@ -508,46 +508,7 @@ void SwapDaemon::start(uint16_t p2pPort, const std::string& p2pBind) {
   m_priceWorker.pollOnce(static_cast<int64_t>(std::time(nullptr)));
   m_priceWorker.start();
 
-  std::vector<std::string> swapIds = m_db.listSwaps();
-  int recovered = 0;
-  int autoRefunded = 0;
-
-  for (const auto& id : swapIds) {
-    const std::string refusal = m_db.loadRefusal(id);
-    if (!refusal.empty()) m_logger(Logging::ERROR) << refusal;
-    SwapStateMachine sm;
-    if (m_db.loadSwap(id, sm) && !sm.isTerminal()) {
-      SwapState state = sm.currentState();
-      const auto& params = sm.params();
-
-      if ((state == SwapState::AFK_OFFER_LOCKED || state == SwapState::AFK_OFFER_ACCEPTED) &&
-          params.xfgTimeoutHeight > 0 && currentHeight >= params.xfgTimeoutHeight) {
-        m_logger(Logging::WARNING) << "AFK swap " << id << " timed out during offline — auto-refunding";
-        refund(id);
-        autoRefunded++;
-        continue;
-      }
-
-      m_logger(Logging::INFO) << "Recovered in-progress swap " << id
-        << " state=" << swapStateToString(sm.currentState());
-      recovered++;
-    }
-  }
-
-  if (recovered > 0) {
-    m_logger(Logging::INFO) << "Recovered " << recovered << " in-progress swap(s)";
-  }
-  if (autoRefunded > 0) {
-    m_logger(Logging::INFO) << "Auto-refunded " << autoRefunded << " expired AFK swap(s)";
-  }
-
-  // Resubmit managed offers via swap relay
-  if (m_offerManager && m_swapRelay) {
-    m_offerManager->tick(currentHeight);
-  }
-
-  // Handle any swaps that expired while daemon was offline
-  checkTimeouts();
+  recoverSwaps(currentHeight);
 
   // Start swap peer P2P (signed PeerMessage transport)
   if (p2pPort != 0) {
@@ -566,6 +527,58 @@ void SwapDaemon::start(uint16_t p2pPort, const std::string& p2pBind) {
   m_running.store(true);
   m_tickThread = std::thread(&SwapDaemon::tickLoop, this);
   m_logger(Logging::INFO) << "SwapDaemon tick thread started (interval=" << TICK_INTERVAL_SECS << "s)";
+}
+
+void SwapDaemon::recoverSwaps(uint32_t currentHeight) {
+  std::vector<std::string> swapIds = m_db.listSwaps();
+  int recovered = 0;
+  int autoRefunded = 0;
+
+  for (const auto& id : swapIds) {
+    const std::string refusal = m_db.loadRefusal(id);
+    if (!refusal.empty()) m_logger(Logging::ERROR) << refusal;
+    SwapStateMachine sm;
+    if (m_db.loadSwap(id, sm) && !sm.isTerminal()) {
+      SwapState state = sm.currentState();
+      const auto& params = sm.params();
+
+      if ((state == SwapState::AFK_OFFER_LOCKED || state == SwapState::AFK_OFFER_ACCEPTED) &&
+          params.xfgTimeoutHeight > 0 && currentHeight >= params.xfgTimeoutHeight) {
+        m_logger(Logging::WARNING) << "AFK swap " << id << " timed out during offline — auto-refunding";
+        // A held guard must not end the service: the tick tries again.
+        try {
+          refund(id);
+          autoRefunded++;
+        } catch (const SwapLockError& busy) {
+          m_logger(Logging::WARNING) << busy.what();
+        }
+        continue;
+      }
+
+      m_logger(Logging::INFO) << "Recovered in-progress swap " << id
+        << " state=" << swapStateToString(sm.currentState());
+      recovered++;
+    }
+  }
+
+  if (recovered > 0) {
+    m_logger(Logging::INFO) << "Recovered " << recovered << " in-progress swap(s)";
+  }
+  if (autoRefunded > 0) {
+    m_logger(Logging::INFO) << "Auto-refunded " << autoRefunded << " expired AFK swap(s)";
+  }
+
+  try {
+    // Resubmit managed offers via swap relay
+    if (m_offerManager && m_swapRelay) {
+      m_offerManager->tick(currentHeight);
+    }
+
+    // Handle any swaps that expired while daemon was offline
+    checkTimeouts();
+  } catch (const SwapLockError& busy) {
+    m_logger(Logging::WARNING) << busy.what();
+  }
 }
 
 void SwapDaemon::stop() {

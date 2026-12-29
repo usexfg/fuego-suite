@@ -759,6 +759,29 @@ TransactionId WalletLegacy::sendSwapNotes(Crypto::SecretKey& transactionSK, cons
   return txId;
 }
 
+TransactionId WalletLegacy::sendSplit(Crypto::SecretKey& transactionSK, uint64_t amount, uint64_t maxFee,
+                                      uint64_t mixIn) {
+  throwIfNotInitialised();
+  std::vector<WalletLegacyTransfer> transfers(1);
+  transfers[0].address = getAddress();
+  transfers[0].amount = static_cast<int64_t>(amount);
+
+  TransactionId txId = 0;
+  std::unique_ptr<WalletRequest> request;
+  std::deque<std::unique_ptr<WalletLegacyEvent>> events;
+  {
+    std::unique_lock<std::mutex> lock(m_cacheMutex);
+    request = m_sender->makeSendRequest(transactionSK, false, txId, events, transfers, m_currency.minimumFee(), "", mixIn,
+                                        0, std::vector<TransactionMessage>(), 0, nullptr, 0, maxFee);
+  }
+  notifyClients(events);
+  if (request) {
+    m_asyncContextCounter.addAsyncContext();
+    request->perform(m_node, std::bind(&WalletLegacy::sendTransactionCallback, this, std::placeholders::_1, std::placeholders::_2));
+  }
+  return txId;
+}
+
 TransactionId WalletLegacy::sendTransaction(Crypto::SecretKey& transactionSK,
                                             std::vector<WalletLegacyTransfer>& transfers,
                                             uint64_t fee,

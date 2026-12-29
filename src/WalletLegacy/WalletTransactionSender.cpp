@@ -352,7 +352,8 @@ namespace CryptoNote
       const std::vector<TransactionMessage> &messages,
       uint64_t ttl,
       const std::vector<Crypto::PublicKey> *fixedOutputKeys,
-      uint64_t reserve)
+      uint64_t reserve,
+      uint64_t maxFee)
   try
   {
     throwIf(transfers.empty(), error::ZERO_DESTINATION);
@@ -402,6 +403,11 @@ namespace CryptoNote
       throwIf(!settleXfgChange(m_currency, context->foundMoney - destinationMoney - withheld, destinationOutputs, minerFee, version, change),
               error::WRONG_AMOUNT);
       fee = withheld + change.fee;
+      if (maxFee != 0 && fee > maxFee) {
+        throw std::system_error(make_error_code(error::WRONG_AMOUNT),
+                                "the network fee would be " + std::to_string(fee) + " atomic XFG, above max_fee " +
+                                    std::to_string(maxFee) + "; nothing sent");
+      }
       neededMoney = context->foundMoney - sumAmounts(change.amounts);
 
       // Probe with maxMixin outputs per amount; actual ring size is selected in

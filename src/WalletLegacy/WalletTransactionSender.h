@@ -65,7 +65,8 @@ public:
                                                  const std::vector<TransactionMessage>& messages = std::vector<TransactionMessage>(),
                                                  uint64_t ttl = 0,
                                                  const std::vector<Crypto::PublicKey>* fixedOutputKeys = nullptr,
-                                                 uint64_t reserve = 0);
+                                                 uint64_t reserve = 0,
+                                                 uint64_t maxFee = 0);
 
   std::unique_ptr<WalletRequest> makeDepositRequest(TransactionId& transactionId,
                                                     std::deque<std::unique_ptr<WalletLegacyEvent>>& events,

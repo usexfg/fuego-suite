@@ -453,3 +453,62 @@ TEST(WalletAuntPolDonation, XfgDonationIsRefusedAndPointsAtTheAuntPolFee) {
   }
   wallet.shutdown();
 }
+
+namespace {
+struct NoteEraNode : public NullNode {
+  uint32_t height = 0;
+  uint32_t getLastKnownBlockHeight() const override { return height; }
+};
+}
+
+// A large old output leaves change that needs far more notes than a split
+// plans for, so the fee limit has to hold against the fee the sender arrives at.
+TEST(WalletSplitFee, IsHeldAgainstTheFeeReallyPaid) {
+  Logging::ConsoleLogger logger(Logging::ERROR);
+  Currency currency = CurrencyBuilder(logger).currency();
+  AccountBase account;
+  account.generate();
+  TransfersContainer container(currency, kSpendableAge);
+  WalletUserTransactionsCache cache;
+  NoteEraNode node;
+  node.height = currency.upgradeHeight(BLOCK_MAJOR_VERSION_11) + 1000;
+  WalletTransactionSender sender(currency, cache, account.getAccountKeys(), container, node);
+
+  auto funding = createTransaction();
+  KeyOutput out;
+  Crypto::SecretKey unused;
+  Crypto::generate_keys(out.key, unused);
+  const uint64_t large = 9000000000000;
+  funding->addOutput(large, out);
+  TransactionOutputInformationIn info{};
+  info.type = TransactionTypes::OutputType::Key;
+  info.amount = large;
+  info.transactionPublicKey = funding->getTransactionPublicKey();
+  info.outputKey = out.key;
+  info.keyImage.data[0] = 1;
+  ASSERT_TRUE(container.addTransaction(TransactionBlockInfo{kFundingHeight, 1000000}, *funding, {info}, {}, nullptr));
+  container.advanceHeight(kFundingHeight + 10);
+
+  std::vector<WalletLegacyTransfer> transfers{{currency.accountAddressAsString(account), 10000000}};
+  std::deque<std::unique_ptr<WalletLegacyEvent>> events;
+  Crypto::SecretKey secret;
+  TransactionId id = 0;
+  const auto send = [&](uint64_t maxFee) {
+    return sender.makeSendRequest(secret, false, id, events, transfers, currency.minimumFee(), "", 0, 0, {}, 0, nullptr, 0,
+                                  maxFee);
+  };
+  const uint64_t planned = currency.minimumFee() * 2;
+  std::string refusal;
+  try {
+    send(planned);
+  } catch (const std::system_error& e) {
+    refusal = e.what();
+  }
+  const size_t at = refusal.find("would be ");
+  ASSERT_NE(std::string::npos, at) << refusal;
+  const uint64_t needed = std::stoull(refusal.substr(at + 9));
+  EXPECT_GT(needed, planned);
+  EXPECT_EQ(0u, cache.getTransactionCount()) << "a refused send left a record";
+  EXPECT_THROW(send(needed - 1), std::system_error);
+  EXPECT_NE(nullptr, send(needed));
+}

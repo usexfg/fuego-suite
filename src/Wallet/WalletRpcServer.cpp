@@ -590,17 +590,14 @@ bool wallet_rpc_server::on_split_for_swap(const wallet_rpc::COMMAND_RPC_SPLIT_FO
                                 "the split fee " + std::to_string(report.splitFee) + " is above max_fee " + std::to_string(req.max_fee));
   }
 
-  std::vector<CryptoNote::WalletLegacyTransfer> transfers(1);
-  transfers[0].address = m_wallet.getAddress();
-  transfers[0].amount = static_cast<int64_t>(split->amount);
   bool mayHaveBeenRelayed = false;
   try {
     CryptoNote::WalletHelper::SendCompleteResultObserver sent;
     WalletHelper::IWalletRemoveObserverGuard removeGuard(m_wallet, sent);
 
     Crypto::SecretKey transactionSK;
-    const CryptoNote::TransactionId tx = m_wallet.sendTransaction(transactionSK, transfers, m_currency.minimumFee(), "",
-                                                                  CryptoNote::parameters::MIN_TX_MIXIN_SIZE);
+    const CryptoNote::TransactionId tx = m_wallet.sendSplit(transactionSK, split->amount, req.max_fee,
+                                                            CryptoNote::parameters::MIN_TX_MIXIN_SIZE);
     if (tx == WALLET_LEGACY_INVALID_TRANSACTION_ID) {
       throw std::runtime_error("Couldn't send transaction");
     }

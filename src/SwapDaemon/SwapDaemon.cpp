@@ -2734,7 +2734,8 @@ bool SwapDaemon::keepUnsavedLock(SwapStateMachine& sm) {
 void SwapDaemon::withdrawClaimThatNeverLeft(SwapStateMachine& sm) {
   const SwapParams& params = sm.params();
   // An EVM claim's nonce and fee are saved before it is sent, so without them
-  // and without an id nothing went out, and t has not been published.
+  // and without an id it was never sent and t has not left for the chain. The
+  // seller's own node may still have seen t in eth_estimateGas.
   if (sm.isTerminal() || params.role != SwapRole::BOB || !isEvmPair(params.pair) || !params.ctrClaimAttempted ||
       params.escrowFormat != EscrowFormat::NOTE_SPLIT || params.ctrClaimSlotUnknown ||
       !params.ctrClaimTxId.empty() || !params.ctrClaimSlot.empty() || params.adaptorSecretRevealedToPeer)

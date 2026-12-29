@@ -9484,12 +9484,15 @@ Start date: 2026-12-24
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| 0 | Baseline build and test counts at the base commit | Claude Sonnet 5.6 | 2026-12-29 | IN PROGRESS |
+| 0 | Baseline at a07c9a05: full build; ctest 114/114 without the manual tests | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 1 | One copy of cpp-httplib, v0.73.0 (commit ed77289b, `httplib.h` sha256 e319edbd...), unmodified, in `src/HTTP/`; `external/httplib/` and its include paths removed; the unused local `Server::connections_count()` patch goes with the old copy; macOS links CFNetwork, CoreFoundation and Security | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 2 | Swap daemon server: 1 MiB request body limit (`RpcServer::MAX_REQUEST_BYTES`); one listener per port (`SO_EXCLUSIVEADDRUSE` on Windows, `SO_REUSEADDR` elsewhere); `test_rpc_server_http` over a real socket; mutations caught: no body limit, default socket options, no address reuse | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 3 | CoinGecko, DefiLlama and Pyth feeds stop an answer over `maxResponseBytes` while it arrives and report it with the existing reason; `test_price_feed_body_limit`; mutation caught in each feed: client limit removed | Claude Sonnet 5.6 | 2026-12-29 | DONE |
-| 4 | Guardian review: the control token is compared in constant time (`CRYPTO_memcmp`); near-miss tokens and the bearer form tested | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 4 | Guardian review: the control token is compared in constant time (`CRYPTO_memcmp`); near-miss tokens and the bearer form tested; mutation caught: prefix comparison | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 5 | Behaviour check by reading and test: every client in `src/` outside the test harness `test_evm_anvil_gate` sets connection and read timeouts; no client turns on redirects; no `httplib` client turns certificate checks off; nothing compares library error texts; the Go TUI swap client passes its 35 tests and a live run against `xfg-swapd` | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|
-| Build, tests and review | pending; final results below | Claude Sonnet 5.6, 2026-12-29 |
+| Build compiles | full build, Release, Ubuntu 24.04 | Claude Sonnet 5.6, 2026-12-29 |
+| Tests pass | ctest 116/116 without the manual tests; new tests and `test_swap_state_machine_spv` under ASan and UBSan with no report from the changed files; `swap_note_e2e_full` shards 1 and 2 passed, shard 0 passed 32 of 33 with the remaining scenario passing when run alone | Claude Sonnet 5.6, 2026-12-29 |
+| Review | guardian pass over the diff, no open finding in the changed lines | Claude Sonnet 5.6, 2026-12-29 |

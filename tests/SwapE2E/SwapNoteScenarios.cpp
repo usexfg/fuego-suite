@@ -1141,10 +1141,6 @@ TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {
   edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = false; });
   for (int i = 0; i < 6; ++i) tick(bob, swapId);
   EXPECT_EQ(0u, chain.claimCalls) << "claimed with no time left for the claimer";
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
-  for (int i = 0; i < 6; ++i) tick(bob, swapId);
-  EXPECT_EQ(0u, chain.claimCalls) << "a noted claim was sent again with no time left for the claimer";
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = false; });
 
   mine(NOTE_LOCK_MARGIN_BLOCKS);
   edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
@@ -1157,6 +1153,23 @@ TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {
   }
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, swapId));
   EXPECT_EQ(0u, chain.claimCalls);
+}
+
+// A claim that was tried may already have published t, so the XFG height margin
+// no longer holds it back.
+TEST_F(SwapNoteScenario, ANotedClaimIsSentAgainAsPublicWithNoTimeLeftForTheClaimer) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'd');
+  createSwap(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_CTR_LOCKED; }))
+      << describe(swapId);
+  const uint32_t refundHeight = record(bob, swapId).params().xfgTimeoutHeight;
+  mine(refundHeight - NOTE_LOCK_MARGIN_BLOCKS - height());
+  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
+  tick(bob, swapId);
+  EXPECT_EQ(1u, chain.claimCalls);
+  EXPECT_EQ(1u, chain.publicClaimCalls);
 }
 
 TEST_F(SwapNoteScenario, ASwapWhoseCounterpartyLockWouldRunTooLongIsNeverFunded) {

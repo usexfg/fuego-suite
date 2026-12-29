@@ -9568,3 +9568,4 @@ Start date: 2026-12-24
 | 3 | Every send follows a checked save of an open, current record (claims resent or re-priced, AFK and XMR paths, locks of any format); no funding or lock for an abandoned note swap; a split holds the sale guard | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 4 | An active record left beside an archived one is never loaded, listed, updated, saved over or named; the version check reads the archive first | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 5 | A split over max_fee carries needed_fee (wallet RPC, daemon RPC); CLI and terminal app ask again with it; --approve-split covers only the fee first shown | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 6 | A funding refusal that counts other saved sales names them; the check itself is unchanged and stays on the careful side | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

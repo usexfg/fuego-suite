@@ -341,6 +341,7 @@ public:
   struct SwapFundingTotals {
     uint64_t escrow = 0;
     uint64_t fee = 0;
+    std::vector<std::string> savedSales;
   };
   // What the seller's wallet answered about funding a swap; `refusal` is empty when it can.
   struct SwapFundingState {

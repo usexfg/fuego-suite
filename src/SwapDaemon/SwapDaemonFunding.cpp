@@ -91,6 +91,7 @@ bool SwapDaemon::swapFundingTotals(uint64_t xfgAmount, const std::string& swapId
     if (params.xfgTimeoutHeight != 0 && height >= params.xfgTimeoutHeight) continue;
     add(params.xfgAmount, unset(params.escrowTxHash) && record.fundingIntentHeight == 0,
         unset(record.feeFundingTxHash) && record.feeFundingIntentHeight == 0, totals);
+    totals.savedSales.push_back(id);
   }
   return true;
 }
@@ -110,6 +111,11 @@ SwapDaemon::SwapFundingState SwapDaemon::checkSwapFunding(uint64_t xfgAmount, co
   }
   state.answered = true;
   state.refusal = describeRefusal(state.report);
+  // The wallet is asked for all of them at once, so a refusal may be their doing.
+  if (!state.ready() && !totals.savedSales.empty()) {
+    state.refusal += ". The amounts asked for include these saved sales, not yet funded:";
+    for (const std::string& id : totals.savedSales) state.refusal += " " + id;
+  }
   return state;
 }
 

@@ -4525,6 +4525,10 @@ TEST_F(SwapNoteScenario, NoSaleStartsOnOutputsThatCannotFundItOrOnASilentWallet)
   ASSERT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, swapId, beside));
   EXPECT_EQ(alone.escrow, beside.escrow) << "a sale past its refund height is still counted";
 
+  const std::string counted = bob.daemon->checkSwapFunding(kSwapAmount, "").refusal;
+  EXPECT_NE(std::string::npos, counted.find("saved sales, not yet funded: " + swapId)) << counted;
+  EXPECT_EQ(std::string::npos, counted.find(std::string(64, 'd'))) << "a sale past its refund height is named";
+
   const SwapDaemon::AcceptResult accepted = bob.daemon->accept(swapId);
   EXPECT_FALSE(accepted.success);
   ASSERT_TRUE(accepted.funding.has_value()) << accepted.warning;

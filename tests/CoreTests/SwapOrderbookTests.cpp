@@ -163,9 +163,9 @@ int main() {
                     static_cast<uint8_t>(XfgSwap::SwapPair::TON) == 27,
                 "Update pair admission when catalog ids change");
   for (uint8_t pair = 0; pair <= SwapOfferRelay::MAX_PAIR_INDEX; ++pair) {
+    // Ethereum is closed until a live test on Sepolia passes.
     const bool open = pair == static_cast<uint8_t>(XfgSwap::SwapPair::BTC) ||
-                      pair == static_cast<uint8_t>(XfgSwap::SwapPair::LTC) ||
-                      pair == static_cast<uint8_t>(XfgSwap::SwapPair::ETH);
+                      pair == static_cast<uint8_t>(XfgSwap::SwapPair::LTC);
     TEST(SwapOfferRelay::isExecutablePair(pair) == open);
   }
   TEST(!SwapOfferRelay::isExecutablePair(XfgSwap::MAX_SWAP_PAIR_INDEX + 1));

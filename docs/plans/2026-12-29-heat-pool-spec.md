@@ -2,8 +2,9 @@
 
 Opt-in shielded pool, HEAT only, with public limits.
 
+> **SHELVED by the owner, 2026-12-29. Do not build this.** No exception to the post-quantum rule: a HEAT pool waits for the hash-based proof system (STARK). Sections 1, 4, 6, 7 and 11 (limits, fee burn, block and reorg rules, incident plan) carry over to that version. Section 2 (circuit), 5 (sizes and signatures) and 8 (keys) do not.
+
 - Date: 2026-12-29. Status: design, nothing built, not in scope of any release. [`v11-release-charter.md`](https://github.com/usexfg/fuego-suite/blob/claude/v11-pq-package/docs/plans/v11-release-charter.md) wins over this file wherever they disagree.
-- **Owner decision 1 in section 15 (post-quantum rule) comes before any build work.**
 - Code checked against: fuego-suite `3afe5ebf` (the pinned submodule), spot checks on suite master `b3273b13e`, v11 package branch `claude/v11-pq-package` at `a07c9a0`, fuego-valise `701fb46`, crates `orchard 0.17.0` and `halo2_gadgets 0.6.0`.
 - Line numbers are from `3afe5ebf`. Build on the v11 package once it is merged, never on today's master: the package replaces the HEAT output type and several checks named here.
 - Needs a hard fork in fuego-suite. It cannot ship as part of V11.
@@ -62,10 +63,10 @@ The owner's rule of 2026-12-22 is that everything from v11 on is post-quantum, o
 
 | Choice | Gain | Cost |
 |---|---|---|
-| **A. Exception for this pool (recommended)** | Checked cryptography that exists today | Breaks the rule on purpose. A second proof system to maintain until the STARK arrives. |
-| B. Wait for the STARK | Meets the rule, one proof system | Nothing of it exists. No date, and new cryptography starts with no audit history. |
+| A. Exception for this pool (refused) | Checked cryptography that exists today | Breaks the rule on purpose. A second proof system to maintain until the STARK arrives. |
+| **B. Wait for the STARK (owner decision)** | Meets the rule, one proof system | Nothing of it exists. No date, and new cryptography starts with no audit history. |
 
-If A: write the exception into the charter with its end. When the STARK opens, this pool becomes exit-only.
+The owner refused A on 2026-12-29.
 
 ### Rejected
 
@@ -371,7 +372,7 @@ In order. One package per hand-off. Each ends with tests, a mutation run (break 
 | 9 | valise | App screens and texts, both themes, unread states. | Widget tests; live run on desktop and Android. |
 | 10 | both | Testnet fork, watch page, attack exercise, closing drill. | Section 14. |
 
-WP0 is cheap and can start now. WP1 fits 1.11.00 only if the owner adds it to the charter. Everything else waits for owner decision 1 and for the v11 package to merge. WP4 and WP5 need the most capable model and the closest review. WP3, 6, 7 and 9 suit lower-cost models with this file as the brief.
+No package starts while this is shelved. The `versionsToCheck` fix in WP1 stands on its own; the owner decides whether it joins the charter. WP4 and WP5 need the most capable model and the closest review. WP3, 6, 7 and 9 suit lower-cost models with this file as the brief.
 
 ---
 
@@ -419,7 +420,7 @@ No pool is better than a pool without gate 1.
 
 | # | Question | Default here | Needed by |
 |---|---|---|---|
-| 1 | Post-quantum rule: exception for this pool, or wait for the STARK? | Exception, with an end written into the charter | Before WP2 |
+| 1 | Post-quantum rule: exception for this pool, or wait for the STARK? | **Decided 2026-12-29: wait for the STARK** | Done |
 | 2 | Pool takes version 12, or the V12 height comes down? | Pool takes 12, SILENTFIRE moves to 13 | WP1 |
 | 3 | Cap steps 5%, 10%, 25%? | As written | WP4 |
 | 4 | Exit limit 10% a day? | As written | WP4 |

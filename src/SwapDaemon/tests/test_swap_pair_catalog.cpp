@@ -64,11 +64,12 @@ static void testCatalogIsContiguousAndUnique() {
   assert(evmCount == 32);
   assert(adapterCount == 0);
   assert(stagedCount == 4);
-  assert(gatedCount == 39);
+  assert(gatedCount == 40);
   std::set<std::string> open;
   for (const auto& descriptor : SWAP_PAIR_CATALOG)
     if (isExecutableSwapPair(descriptor.id)) open.insert(descriptor.key);
-  assert((open == std::set<std::string>{"btc", "eth", "ltc"}));
+  // Ethereum is closed until a live test on Sepolia passes (owner, 2026-12-29).
+  assert((open == std::set<std::string>{"btc", "ltc"}));
 }
 
 static void testActivationAndNames() {

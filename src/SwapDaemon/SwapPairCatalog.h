@@ -44,7 +44,7 @@ enum class EvmTxEnvelope : uint8_t { NONE, LEGACY, EIP1559, SPECIAL };
 // maximum (the counterparty deadline must fit inside the XFG deadline).
 #define XFG_SWAP_PAIR_CATALOG(X) \
   X(SOL,          0,  "sol",        "SOL",   "Solana",          SOLANA,     0,      400,      400,  9,  GATED,   NONE,    "sol.png",       "#9945ff") \
-  X(ETH,          1,  "eth",        "ETH",   "Ethereum",        EVM,        1,    12000,    12000, 18,  ACTIVE,  EIP1559, "eth.png",       "#627eea") \
+  X(ETH,          1,  "eth",        "ETH",   "Ethereum",        EVM,        1,    12000,    12000, 18,  GATED,   EIP1559, "eth.png",       "#627eea") \
   X(XMR,          2,  "xmr",        "XMR",   "Monero",          CRYPTONOTE, 0,   120000,   120000, 12,  GATED,   NONE,    "monero.png",    "#ff6600") \
   X(BCH,          3,  "bch",        "BCH",   "Bitcoin Cash",    UTXO,       0,   600000,   600000,  8,  GATED,   NONE,    "bch.png",       "#8dc351") \
   X(ARB,          4,  "arb",        "ETH",   "Arbitrum",        EVM,    42161,      250,      250, 18,  GATED,   EIP1559, "arb.png",       "#28a0f0") \

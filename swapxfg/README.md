@@ -11,6 +11,7 @@ Unified TUI for atomic swaps using adaptor signatures on the XFG side.
 ## Features
 
 - **Multi-chain support**: SOL, ETH, XMR, BCH
+- **Open pairs**: xfg-swapd decides. New swaps can start on BTC and LTC only. Ethereum is closed for new swaps until a live test on Sepolia passes.
 - **Adaptor signatures**: Privacy-preserving atomic swaps
 - **Orderbook & charts**: Real-time market data
 - **Browser bridges**: MetaMask (ETH), Phantom (SOL)

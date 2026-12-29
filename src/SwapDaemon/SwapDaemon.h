@@ -243,6 +243,10 @@ struct ChainClientConfig {
 
 class SwapDaemon {
   friend struct SwapDaemonTestAccess;
+  // Pairs a test has opened. Only SwapDaemonTestAccess writes this: no
+  // configuration, flag or environment variable reaches it.
+  std::set<uint8_t> m_pairsOpenedForTest;
+  bool openForNewSwaps(uint8_t pair) const;
 public:
   // The buyer's claims are sent at once instead of spread over several blocks.
   void setClaimAllAtOnce(bool value) { m_claimAllAtOnce = value; }

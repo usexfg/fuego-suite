@@ -46,6 +46,8 @@ def priced_assets():
 def start_verdict(pair, priced):
     if pair["support"] == "STAGED":
         return "No — STAGED"
+    if pair["name"] == "ETH" and pair["support"] == "GATED":
+        return "No — closed until a live test on Sepolia passes"
     if pair["support"] == "GATED":
         return "No — transport awaits its end-to-end gate"
     if pair["asset"] not in priced:

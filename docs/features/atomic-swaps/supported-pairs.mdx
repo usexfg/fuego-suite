@@ -10,13 +10,14 @@ swapXFG uses a **chain client** registry rather than one binary per pair forever
 
 ## Live pairs
 
-Three pairs can start a swap:
+Two pairs can start a swap:
 
 | Side A | Side B | Client |
 |--------|--------|--------|
 | XFG | BTC | Bitcoin (full node or SPV) |
 | XFG | LTC | Litecoin (full node or SPV) |
-| XFG | ETH | Ethereum |
+
+Ethereum is closed for new swaps until a live test on Sepolia passes (decided 2026-12-29). A swap already saved on it still claims, refunds and resends.
 
 Every other pair in the catalog is refused: no offer, order, initiation, acceptance or incoming handshake is taken for it. Your own config still has to name an endpoint and a key for a live pair before the daemon will use it.
 

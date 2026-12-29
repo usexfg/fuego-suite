@@ -6,6 +6,9 @@ Owner, 2026-11-19: make v11 production ready first, then v12. Each item says wha
 
 ## Must do
 
+### Ethereum swaps stay closed until the Sepolia test passes (owner decision 2026-12-29)
+Ethereum is closed for new swaps until a live test on Sepolia passes. Run the live gate (`docs/dexfg/OPENING_AN_EVM_PAIR.md`), then open the pair in a separate, reviewed change.
+
 ### 1. Testnet runs v11 rules long enough to test them — DONE (2026-11-19, owner decision)
 Before: v11 after 30, the 72-block bootstrap ended at 102 and v12 started after 180, so the call auction ran for 79 blocks (about 13 minutes at 10 s). Testnet v12 now starts after 1000 (`TESTNET_UPGRADE_HEIGHT_V12`), giving about 900 auction blocks (about 2.5 hours) and five re-mint quarters under v11. CDs open at block 1001.
 - The testnet schedule is named constants in `CryptoNoteConfig.h`, applied by `CurrencyBuilder::testnet(true)` (tests can build other schedules). `testTestnetRunsV11PastTheBootstrap` pins the values.

@@ -806,6 +806,11 @@ std::string SwapDaemon::resolveAddressOrAlias(const std::string& input) {
   return input; // treat as raw address
 }
 
+// Asked by new swaps only. A swap already saved on a closed pair carries on.
+bool SwapDaemon::openForNewSwaps(uint8_t pair) const {
+  return isExecutableSwapPair(pair) || m_pairsOpenedForTest.count(pair) != 0;
+}
+
 SwapDaemon::ChainReadiness SwapDaemon::getChainReadiness(SwapPair pair, SwapRole role, bool refresh) {
   ChainReadiness result;
   const auto* descriptor = swapPairDescriptor(pair);
@@ -813,7 +818,7 @@ SwapDaemon::ChainReadiness SwapDaemon::getChainReadiness(SwapPair pair, SwapRole
     result.error = "unknown pair id";
     return result;
   }
-  if (!CryptoNote::SwapOfferRelay::isExecutablePair(descriptor->id)) {
+  if (!openForNewSwaps(descriptor->id)) {
     result.error = descriptor->support == SwapPairSupport::GATED
         ? "transport awaits its end-to-end gate" : "implementation is staged";
     return result;
@@ -3608,7 +3613,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
 
     switch (msg.type) {
       case PeerMessageType::KEY_EXCHANGE:
-        if (!isExecutableSwapPair(static_cast<uint8_t>(params.pair))) {
+        if (!openForNewSwaps(static_cast<uint8_t>(params.pair))) {
           m_logger(Logging::WARNING) << "KEY_EXCHANGE rejected: " << swapPairToString(params.pair)
                                      << " is not open for new swaps";
           return false;

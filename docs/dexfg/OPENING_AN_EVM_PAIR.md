@@ -4,6 +4,9 @@ A pair stays GATED until the live gate passes on that chain's own test network.
 Changing its support value in `src/SwapDaemon/SwapPairCatalog.h` is a separate,
 reviewed change.
 
+Ethereum is in this state: it is closed for new swaps until a live test on
+Sepolia passes (decided 2026-12-29).
+
 ## What must pass
 
 Every line the gate prints must read `PASS`:

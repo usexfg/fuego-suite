@@ -147,8 +147,9 @@ Plan: `docs/plans/2026-12-08-pq-public-amount-binned-notes.md` §9. Owner decisi
 
 ## Cross-Chain Atomic Swaps (SwapXFG) — continued
 
-- SwapXFG TUI adopts the swap daemon's dynamic pair catalog (46 ids: 25 ACTIVE,
-  17 ADAPTER, 4 STAGED) with per-pair readiness guards; legacy 7-pair table is
+- New swaps can start on BTC and LTC. Ethereum is closed for new swaps until a live test on Sepolia passes.
+- SwapXFG TUI adopts the swap daemon's dynamic pair catalog (46 ids: 2 ACTIVE,
+  40 GATED, 4 STAGED) with per-pair readiness guards; legacy 7-pair table is
   fallback when swapd is unreachable.
 - Gate A: local escrow funding sufficiency check (fails closed).
 - Headless daemon mode (`--service`) + loopback JSON status endpoint.

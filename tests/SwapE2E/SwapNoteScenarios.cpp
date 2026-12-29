@@ -66,6 +66,10 @@ struct SwapDaemonTestAccess {
   static void registerChain(SwapDaemon& daemon, SwapPair pair, std::unique_ptr<IChainClient> client) {
     daemon.m_chainRegistry.registerChain(pair, std::move(client));
   }
+  static void openPair(SwapDaemon& daemon, SwapPair pair, bool open = true) {
+    if (open) daemon.m_pairsOpenedForTest.insert(static_cast<uint8_t>(pair));
+    else daemon.m_pairsOpenedForTest.erase(static_cast<uint8_t>(pair));
+  }
   static void listen(SwapDaemon& daemon, uint16_t port) {
     daemon.m_p2p = std::make_unique<SwapP2P>(port, "127.0.0.1", daemon.m_logger);
     daemon.m_p2p->setMessageCallback([&daemon](const SwapMessage& message) { daemon.onP2pMessage(message); });
@@ -517,7 +521,16 @@ protected:
     party.daemon->setWalletRpc("127.0.0.1", party.walletPort, kRpcUser, kRpcPassword);
     party.daemon->setMakerKeys(party.makerSecret, party.makerPublic);
     SwapDaemonTestAccess::registerChain(*party.daemon, SwapPair::ETH, std::make_unique<ScriptedClient>(chain));
+    // Ethereum is closed for new swaps; these scenarios open it for themselves.
+    SwapDaemonTestAccess::openPair(*party.daemon, SwapPair::ETH, ethOpen);
     SwapDaemonTestAccess::listen(*party.daemon, party.peerPort);
+  }
+
+  bool ethOpen = true;
+
+  void closeEth() {
+    ethOpen = false;
+    for (Party* party : {&alice, &bob}) SwapDaemonTestAccess::openPair(*party->daemon, SwapPair::ETH, false);
   }
 
   void restart(Party& party) {
@@ -1849,6 +1862,31 @@ TEST_F(SwapNoteScenario, AnEvmSwapDoesNotStartWithoutThePointTimelock) {
   EXPECT_TRUE(alice.daemon->initiate(started)) << "the same swap starts once the registry is there";
 }
 
+TEST_F(SwapNoteScenario, ASavedSwapOnAClosedPairStillClaims) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'e');
+  createSwap(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; })) << describe(swapId);
+  closeEth();
+  restart(alice);
+  restart(bob);
+  EXPECT_TRUE(runUntil(swapId, [&] { return chain.claimCalls == 1; })) << describe(swapId);
+  EXPECT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT; }))
+      << describe(swapId);
+}
+
+TEST_F(BuyerCounterpartyRefund, IsStillMadeOnAPairClosedToNewSwaps) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  closeEth();
+  restart(alice);
+  check();
+  check();
+  EXPECT_EQ(1u, chain.refundCalls);
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
+}
+
 TEST_F(SwapNoteScenario, ARevertedClaimIsSentAgainAsAPublicSecret) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
@@ -1942,8 +1980,10 @@ TEST_F(SwapNoteScenario, NoSwapStartsOnAPairThatIsNotOpen) {
   FixedFeed secondary("secondary", ethUsd);
   for (Party* party : {&alice, &bob}) SwapDaemonTestAccess::usePrices(*party->daemon, primary, secondary);
   char which = 'a';
-  for (const SwapPair pair : {SwapPair::ARB, SwapPair::BCH, SwapPair::SOL, SwapPair::ETH}) {
-    const bool open = pair == SwapPair::ETH;
+  // Ethereum runs twice: opened by the fixture, as the control, then closed as it ships.
+  for (const auto& [pair, open] : {std::pair<SwapPair, bool>{SwapPair::ARB, false}, {SwapPair::BCH, false},
+                                  {SwapPair::SOL, false}, {SwapPair::ETH, true}, {SwapPair::ETH, false}}) {
+    if (pair == SwapPair::ETH && !open) closeEth();
     const std::string name = swapPairToString(pair);
     for (Party* party : {&alice, &bob})
       SwapDaemonTestAccess::registerChain(*party->daemon, pair, std::make_unique<ScriptedClient>(chain));
@@ -2012,8 +2052,8 @@ TEST_F(SwapNoteScenario, TheOrderBookTakesNoOfferOrOrderForAPairThatIsNotOpen) {
     Crypto::generate_signature(hash, maker, secret, signature);
     return signature;
   };
-  for (const SwapPair pair : {SwapPair::ARB, SwapPair::BCH, SwapPair::SOL, SwapPair::ETH}) {
-    const bool open = pair == SwapPair::ETH;
+  for (const SwapPair pair : {SwapPair::ARB, SwapPair::BCH, SwapPair::SOL, SwapPair::ETH, SwapPair::BTC}) {
+    const bool open = pair == SwapPair::BTC;
     Crypto::Hash hash;
     SwapOfferMsg offer;
     offer.offerId = std::string("offer-") + swapPairToString(pair);

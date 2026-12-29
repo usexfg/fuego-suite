@@ -290,7 +290,7 @@ Uses adaptor signatures for trustless P2P swaps (no intermediary).
 
 ## Supported Trading Pairs
 - SOL/XFG — Solana ↔ Fuego
-- ETH/XFG — Ethereum ↔ Fuego
+- ETH/XFG — Ethereum ↔ Fuego (closed for new swaps until a live test on Sepolia passes)
 - XMR/XFG — Monero ↔ Fuego
 - BCH/XFG — Bitcoin Cash ↔ Fuego
 

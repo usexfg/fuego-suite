@@ -2,7 +2,7 @@
 
 **Started**: 2026-12-28
 **Agent**: Claude Opus 5.6
-**Status**: IN PROGRESS
+**Status**: DONE
 **Owner decision**: 2026-12-28, keep the swap daemon of `claude/v11-pq-package` and take over what is better elsewhere.
 
 Task 5 of `docs/plans/2026-12-28-swap-hardening.md`: independent review of the note-split swap daemon.
@@ -19,8 +19,8 @@ Open for the owner: on a pair without a point lock (ETH until `PointTimelock` is
 | Gate | Result | Sign-off |
 |---|---|---|
 | Build compiles | `cmake --build build -j4`, exit 0, on the tree merged with the section below | Claude Opus 5.6, 2026-12-29 |
-| Tests pass | `ctest -LE manual` without `swap_note_e2e_tests`: 113 of 113. `swap_note_e2e_tests`: 102 of 102 scenarios. Mutations for A to D each fail a test. The second lock on a real bitcoind, litecoind and BCHN (`test_utxo_regtest`) runs in CI only | Claude Opus 5.6, 2026-12-29 |
-| Live run on the merged tree | `scripts/testnet-note-swap.sh`: running | |
+| Tests pass | `ctest -LE manual` without `swap_note_e2e_tests`: 113 of 113. `swap_note_e2e_tests`: 102 of 102 scenarios. Mutations for A to D each fail a test. The second lock on a real bitcoind, litecoind and BCHN (`test_utxo_regtest`) runs in CI only and passes there | Claude Opus 5.6, 2026-12-29 |
+| Live run on the merged tree | `scripts/testnet-note-swap.sh`: PASS after 2317 s (claim, refund, crash; both nodes count 1720000, nothing for the refund) | Claude Opus 5.6, 2026-12-29 |
 | All tasks done | A to D | Claude Opus 5.6, 2026-12-29 |
 
 ---
@@ -29,7 +29,7 @@ Open for the owner: on a pair without a point lock (ETH until `PointTimelock` is
 
 **Started**: 2026-12-28
 **Agent**: Claude Sonnet 5.6
-**Status**: IN PROGRESS
+**Status**: DONE
 **Spec**: `docs/plans/2026-12-28-swap-hardening.md`
 
 | # | Task | Owner | Date | Status |

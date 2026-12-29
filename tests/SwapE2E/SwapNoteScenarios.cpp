@@ -82,6 +82,7 @@ struct SwapDaemonTestAccess {
   static std::string amountRefusal(SwapDaemon& daemon, const SwapParams& params) {
     return daemon.noteSwapAmountRefusal(params);
   }
+  static auto& logger(SwapDaemon& daemon) { return daemon.m_logger; }
   static FuegoRpcClient& rpc(SwapDaemon& daemon) { return daemon.m_rpc; }
   static void usePrices(SwapDaemon& daemon, PriceFeed& primary, PriceFeed& secondary) {
     daemon.m_priceWorker.~PriceWorker();
@@ -4382,6 +4383,60 @@ TEST_F(SwapNoteScenario, NoSaleStartsOnOutputsThatCannotFundItOrOnASilentWallet)
   EXPECT_FALSE(silent.ready());
   EXPECT_FALSE(silent.answered);
   EXPECT_NE(std::string::npos, silent.refusal.find("did not answer")) << silent.refusal;
+}
+
+TEST_F(SwapNoteScenario, ASellersAcceptWaitsForTheSplitAndSaysNothingToThePeerBeforeIt) {
+  funderPieces = {100000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const double ethUsd = SwapDaemonTestAccess::xfgUsd(*bob.daemon) * (static_cast<double>(kSwapAmount) / 1e7) /
+                        (kCounterAmount.convert_to<double>() / 1e18);
+  SwapDaemonTestAccess::xfgUsd(*alice.daemon);
+  FixedFeed primary("primary", ethUsd);
+  FixedFeed secondary("secondary", ethUsd);
+  for (Party* party : {&alice, &bob}) SwapDaemonTestAccess::usePrices(*party->daemon, primary, secondary);
+  const std::string sale(64, '5');
+  createSwap(sale);
+  const Crypto::PublicKey buyer = record(alice, sale).params().ourSwapPubKey;
+  edit(bob, sale, [&](SwapParams& params) { params.peerSwapPubKey = buyer; });
+  // The buyer's end of the wire, to see whether anything at all arrives.
+  SwapDaemonTestAccess::silence(*alice.daemon);
+  std::atomic<size_t> received{0};
+  SwapP2P buyerEnd(alice.peerPort, "127.0.0.1", SwapDaemonTestAccess::logger(*alice.daemon));
+  buyerEnd.setMessageCallback([&](const SwapMessage&) { ++received; });
+  ASSERT_TRUE(buyerEnd.start());
+  const auto peerHeard = [&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    return received.load() != 0;
+  };
+  const auto saved = [&] {
+    std::ifstream file(bob.dataDir + "/swaps/" + sale + ".json", std::ios::binary);
+    std::ostringstream bytes;
+    bytes << file.rdbuf();
+    return bytes.str();
+  };
+  const std::string before = saved();
+  ASSERT_FALSE(before.empty());
+
+  const SwapDaemon::AcceptResult refused = bob.daemon->accept(sale);
+  EXPECT_FALSE(refused.success);
+  ASSERT_TRUE(refused.funding.has_value()) << refused.warning;
+  EXPECT_EQ(CryptoNote::SwapFundingStatus::NeedsSplit, refused.funding->report.status);
+  EXPECT_TRUE(before == saved()) << "a refused accept changed the record";
+  EXPECT_FALSE(peerHeard()) << "the buyer heard of a refused accept";
+  EXPECT_EQ(100000000u, bob.wallet->wallet.actualBalance());
+  EXPECT_EQ(0u, bob.wallet->wallet.pendingBalance());
+
+  std::string txHash, error;
+  uint64_t fee = 0;
+  ASSERT_TRUE(bob.daemon->splitSwapOutputs(kSwapAmount, refused.funding->report.splitFee, txHash, fee, error)) << error;
+  mine(4);
+  ASSERT_TRUE(waitFor([&] { return bob.daemon->checkSwapFunding(kSwapAmount, sale).ready(); }));
+
+  const SwapDaemon::AcceptResult accepted = bob.daemon->accept(sale);
+  EXPECT_TRUE(accepted.success) << accepted.warning;
+  EXPECT_TRUE(peerHeard());
+  buyerEnd.stop();
 }
 
 }  // namespace

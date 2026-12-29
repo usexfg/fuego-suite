@@ -37,6 +37,9 @@ struct SwapDaemonTestAccess {
   static bool handleCtrLocked(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleCtrLocked(sm); }
   static bool handleWaitingSpv(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleWaitingSpv(sm); }
   static bool handlePreSigsReady(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handlePreSigsReady(sm); }
+  static void resendRevertedClaim(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
+    daemon.resendRevertedClaim(sm, client);
+  }
   static void shortGuardPatience(SwapDaemon& daemon) {
     daemon.m_saleMutex.setPatience(std::chrono::milliseconds(200));
     daemon.m_swapMutex.setPatience(std::chrono::milliseconds(200));
@@ -1102,6 +1105,8 @@ static bool test_point_lock_gate_needs_verified_proof() {
     Logging::ConsoleLogger logger(Logging::FATAL);
     int lockCalls = 0;
     SwapDaemon daemon("127.0.0.1", 1, (base / alice.swapId).string(), logger);
+    // A lock goes out only for a record that can be saved first.
+    daemon.database().setEncryptionKey("point-gate-test-key");
     SwapDaemonTestAccess::registerChain(daemon, SwapPair::ETH, std::make_unique<PointLockClient>(lockCalls));
     SwapDaemonTestAccess::handlePreSigsReady(daemon, sm);
     if ((lockCalls == 1) != verified) {
@@ -1585,9 +1590,39 @@ static bool test_a_command_gives_up_on_a_held_guard() {
   return ok;
 }
 
+// A record that another writer has closed since it was read sends nothing.
+static bool test_nothing_is_sent_for_a_record_closed_meanwhile() {
+  std::cout << "  test_nothing_is_sent_for_a_record_closed_meanwhile... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-closed-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  auto script = std::make_shared<ScriptedClaim>();
+  script->claimResult = ChainClientResult::notSent("not now");
+  ScriptedClaimClient client(script);
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("closed-record-test-key");
+    SwapStateMachine sm = bobAwaitingClaim("closed", false);
+    ok = daemon.database().saveSwap(sm);
+    SwapDaemonTestAccess::resendRevertedClaim(daemon, sm, &client);
+    ok = ok && script->claimCalls == 1;
+    ok = ok && daemon.database().updateSwap("closed", [](SwapStateMachine& latest) {
+      return latest.transition(SwapState::FAILED);
+    });
+    SwapDaemonTestAccess::resendRevertedClaim(daemon, sm, &client);
+    ok = ok && script->claimCalls == 1;
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 35;
+  int pass = 0, total = 36;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1623,6 +1658,7 @@ int main() {
   if (test_a_claim_of_unknown_outcome_is_sent_again_as_public()) ++pass;
   if (test_an_unrecorded_lock_is_said_with_the_command()) ++pass;
   if (test_a_command_gives_up_on_a_held_guard()) ++pass;
+  if (test_nothing_is_sent_for_a_record_closed_meanwhile()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";
   return (pass == total) ? 0 : 1;

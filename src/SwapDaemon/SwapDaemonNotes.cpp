@@ -631,7 +631,7 @@ bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
     }
   }
   intent = height > 1 ? height - 1 : 1;
-  if (!m_db.saveSwap(sm)) return false;
+  if (record.abandoned || !saveIntent(sm)) return false;
   TransferResult sent;
   Crypto::Hash fundingHash;
   // The fee funding goes first and has to leave the escrow funding its inputs.
@@ -901,6 +901,7 @@ bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
     m_logger(ERROR) << "Swap " << params.swapId << ": not claiming again: " << late;
     return false;
   }
+  if (!saveIntent(sm)) return false;
   const ChainClientResult result = client->claim(terms);
   keepClaimSlot(sm, result);
   if (!result.success || result.txId.empty()) {

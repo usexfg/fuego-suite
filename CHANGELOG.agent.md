@@ -9565,3 +9565,4 @@ Start date: 2026-12-24
 |---|------|-------|------|--------|
 | 1 | The swap database changes only under <dataDir>/db.lock, shared by processes (SwapLock: flock, LockFileEx); tests with two processes, a killed holder and lock order | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 2 | Swap and sale guards are file locks shared by processes, taken in one order (sale, swap, send, database), checked at run time; record-lock, clear-payment-intent and the RPC check-timeouts take the swap guard; a command gives up after two minutes. Real xfg-swapd refund beside the daemon in three e2e scenarios | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 3 | Every send follows a checked save of an open, current record (claims resent or re-priced, AFK and XMR paths, locks of any format); no funding or lock for an abandoned note swap; a split holds the sale guard | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

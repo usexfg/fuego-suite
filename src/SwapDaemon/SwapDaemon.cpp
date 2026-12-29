@@ -1903,9 +1903,10 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
       m_logger(Logging::INFO) << "  Shared XMR address: " << params.ctrAddress;
     }
     if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) {
+      if (params.noteEscrow.abandoned) return false;
       params.noteEscrow.ctrLockIntended = true;
-      if (!m_db.saveSwap(sm)) return false;
     }
+    if (!saveIntent(sm)) return false;
     auto result = client->lock(counterChainTerms(params));
     if (result.success) {
       m_logger(Logging::INFO) << "  " << client->chainName()
@@ -2014,7 +2015,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     }
     if (!noteClaimBackedByTheChain(params)) return false;
     params.ctrClaimAttempted = true;
-    if (!m_db.saveSwap(sm)) {
+    if (!saveIntent(sm)) {
       m_logger(Logging::ERROR) << "  Cannot persist CTR claim intent";
       return false;
     }
@@ -2262,6 +2263,7 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
     return;
   }
   if (tip < params.ctrClaimSubmittedHeight + CLAIM_REPLACEMENT_INTERVAL_BLOCKS) return;
+  if (!saveIntent(sm)) return;
   const ChainClientResult replaced = client->bumpClaim(counterChainTerms(params));
   if (!replaced.success || replaced.txId.empty()) {
     if (!replaced.nothingSent)
@@ -2327,6 +2329,7 @@ void SwapDaemon::keepClaimAlive(SwapStateMachine& sm, IChainClient* client) {
 
 // A mined claim that reverted claimed nothing, and it published t.
 void SwapDaemon::resendRevertedClaim(SwapStateMachine& sm, IChainClient* client) {
+  if (!saveIntent(sm)) return;
   SwapParams terms = claimTerms(sm);
   terms.claimSecretIsPublic = true;
   const ChainClientResult result = client->claim(terms);
@@ -2382,7 +2385,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
       // Save the intent before the external call: a lost RPC response does not
       // prove the claim failed and must not authorize an XFG refund later.
       params.ctrClaimAttempted = true;
-      if (!m_db.saveSwap(sm)) return false;
+      if (!saveIntent(sm)) return false;
       auto claimResult = client->claim(claimTerms(sm));
       keepClaimSlot(sm, claimResult);
       if (!claimResult.success && claimResult.nothingSent)
@@ -2526,6 +2529,7 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
       return false;
     }
     if (params.ctrLockTxId.empty()) {
+      if (!saveIntent(sm)) return false;
       auto lockResult = client->lock(counterChainTerms(params));
       if (!lockResult.success) {
         m_logger(Logging::INFO) << "  AFK: CTR lock pending — " << lockResult.error;
@@ -2612,6 +2616,7 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
 
   // The wallet performs the authoritative verification and the payout.
   std::string txHash;
+  if (!saveIntent(sm)) return false;
   try {
     if (!m_rpc.claimAfkSwap(swapId, params.afkClaimFinalSigHex,
                             swapPairToString(params.pair),
@@ -3018,6 +3023,7 @@ bool SwapDaemon::refund(const std::string& swapId) {
       m_logger(Logging::ERROR) << "  XMR client not configured — cannot refund";
       return false;
     }
+    if (!saveIntent(sm)) return false;
     auto result = client->refund(counterChainTerms(params));
     if (!result.success) {
       m_logger(Logging::ERROR) << "  XMR refund sweep failed: " << result.error;
@@ -3198,7 +3204,7 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
   params.ctrRefundSubmitted = false;
   params.ctrRefundAttemptedAt = ctrNow;
   params.ctrRefundAttempted = true;
-  if (!m_db.saveSwap(sm)) {
+  if (!saveIntent(sm)) {
     m_logger(Logging::ERROR) << "  Could not persist counterparty refund intent";
     return false;
   }

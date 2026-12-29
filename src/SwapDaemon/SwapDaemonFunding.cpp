@@ -150,6 +150,8 @@ void SwapDaemon::reportFundingStall(const SwapParams& params) {
 bool SwapDaemon::splitSwapOutputs(uint64_t xfgAmount, const std::string& swapId, uint64_t maxFee,
                                   std::string& txHash, uint64_t& fee, std::string& error, bool* mayHaveBeenSent) {
   if (mayHaveBeenSent) *mayHaveBeenSent = false;
+  // Two processes must not split for the same sale at once.
+  std::lock_guard<SwapLock> sale(m_saleMutex);
   SwapFundingTotals totals;
   if (!swapFundingTotals(xfgAmount, swapId, totals)) {
     error = "the swap amount cannot be split into notes";

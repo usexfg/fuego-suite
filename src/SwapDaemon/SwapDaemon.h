@@ -548,6 +548,10 @@ public:
   // latest record, re-applies our fields via `apply`, and saves again.
   // apply must be idempotent and must capture its inputs BY VALUE (the
   // caller's SwapParams reference may be invalidated by the reload).
+  // Called before anything is sent. False, and nothing may be sent, unless the
+  // record is open, still the one on disk, and saved.
+  bool saveIntent(SwapStateMachine& sm) { return !sm.isTerminal() && m_db.saveSwap(sm); }
+
   template <typename F>
   bool saveSwapMerged(SwapStateMachine& sm, F&& apply) {
     const std::string swapId = sm.params().swapId;

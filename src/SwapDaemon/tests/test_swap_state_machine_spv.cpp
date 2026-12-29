@@ -37,6 +37,10 @@ struct SwapDaemonTestAccess {
   static bool handleCtrLocked(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleCtrLocked(sm); }
   static bool handleWaitingSpv(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleWaitingSpv(sm); }
   static bool handlePreSigsReady(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handlePreSigsReady(sm); }
+  static void shortGuardPatience(SwapDaemon& daemon) {
+    daemon.m_saleMutex.setPatience(std::chrono::milliseconds(200));
+    daemon.m_swapMutex.setPatience(std::chrono::milliseconds(200));
+  }
   static void processNoteSwap(SwapDaemon& daemon, SwapStateMachine& sm, uint32_t height) {
     daemon.processNoteSwap(sm, height);
   }
@@ -1535,9 +1539,55 @@ static bool test_an_unrecorded_lock_is_said_with_the_command() {
   return ok;
 }
 
+// While another process holds a guard, a command changes nothing and says so.
+static bool test_a_command_gives_up_on_a_held_guard() {
+  std::cout << "  test_a_command_gives_up_on_a_held_guard... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-guard-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  SwapStateMachine sm = bobAwaitingClaim("guarded", false);
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("guard-test-key");
+    ok = daemon.database().saveSwap(sm);
+    const uint64_t version = sm.recordVersion();
+    SwapDaemonTestAccess::shortGuardPatience(daemon);
+    const auto givesUp = [](const std::function<void()>& command) {
+      try {
+        command();
+      } catch (const SwapLockError&) {
+        return true;
+      }
+      return false;
+    };
+    {
+      FileLock running((dir / "swap.guard").string());
+      running.lock(std::chrono::seconds(1));
+      ok = ok && givesUp([&] { daemon.refund("guarded"); }) && givesUp([&] { daemon.processSwap("guarded"); }) &&
+           givesUp([&] { daemon.checkTimeouts(); }) && givesUp([&] { daemon.recordLock("guarded", "x"); }) &&
+           givesUp([&] { daemon.clearPaymentIntent("guarded"); });
+      daemon.listSwaps();
+      daemon.showSwap("guarded");
+    }
+    {
+      FileLock running((dir / "sale.guard").string());
+      running.lock(std::chrono::seconds(1));
+      ok = ok && givesUp([&] { daemon.accept("guarded"); });
+    }
+    SwapStateMachine after;
+    ok = ok && daemon.database().loadSwap("guarded", after) && after.recordVersion() == version;
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 34;
+  int pass = 0, total = 35;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1572,6 +1622,7 @@ int main() {
   if (test_a_record_of_an_older_version_is_named_and_listed()) ++pass;
   if (test_a_claim_of_unknown_outcome_is_sent_again_as_public()) ++pass;
   if (test_an_unrecorded_lock_is_said_with_the_command()) ++pass;
+  if (test_a_command_gives_up_on_a_held_guard()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";
   return (pass == total) ? 0 : 1;

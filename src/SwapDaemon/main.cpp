@@ -800,6 +800,7 @@ int main(int argc, char* argv[]) {
   std::string command = argv[argIdx++];
 
   // Dispatch command
+  try {
     if (command == "initiate") {
       if (argIdx + 4 >= argc) {
         std::cerr << "Usage: xfg-swapd initiate <pair> <xfg_amount> <ctr_amount> <peer> <expected_peer_pubkey_hex>" << std::endl;
@@ -983,7 +984,10 @@ int main(int argc, char* argv[]) {
       printUsage();
       return 1;
     }
-
+  } catch (const XfgSwap::SwapLockError& busy) {
+    std::cerr << "Error: " << busy.what() << std::endl;
+    return 1;
+  }
 
   return 0;
 }

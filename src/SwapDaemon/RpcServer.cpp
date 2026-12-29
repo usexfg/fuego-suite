@@ -748,8 +748,13 @@ std::string RpcServer::handleCheckTimeouts(const std::string& /*params*/) {
     SwapStateMachine sm;
     if (m_daemon.database().loadSwap(id, sm)) {
       if (!sm.isTerminal()) {
-        m_daemon.processSwap(sm);
+        try {
+          m_daemon.processSwap(id);
+        } catch (const SwapLockError& busy) {
+          return rpcError(-32000, busy.what());
+        }
         // Check if it transitioned to REFUNDED
+        m_daemon.database().loadSwap(id, sm);
         if (sm.currentState() == SwapState::ADAPTOR_REFUNDED ||
             sm.currentState() == SwapState::XFG_REFUNDED) {
           refunded.push_back(id);

@@ -1,5 +1,6 @@
 #include "SwapLock.h"
 
+#include <iostream>
 #include <thread>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -92,7 +93,10 @@ void SwapLock::lock() {
     try {
       for (size_t later = static_cast<size_t>(m_rank) + 1; later <= static_cast<size_t>(LockRank::DATABASE); ++later)
         if (heldByRank[later] != 0) throw std::logic_error("swap locks taken out of order");
-      if (m_shared) m_file.lock(m_patience, m_notice);
+      if (m_shared)
+        m_file.lock(m_patience, [] {
+          std::cerr << "Waiting for the running daemon or another xfg-swapd command to finish..." << std::endl;
+        });
     } catch (...) {
       m_mutex.unlock();
       throw;

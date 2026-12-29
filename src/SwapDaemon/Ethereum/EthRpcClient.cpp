@@ -883,7 +883,7 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                 bool* mayBeSent,
                                 uint64_t* waiting,
                                 uint64_t gasFloor) {
-  std::lock_guard<std::mutex> guard(m_sendMutex);
+  std::lock_guard<SwapLock> guard(m_sendMutex);
   bool unused = false;
   bool& sentToNode = mayBeSent ? *mayBeSent : unused;
   // An earlier transaction in this slot may still be waiting.

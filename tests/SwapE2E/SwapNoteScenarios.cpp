@@ -49,6 +49,8 @@
 #include <HTTP/httplib.h>
 #include <arpa/inet.h>
 #include <csignal>
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <random>
@@ -349,6 +351,18 @@ struct ScenarioWallet {
   WalletLegacy wallet;
   WalletEvents events;
 };
+
+// Lets a test act between a record's version check and the rename that commits it.
+std::function<void(const std::string& from, const std::string& to)> beforeRename;
+}
+
+extern "C" int rename(const char* from, const char* to) noexcept {
+  static const auto real = reinterpret_cast<int (*)(const char*, const char*)>(dlsym(RTLD_NEXT, "rename"));
+  if (beforeRename) beforeRename(from, to);
+  return real(from, to);
+}
+
+namespace {
 
 class SwapNoteScenario : public ::testing::Test {
 protected:
@@ -669,6 +683,38 @@ protected:
       change(machine.params());
       return true;
     }));
+  }
+
+  // `xfg-swapd refund` as a user runs it: a process of its own on the seller's directory.
+  pid_t startRefundCommand(const std::string& swapId, const std::string& preload = std::string()) {
+    const std::string config = dataDir + "/cli.json";
+    std::ofstream(config) << "{\"network\":\"testnet\",\"xfg_secret_key\":\"" << Common::podToHex(bob.makerSecret) << "\"}";
+    std::vector<std::string> words = {SWAP_XFGSWAPD, "--testnet", "--fuegod-port", std::to_string(kRpcPort),
+                                      "--data-dir", bob.dataDir, "--swap-config", config, "refund", swapId};
+    std::vector<char*> argv;
+    for (std::string& word : words) argv.push_back(&word[0]);
+    argv.push_back(nullptr);
+    std::vector<char*> env;
+    for (char** entry = environ; *entry; ++entry) env.push_back(*entry);
+    std::string preloaded = "LD_PRELOAD=" + preload;
+    if (!preload.empty()) env.push_back(&preloaded[0]);
+    env.push_back(nullptr);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 1, commandLog().c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    posix_spawn_file_actions_adddup2(&actions, 1, 2);
+    pid_t child = -1;
+    EXPECT_EQ(0, posix_spawn(&child, SWAP_XFGSWAPD, &actions, nullptr, argv.data(), env.data()));
+    posix_spawn_file_actions_destroy(&actions);
+    return child;
+  }
+
+  std::string commandLog() const { return dataDir + "/command.log"; }
+
+  std::string commandOutput() const {
+    std::ostringstream text;
+    text << std::ifstream(commandLog()).rdbuf();
+    return text.str();
   }
 
   uint64_t balance(ScenarioWallet& wallet) { return wallet.wallet.actualBalance() + wallet.wallet.pendingBalance(); }
@@ -2263,6 +2309,110 @@ TEST_F(SwapNoteScenario, ALockWhoseAnswerWasLostIsTakenUpByItsIdAndSentOnce) {
       << describe(swapId);
   EXPECT_EQ(ScriptedClient::reference(record(alice, swapId).params()), record(alice, swapId).params().ctrLockTxId);
   EXPECT_EQ(1u, chain.lockCalls);
+}
+
+TEST_F(SwapNoteScenario, ARefundCommandWaitsForAFundingUnderWayAndNoCoinIsLost) {
+  funderPieces = {10000000, 3000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const uint64_t before = balance(*bob.wallet);
+  const std::string sale(64, 'a');
+  createSwap(sale);
+  pid_t command = -1;
+  int status = 0;
+  beforeRename = [&](const std::string& from, const std::string& to) {
+    if (command != -1 || to != bob.dataDir + "/swaps/" + sale + ".json") return;
+    std::ifstream file(from);
+    std::ostringstream text;
+    text << file.rdbuf();
+    if (SwapStateMachine::deserialize(text.str()).params().noteEscrow.feeFundingIntentHeight == 0) return;
+    command = startRefundCommand(sale);
+    std::this_thread::sleep_for(std::chrono::seconds(6));
+    EXPECT_EQ(0, ::waitpid(command, &status, WNOHANG)) << "the command did not wait: " << commandOutput();
+  };
+  for (int i = 0; i < 20 && command == -1; ++i) turn(sale);
+  beforeRename = nullptr;
+  ASSERT_NE(-1, command);
+  ::waitpid(command, &status, 0);
+  EXPECT_NE(std::string::npos, commandOutput().find("Waiting for the running daemon")) << commandOutput();
+  for (int i = 0; i < 40 && !record(bob, sale).isTerminal(); ++i) {
+    mine(i == 0 ? kRefundAfterBlocks : 1);
+    bob.daemon->checkTimeouts();
+    tick(bob, sale);
+  }
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, sale)) << describe(sale);
+  mine(12);
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
+// The wallet is being asked to pay and nothing of the payment is on disk yet but
+// the intent: a command that closed the sale now would lose the coins.
+TEST_F(SwapNoteScenario, ARefundCommandRunWhileTheWalletSendsWaitsAndNoCoinIsLost) {
+  funderPieces = {10000000, 3000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const uint64_t before = balance(*bob.wallet);
+  const std::string sale(64, 'c');
+  createSwap(sale);
+  std::atomic<pid_t> command{-1};
+  std::atomic<bool> waited{false};
+  httplib::Server slow;
+  slow.Post(".*", [&](const httplib::Request& request, httplib::Response& response) {
+    if (command == -1 && request.body.find("\"method\":\"fund_swap_notes\"") != std::string::npos) {
+      command = startRefundCommand(sale);
+      std::this_thread::sleep_for(std::chrono::seconds(6));
+      int status = 0;
+      waited = ::waitpid(command, &status, WNOHANG) == 0;
+    }
+    httplib::Client wallet("127.0.0.1", bob.walletPort);
+    wallet.set_read_timeout(60, 0);
+    httplib::Headers headers;
+    if (request.has_header("Authorization")) headers.emplace("Authorization", request.get_header_value("Authorization"));
+    const auto answer = wallet.Post(request.path, headers, request.body, "application/json");
+    response.status = answer ? answer->status : 500;
+    if (answer) response.set_content(answer->body, "application/json");
+  });
+  const uint16_t slowPort = kFirstPort + 41;
+  ASSERT_TRUE(slow.bind_to_port("127.0.0.1", slowPort));
+  std::thread serving([&] { slow.listen_after_bind(); });
+  bob.daemon->setWalletRpc("127.0.0.1", slowPort, kRpcUser, kRpcPassword);
+  for (int i = 0; i < 20 && command == -1; ++i) turn(sale);
+  bob.daemon->setWalletRpc("127.0.0.1", bob.walletPort, kRpcUser, kRpcPassword);
+  slow.stop();
+  serving.join();
+  ASSERT_NE(-1, command.load());
+  int status = 0;
+  ::waitpid(command, &status, 0);
+  EXPECT_TRUE(waited) << "the command did not wait for the send: " << commandOutput();
+  for (int i = 0; i < 40 && !record(bob, sale).isTerminal(); ++i) {
+    mine(i == 0 ? kRefundAfterBlocks : 1);
+    bob.daemon->checkTimeouts();
+    tick(bob, sale);
+  }
+  EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(bob, sale)) << describe(sale);
+  mine(12);
+  expectFunderPaidOnlyNetworkFees(before);
+}
+
+TEST_F(SwapNoteScenario, ADaemonWaitsForASlowRefundCommandAndThenFundsNothing) {
+  funderPieces = {10000000, 3000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const uint64_t before = balance(*bob.wallet);
+  const std::string sale(64, 'b');
+  createSwap(sale);
+  const pid_t command = startRefundCommand(sale, SWAP_SLOW_RENAME);
+  ASSERT_TRUE(waitFor([&] { return std::ifstream(bob.dataDir + "/archive/" + sale + ".json.tmp").is_open(); }))
+      << commandOutput();
+  for (int i = 0; i < 4; ++i) turn(sale);
+  int status = 0;
+  ::waitpid(command, &status, 0);
+  EXPECT_EQ(0, WEXITSTATUS(status)) << commandOutput();
+  for (int i = 0; i < 4; ++i) turn(sale);
+  EXPECT_EQ(SwapState::FAILED, state(bob, sale)) << describe(sale);
+  EXPECT_FALSE(std::ifstream(bob.dataDir + "/swaps/" + sale + ".json").is_open()) << "an active record was left";
+  mine(12);
+  EXPECT_TRUE(waitFor([&] { return balance(*bob.wallet) == before; })) << before - balance(*bob.wallet) << " gone";
 }
 
 TEST_F(SwapNoteScenario, ALostLockTheSellerClaimedFirstStillPaysTheBuyer) {

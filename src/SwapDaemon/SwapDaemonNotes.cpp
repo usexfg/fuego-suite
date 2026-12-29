@@ -1328,6 +1328,7 @@ bool SwapDaemon::handleNoteMessage(SwapStateMachine& sm, const PeerMessage& msg)
 }
 
 std::string SwapDaemon::recordLock(const std::string& swapId, const std::string& reference) {
+  std::lock_guard<SwapLock> guard(m_swapMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm) || sm.params().escrowFormat != EscrowFormat::NOTE_SPLIT)
     return "no such note-split swap";
@@ -1357,6 +1358,7 @@ std::string SwapDaemon::takeOwnLock(SwapStateMachine& sm, IChainClient& client, 
 }
 
 bool SwapDaemon::clearPaymentIntent(const std::string& swapId) {
+  std::lock_guard<SwapLock> guard(m_swapMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm) || sm.params().escrowFormat != EscrowFormat::NOTE_SPLIT) return false;
   SwapParams& params = sm.params();

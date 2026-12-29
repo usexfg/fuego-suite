@@ -626,7 +626,13 @@ void SwapDaemon::onP2pMessage(const SwapMessage& msg) {
   }
   if (peerMsg.swapId.empty())
     peerMsg.swapId = msg.swapId;
-  if (!handlePeerMessage(peerMsg)) {
+  bool handled = false;
+  try {
+    handled = handlePeerMessage(peerMsg);
+  } catch (const SwapLockError& busy) {
+    m_logger(Logging::WARNING) << busy.what();
+  }
+  if (!handled) {
     m_logger(Logging::WARNING) << "SwapP2P: handlePeerMessage rejected type="
       << static_cast<int>(peerMsg.type) << " swapId=" << peerMsg.swapId;
   }
@@ -739,6 +745,8 @@ void SwapDaemon::tickLoop() {
                       [this]{ return !m_running.load(); });
     if (!m_running.load()) break;
 
+    // Another process may hold a guard for long: this pass is then left out.
+    try {
     // checkTimeouts handles refunds for all expired swaps
     checkTimeouts();
 
@@ -765,11 +773,14 @@ void SwapDaemon::tickLoop() {
     // Advance every non-terminal swap one step
     auto swapIds = m_db.listSwaps();
     for (const auto& id : swapIds) {
-      std::lock_guard<std::recursive_mutex> swapLock(m_swapMutex);
+      std::lock_guard<SwapLock> swapLock(m_swapMutex);
       SwapStateMachine sm;
       if (!m_db.loadSwap(id, sm)) continue;
       if (sm.isTerminal()) continue;
       processSwap(sm);
+    }
+    } catch (const SwapLockError& busy) {
+      m_logger(Logging::WARNING) << busy.what();
     }
   }
 }
@@ -1003,7 +1014,7 @@ bool SwapDaemon::initiate(SwapParams& params, SwapFundingState* funding) {
     }
   }
 
-  std::unique_lock<std::mutex> sale(m_saleMutex, std::defer_lock);
+  std::unique_lock<SwapLock> sale(m_saleMutex, std::defer_lock);
   if (params.role == SwapRole::BOB) sale.lock();
 
   // Gate A, exact amount. canStartNewSwap only proves the wallet is non-empty; this
@@ -1307,7 +1318,7 @@ bool SwapDaemon::sendAdaptorExchange(const SwapParams& params) {
 }
 
 SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
-  std::lock_guard<std::mutex> sale(m_saleMutex);
+  std::lock_guard<SwapLock> sale(m_saleMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
     const std::string msg = "Swap not found: " + swapId;
@@ -1506,7 +1517,7 @@ void SwapDaemon::listRefusedRecords() {
 }
 
 bool SwapDaemon::checkTimeouts() {
-  std::lock_guard<std::recursive_mutex> lock(m_swapMutex);
+  std::lock_guard<SwapLock> lock(m_swapMutex);
   listRefusedRecords();
   uint32_t currentHeight = 0;
   if (!m_rpc.getHeight(currentHeight)) {
@@ -1602,7 +1613,7 @@ bool SwapDaemon::checkTimeouts() {
 }
 
 bool SwapDaemon::processSwap(const std::string& swapId) {
-  std::lock_guard<std::recursive_mutex> lock(m_swapMutex);
+  std::lock_guard<SwapLock> lock(m_swapMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
     const std::string refusal = m_db.loadRefusal(swapId);
@@ -2633,7 +2644,7 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
 }
 
 bool SwapDaemon::saveCounterpartyLock(SwapStateMachine& sm, const ChainClientResult& lock) {
-  std::lock_guard<std::recursive_mutex> guard(m_swapMutex);
+  std::lock_guard<SwapLock> guard(m_swapMutex);
   UnsavedLock& unsaved = m_unsavedLocks[sm.params().swapId];
   unsaved.reference = lock.txId;
   unsaved.vout = lock.outputIndex;
@@ -2642,7 +2653,7 @@ bool SwapDaemon::saveCounterpartyLock(SwapStateMachine& sm, const ChainClientRes
 }
 
 bool SwapDaemon::keepUnsavedLock(SwapStateMachine& sm) {
-  std::lock_guard<std::recursive_mutex> guard(m_swapMutex);
+  std::lock_guard<SwapLock> guard(m_swapMutex);
   const auto found = m_unsavedLocks.find(sm.params().swapId);
   if (found == m_unsavedLocks.end()) return true;
   const UnsavedLock unsaved = found->second;
@@ -2926,7 +2937,7 @@ void SwapDaemon::showSwap(const std::string& swapId) {
 }
 
 bool SwapDaemon::refund(const std::string& swapId) {
-  std::lock_guard<std::recursive_mutex> guard(m_swapMutex);
+  std::lock_guard<SwapLock> guard(m_swapMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
     m_logger(Logging::ERROR) << "Swap not found: " << swapId;
@@ -3618,7 +3629,7 @@ bool SwapDaemon::handlePeerMessage(const PeerMessage& msg) {
   m_logger(Logging::INFO) << "Peer message for swap " << msg.swapId
     << " type=" << static_cast<int>(msg.type);
 
-  std::lock_guard<std::recursive_mutex> lock(m_swapMutex);
+  std::lock_guard<SwapLock> lock(m_swapMutex);
   return m_db.updateSwap(msg.swapId, [&](SwapStateMachine& sm) -> bool {
     SwapParams& params = const_cast<SwapParams&>(sm.params());
 
@@ -4295,7 +4306,7 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   }
 
   SwapPair pair = static_cast<SwapPair>(targetOffer.pair);
-  std::lock_guard<std::mutex> sale(m_saleMutex);
+  std::lock_guard<SwapLock> sale(m_saleMutex);
   const SwapFundingState outputs = checkSwapFunding(fillAmount, "");
   if (!outputs.ready()) {
     m_logger(Logging::ERROR) << "Not locking funds for offer " << offerId << ": " << outputs.refusal;

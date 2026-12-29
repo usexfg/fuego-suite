@@ -606,8 +606,13 @@ else()
   add_executable(swap_note_swapd SwapE2E/SwapNoteSwapd.cpp)
   target_link_libraries(swap_note_swapd PRIVATE SwapDaemonLib IntegrationTestLib
     Rpc Wallet Transfers P2P CryptoNoteCore Rpc Wallet Transfers P2P CryptoNoteCore Rpc ${OPENSSL_LIBRARIES})
-  add_dependencies(swap_note_e2e_tests swap_note_swapd)
+  add_dependencies(swap_note_e2e_tests swap_note_swapd SwapDaemon)
+  add_library(swap_slow_rename MODULE SwapE2E/SlowRename.c)
+  target_link_libraries(swap_slow_rename PRIVATE ${CMAKE_DL_LIBS})
+  add_dependencies(swap_note_e2e_tests swap_slow_rename)
+  target_link_libraries(swap_note_e2e_tests PRIVATE ${CMAKE_DL_LIBS})
   target_compile_definitions(swap_note_e2e_tests PRIVATE SWAP_NOTE_SWAPD="$<TARGET_FILE:swap_note_swapd>"
+    SWAP_XFGSWAPD="$<TARGET_FILE:SwapDaemon>" SWAP_SLOW_RENAME="$<TARGET_FILE:swap_slow_rename>"
     CPPHTTPLIB_OPENSSL_SUPPORT)
   # The whole suite takes about two hours, so ctest runs a short list and the
   # rest is three shards labelled manual.

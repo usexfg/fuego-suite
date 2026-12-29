@@ -48,7 +48,6 @@ public:
   void unlock();
 
   void setPatience(std::chrono::milliseconds patience) { m_patience = patience; }
-  void onLongWait(std::function<void()> notice) { m_notice = std::move(notice); }
 
 private:
   const LockRank m_rank;
@@ -57,7 +56,6 @@ private:
   FileLock m_file;
   unsigned m_depth = 0;
   std::chrono::milliseconds m_patience{std::chrono::minutes(2)};
-  std::function<void()> m_notice;
 };
 
 }  // namespace XfgSwap

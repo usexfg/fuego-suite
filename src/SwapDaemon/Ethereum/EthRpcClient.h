@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "SwapDaemon/SwapLock.h"
 #include <functional>
 #include <mutex>
 #include <string>
@@ -325,7 +326,7 @@ private:
   uint64_t                 m_chainId = 0;
   bool                     m_hasSigner = false;
   // One transaction of this account is made and sent at a time.
-  std::mutex               m_sendMutex;
+  SwapLock                 m_sendMutex{LockRank::SEND};
 
   // Pre-deployed PointTimelock registry address ("0x..." + 40 hex).
   // Empty => this chain cannot start a swap.

@@ -68,6 +68,9 @@ bool SwapDaemon::swapFundingTotals(uint64_t xfgAmount, const std::string& swapId
     return true;
   };
   if (!add(xfgAmount, true, true, totals)) return false;
+  // A sale whose refund height has come can never be funded, so it holds nothing back.
+  uint32_t height = 0;
+  if (!m_rpc.getHeight(height)) height = 0;
   for (const std::string& id : m_db.listSwaps()) {
     SwapStateMachine saved;
     if (id == swapId || !m_db.loadSwap(id, saved) || saved.isTerminal()) continue;
@@ -75,6 +78,7 @@ bool SwapDaemon::swapFundingTotals(uint64_t xfgAmount, const std::string& swapId
     if (params.role != SwapRole::BOB || params.escrowFormat != EscrowFormat::NOTE_SPLIT) continue;
     const NoteEscrowRecord& record = params.noteEscrow;
     if (record.cooperativeRefundRequested) continue;
+    if (params.xfgTimeoutHeight != 0 && height >= params.xfgTimeoutHeight) continue;
     add(params.xfgAmount, unset(params.escrowTxHash) && record.fundingIntentHeight == 0,
         unset(record.feeFundingTxHash) && record.feeFundingIntentHeight == 0, totals);
   }

@@ -4357,6 +4357,9 @@ TEST_F(SwapNoteScenario, NoSaleStartsOnOutputsThatCannotFundItOrOnASilentWallet)
   EXPECT_EQ(alone.fee * 2, beside.fee);
   ASSERT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, swapId, beside));
   EXPECT_EQ(alone.escrow, beside.escrow);
+  createSwap(std::string(64, 'd'), kSwapAmount, height());
+  ASSERT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, swapId, beside));
+  EXPECT_EQ(alone.escrow, beside.escrow) << "a sale past its refund height is still counted";
 
   const SwapDaemon::AcceptResult accepted = bob.daemon->accept(swapId);
   EXPECT_FALSE(accepted.success);

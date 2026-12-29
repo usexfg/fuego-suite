@@ -23,7 +23,7 @@ contract PointTimelockTest is Test {
     address internal alice = makeAddr("alice"); // locker / XFG-side watcher
     address internal bob = makeAddr("bob");     // recipient, holds t
 
-    function setUp() public {
+    function setUp() public virtual {
         ptl = new PointTimelock();
     }
 
@@ -356,5 +356,15 @@ contract ReentrantWallet {
         if (id == bytes32(0) || reentryAttempted) return;
         reentryAttempted = true;
         try ptl.claim(id, secret) { reentrySucceeded = true; } catch { }
+    }
+}
+
+/// Every test above again, on the runtime bytecode xfg-swapd pins.
+contract PointTimelockPinnedTest is PointTimelockTest {
+    function setUp() public override {
+        string memory hexText = vm.readFile("../../src/SwapDaemon/Ethereum/PointTimelock_sol_PointTimelock.bin-runtime");
+        address pinned = makeAddr("pinned PointTimelock");
+        vm.etch(pinned, vm.parseBytes(string.concat("0x", vm.trim(hexText))));
+        ptl = PointTimelock(pinned);
     }
 }

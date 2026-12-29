@@ -51,6 +51,9 @@ struct ScriptedChain {
   std::function<void()> afterSlotSaved;
   uint32_t refundsToDrop = 0;
   bool claimReverted = false;
+  bool noPointLock = false;
+  bool claimsNotFinal = false;        // claimed at latest, not yet at finalized
+  bool refundReceiptAlone = false;    // a deep receipt for a lock that is still open
   bool refundReverted = false;
   uint32_t publicClaimCalls = 0;
   uint32_t refundsNotToSend = 0;
@@ -113,7 +116,9 @@ public:
   static std::string reference(const SwapParams& params) { return "lock" + params.swapId; }
 
   std::string chainName() const override { return "scripted"; }
-  PointLockSupport pointLockSupport() const override { return PointLockSupport::AVAILABLE; }
+  PointLockSupport pointLockSupport() const override {
+    return m_chain.noPointLock ? PointLockSupport::NONE : PointLockSupport::AVAILABLE;
+  }
   ChainClientResult lock(const SwapParams& params) override {
     ChainAccess access(m_chain);
     ++m_chain.lockCalls;
@@ -210,7 +215,7 @@ public:
     if (txId.rfind("refund", 0) == 0) {
       ChainAccess access(m_chain);
       const auto found = m_chain.locks.find("lock" + txId.substr(6));
-      if (found == m_chain.locks.end() || !found->second.refunded) {
+      if (!m_chain.refundReceiptAlone && (found == m_chain.locks.end() || !found->second.refunded)) {
         result.confirmed = false;
         result.confirmations = 0;
       }
@@ -230,7 +235,9 @@ public:
     return txId.rfind("claim", 0) == 0 ? m_chain.claimReverted
                                         : txId.rfind("refund", 0) == 0 && m_chain.refundReverted;
   }
-  bool hasConfirmedClaim(const SwapParams& params) override { return !tryExtractClaimedSecret(params).empty(); }
+  bool hasConfirmedClaim(const SwapParams& params) override {
+    return !m_chain.claimsNotFinal && !tryExtractClaimedSecret(params).empty();
+  }
   LockRefund lockRefunded(const SwapParams& params) override {
     ChainAccess access(m_chain);
     const auto found = m_chain.locks.find(reference(params));

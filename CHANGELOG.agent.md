@@ -75,6 +75,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | R5 | An attempted claim of unknown outcome counts as public; only the lock's own deadline stops its resend | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | R6 | Funding is checked before eth_estimateGas sees a claim; claim gas limit at least 150,000 | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | R7 | With t public the claim check uses the chain's block time; docs note on suspended computer and node | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| R8 | Tests for the pooled refusal, EVM finality, receipt-only refund, retry spacing and PointTimelock at start; contract tests also on the pinned bytecode; gate label and its claimPoint call fixed | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 
 ## FCI guardian findings on the beef change
 

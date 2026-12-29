@@ -3,6 +3,8 @@ src = "test"
 out = "out"
 libs = ["lib"]
 solc_version = "0.8.20"
+# The tests also run on the pinned bytecode xfg-swapd deploys.
+fs_permissions = [{ access = "read", path = "../../src/SwapDaemon/Ethereum" }]
 test = "test"
 
 # src/PointTimelock.sol is a copy of src/SwapDaemon/Ethereum/PointTimelock.sol;

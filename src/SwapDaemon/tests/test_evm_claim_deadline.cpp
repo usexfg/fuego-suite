@@ -380,6 +380,10 @@ static void testSending() {
   });
   result = client->claim(params);
   check(!result.success && result.nothingSent, "a claim the node refuses was not sent");
+  node.set([](Chain& chain) { chain.inPool = true; });
+  result = client->claim(params);
+  check(!result.success && !result.nothingSent, "unless the node holds the transaction after all");
+  node.set([](Chain& chain) { chain.inPool = false; });
   node.set([](Chain& chain) { chain.sendError = "request timed out"; });
   result = client->claim(params);
   check(!result.success && !result.nothingSent, "any other failed send may have been sent");

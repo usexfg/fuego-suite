@@ -263,8 +263,10 @@ static void testLockAndClaim(Gate& gate) {
   SwapParams other = swap.bob;
   other.ctrAmount += 1;
   check(!gate.bob.client->verifyLock(other).success, "verify: a larger amount than was locked is refused");
-  check(gate.waitUntilFinal([&] { return gate.bob.client->claimDeadlineError(swap.bob).empty(); }),
-        "finality: the lock reads as open at finalized " + gate.bob.client->claimDeadlineError(swap.bob));
+  const bool readsOpen = gate.waitUntilFinal([&] { return gate.bob.client->claimDeadlineError(swap.bob).empty(); });
+  // Read after the wait: as an argument beside it, the text could predate it.
+  check(readsOpen, "finality: the lock reads as open at finalized " +
+                       (readsOpen ? std::string() : gate.bob.client->claimDeadlineError(swap.bob)));
   PointSwap wrong = newPointSwap(gate.bob.address, swap.bob.ctrDeadline);
   SwapParams wrongSecret = swap.bob;
   wrongSecret.adaptorSecret = wrong.secret;
@@ -292,7 +294,7 @@ static void testRefundAndLateClaim(Gate& gate) {
         "refund: the contract reverts a refund before the deadline");
   gate.waitForBlockTime(swap.alice.ctrDeadline);
   check(!gate.bob.client->claim(swap.bob).success, "late claim: the daemon refuses it");
-  check(!gate.bob.rpc->claimPoint(gate.bob.address, contractId, bigEndianHex(swap.secret), txHash, &mayBeSent) &&
+  check(!gate.bob.rpc->claimPoint(gate.bob.address, contractId, bigEndianHex(swap.secret), txHash, nullptr, {}, &mayBeSent) &&
             !mayBeSent,
         "late claim: the contract reverts it");
   const ChainClientResult refunded = gate.alice.client->refund(swap.alice);

@@ -1771,6 +1771,71 @@ TEST_F(BuyerCounterpartyRefund, IsSentAgainOnTheNextPassWhenItReverted) {
   EXPECT_EQ(2u, chain.refundCalls) << "a reverted refund waited for the retry spacing";
 }
 
+TEST_F(BuyerCounterpartyRefund, IsNotSettledByTheDepthOfAReceiptOnAnEvmChain) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  chain.refundsToDrop = 1;
+  chain.refundReceiptAlone = true;
+  check();
+  check();
+  EXPECT_NE(SwapState::ADAPTOR_REFUNDED, state(alice, swapId)) << "refunded while the lock is still open";
+}
+
+TEST_F(BuyerCounterpartyRefund, IsNotSentAgainBeforeTheRetrySpacingHasPassed) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  chain.refundsToDrop = 2;
+  check();
+  chain.height += retrySeconds - 1;
+  check();
+  EXPECT_EQ(1u, chain.refundCalls) << "sent again while the first may still be waiting";
+  chain.height += 1;
+  check();
+  EXPECT_EQ(2u, chain.refundCalls);
+}
+
+TEST_F(SwapNoteScenario, AnEvmClaimCountsOnlyOnceItIsFinal) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'c');
+  createSwap(swapId);
+  chain.claimsNotFinal = true;
+  ASSERT_TRUE(runUntil(swapId, [&] { return chain.claimCalls == 1; })) << describe(swapId);
+  for (int i = 0; i < 3; ++i) turn(swapId);
+  EXPECT_FALSE(record(bob, swapId).params().adaptorSecretRevealedToPeer) << "a receipt's depth stood for finality";
+  chain.claimsNotFinal = false;
+  EXPECT_TRUE(runUntil(swapId, [&] { return record(bob, swapId).params().adaptorSecretRevealedToPeer; }))
+      << describe(swapId);
+}
+
+TEST_F(SwapNoteScenario, AnEvmSwapDoesNotStartWithoutThePointTimelock) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const double ethUsd = SwapDaemonTestAccess::xfgUsd(*bob.daemon) * (static_cast<double>(kSwapAmount) / 1e7) /
+                        (kCounterAmount.convert_to<double>() / 1e18);
+  SwapDaemonTestAccess::xfgUsd(*alice.daemon);
+  FixedFeed primary("primary", ethUsd);
+  FixedFeed secondary("secondary", ethUsd);
+  SwapDaemonTestAccess::usePrices(*alice.daemon, primary, secondary);
+  SwapParams started;
+  started.pair = SwapPair::ETH;
+  started.role = SwapRole::ALICE;
+  started.xfgAmount = kSwapAmount;
+  started.ctrAmount = kCounterAmount;
+  started.ctrAddress = "0x0000000000000000000000000000000000000001";
+  started.xfgTimeoutHeight = height() + kRefundAfterBlocks;
+  started.ctrDeadline = kCounterHeight + kCounterLock;
+  Crypto::generate_keys(started.ourSwapPubKey, started.ourSwapSecKey);
+  Crypto::SecretKey peerSecret;
+  Crypto::generate_keys(started.peerSwapPubKey, peerSecret);
+  started.expectedPeerSwapPubKey = started.peerSwapPubKey;
+  chain.noPointLock = true;
+  SwapParams refused = started;
+  EXPECT_FALSE(alice.daemon->initiate(refused)) << "an EVM swap started with no point lock";
+  chain.noPointLock = false;
+  EXPECT_TRUE(alice.daemon->initiate(started)) << "the same swap starts once the registry is there";
+}
+
 TEST_F(SwapNoteScenario, ARevertedClaimIsSentAgainAsAPublicSecret) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

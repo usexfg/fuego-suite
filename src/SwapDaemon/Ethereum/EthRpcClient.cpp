@@ -38,12 +38,9 @@ namespace XfgSwap {
 // Hex helpers
 // ---------------------------------------------------------------------------
 
-// Gas ceilings for the registry calls, about twice the use measured before
-// refunds on the pinned HashedTimelock and PointTimelock bytecode (lock 142k,
-// claim 108k, refund 85k) so a hardfork repricing state access still fits.
-static constexpr uint64_t LOCK_GAS_CEILING = 300000;
-static constexpr uint64_t CLAIM_GAS_CEILING = 250000;
-static constexpr uint64_t REFUND_GAS_CEILING = 200000;
+// Refuses an absurd gas estimate for a registry call. The calls use under 150k
+// on Ethereum; rollups add their L1 data cost to the estimate.
+static constexpr uint64_t CALL_GAS_CEILING = 5000000;
 
 static uint64_t hexToUint64(const std::string& hex) {
   std::string s = hex;
@@ -829,10 +826,10 @@ bool EthRpcClient::estimateGas(const std::string& to, const std::string& data,
   if (result.empty()) return false;
   gasEstimate = hexToUint64(result);
   if (gasEstimate == 0 || gasEstimate == UINT64_MAX ||
-      gasEstimate > std::numeric_limits<uint64_t>::max() - gasEstimate / 5)
+      gasEstimate > std::numeric_limits<uint64_t>::max() - gasEstimate / 4)
     return false;
-  // Add 20% buffer
-  gasEstimate = gasEstimate + gasEstimate / 5;
+  // Add 25% buffer
+  gasEstimate = gasEstimate + gasEstimate / 4;
   return true;
 }
 
@@ -1050,7 +1047,7 @@ bool EthRpcClient::sendClaim(const std::string& registry, const std::string& con
   Crypto::Hash secret;
   std::copy(secretBytes.begin(), secretBytes.end(), reinterpret_cast<uint8_t*>(&secret));
   const std::string calldata = EthAbi::encodeClaim(contractIdHex, secret);
-  return signAndSend(hexToBytes(registry), hexToBytes(calldata.substr(2)), /*valueWei=*/0, CLAIM_GAS_CEILING,
+  return signAndSend(hexToBytes(registry), hexToBytes(calldata.substr(2)), /*valueWei=*/0, CALL_GAS_CEILING,
                      claimTxHash, nullptr, {}, mayBeSent);
 }
 
@@ -1072,7 +1069,7 @@ bool EthRpcClient::refundPoint(const std::string& fromAddress,
   std::string calldata = EthAbi::encodeRefund(contractIdHex);
   auto toBytes   = hexToBytes(m_ptlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
-  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot, save, mayBeSent);
+  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, CALL_GAS_CEILING, refundTxHash, slot, save, mayBeSent);
 }
 
 // Errors by which a node says it did not accept the transaction. Any other
@@ -1148,7 +1145,7 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
   auto dataBytes = hexToBytes(calldata.substr(2));
 
   std::string txHash;
-  if (!signAndSend(toBytes, dataBytes, valueWei, LOCK_GAS_CEILING, txHash, nullptr, {}, mayBeSent))
+  if (!signAndSend(toBytes, dataBytes, valueWei, CALL_GAS_CEILING, txHash, nullptr, {}, mayBeSent))
     return false;
 
   EthTxReceipt receipt;

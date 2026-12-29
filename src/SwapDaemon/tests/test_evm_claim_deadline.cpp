@@ -68,6 +68,8 @@ struct Chain {
   std::string sendError;  // empty: the node takes the transaction
   unsigned sends = 0;
   bool estimateFails = false;
+  uint64_t estimate = 80000;
+  uint64_t sentGasLimit = 0;
   std::string receiptStatus;  // empty: not mined
   LockView latest;
   LockView finalized;
@@ -83,6 +85,7 @@ public:
       std::string error = "no answer";
       if (method == "eth_sendRawTransaction") {
         ++chain.sends;
+        chain.sentGasLimit = gasLimitOf(call("params")[0].getString());
         if (!chain.sendError.empty()) error = chain.sendError;
       }
       const std::string result = chain.silent ? "" : answer(method, call("params"));
@@ -105,12 +108,35 @@ public:
     return chain.sends;
   }
 
+  uint64_t sentGasLimit() {
+    std::lock_guard<std::mutex> guard(m_mutex);
+    return chain.sentGasLimit;
+  }
+
   void set(const std::function<void(Chain&)>& change) {
     std::lock_guard<std::mutex> guard(m_mutex);
     change(chain);
   }
 
 private:
+  // The fifth field of a type-2 transaction: chain, nonce, tip, fee, gas limit.
+  static uint64_t gasLimitOf(const std::string& hex) {
+    const auto byteAt = [&hex](size_t index) {
+      return static_cast<uint8_t>(std::stoul(hex.substr(4 + 2 * index, 2), nullptr, 16));
+    };
+    size_t at = byteAt(0) >= 0xf8 ? 1 + byteAt(0) - 0xf7 : 1;
+    uint64_t field = 0;
+    for (int i = 0; i < 5; ++i) {
+      const uint8_t head = byteAt(at++);
+      if (head < 0x80) {
+        field = head;
+        continue;
+      }
+      field = 0;
+      for (int j = 0; j < head - 0x80; ++j) field = field << 8 | byteAt(at++);
+    }
+    return field;
+  }
   static std::string quantity(uint64_t value) {
     std::ostringstream out;
     out << "\"0x" << std::hex << value << "\"";
@@ -142,7 +168,7 @@ private:
       return contract(chain.latest);
     }
     if (method == "eth_maxPriorityFeePerGas") return quantity(1000000000);
-    if (method == "eth_estimateGas") return chain.estimateFails ? std::string() : quantity(80000);
+    if (method == "eth_estimateGas") return chain.estimateFails ? std::string() : quantity(chain.estimate);
     if (method == "eth_getBalance") return quantity(1000000000000000000ULL);
     if (method == "eth_getTransactionCount") return quantity(7);
     if (method == "eth_getTransactionByHash") return "null";
@@ -358,7 +384,24 @@ static void testSending() {
   check(!client->hasConfirmedClaim(params), "and records no claim");
 }
 
+static void testGas() {
+  ScriptedEvmNode node;
+  auto client = clientFor(node);
+  const SwapParams params = lockedSwap();
+  openLock(node, clockNow() + 4 * 3600);
+  check(client->claim(params).success && node.sentGasLimit() == 100000, "the gas limit is the estimate plus 25%");
+  node.set([](Chain& chain) { chain.estimate = 2400000; });
+  check(client->claim(params).success && node.sentGasLimit() == 3000000, "a rollup estimate is accepted");
+  node.set([](Chain& chain) { chain.estimate = 4000000; });
+  check(client->claim(params).success && node.sentGasLimit() == 5000000, "up to the ceiling");
+  const unsigned sent = node.sends();
+  node.set([](Chain& chain) { chain.estimate = 4000004; });
+  const ChainClientResult absurd = client->claim(params);
+  check(!absurd.success && absurd.nothingSent && node.sends() == sent, "an absurd estimate is not signed");
+}
+
 int main() {
+  testGas();
   testClaimRunway();
   testFinality();
   testClockTrust();

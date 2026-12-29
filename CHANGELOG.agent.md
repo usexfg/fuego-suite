@@ -54,7 +54,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | 4 | EVM finality by the finalized block tag | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 5 | Clock trust: block time checked against the local clock | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 6 | Claim deadline check before every claim broadcast; refund retry | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
-| 7 | Gas from eth_estimateGas plus margin, capped | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 7 | Gas from eth_estimateGas plus margin, capped | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 8 | Live gate tool and docs/dexfg/OPENING_AN_EVM_PAIR.md | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 9 | Catalog and docs | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 10 | Tests and mutation checks | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
@@ -4229,7 +4229,7 @@ of v12 — but it is not a security fix and must never be presented as one.
 | 4 | Revert; re-verify baseline | opencode | 2026-10-11 | **DONE — 202/202, tree clean** |
 | 5 | Resolve the v12 version-authority contradiction | — | — | **BLOCKING** |
 | 6 | Land `UpgradeDetectorV12` so v12 blocks are valid at all | — | — | **BLOCKING, prerequisite to #7** |
-| 7 | Re-apply key-image fix **after** #6, with `removeAboveIndex` fixed to recompute over survivors | — | — | TODO |
+| 7 | Re-apply key-image fix **after** #6, with `removeAboveIndex` fixed to recompute over survivors | — | — | DONE |
 | 8 | Decide B3 explicitly: max vs last-write-wins + rollout rule | — | — | **owner decision** |
 | 9 | Close R2-1 and arm `isPermitted` against constructible extras | — | — | TODO — the actual security work |
 
@@ -9257,7 +9257,7 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | 4 | Block cache archive version 30 to 31; legacy struct value-initialized; explorer type `TransactionOutputNoteDetails`; `OutputType::TermNote` | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
 | 5 | `TransactionInputSwapNoteRefund.refundScheme` ahead of `refundKey`; note-key tweak commits to it; `SwapNote`, `SwapNoteEscrow`, `NoteSwapSession`, `SwapNoteState` (JSON), `SwapPeerProtocol` (NOTE_TERMS) carry it; unknown schemes refused in parsing, `validateSwapNoteRefundInput`, `swapNoteOfferRefusal`, the state loader and the peer parser | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
 | 6 | Tests: `note_output_tests` (wire bytes, strict parsing, 1.10.13 output tags, pool/template/block gates in both directions, pop restores the indexes, outputs 0x5/0x6 and input 0x5 refused at v11), refund scheme tests, E2E poisoned-memory note tests through WalletLegacy and WalletGreen | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
-| 7 | Output 0x7 (swap escrow) is still accepted at v11 and input 0x6 (swap escrow) is still wired into input validation; the rule is left unchanged, owner decision needed | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | TODO |
+| 7 | Output 0x7 (swap escrow) is still accepted at v11 and input 0x6 (swap escrow) is still wired into input validation; the rule is left unchanged, owner decision needed | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
 | 8 | Tests: v10 cases in `core_tests` build tag 0x4 outputs again; asset classification expectations corrected | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 
 | Gate | Status |

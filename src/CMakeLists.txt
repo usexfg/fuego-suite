@@ -603,6 +603,8 @@ set_target_properties(test_evm_anvil_gate PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src/test_daemons")
 target_compile_options(test_evm_anvil_gate PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
+target_compile_definitions(test_evm_anvil_gate PRIVATE
+    FUEGO_EVM_ARTIFACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/SwapDaemon/Ethereum")
 
 # EVM claims are refused once the lock leaves less than the claim runway.
 add_executable(test_evm_claim_deadline

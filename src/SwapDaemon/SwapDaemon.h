@@ -648,6 +648,8 @@ public:
     bool fundable = false;
   };
   std::map<uint64_t, OfferFundingCache> m_offerFunding;
+  // Held from a sale's funding check until the sale is saved.
+  std::mutex m_saleMutex;
   // Why each sale's funding was last not sent, so a tick says it once.
   std::map<std::string, int> m_fundingStalls;
    std::map<std::pair<SwapPair, SwapRole>, ReadinessCacheEntry> m_readinessCache;

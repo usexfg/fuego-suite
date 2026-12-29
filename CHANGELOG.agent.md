@@ -25,6 +25,7 @@
 | 15 | `refund` ends a sale for which no funding was ever asked of the wallet (no intent height, no funding hash), with nothing sent; refused once an intent height is set | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 16 | `max_fee` holds against the fee really paid: the sender refuses before anything is sent and names the fee when the change needs more notes than planned (`sendSplit`) | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 17 | `ready` respects the transaction size limit (one shared function for the inputs that fit at the sender's ring size); a wallet in too many small pieces is `fragmented` and is told to combine first; input selection keeps within the limit when it can | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
+| 18 | One lock from a sale's funding check to its save, so of two sales started at once the second sees the first | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 
 | Gate | Result |
 |------|--------|

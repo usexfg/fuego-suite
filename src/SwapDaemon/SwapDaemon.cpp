@@ -1003,6 +1003,9 @@ bool SwapDaemon::initiate(SwapParams& params, SwapFundingState* funding) {
     }
   }
 
+  std::unique_lock<std::mutex> sale(m_saleMutex, std::defer_lock);
+  if (params.role == SwapRole::BOB) sale.lock();
+
   // Gate A, exact amount. canStartNewSwap only proves the wallet is non-empty; this
   if (params.role == SwapRole::BOB) {
     if (params.xfgAmount > UINT64_MAX / 2) {
@@ -1238,6 +1241,7 @@ bool SwapDaemon::initiate(SwapParams& params, SwapFundingState* funding) {
     m_logger(Logging::ERROR) << "Failed to save swap to database";
     return false;
   }
+  if (sale) sale.unlock();
 
   // Deliver our KEY_EXCHANGE so peer can bind us (they should set us as expected).
   sendKeyExchange(params);
@@ -1303,6 +1307,7 @@ bool SwapDaemon::sendAdaptorExchange(const SwapParams& params) {
 }
 
 SwapDaemon::AcceptResult SwapDaemon::accept(const std::string& swapId) {
+  std::lock_guard<std::mutex> sale(m_saleMutex);
   SwapStateMachine sm;
   if (!m_db.loadSwap(swapId, sm)) {
     const std::string msg = "Swap not found: " + swapId;
@@ -4290,6 +4295,7 @@ bool SwapDaemon::handleSwapRequest(const std::string& offerId, uint64_t amount,
   }
 
   SwapPair pair = static_cast<SwapPair>(targetOffer.pair);
+  std::lock_guard<std::mutex> sale(m_saleMutex);
   const SwapFundingState outputs = checkSwapFunding(fillAmount, "");
   if (!outputs.ready()) {
     m_logger(Logging::ERROR) << "Not locking funds for offer " << offerId << ": " << outputs.refusal;

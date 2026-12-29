@@ -4589,3 +4589,33 @@ TEST_F(SwapNoteScenario, ASellerGivesUpOnlyASaleNothingWasSentFor) {
   EXPECT_EQ(3000000u, bob.wallet->wallet.actualBalance());
   EXPECT_EQ(0u, bob.wallet->wallet.pendingBalance());
 }
+
+// Two sales asked for at the same moment on outputs that fund one.
+TEST_F(SwapNoteScenario, OfTwoSalesStartedAtOnceTheSecondSeesTheFirst) {
+  funderPieces = {3000000, 300000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const double ethUsd = SwapDaemonTestAccess::xfgUsd(*bob.daemon) * (static_cast<double>(kSwapAmount) / 1e7) /
+                        (kCounterAmount.convert_to<double>() / 1e18);
+  SwapDaemonTestAccess::xfgUsd(*alice.daemon);
+  FixedFeed primary("primary", ethUsd);
+  FixedFeed secondary("secondary", ethUsd);
+  for (Party* party : {&alice, &bob}) SwapDaemonTestAccess::usePrices(*party->daemon, primary, secondary);
+  std::atomic<int> started{0};
+  std::vector<std::thread> callers;
+  for (int i = 0; i < 2; ++i) {
+    callers.emplace_back([&] {
+      SwapParams offer;
+      offer.pair = SwapPair::ETH;
+      offer.role = SwapRole::BOB;
+      offer.xfgAmount = kSwapAmount;
+      offer.ctrAmount = kCounterAmount;
+      offer.ctrAddress = "0x0000000000000000000000000000000000000001";
+      Crypto::generate_keys(offer.ourSwapPubKey, offer.ourSwapSecKey);
+      if (bob.daemon->initiate(offer)) ++started;
+    });
+  }
+  for (auto& caller : callers) caller.join();
+  EXPECT_EQ(1, started.load());
+  EXPECT_EQ(1u, SwapDaemonTestAccess::db(*bob.daemon).listSwaps().size());
+}

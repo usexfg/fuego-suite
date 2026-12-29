@@ -488,13 +488,22 @@ protected:
     std::vector<WalletLegacyTransfer> transfers;
     for (int copy = 0; copy < 16; ++copy) {
       for (uint64_t amount : notes) transfers.push_back({minerAddress, static_cast<int64_t>(amount)});
-      transfers.push_back({bobAddress, static_cast<int64_t>(kSwapAmount * 4)});
+      if (funderPieces.empty()) transfers.push_back({bobAddress, static_cast<int64_t>(kSwapAmount * 4)});
+    }
+    uint64_t pieces = 0;
+    for (const uint64_t piece : funderPieces) {
+      transfers.push_back({bobAddress, static_cast<int64_t>(piece)});
+      pieces += piece;
     }
     ASSERT_TRUE(waitFor([&] { return miner->wallet.actualBalance() >= kSwapAmount * 80; }));
     send(*miner, transfers);
     mine(20);
-    ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.actualBalance() >= kSwapAmount * 64; }));
+    const uint64_t expected = funderPieces.empty() ? kSwapAmount * 64 : pieces;
+    ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.actualBalance() >= expected; }));
   }
+
+  // What the seller's money arrives in; empty for plenty of outputs.
+  std::vector<uint64_t> funderPieces;
 
   void startWalletRpc(Party& party) {
     ScenarioWallet* wallet = party.wallet;
@@ -593,6 +602,23 @@ protected:
     std::ostringstream json;
     json << archived.rdbuf();
     return SwapStateMachine::deserialize(json.str());
+  }
+
+  // Both funding transactions of a swap, sent by the same pass, and the swap completed.
+  void expectBothFundingsAtOnce(const std::string& swapId) {
+    const auto funded = [&](bool fee) {
+      const SwapParams& params = record(bob, swapId).params();
+      return (fee ? params.noteEscrow.feeFundingTxHash : params.escrowTxHash) != Crypto::Hash{};
+    };
+    for (int i = 0; i < 20 && !funded(true); ++i) {
+      tick(alice, swapId);
+      tick(bob, swapId);
+    }
+    ASSERT_TRUE(funded(true)) << describe(swapId);
+    EXPECT_TRUE(funded(false)) << "the escrow funding waited for the fee funding's change";
+    ASSERT_TRUE(runUntil(swapId, [&] {
+      return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+    }, 120)) << describe(swapId);
   }
 
   SwapState state(Party& party, const std::string& swapId) { return record(party, swapId).currentState(); }
@@ -4191,6 +4217,168 @@ TEST_F(BadFeeFunding, D3FeeNotesOfAnotherOwnerStopTheBuyer) {
       destination.first = Common::podToHex(key);
     }
   });
+}
+
+TEST_F(SwapNoteScenario, ASellerInOnePieceSplitsOnlyWhenToldAndStartsAfterwards) {
+  constexpr uint64_t ONE_PIECE = 100000000;
+  funderPieces = {ONE_PIECE};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const double ethUsd = SwapDaemonTestAccess::xfgUsd(*bob.daemon) * (static_cast<double>(kSwapAmount) / 1e7) /
+                        (kCounterAmount.convert_to<double>() / 1e18);
+  SwapDaemonTestAccess::xfgUsd(*alice.daemon);
+  FixedFeed primary("primary", ethUsd);
+  FixedFeed secondary("secondary", ethUsd);
+  const std::string token(48, 't');
+  Logging::LoggerGroup quiet;
+  std::unique_ptr<XfgSwap::RpcServer> control[2];
+  Party* parties[2] = {&bob, &alice};
+  const uint16_t ports[2] = {static_cast<uint16_t>(kFirstPort + 30), static_cast<uint16_t>(kFirstPort + 31)};
+  for (int i = 0; i < 2; ++i) {
+    SwapDaemonTestAccess::usePrices(*parties[i]->daemon, primary, secondary);
+    control[i].reset(new XfgSwap::RpcServer(*parties[i]->daemon, daemonLogger, token));
+    ASSERT_TRUE(control[i]->start(ports[i]));
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  const auto call = [&](int side, const std::string& method, const std::string& params) {
+    httplib::Client client("127.0.0.1", ports[side]);
+    client.set_read_timeout(30, 0);
+    const auto answer = client.Post("/", httplib::Headers{{"X-Swap-Token", token}},
+                                    "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}",
+                                    "application/json");
+    return answer ? Common::JsonValue::fromString(answer->body) : Common::JsonValue(Common::JsonValue::OBJECT);
+  };
+  const auto terms = [&](const std::string& role, int peer) {
+    return "\"pair\":\"eth\",\"role\":\"" + role + "\",\"xfg_amount\":\"" + std::to_string(kSwapAmount) +
+           "\",\"ctr_amount\":\"" + atomicAmountToString(kCounterAmount) + "\",\"peer\":\"127.0.0.1:" +
+           std::to_string(parties[peer]->peerPort) + "\"";
+  };
+  const std::string sale = "{" + terms("bob", 1) + "}";
+  const auto status = [](const Common::JsonValue& answer) {
+    return answer.contains("error") && answer("error").contains("data") ? answer("error")("data")("status").getString()
+                                                                        : answer.toString();
+  };
+  const auto untouched = [&] {
+    return bob.wallet->wallet.actualBalance() == ONE_PIECE && bob.wallet->wallet.pendingBalance() == 0;
+  };
+
+  const Common::JsonValue refused = call(0, "initiate_swap", sale);
+  ASSERT_EQ("needs_split", status(refused));
+  EXPECT_EQ(-32010, refused("error")("code").getInteger());
+  EXPECT_EQ(1, refused("error")("data")("spendable_outputs").getInteger());
+  EXPECT_TRUE(SwapDaemonTestAccess::db(*bob.daemon).listSwaps().empty()) << "a refused sale was saved";
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  EXPECT_TRUE(SwapDaemonTestAccess::db(*alice.daemon).listSwaps().empty()) << "the buyer heard of a refused sale";
+  EXPECT_TRUE(untouched());
+
+  const uint64_t splitFee = static_cast<uint64_t>(refused("error")("data")("split_fee").getInteger());
+  const std::string amount = "{\"xfg_amount\":\"" + std::to_string(kSwapAmount) + "\",\"max_fee\":\"";
+  for (const std::string& unapproved :
+       {amount + std::to_string(splitFee) + "\"}", amount + std::to_string(splitFee) + "\",\"approved\":false}",
+        amount + std::to_string(splitFee - 1) + "\",\"approved\":true}"}) {
+    EXPECT_TRUE(call(0, "split_swap_outputs", unapproved).contains("error")) << unapproved;
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  ASSERT_TRUE(untouched()) << "something was sent without approval";
+
+  SwapDaemon::SwapFundingTotals totals;
+  ASSERT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, "", totals));
+  const std::string approved = amount + std::to_string(splitFee) + "\",\"approved\":true}";
+  const Common::JsonValue split = call(0, "split_swap_outputs", approved);
+  ASSERT_TRUE(split.contains("result")) << split.toString();
+  EXPECT_LE(static_cast<uint64_t>(split("result")("fee").getInteger()), splitFee);
+
+  const Common::JsonValue early = call(0, "initiate_swap", sale);
+  ASSERT_EQ("locked", status(early));
+  EXPECT_GT(early("error")("data")("wait_blocks").getInteger(), 0);
+  EXPECT_TRUE(call(0, "split_swap_outputs", approved).contains("error")) << "a second split while the first confirms";
+
+  Common::JsonValue started(Common::JsonValue::OBJECT);
+  uint32_t mined = 0;
+  while (mined < 8 && !started.contains("result")) {
+    mine(1);
+    ++mined;
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    started = call(0, "initiate_swap", sale);
+    if (!started.contains("result")) EXPECT_EQ("locked", status(started)) << "after " << mined << " blocks";
+  }
+  ASSERT_TRUE(started.contains("result")) << started.toString();
+  EXPECT_LE(mined, 4u);
+
+  Crypto::Hash splitHash;
+  ASSERT_TRUE(Common::podFromHex(split("result")("tx_hash").getString(), splitHash));
+  std::list<Transaction> found;
+  std::list<Crypto::Hash> missed;
+  core_().getTransactions({splitHash}, found, missed);
+  ASSERT_EQ(1u, found.size());
+  for (const TransactionOutput& output : found.front().outputs) {
+    EXPECT_NE(totals.escrow, output.amount);
+    EXPECT_NE(totals.fee, output.amount);
+  }
+
+  const std::string swapId = started("result")("swap_id").getString();
+  const Common::JsonValue joined = call(
+      1, "initiate_swap",
+      "{" + terms("alice", 0) + ",\"swap_id\":\"" + swapId + "\",\"expected_peer_pubkey\":\"" +
+          started("result")("our_swap_pubkey").getString() + "\",\"xfg_timeout_height\":" +
+          std::to_string(started("result")("xfg_timeout_height").getInteger()) + ",\"ctr_timeout_block\":" +
+          std::to_string(started("result")("ctr_timeout_block").getInteger()) + "}");
+  ASSERT_TRUE(joined.contains("result")) << joined.toString();
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  expectBothFundingsAtOnce(swapId);
+
+  // Its outputs can fund another sale now, so there is nothing to split.
+  mine(4);
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
+  ASSERT_TRUE(bob.daemon->checkSwapFunding(kSwapAmount, "").ready());
+  const Common::JsonValue needless = call(0, "split_swap_outputs", approved);
+  EXPECT_NE(std::string::npos, needless.toString().find("no split needed")) << needless.toString();
+}
+
+TEST_F(SwapNoteScenario, TheFeeFundingLeavesTheEscrowItsOutput) {
+  funderPieces = {100000000, 100000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'e');
+  createSwap(swapId);
+  expectBothFundingsAtOnce(swapId);
+}
+
+TEST_F(SwapNoteScenario, NoSaleStartsOnOutputsThatCannotFundItOrOnASilentWallet) {
+  funderPieces = {100000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  SwapDaemon::SwapFundingTotals alone, beside;
+  ASSERT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, "", alone));
+  const std::string swapId(64, 'f');
+  createSwap(swapId);
+  ASSERT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, "", beside));
+  EXPECT_EQ(alone.escrow * 2, beside.escrow) << "a saved sale's funding is not counted";
+  EXPECT_EQ(alone.fee * 2, beside.fee);
+  ASSERT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, swapId, beside));
+  EXPECT_EQ(alone.escrow, beside.escrow);
+
+  const SwapDaemon::AcceptResult accepted = bob.daemon->accept(swapId);
+  EXPECT_FALSE(accepted.success);
+  ASSERT_TRUE(accepted.funding.has_value()) << accepted.warning;
+  EXPECT_EQ(CryptoNote::SwapFundingStatus::NeedsSplit, accepted.funding->report.status);
+  EXPECT_FALSE(bob.daemon->offerCanBeFunded(kSwapAmount));
+
+  // A swap that is saved all the same sends no fee funding that would strand its escrow.
+  for (int i = 0; i < 8; ++i) {
+    tick(alice, swapId);
+    tick(bob, swapId);
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
+  EXPECT_TRUE(record(bob, swapId).params().noteEscrow.feeFundingTxHash == Crypto::Hash{}) << describe(swapId);
+  EXPECT_EQ(100000000u, bob.wallet->wallet.actualBalance());
+  EXPECT_EQ(0u, bob.wallet->wallet.pendingBalance());
+
+  bob.walletRpc.reset();
+  const SwapDaemon::SwapFundingState silent = bob.daemon->checkSwapFunding(kSwapAmount, "");
+  EXPECT_FALSE(silent.ready());
+  EXPECT_FALSE(silent.answered);
+  EXPECT_NE(std::string::npos, silent.refusal.find("did not answer")) << silent.refusal;
 }
 
 }  // namespace

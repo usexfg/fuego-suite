@@ -8,11 +8,12 @@
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | 1 | A transaction without one signature set per input is refused (`checkTransactionInputs`, `check_tx_mixin`); test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 2 | `get_epoch_history` returns the newest closed epoch and starts each summary from zero; test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |------|--------|----------|
 | Build compiles | `cmake --build build -j4`, exit 0 | Claude Sonnet 5.6, 2026-12-29 |
-| Tests pass | `build/src/test_daemons/core_tests` 2806 of 2806; with the `Core.cpp` check off 2802, with the `Blockchain.cpp` check off 2804 | Claude Sonnet 5.6, 2026-12-29 |
+| Tests pass | `build/src/test_daemons/core_tests` 2806 of 2806; with the `Core.cpp` check off 2802, with the `Blockchain.cpp` check off 2804. `network_summary_rpc_tests` 7 of 7; with the old loop 2 fail. The zeroing alone has no failing mutation: the test passed without it | Claude Sonnet 5.6, 2026-12-29 |
 
 
 ---

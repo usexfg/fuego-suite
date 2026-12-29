@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -12,6 +13,11 @@
 #include "CryptoNoteCore/Core.h"
 #include "CryptoNoteCore/CoreConfig.h"
 #include "CryptoNoteCore/Currency.h"
+#include "CryptoNoteCore/VerificationContext.h"
+#include "CryptoNoteCore/TransactionExtra.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
+#include "CryptoNoteCore/CryptoNoteFormatUtils.h"
+#include "CryptoNoteCore/Account.h"
 #include "CryptoNoteCore/Miner.h"
 #include "CryptoNoteProtocol/CryptoNoteProtocolHandler.h"
 #include "HTTP/HttpRequest.h"
@@ -78,6 +84,44 @@ protected:
     return Common::JsonValue::fromString(response.getBody());
   }
 
+  void mineToHeight(uint32_t height) {
+    AccountBase miner;
+    miner.generate();
+    Crypto::cn_context context;
+    while (daemonCore->get_current_blockchain_height() < height) {
+      Block block;
+      difficulty_type difficulty = 0;
+      uint32_t templateHeight = 0;
+      ASSERT_TRUE(daemonCore->get_block_template(block, miner.getAccountKeys().address, difficulty,
+                                                 templateHeight, BinaryArray()));
+      if (block.majorVersion >= BLOCK_MAJOR_VERSION_2) {
+        TransactionExtraMergeMiningTag tag = boost::value_initialized<TransactionExtraMergeMiningTag>();
+        ASSERT_TRUE(get_aux_block_header_hash(block, tag.merkleRoot));
+        block.parentBlock.baseTransaction.extra.clear();
+        ASSERT_TRUE(appendMergeMiningTagToExtra(block.parentBlock.baseTransaction.extra, tag));
+      }
+      Crypto::Hash proofOfWork;
+      for (block.nonce = 0; !currency.checkProofOfWork(context, block, difficulty, proofOfWork); ++block.nonce) {
+      }
+      block_verification_context added = boost::value_initialized<block_verification_context>();
+      ASSERT_TRUE(daemonCore->handle_incoming_block_blob(toBinaryArray(block), added, false, false));
+      ASSERT_TRUE(added.m_added_to_main_chain);
+    }
+  }
+
+  std::vector<int64_t> epochNumbers(uint32_t count) {
+    const Common::JsonValue history = post("/get_epoch_history", "{\"count\":" + std::to_string(count) + "}");
+    EXPECT_EQ("OK", history("status").getString());
+    std::vector<int64_t> numbers;
+    if (!history.contains("epochs")) return numbers;
+    const Common::JsonValue& epochs = history("epochs");
+    for (size_t i = 0; i < epochs.size(); ++i) {
+      numbers.push_back(epochs[i]("epoch_number").getInteger());
+      EXPECT_EQ(0, epochs[i]("active_efier_count").getInteger());
+    }
+    return numbers;
+  }
+
   Common::JsonValue summaryOverHttp() { return post("/get_network_summary", "{}"); }
 
   Common::JsonValue summaryOverJsonRpc() {
@@ -124,6 +168,23 @@ TEST_F(NetworkSummaryRpcFixture, SummaryDoesNotChangeCoreHeight) {
   summaryOverHttp();
   summaryOverJsonRpc();
   EXPECT_EQ(before, daemonCore->get_current_blockchain_height());
+}
+
+TEST_F(NetworkSummaryRpcFixture, EpochHistoryIsEmptyBeforeAnEpochCloses) {
+  EXPECT_TRUE(epochNumbers(10).empty());
+}
+
+TEST_F(NetworkSummaryRpcFixture, EpochHistoryStartsAtTheNewestClosedEpoch) {
+  const uint32_t epoch = static_cast<uint32_t>(parameters::TESTNET_EPOCH_DURATION_BLOCKS);
+  mineToHeight(2 * epoch + 2);
+  EXPECT_EQ((std::vector<int64_t>{2}), epochNumbers(1));
+  EXPECT_EQ((std::vector<int64_t>{2, 1}), epochNumbers(10));
+}
+
+TEST_F(NetworkSummaryRpcFixture, EpochHistoryEndsWhenNoKeptReportIsLeft) {
+  const uint32_t epoch = static_cast<uint32_t>(parameters::TESTNET_EPOCH_DURATION_BLOCKS);
+  mineToHeight(12 * epoch + 2);
+  EXPECT_EQ((std::vector<int64_t>{12, 11, 10, 9, 8, 7, 6, 5, 4, 3}), epochNumbers(100));
 }
 
 }  // namespace

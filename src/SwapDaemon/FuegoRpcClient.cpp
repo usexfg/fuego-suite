@@ -535,9 +535,14 @@ bool FuegoRpcClient::splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint6
     Common::JsonValue res;
     if (!walletResultObject(response, res) || !res.contains("tx_hash")) {
       const Common::JsonValue json = Common::JsonValue::fromString(response);
-      error = json.isObject() && json.contains("error") && json("error").isObject() && json("error").contains("message")
-                  ? json("error")("message").getString()
-                  : "the wallet did not confirm the split; check its history before trying again";
+      const bool failed = json.isObject() && json.contains("error") && json("error").isObject();
+      if (failed && json("error").contains("code") && json("error")("code").getInteger() == -32601) {
+        error = "the wallet RPC has no split_for_swap; update the wallet. Nothing was sent";
+      } else {
+        error = failed && json("error").contains("message")
+                    ? json("error")("message").getString()
+                    : "the wallet did not confirm the split; check its history before trying again";
+      }
       return false;
     }
     txHash = res("tx_hash").getString();

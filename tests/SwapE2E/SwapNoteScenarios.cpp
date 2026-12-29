@@ -4439,4 +4439,49 @@ TEST_F(SwapNoteScenario, ASellersAcceptWaitsForTheSplitAndSaysNothingToThePeerBe
   buyerEnd.stop();
 }
 
+TEST_F(SwapNoteScenario, AWalletWithoutTheFundingMethodsStartsNoSale) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  httplib::Server oldWallet;
+  std::mutex askedMutex;
+  std::vector<std::string> asked;
+  oldWallet.Post(".*", [&](const httplib::Request& request, httplib::Response& response) {
+    {
+      std::lock_guard<std::mutex> lock(askedMutex);
+      asked.push_back(Common::JsonValue::fromString(request.body)("method").getString());
+    }
+    response.set_content("{\"jsonrpc\":\"2.0\",\"id\":\"0\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}",
+                         "application/json");
+  });
+  const uint16_t port = kFirstPort + 32;
+  std::thread serving([&] { oldWallet.listen("127.0.0.1", port); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  bob.daemon->setWalletRpc("127.0.0.1", port, kRpcUser, kRpcPassword);
+
+  SwapParams offer;
+  offer.pair = SwapPair::ETH;
+  offer.role = SwapRole::BOB;
+  offer.xfgAmount = kSwapAmount;
+  offer.ctrAmount = kCounterAmount;
+  offer.ctrAddress = "0x0000000000000000000000000000000000000001";
+  Crypto::generate_keys(offer.ourSwapPubKey, offer.ourSwapSecKey);
+  SwapDaemon::SwapFundingState funding;
+  EXPECT_FALSE(bob.daemon->initiate(offer, &funding));
+  EXPECT_FALSE(funding.answered);
+  EXPECT_NE(std::string::npos, funding.refusal.find("up to date")) << funding.refusal;
+  EXPECT_TRUE(SwapDaemonTestAccess::db(*bob.daemon).listSwaps().empty());
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  EXPECT_TRUE(SwapDaemonTestAccess::db(*alice.daemon).listSwaps().empty());
+
+  std::string txHash, error;
+  uint64_t fee = 0;
+  EXPECT_FALSE(bob.daemon->splitSwapOutputs(kSwapAmount, 1000000, txHash, fee, error));
+  EXPECT_NE(std::string::npos, error.find("update the wallet")) << error;
+  EXPECT_TRUE(txHash.empty());
+
+  oldWallet.stop();
+  serving.join();
+  EXPECT_EQ((std::vector<std::string>{"swap_funding_check", "split_for_swap"}), asked);
+}
+
 }  // namespace

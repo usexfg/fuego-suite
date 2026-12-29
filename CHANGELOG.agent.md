@@ -17,6 +17,7 @@
 | T | Swap e2e: one-output seller refused, split on approval, locked, start, both fundings at once, completion; fee funding sends nothing when it would strand the escrow; accept, offer and silent wallet refused (8 of 8 daemon and wallet mutants caught) | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 8 | Docs: fees-and-timeouts, swaps API, terminal tutorial, v11 release notes | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 9 | Test: a seller's `accept` is refused, changes nothing and sends nothing until the outputs are split (fails without the check). The `handleSwapRequest` path is off in this build (`AFK_SOFT_ORDER_EXECUTION_ENABLED` false) and has no test | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
+| 10 | A wallet without `swap_funding_check` / `split_for_swap` starts and sends nothing; the split error says to update the wallet (test fails if a silent wallet counts as ready) | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 
 | Gate | Result |
 |------|--------|

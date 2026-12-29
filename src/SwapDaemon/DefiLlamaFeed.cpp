@@ -147,6 +147,15 @@ FeedResult parseDefiLlamaBody(const std::string& body,
   return result;
 }
 
+namespace {
+
+std::string transportFailure(httplib::Error error) {
+  if (error == httplib::Error::ExceedMaxPayloadSize) return "response exceeds maxResponseBytes";
+  return std::string("transport: ") + httplib::to_string(error);
+}
+
+} // namespace
+
 FeedResult DefiLlamaFeed::fetch(const PricePolicy& policy) {
   FeedResult result;
   result.feedName = "defillama";
@@ -178,10 +187,11 @@ FeedResult DefiLlamaFeed::fetch(const PricePolicy& policy) {
     httplib::SSLClient cli(host);
     cli.set_connection_timeout(policy.connectTimeoutSec, 0);
     cli.set_read_timeout(policy.readTimeoutSec, 0);
+    cli.set_payload_max_length(policy.maxResponseBytes);
     cli.enable_server_certificate_verification(true);
     cli.set_follow_location(false);
     auto res = cli.Get(path.c_str(), headers);
-    if (!res) failure = std::string("transport: ") + httplib::to_string(res.error());
+    if (!res) failure = transportFailure(res.error());
     else if (res->status != 200) failure = "HTTP " + std::to_string(res->status);
     else if (res->body.size() > policy.maxResponseBytes) failure = "response exceeds maxResponseBytes";
     else { body = res->body; got = true; }
@@ -189,8 +199,9 @@ FeedResult DefiLlamaFeed::fetch(const PricePolicy& policy) {
     httplib::Client cli(host);
     cli.set_connection_timeout(policy.connectTimeoutSec, 0);
     cli.set_read_timeout(policy.readTimeoutSec, 0);
+    cli.set_payload_max_length(policy.maxResponseBytes);
     auto res = cli.Get(path.c_str(), headers);
-    if (!res) failure = std::string("transport: ") + httplib::to_string(res.error());
+    if (!res) failure = transportFailure(res.error());
     else if (res->status != 200) failure = "HTTP " + std::to_string(res->status);
     else if (res->body.size() > policy.maxResponseBytes) failure = "response exceeds maxResponseBytes";
     else { body = res->body; got = true; }

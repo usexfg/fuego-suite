@@ -121,6 +121,15 @@ FeedResult parseCoinGeckoBody(const std::string& body,
   return result;
 }
 
+namespace {
+
+std::string transportFailure(httplib::Error error) {
+  if (error == httplib::Error::ExceedMaxPayloadSize) return "response exceeds maxResponseBytes";
+  return std::string("transport: ") + httplib::to_string(error);
+}
+
+} // namespace
+
 FeedResult CoinGeckoFeed::fetch(const PricePolicy& policy) {
   FeedResult result;
   result.feedName = "coingecko";
@@ -168,10 +177,11 @@ FeedResult CoinGeckoFeed::fetch(const PricePolicy& policy) {
     httplib::SSLClient cli(host);
     cli.set_connection_timeout(policy.connectTimeoutSec, 0);
     cli.set_read_timeout(policy.readTimeoutSec, 0);
+    cli.set_payload_max_length(policy.maxResponseBytes);
     cli.enable_server_certificate_verification(true);
     cli.set_follow_location(false);
     auto res = cli.Get(path.c_str(), headers);
-    if (!res) failure = std::string("transport: ") + httplib::to_string(res.error());
+    if (!res) failure = transportFailure(res.error());
     else if (res->status == 429) {
       // Deliberately no retry: the keyless tier is 3/min and retrying inside the
       // window extends the block.
@@ -184,8 +194,9 @@ FeedResult CoinGeckoFeed::fetch(const PricePolicy& policy) {
     httplib::Client cli(host);
     cli.set_connection_timeout(policy.connectTimeoutSec, 0);
     cli.set_read_timeout(policy.readTimeoutSec, 0);
+    cli.set_payload_max_length(policy.maxResponseBytes);
     auto res = cli.Get(path.c_str(), headers);
-    if (!res) failure = std::string("transport: ") + httplib::to_string(res.error());
+    if (!res) failure = transportFailure(res.error());
     else if (res->status == 429) failure = "HTTP 429 rate limited (keyless tier allows 3 requests/minute)";
     else if (res->status != 200) failure = "HTTP " + std::to_string(res->status);
     else if (res->body.size() > policy.maxResponseBytes) failure = "response exceeds maxResponseBytes";

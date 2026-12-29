@@ -1058,6 +1058,12 @@ add_executable(test_coingecko_feed
 target_link_libraries(test_coingecko_feed PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
 
+# Each price feed against a local server, at and over its response limit.
+add_executable(test_price_feed_body_limit
+    SwapDaemon/tests/test_price_feed_body_limit.cpp)
+target_link_libraries(test_price_feed_body_limit PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto)
+
 # SwapDaemon unit test: bounded poll worker (stub feeds, no network)
 add_executable(test_price_worker
     SwapDaemon/tests/test_price_worker.cpp)
@@ -1333,6 +1339,7 @@ set(_TEST_DAEMON_TARGETS
     test_price_oracle_defects
     test_defillama_feed
     test_coingecko_feed
+    test_price_feed_body_limit
     test_price_worker
     test_price_status
     test_funding_gates

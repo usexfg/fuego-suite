@@ -4322,8 +4322,8 @@ TEST_F(SwapNoteScenario, ASellerInOnePieceSplitsOnlyWhenToldAndStartsAfterwards)
       1, "initiate_swap",
       "{" + terms("alice", 0) + ",\"swap_id\":\"" + swapId + "\",\"expected_peer_pubkey\":\"" +
           started("result")("our_swap_pubkey").getString() + "\",\"xfg_timeout_height\":" +
-          std::to_string(started("result")("xfg_timeout_height").getInteger()) + ",\"ctr_timeout_block\":" +
-          std::to_string(started("result")("ctr_timeout_block").getInteger()) + "}");
+          std::to_string(started("result")("xfg_timeout_height").getInteger()) + ",\"ctr_deadline\":" +
+          std::to_string(started("result")("ctr_deadline").getInteger()) + "}");
   ASSERT_TRUE(joined.contains("result")) << joined.toString();
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
   expectBothFundingsAtOnce(swapId);

@@ -337,22 +337,91 @@ void SwapDatabase::setEncryptionKey(const std::string& key) {
   m_encKey = key;
 }
 
-void SwapDatabase::migrateTerminalSwaps() {
+namespace {
+
+bool isBlank(const Common::JsonValue& value) {
+  if (value.isString()) return value.getString().find_first_not_of('0') == std::string::npos;
+  if (value.isInteger()) return value.getInteger() == 0;
+  if (value.isBool()) return !value.getBool();
+  if (value.isArray()) return value.size() == 0;
+  return value.isNil();
+}
+
+bool namesMore(const Common::JsonValue& left, const Common::JsonValue& archived,
+               std::initializer_list<const char*> fields) {
+  for (const char* field : fields)
+    if (left.contains(field) && !isBlank(left(field)) &&
+        (!archived.contains(field) || archived(field).toString() != left(field).toString()))
+      return true;
+  return false;
+}
+
+// Whether `left` records a payment, a funding, a lock or an intent that `archived` does not.
+bool recordsMoreThan(const Common::JsonValue& left, const Common::JsonValue& archived) {
+  if (namesMore(left, archived, {"escrowTxHash", "ctrLockTxId", "ctrClaimTxId", "ctrClaimAttempted", "ctrClaimSlot",
+                                 "ctrRefundAttempted", "ctrRefundSubmitted", "ctrRefundTxId", "ctrRefundSlot",
+                                 "escrowRefundTxHex", "escrowRefundTxId", "escrowClaimTxHex", "escrowClaimTxId",
+                                 "ringTxBroadcast", "afkClaimCtrLockTxId"}))
+    return true;
+  if (!left.contains("noteEscrow")) return false;
+  const Common::JsonValue none(Common::JsonValue::OBJECT);
+  const Common::JsonValue& notes = left("noteEscrow");
+  const Common::JsonValue& closed = archived.contains("noteEscrow") ? archived("noteEscrow") : none;
+  if (namesMore(notes, closed, {"fundingTxHash", "feeFundingTxHash", "fundingIntentHeight", "feeFundingIntentHeight",
+                                "ctrLockIntended", "supersededRefundTxIds"}))
+    return true;
+  if (!notes.contains("notes")) return false;
+  for (size_t i = 0; i < notes("notes").size(); ++i) {
+    const bool there = closed.contains("notes") && i < closed("notes").size();
+    if (namesMore(notes("notes")[i], there ? closed("notes")[i] : none, {"spendTxHex", "spendTxId"})) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+std::string SwapDatabase::dropLeftover(const std::string& swapId) {
+  const std::string left = swapFilePath(swapId);
+  const auto parsed = [](const std::string& path) {
+    std::ostringstream json;
+    json << std::ifstream(path, std::ios::binary).rdbuf();
+    return Common::JsonValue::fromString(json.str());
+  };
+  bool keep = true;
+  try {
+    keep = recordsMoreThan(parsed(left), parsed(archiveFilePath(swapId)));
+  } catch (const std::exception&) {
+    // What cannot be read cannot be shown to hold nothing.
+  }
+  if (!keep) {
+    std::remove(left.c_str());
+    return "";
+  }
+  unsigned number = 1;
+  std::string aside;
+  do aside = archiveFilePath(swapId) + ".leftover-" + std::to_string(number++);
+  while (std::ifstream(aside, std::ios::binary).is_open());
+  return std::rename(left.c_str(), aside.c_str()) == 0 ? aside : left;
+}
+
+std::vector<std::string> SwapDatabase::migrateTerminalSwaps() {
+  std::vector<std::string> kept;
   std::unique_lock<SwapLock> everyProcess(m_writeLock, std::defer_lock);
   try {
     everyProcess.lock();
   } catch (const SwapLockError&) {
-    return;
+    return kept;
   }
   std::lock_guard<std::mutex> lock(m_mutex);
 #ifdef _WIN32
-  if (!fs::exists(m_swapsDir)) return;
+  if (!fs::exists(m_swapsDir)) return kept;
   for (const auto& entry : fs::directory_iterator(m_swapsDir)) {
     std::string name = entry.path().filename().string();
     if (name.size() <= 5 || name.substr(name.size() - 5) != ".json") continue;
     std::string swapId = name.substr(0, name.size() - 5);
     if (fs::exists(archiveFilePath(swapId))) {
-      std::remove(swapFilePath(swapId).c_str());
+      const std::string aside = dropLeftover(swapId);
+      if (!aside.empty()) kept.push_back(aside);
       continue;
     }
     SwapStateMachine sm;
@@ -367,7 +436,7 @@ void SwapDatabase::migrateTerminalSwaps() {
   }
 #else
   DIR* dir = opendir(m_swapsDir.c_str());
-  if (!dir) return;
+  if (!dir) return kept;
   struct dirent* entry;
   while ((entry = readdir(dir)) != nullptr) {
     std::string name = entry->d_name;
@@ -376,7 +445,8 @@ void SwapDatabase::migrateTerminalSwaps() {
     std::ifstream archived(archiveFilePath(swapId), std::ios::binary);
     if (archived.is_open()) {
       archived.close();
-      std::remove(swapFilePath(swapId).c_str());
+      const std::string aside = dropLeftover(swapId);
+      if (!aside.empty()) kept.push_back(aside);
       continue;
     }
     SwapStateMachine sm;
@@ -390,6 +460,7 @@ void SwapDatabase::migrateTerminalSwaps() {
   }
   closedir(dir);
 #endif
+  return kept;
 }
 
 } // namespace XfgSwap

@@ -175,6 +175,21 @@ static void testAnActiveRecordBesideAnArchivedOneIsNeverActedOn() {
   check(database.loadRefusal("left").empty(), "nor named as refused");
   database.migrateTerminalSwaps();
   check(!std::ifstream(active).is_open(), "and the start-up pass removes it");
+
+  // One that records a payment or an intent is set aside instead.
+  SwapStateMachine paid = stale;
+  paid.params().ctrLockTxId = std::string(64, 'a');
+  // Written by hand: a note record is stored only with its notes.
+  std::string intended = stale.serialize();
+  intended.insert(intended.rfind('}'), ",\"noteEscrow\":{\"notes\":[{\"spendTxId\":\"ab\"}]}");
+  int number = 1;
+  for (const std::string& more : {paid.serialize(), intended}) {
+    std::ofstream(active) << more;
+    const std::string aside = dir + "/archive/left.json.leftover-" + std::to_string(number++);
+    check(database.migrateTerminalSwaps() == std::vector<std::string>{aside}, "it is named once: " + aside);
+    check(!std::ifstream(active).is_open() && std::ifstream(aside).is_open(), "and kept in the archive");
+  check(database.migrateTerminalSwaps().empty(), "and not named again");
+  }
 }
 
 // Every save that reports success must be in the record's version.

@@ -9,13 +9,14 @@
 |---|------|-------|------|--------|
 | 1 | A transaction without one signature set per input is refused (`checkTransactionInputs`, `check_tx_mixin`); test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 2 | `get_epoch_history` returns the newest closed epoch and starts each summary from zero; test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
-| 3 | Live swap test with the real programs: `scripts/testnet-note-swap.sh` and a `create` form of `swap_note_swapd` | Claude Sonnet 5.6 | 2026-12-29 | IN PROGRESS |
+| 3 | Live swap test with the real programs: `scripts/testnet-note-swap.sh` and a `create` form of `swap_note_swapd` | Claude Sonnet 5.6; mutations 2 and 3 Claude Opus 5.6 | 2026-12-29 | DONE |
 | 4 | `AGENTS.md`: a thread pushes its spec first and lists branches on the same directory; the two swap fee sentences say swapd pays it | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |------|--------|----------|
 | Build compiles | `cmake --build build -j4`, exit 0 | Claude Sonnet 5.6, 2026-12-29 |
 | Tests pass | `build/src/test_daemons/core_tests` 2806 of 2806; with the `Core.cpp` check off 2802, with the `Blockchain.cpp` check off 2804. `network_summary_rpc_tests` 7 of 7; with the old loop 2 fail. The zeroing alone has no failing mutation: the test passed without it | Claude Sonnet 5.6, 2026-12-29 |
+| Live test | `scripts/testnet-note-swap.sh`: PASS after 2183 s (claim, refund, crash; both nodes count 1720000, 2% of two completed swaps). Mutations: one claim replaced by bytes no node takes, the buyer never finishes, FAIL. One more 2% fee mined after the refund, replayed on the finished chain: "node 1 counted 2580000 AuntPoL fees", FAIL; with the count check off, "the seller wallet sent something other than one escrow and one fee funding per swap", FAIL. The same replay without a mutation: PASS | Claude Sonnet 5.6 and Claude Opus 5.6, 2026-12-29 |
 
 
 ---

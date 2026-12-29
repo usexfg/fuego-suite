@@ -37,6 +37,9 @@ struct SwapDaemonTestAccess {
   static bool handleCtrLocked(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleCtrLocked(sm); }
   static bool handleWaitingSpv(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handleWaitingSpv(sm); }
   static bool handlePreSigsReady(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.handlePreSigsReady(sm); }
+  static void processNoteSwap(SwapDaemon& daemon, SwapStateMachine& sm, uint32_t height) {
+    daemon.processNoteSwap(sm, height);
+  }
 };
 struct RpcServerTestAccess {
   static std::string dispatch(RpcServer& server, const std::string& request) {
@@ -735,10 +738,10 @@ static bool test_expected_peer_key_is_not_a_completed_exchange() {
   }
   params.peerSwapPubKey = zero;
   params.swapId = "peer-first-kx";
-  params.pair = SwapPair::ETH;
+  params.pair = SwapPair::BTC;
   params.role = SwapRole::BOB;
   params.xfgAmount = 1000000000;
-  params.ctrAmount = AtomicAmount("100000000000000000000");
+  params.ctrAmount = 100000;
   Crypto::SecretKey ourSecret{};
   Crypto::generate_keys(params.ourSwapPubKey, ourSecret);
 
@@ -770,7 +773,21 @@ static bool test_expected_peer_key_is_not_a_completed_exchange() {
   accepted = accepted && db.loadSwap(params.swapId, restored) &&
       restored.currentState() == SwapState::ADAPTOR_KEYS_EXCHANGED &&
       std::memcmp(&restored.params().peerSwapPubKey, &expected, sizeof(expected)) == 0;
+  // The same message for a swap on a pair closed to new ones is not taken.
+  params.swapId = "peer-first-kx-closed";
+  params.pair = SwapPair::ETH;
+  message.swapId = params.swapId;
+  message.keyExchange.pair = params.pair;
+  bool refused = db.saveSwap(SwapStateMachine(params)) && signPeerMessage(message, expected, expectedSecret);
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    refused = refused && !SwapDaemonTestAccess::handlePeerMessage(daemon, message);
+  }
   fs::remove_all(dir);
+  if (!refused) {
+    std::cout << "FAIL: a closed pair took a key exchange\n";
+    return false;
+  }
   if (!accepted) {
     std::cout << "FAIL: first signed KEY_EXCHANGE was rejected\n";
     return false;
@@ -1487,9 +1504,40 @@ static bool test_a_record_of_an_older_version_is_named_and_listed() {
   return ok;
 }
 
+// An unrecorded lock is said on every check, with what to run and by when.
+static bool test_an_unrecorded_lock_is_said_with_the_command() {
+  std::cout << "  test_an_unrecorded_lock_is_said_with_the_command... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-unrecorded-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  SwapStateMachine sm = bobAwaitingClaim("unrecorded", false);
+  sm.params().role = SwapRole::ALICE;
+  sm.params().escrowFormat = EscrowFormat::NOTE_SPLIT;
+  sm.params().noteEscrow.ctrLockIntended = true;
+  sm.params().xfgTimeoutHeight = 4321;
+  CapturingLogger logger;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("unrecorded-test-key");
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::BTC, std::make_unique<StalledClaimClient>());
+    Crypto::PublicKey maker;
+    Crypto::SecretKey secret;
+    Crypto::generate_keys(maker, secret);
+    daemon.setMakerKeys(secret, maker);
+    SwapDaemonTestAccess::processNoteSwap(daemon, sm, 100);
+    SwapDaemonTestAccess::processNoteSwap(daemon, sm, 101);
+  }
+  const bool ok = occurrences(logger.text, "record-lock unrecorded <txid of your wallet") == 2 &&
+                  logger.text.find("XFG height 4321") != std::string::npos;
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 33;
+  int pass = 0, total = 34;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1523,6 +1571,7 @@ int main() {
   if (test_ring_round1_carries_janus_filler()) ++pass;
   if (test_a_record_of_an_older_version_is_named_and_listed()) ++pass;
   if (test_a_claim_of_unknown_outcome_is_sent_again_as_public()) ++pass;
+  if (test_an_unrecorded_lock_is_said_with_the_command()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";
   return (pass == total) ? 0 : 1;

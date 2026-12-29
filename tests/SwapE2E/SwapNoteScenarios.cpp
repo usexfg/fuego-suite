@@ -2238,6 +2238,24 @@ TEST_F(SwapNoteScenario, ALockWhoseAnswerWasLostIsTakenUpByItsIdAndSentOnce) {
   EXPECT_EQ(1u, chain.lockCalls);
 }
 
+TEST_F(SwapNoteScenario, ALostLockTheSellerClaimedFirstStillPaysTheBuyer) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '9');
+  createSwap(swapId);
+  chain.loseLockAnswer = true;
+  ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 120)) << describe(swapId);
+  for (int i = 0; i < 40 && chain.claimCalls == 0; ++i) {
+    tick(bob, swapId);
+    mine(1);
+  }
+  ASSERT_EQ(1u, chain.claimCalls) << describe(swapId);
+  ASSERT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
+  EXPECT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT; }, 120))
+      << describe(swapId);
+  EXPECT_EQ(1u, chain.lockCalls);
+}
+
 TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

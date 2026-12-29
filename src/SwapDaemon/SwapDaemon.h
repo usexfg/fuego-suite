@@ -497,6 +497,7 @@ public:
   std::string noteFundedRefusal(const SwapParams& params, const SwapPayment& payment);
   std::string noteLockRefusal(SwapStateMachine& sm);
   bool lockNoteCounterChain(SwapStateMachine& sm);
+  bool settleUnrecordedLock(SwapStateMachine& sm);
   bool claimNotes(SwapStateMachine& sm);
   bool resendNoteClaim(SwapStateMachine& sm, IChainClient* client);
   void resendRevertedClaim(SwapStateMachine& sm, IChainClient* client);

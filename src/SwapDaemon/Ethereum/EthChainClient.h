@@ -65,7 +65,7 @@ public:
 
 private:
   bool lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error,
-                     const std::string& blockTag = "latest");
+                     const std::string& blockTag = "latest", bool evenIfSpent = false);
   std::string finalityError();
   bool trustedNow(uint64_t& now, std::string& error);
   bool deadlineFloor(uint64_t ticks, uint64_t& floor, std::string& error);

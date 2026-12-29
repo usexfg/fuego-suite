@@ -1206,7 +1206,7 @@ bool EthRpcClient::verifyPointLock(const std::string& contractIdHex,
                                    const std::string& expectedRecipient,
                                    const std::string& expectedPointAddress,
                                    uint64_t minDeadline,
-                                   const std::string& block_tag) {
+                                   const std::string& block_tag, bool evenIfSpent) {
   if (m_ptlcRegistry.empty()) return false;
 
   std::string calldata = EthAbi::encodeGetContract(contractIdHex);
@@ -1216,7 +1216,7 @@ bool EthRpcClient::verifyPointLock(const std::string& contractIdHex,
   EthAbi::PointContractInfo info;
   if (!EthAbi::decodeGetContractPoint(result, info)) return false;
   if (info.amount < expectedWei) return false;
-  if (info.claimed || info.refunded) return false;
+  if (!evenIfSpent && (info.claimed || info.refunded)) return false;
   // AUDIT 6.1: reject a lock whose on-chain timeout is too soon.
   if (minDeadline != 0 && info.deadline < minDeadline) return false;
 

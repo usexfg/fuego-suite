@@ -538,6 +538,22 @@ static void testLostLockAnswer() {
   node.set([](Chain& chain) { --chain.latest.deadline; });
   check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "an earlier deadline is not this lock");
 
+  // The seller can claim before the buyer's daemon looks again.
+  params.ctrLockTxId = id;
+  for (const bool refunded : {false, true}) {
+    openLock(node, params.ctrDeadline);
+    node.set([refunded](Chain& chain) {
+      chain.latest.claimed = !refunded;
+      chain.latest.refunded = refunded;
+    });
+    check(alice->findLock(params, found) == IChainClient::LockSearch::FOUND && found == id,
+          refunded ? "a refunded lock is still found" : "a claimed lock is still found");
+    check(alice->matchOwnLock(params).success, "and taken up");
+    check(!alice->verifyLock(params).success, "though it is no lock to claim");
+  }
+  params.ctrLockTxId.clear();
+  openLock(node, params.ctrDeadline);
+
   node.set([](Chain& chain) { chain.latest.present = chain.finalized.present = false; });
   check(alice->findLock(params, found) == IChainClient::LockSearch::ABSENT, "no lock and nothing waiting");
   node.set([](Chain& chain) { chain.pendingNonce = 8; });

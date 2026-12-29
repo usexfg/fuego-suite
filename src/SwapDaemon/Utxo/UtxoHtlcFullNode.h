@@ -52,6 +52,10 @@ public:
   // Raises an unconfirmed point-lock claim's fee the way the chain's nodes
   // allow (UtxoFeeBump): the next pre-signed rung, or a child paying for it.
   ChainClientResult bumpClaim(const SwapParams& params);
+  // A point lock whose answer was lost: looked for among the wallet's sends,
+  // and rebuilt from the one named by params.ctrLockTxId.
+  bool findPointLock(const SwapParams& params, std::string& reference);
+  ChainClientResult recoverPointLock(const SwapParams& params);
 
 private:
   bool findPriorLockSend(const std::vector<uint8_t>& lockScriptPubKey, uint64_t amount, std::string& txid);
@@ -63,6 +67,9 @@ private:
   // Taproot point locks (UtxoPointLockFullNode.cpp).
   ChainClientResult lockPoint(const SwapParams& params);
   ChainClientResult verifyPointLock(const SwapParams& params);
+  ChainClientResult offerClaims(const SwapParams& params, PointLockState state, const std::vector<uint8_t>& bobKey,
+                                const Bip340::Point& adaptorPoint, uint64_t amount, const std::string& txid,
+                                uint32_t vout);
   ChainClientResult claimPoint(const SwapParams& params);
   ChainClientResult refundPoint(const SwapParams& params);
   std::string pointClaimDeadline(const SwapParams& params);

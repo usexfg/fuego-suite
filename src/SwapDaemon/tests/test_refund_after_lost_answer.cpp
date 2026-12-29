@@ -470,7 +470,8 @@ static std::unique_ptr<Backend> backendFor(SwapPair pair) {
 int main() {
   unsigned open = 0;
   for (const auto& descriptor : SWAP_PAIR_CATALOG) {
-    if (!isExecutableSwapPair(descriptor.id)) continue;
+    // Ethereum is closed to new swaps only: one saved on it still refunds.
+    if (!isExecutableSwapPair(descriptor.id) && descriptor.pair != SwapPair::ETH) continue;
     ++open;
     const std::string name = descriptor.symbol;
     const std::unique_ptr<Backend> backend = backendFor(descriptor.pair);

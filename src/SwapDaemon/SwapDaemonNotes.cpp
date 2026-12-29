@@ -843,23 +843,31 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   return "";
 }
 
+// A lock that may have been sent: taken up if the chain shows it, whether or not
+// the seller has spent it since. Otherwise the buyer is told what to run.
+bool SwapDaemon::settleUnrecordedLock(SwapStateMachine& sm) {
+  SwapParams& params = sm.params();
+  IChainClient* client = m_chainRegistry.getClient(params.pair);
+  std::string reference;
+  if (client && client->findLock(counterChainTerms(params), reference) == IChainClient::LockSearch::FOUND) {
+    const std::string refused = takeOwnLock(sm, *client, reference);
+    if (refused.empty()) return true;
+    m_logger(ERROR) << "Swap " << params.swapId << ": " << refused;
+  }
+  m_logger(ERROR) << "Swap " << params.swapId << ": a counterparty lock may have been sent and is not recorded. "
+                  << "If the chain shows it, run: record-lock " << params.swapId << " "
+                  << (reference.empty() ? std::string("<txid of your wallet's payment to the lock>") : reference)
+                  << " ; only if nothing was sent, run: clear-payment-intent " << params.swapId
+                  << " ; settle this before XFG height " << params.xfgTimeoutHeight
+                  << ", when the seller can take the XFG back";
+  return false;
+}
+
 bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
-  if (record.ctrLockIntended) {
-    // An EVM lock's id follows from the terms, so a lock that was mined is taken up.
-    IChainClient* client = isEvmPair(params.pair) ? m_chainRegistry.getClient(params.pair) : nullptr;
-    std::string reference;
-    if (client && client->findLock(counterChainTerms(params), reference) == IChainClient::LockSearch::FOUND) {
-      const std::string refused = takeOwnLock(sm, *client, reference);
-      if (refused.empty()) return true;
-      m_logger(ERROR) << "Swap " << params.swapId << ": " << refused;
-      return false;
-    }
-    m_logger(ERROR) << "Swap " << params.swapId << ": a counterparty lock was being sent when the daemon stopped. "
-                    << "Check that chain; if nothing was sent, run clear-payment-intent";
-    return false;
-  }
+  // settleUnrecordedLock has already had its turn with it on this check.
+  if (record.ctrLockIntended) return false;
   const std::string refusal = noteLockRefusal(sm);
   if (!refusal.empty()) {
     RingMember locked;
@@ -1145,6 +1153,9 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     return false;
   }
   const bool funder = params.role == SwapRole::BOB;
+  if (!funder && record.ctrLockIntended && params.ctrLockTxId.empty() && !sm.isTerminal() &&
+      settleUnrecordedLock(sm))
+    return true;
   if (funder && noteRefundSettled(params)) {
     record.cooperativeRefundSettled = record.cooperativeRefundRequested;
     if (sm.transition(SwapState::ADAPTOR_REFUNDED, height)) return m_db.saveSwap(sm);
@@ -1313,6 +1324,11 @@ std::string SwapDaemon::takeOwnLock(SwapStateMachine& sm, IChainClient& client, 
   const ChainClientResult match = client.matchOwnLock(terms);
   if (!match.success) return "not this swap's lock: " + match.error;
   params.ctrLockTxId = reference;
+  // What the chain's client rebuilt of the lock, for the seller's notice.
+  if (!match.chainState.empty()) {
+    params.chainState = match.chainState;
+    params.ctrLockVout = match.outputIndex;
+  }
   if (!sm.transition(SwapState::ADAPTOR_CTR_LOCKED) || !m_db.saveSwap(sm)) return "the record could not be saved";
   announceCounterpartyLock(params);
   return "";

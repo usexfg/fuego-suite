@@ -21,6 +21,7 @@
 #include "Common/StringTools.h"
 #include "../SwapHashLock.h"
 #include "../SwapPtlcLock.h"
+#include "../Utxo/UtxoPointLockSwap.h"
 #include "../Crypto/Secp256k1Signer.h"
 
 #include <array>
@@ -97,6 +98,17 @@ ChainClientResult LtcChainClient::lock(const SwapParams& params) {
   if (m_fullNode) return m_fullNode->lock(params);
   if (m_spvHtlc) return m_spvHtlc->lock(params);
   return ChainClientResult::fail("LTC lock: no RPC or SPV client available");
+}
+
+IChainClient::LockSearch LtcChainClient::findLock(const SwapParams& params, std::string& reference) {
+  // Only a payment the wallet shows is certain; nothing here proves none was sent.
+  return m_fullNode && isPointLockSwap(params) && m_fullNode->findPointLock(params, reference) ? LockSearch::FOUND
+                                                                                           : LockSearch::UNKNOWN;
+}
+
+ChainClientResult LtcChainClient::matchOwnLock(const SwapParams& params) {
+  if (m_fullNode && isPointLockSwap(params)) return m_fullNode->recoverPointLock(params);
+  return IChainClient::matchOwnLock(params);
 }
 
 ChainClientResult LtcChainClient::verifyLock(const SwapParams& params) {

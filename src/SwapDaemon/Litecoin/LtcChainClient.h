@@ -31,6 +31,8 @@ public:
   LockRefund lockRefunded(const SwapParams& params) override;
   ChainClientResult bumpClaim(const SwapParams& params) override;
   bool supportsPtlc() const override { return true; }
+  LockSearch findLock(const SwapParams& params, std::string& reference) override;
+  ChainClientResult matchOwnLock(const SwapParams& params) override;
   // Taproot point locks (UtxoPointLock) over the full node or, for Bob, SPV.
   bool supportsPurePtlc() const override;
 

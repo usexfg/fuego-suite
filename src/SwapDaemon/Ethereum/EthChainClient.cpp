@@ -165,7 +165,7 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
 // True when the lock is open on chain with exactly the agreed amount,
 // recipient and point and a deadline no earlier than minDeadline.
 bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadline, std::string& error,
-                                  const std::string& blockTag) {
+                                  const std::string& blockTag, bool evenIfSpent) {
   if (!ptlcNegotiated(params)) {
     error = m_chainName + HASH_LOCK_REFUSAL;
     return false;
@@ -182,7 +182,7 @@ bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadlin
   const std::string expectedPointAddress =
       EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
   if (m_rpc->verifyPointLock(params.ctrLockTxId, params.ctrAmount, params.ctrAddress,
-                             expectedPointAddress, minDeadline, blockTag))
+                             expectedPointAddress, minDeadline, blockTag, evenIfSpent))
     return true;
   error = "lock not verified at the " + blockTag + " block (amount/recipient/point/deadline)";
   return false;
@@ -211,10 +211,10 @@ IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, std:
       m_address, params.ctrAddress, params.ctrAmount,
       EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size()), params.ctrDeadline);
   std::string unused;
-  if (lockOpenUntil(terms, params.ctrDeadline, unused)) {
-    reference = terms.ctrLockTxId;
-    return LockSearch::FOUND;
-  }
+  // The id is the caller's to show even when the lock is not seen.
+  reference = terms.ctrLockTxId;
+  // A lock the seller has claimed, or that was refunded, was still sent.
+  if (lockOpenUntil(terms, params.ctrDeadline, unused, LATEST, true)) return LockSearch::FOUND;
   // Waiting transactions are counted first: one mined meanwhile is then seen.
   uint64_t waiting = 0;
   bool atLatest = true;
@@ -228,7 +228,7 @@ IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, std:
 
 ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {
   std::string error;
-  if (!lockOpenUntil(params, params.ctrDeadline, error))
+  if (!lockOpenUntil(params, params.ctrDeadline, error, LATEST, true))
     return ChainClientResult::fail(m_chainName + " " + error);
   return ChainClientResult::ok(params.ctrLockTxId);
 }

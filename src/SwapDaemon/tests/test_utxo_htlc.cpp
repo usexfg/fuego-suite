@@ -14,6 +14,11 @@
 
 #include "SwapDaemon/Utxo/UtxoFullNode.h"
 #include "SwapDaemon/Utxo/UtxoHtlc.h"
+#include "SwapDaemon/Utxo/UtxoPointLock.h"
+#include "SwapDaemon/Bitcoin/BtcChainClient.h"
+#include "SwapDaemon/Bitcoin/BtcRpcClient.h"
+#include <HTTP/httplib.h>
+#include <thread>
 
 #include <secp256k1.h>
 
@@ -355,6 +360,7 @@ struct FakeNode {
   bool walletLoaded = true;
   bool privateKeys = true;
   std::string walletTxJson;
+  std::string walletListJson = "[]";
   std::vector<std::string> calls;
 
   static std::string blockHash(uint64_t height, char fork) {
@@ -410,6 +416,8 @@ struct FakeNode {
           return false;
         }
         json = std::string("{\"private_keys_enabled\":") + (privateKeys ? "true" : "false") + "}";
+      } else if (method == "listtransactions") {
+        json = walletListJson;
       } else if (method == "gettransaction") {
         json = walletTxJson;
       } else {
@@ -550,6 +558,75 @@ static void testNodeHealth() {
   check(!checkNodeHealth(node.rpc(), "regtest").ready, "watch-only wallet not ready");
 }
 
+// The answer to the buyer's lock was lost: all that is left is the wallet's own
+// payment, which the seller may since have spent.
+static void testPointLockIsTakenUpFromTheWalletsPayment() {
+  Fixture f;
+  FakeNode node;
+  node.growTo(103, 'a');
+
+  httplib::Server server;
+  server.Post("/", [&node](const httplib::Request& request, httplib::Response& response) {
+    const Common::JsonValue call = Common::JsonValue::fromString(request.body);
+    Common::JsonValue result;
+    std::string error;
+    const bool ok = node.rpc()(call("method").getString(), call("params").toString(), result, error);
+    response.set_content(ok ? "{\"result\":" + result.toString() + "}"
+                            : "{\"error\":{\"message\":\"" + error + "\"}}", "application/json");
+  });
+  const int port = server.bind_to_any_port("127.0.0.1");
+  std::thread serving([&server] { server.listen_after_bind(); });
+
+  std::vector<uint8_t> pointKey;
+  compressedPublicKey(filledKey(0x44), pointKey);
+  SwapParams params;
+  params.swapId = "lost";
+  params.pair = SwapPair::BTC;
+  params.role = SwapRole::ALICE;
+  params.lockType = SwapLockType::PTLC;
+  params.ctrPubKey = encodeHex(f.bobPub);
+  params.secpPubHex = encodeHex(pointKey);
+  params.ctrDeadline = 500;
+  params.ctrAmount = LOCK_VALUE;
+
+  PointLockTerms terms;
+  std::copy(f.alicePub.begin() + 1, f.alicePub.end(), terms.aliceKey.begin());
+  std::copy(f.bobPub.begin() + 1, f.bobPub.end(), terms.bobKey.begin());
+  terms.timeoutBlock = 500;
+  std::vector<uint8_t> script;
+  check(pointLockScriptPubKey(terms, script) && script.size() == 34, "the point lock's script");
+  std::vector<uint8_t> value;
+  for (int i = 0; i < 8; ++i) value.push_back(static_cast<uint8_t>(static_cast<uint64_t>(LOCK_VALUE) >> (8 * i)));
+  const std::string payment = "02000000" "01" + std::string(64, '0') + "00000000" "00" "ffffffff" "01" +
+                              encodeHex(value) + "22" + encodeHex(script) + "00000000";
+  node.walletTxJson = "{\"hex\":\"" + payment + "\"}";
+
+  {
+    BtcChainClient client(std::make_unique<BtcRpcClient>("127.0.0.1", static_cast<uint16_t>(port), "u", "p"),
+                          "KwntMbt59tTsj8xqpqYqRRWufyjGunvhSyeMo3NTYpFYzZbXJ5Hp", UtxoNetwork::MAINNET);
+    std::string reference;
+    check(client.findLock(params, reference) == IChainClient::LockSearch::UNKNOWN,
+          "a wallet that shows no payment proves nothing");
+    node.walletListJson = "[{\"category\":\"send\",\"amount\":-0.01234567,\"txid\":\"" +
+                          std::string(LOCK_TXID) + "\"}]";
+    check(client.findLock(params, reference) == IChainClient::LockSearch::FOUND && reference == LOCK_TXID,
+          "the payment is found among the wallet's sends");
+
+    params.ctrLockTxId = LOCK_TXID;
+    node.calls.clear();
+    const ChainClientResult taken = client.matchOwnLock(params);
+    check(taken.success && !taken.chainState.empty() && taken.outputIndex == 0,
+          "the lock is rebuilt from it although its output is already spent");
+    check(std::count(node.calls.begin(), node.calls.end(), "sendtoaddress") == 0, "and nothing is paid again");
+
+    SwapParams other = params;
+    other.ctrAmount = LOCK_VALUE + 1;
+    check(!client.matchOwnLock(other).success, "a payment of another amount is not the lock");
+  }
+  server.stop();
+  serving.join();
+}
+
 int main() {
   testScriptLayout();
   testSpendTransactions();
@@ -557,6 +634,7 @@ int main() {
   testPreimageExtraction();
   testPreimageExtractionIgnoresTheSelectorEncoding();
   testAmountsAndKeys();
+  testPointLockIsTakenUpFromTheWalletsPayment();
   testSpendTracker();
   testLockVerification();
   testWalletOutputIndex();

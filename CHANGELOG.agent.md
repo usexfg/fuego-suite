@@ -79,6 +79,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | R9 | Opening guide: sequencer outages and the L1 data fee on rollups | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | R5b | End-to-end test follows item 5: a noted claim is sent again inside the XFG height margin | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | R10 | Owner decision 2026-12-29: Ethereum is closed for new swaps until the live test on Sepolia passes (ETH ACTIVE to GATED); saved swaps carry on; test-only opening hook | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| R10b | A lock whose answer was lost is taken up even when claimed or refunded (EVM); BTC and LTC find the wallet's payment and rebuild the claim offers; the daemon names the command and XFG height; closed-ETH fallout in two tests | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 
 ## FCI guardian findings on the beef change
 

@@ -9556,3 +9556,11 @@ Start date: 2026-12-24
 | Build compiles | PASS, full build | Claude Opus 5.6 2026-12-29 |
 | Tests pass | PASS, `heat_e2e_tests`, `core_tests`, `swap_note_kill_tests` | Claude Opus 5.6 2026-12-29 |
 | All tasks done | PASS | Claude Opus 5.6 2026-12-29 |
+
+## Swap guard: one database, several processes
+
+**Started**: 2026-12-29
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | The swap database changes only under <dataDir>/db.lock, shared by processes (SwapLock: flock, LockFileEx); tests with two processes, a killed holder and lock order | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

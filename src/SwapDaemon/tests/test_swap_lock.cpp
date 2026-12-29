@@ -1,0 +1,164 @@
+// The swap database and its locks are shared between processes.
+#include "SwapDaemon/SwapDatabase.h"
+#include "SwapDaemon/SwapLock.h"
+
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+using namespace XfgSwap;
+using std::chrono::milliseconds;
+
+static int failures = 0;
+static int checks = 0;
+
+static void check(bool ok, const std::string& what) {
+  ++checks;
+  if (ok) return;
+  ++failures;
+  std::cout << "FAIL: " << what << std::endl;
+}
+
+static std::string freshDirectory() {
+  char name[] = "/tmp/xfg-swap-lock-XXXXXX";
+  if (!::mkdtemp(name)) std::exit(2);
+  return name;
+}
+
+static SwapStateMachine record(const std::string& id) {
+  SwapParams params{};
+  params.swapId = id;
+  params.pair = SwapPair::BTC;
+  return SwapStateMachine(params);
+}
+
+static bool refuses(SwapLock& lock) {
+  try {
+    lock.lock();
+  } catch (const SwapLockError&) {
+    return true;
+  }
+  lock.unlock();
+  return false;
+}
+
+static void testTwoObjectsExcludeAndAKilledHolderLetsGo() {
+  const std::string dir = freshDirectory();
+  const std::string path = dir + "/swap.guard";
+  SwapLock first(LockRank::SWAP, path), second(LockRank::SWAP, path);
+  second.setPatience(milliseconds(200));
+  first.lock();
+  first.lock();
+  first.unlock();
+  bool refused = false;
+  std::thread([&] { refused = refuses(second); }).join();
+  check(refused, "a second object waits while the first holds any level");
+  first.unlock();
+  check(!refuses(second), "and gets it after the last");
+
+  struct stat info {};
+  check(::stat(path.c_str(), &info) == 0 && (info.st_mode & 0777) == 0600, "the lock file is private and stays");
+
+  int told[2];
+  check(::pipe(told) == 0, "pipe");
+  const pid_t child = ::fork();
+  if (child == 0) {
+    FileLock held(path);
+    held.lock(milliseconds(1000));
+    (void)!::write(told[1], "x", 1);
+    for (;;) ::pause();
+  }
+  char byte = 0;
+  check(::read(told[0], &byte, 1) == 1, "the other process has it");
+  check(refuses(second), "another process is excluded");
+  ::kill(child, SIGKILL);
+  ::waitpid(child, nullptr, 0);
+  check(!refuses(second), "a killed holder lets go");
+
+  SwapLock nowhere(LockRank::SWAP, dir + "/missing/swap.guard");
+  check(refuses(nowhere), "a lock that cannot be taken is refused");
+}
+
+static void testTheOrderIsKept() {
+  const std::string dir = freshDirectory();
+  SwapLock sale(LockRank::SALE, dir + "/sale.guard"), swap(LockRank::SWAP, dir + "/swap.guard");
+  SwapLock send(LockRank::SEND), database(LockRank::DATABASE, dir + "/db.lock");
+  {
+    std::lock_guard<SwapLock> a(sale), b(swap), c(send), d(database), again(swap);
+  }
+  SwapLock* const order[] = {&sale, &swap, &send, &database};
+  for (int later = 1; later < 4; ++later) {
+    for (int earlier = 0; earlier < later; ++earlier) {
+      std::lock_guard<SwapLock> held(*order[later]);
+      bool thrown = false;
+      try {
+        order[earlier]->lock();
+        order[earlier]->unlock();
+      } catch (const std::logic_error&) {
+        thrown = true;
+      }
+      check(thrown, "lock " + std::to_string(earlier) + " is not taken after lock " + std::to_string(later));
+    }
+  }
+}
+
+static void testTheDatabaseWaitsForAnotherProcess() {
+  const std::string dir = freshDirectory();
+  SwapDatabase database(dir);
+  database.setLockPatience(milliseconds(200));
+  SwapStateMachine sm = record("held");
+  check(database.saveSwap(sm), "a record is saved");
+  const uint64_t version = sm.recordVersion();
+  {
+    FileLock elsewhere(dir + "/db.lock");
+    elsewhere.lock(milliseconds(1000));
+    check(!database.saveSwap(sm), "no save while another holds the database");
+    check(!database.updateSwap("held", [](SwapStateMachine&) { return true; }), "nor an update");
+    check(!database.deleteSwap("held"), "nor a delete");
+    SwapStateMachine read;
+    check(database.loadSwap("held", read) && read.recordVersion() == version, "reading needs no lock");
+  }
+  check(database.saveSwap(sm), "and saved once it is free");
+}
+
+// Every save that reports success must be in the record's version.
+static void testTwoProcessesLoseNoSave() {
+  const std::string dir = freshDirectory();
+  {
+    SwapDatabase database(dir);
+    SwapStateMachine sm = record("shared");
+    check(database.saveSwap(sm), "the shared record is saved");
+  }
+  constexpr int SAVES_EACH = 200;
+  const auto save = [&dir] {
+    SwapDatabase database(dir);
+    for (int saved = 0; saved < SAVES_EACH;)
+      if (database.updateSwap("shared", [](SwapStateMachine&) { return true; })) ++saved;
+  };
+  const pid_t child = ::fork();
+  if (child == 0) {
+    save();
+    std::_Exit(0);
+  }
+  save();
+  ::waitpid(child, nullptr, 0);
+  SwapDatabase database(dir);
+  SwapStateMachine sm;
+  check(database.loadSwap("shared", sm) && sm.recordVersion() == 1 + 2 * SAVES_EACH,
+        "no save is lost: version " + std::to_string(sm.recordVersion()));
+}
+
+int main() {
+  testTwoObjectsExcludeAndAKilledHolderLetsGo();
+  testTheOrderIsKept();
+  testTheDatabaseWaitsForAnotherProcess();
+  testTwoProcessesLoseNoSave();
+  std::cout << checks << " checks, " << failures << " failures" << std::endl;
+  return failures == 0 ? 0 : 1;
+}

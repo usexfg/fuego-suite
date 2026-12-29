@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "SwapLock.h"
 #include "SwapStateMachine.h"
 #include <string>
 #include <vector>
@@ -29,6 +30,9 @@ namespace XfgSwap {
 // user-command access to the same swap files. Atomic rename alone is
 // not sufficient: a concurrent load+save pair from two threads can
 // lose updates (stale copy overwriting a newer state).
+//
+// Every change also holds <dataDir>/db.lock, so that the version check, the
+// write, the rename and the archive clean-up are one step for every process.
 class SwapDatabase {
 public:
   explicit SwapDatabase(const std::string& dataDir);
@@ -53,6 +57,8 @@ public:
   // can clobber the update. Returns false on load/mutate/save failure.
   bool updateSwap(const std::string& swapId,
                   const std::function<bool(SwapStateMachine&)>& fn);
+
+  void setLockPatience(std::chrono::milliseconds patience) { m_writeLock.setPatience(patience); }
 
   // Get the data directory path.
   const std::string& dataDir() const;
@@ -84,6 +90,7 @@ private:
   std::string m_archiveDir;
   std::string m_encKey;
   mutable std::mutex m_mutex;
+  SwapLock m_writeLock;
 };
 
 } // namespace XfgSwap

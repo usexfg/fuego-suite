@@ -249,6 +249,7 @@ add_library(SwapDaemonLib STATIC
     SwapDaemon/SwapSecretEncryption.cpp
     SwapDaemon/SwapKeystore.cpp
     SwapDaemon/SwapDatabase.cpp
+    SwapDaemon/SwapLock.cpp
     SwapDaemon/AdaptorSwap.cpp
     SwapDaemon/SwapDaemon.cpp
     SwapDaemon/SwapTimelock.cpp
@@ -621,6 +622,11 @@ target_link_libraries(test_refund_after_lost_answer PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto secp256k1)
 target_compile_definitions(test_refund_after_lost_answer PRIVATE
     FUEGO_EVM_ARTIFACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/SwapDaemon/Ethereum")
+
+if(NOT WIN32)
+  add_executable(test_swap_lock SwapDaemon/tests/test_swap_lock.cpp)
+  target_link_libraries(test_swap_lock PRIVATE SwapDaemonLib Common Crypto)
+endif()
 
 add_executable(test_payment_search
     SwapDaemon/tests/test_payment_search.cpp)
@@ -1352,6 +1358,7 @@ set(_TEST_DAEMON_TARGETS
     test_evm_claim_deadline
     test_refund_after_lost_answer
     test_payment_search
+    test_swap_lock
     test_cross_dleq
     test_cross_dleq_inhouse
     test_bip340_adaptor

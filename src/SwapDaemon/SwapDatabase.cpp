@@ -42,7 +42,8 @@ namespace XfgSwap {
 SwapDatabase::SwapDatabase(const std::string& dataDir)
   : m_dataDir(dataDir)
   , m_swapsDir(dataDir + "/swaps")
-  , m_archiveDir(dataDir + "/archive") {
+  , m_archiveDir(dataDir + "/archive")
+  , m_writeLock(LockRank::DATABASE, dataDir + "/db.lock") {
   ensureDirectory();
 }
 
@@ -229,8 +230,13 @@ bool SwapDatabase::loadSwapLocked(const std::string& swapId, SwapStateMachine& s
 }
 
 bool SwapDatabase::saveSwap(const SwapStateMachine& sm) {
-  std::lock_guard<std::mutex> lock(m_mutex);
-  return saveSwapLocked(sm);
+  try {
+    std::lock_guard<SwapLock> everyProcess(m_writeLock);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return saveSwapLocked(sm);
+  } catch (const SwapLockError&) {
+    return false;
+  }
 }
 
 bool SwapDatabase::loadSwap(const std::string& swapId, SwapStateMachine& sm) {
@@ -257,11 +263,16 @@ std::string SwapDatabase::loadRefusal(const std::string& swapId) {
 
 bool SwapDatabase::updateSwap(const std::string& swapId,
                               const std::function<bool(SwapStateMachine&)>& fn) {
-  std::lock_guard<std::mutex> lock(m_mutex);
-  SwapStateMachine sm;
-  if (!loadSwapLocked(swapId, sm)) return false;
-  if (!fn(sm)) return false;
-  return saveSwapLocked(sm);
+  try {
+    std::lock_guard<SwapLock> everyProcess(m_writeLock);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    SwapStateMachine sm;
+    if (!loadSwapLocked(swapId, sm)) return false;
+    if (!fn(sm)) return false;
+    return saveSwapLocked(sm);
+  } catch (const SwapLockError&) {
+    return false;
+  }
 }
 
 std::vector<std::string> SwapDatabase::listSwaps() {
@@ -304,9 +315,14 @@ std::vector<std::string> SwapDatabase::listSwaps() {
 
 bool SwapDatabase::deleteSwap(const std::string& swapId) {
   if (!isValidSwapId(swapId)) return false;
-  std::lock_guard<std::mutex> lock(m_mutex);
-  std::string path = swapFilePath(swapId);
-  return std::remove(path.c_str()) == 0;
+  try {
+    std::lock_guard<SwapLock> everyProcess(m_writeLock);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::string path = swapFilePath(swapId);
+    return std::remove(path.c_str()) == 0;
+  } catch (const SwapLockError&) {
+    return false;
+  }
 }
 
 const std::string& SwapDatabase::dataDir() const {
@@ -318,6 +334,12 @@ void SwapDatabase::setEncryptionKey(const std::string& key) {
 }
 
 void SwapDatabase::migrateTerminalSwaps() {
+  std::unique_lock<SwapLock> everyProcess(m_writeLock, std::defer_lock);
+  try {
+    everyProcess.lock();
+  } catch (const SwapLockError&) {
+    return;
+  }
   std::lock_guard<std::mutex> lock(m_mutex);
 #ifdef _WIN32
   if (!fs::exists(m_swapsDir)) return;

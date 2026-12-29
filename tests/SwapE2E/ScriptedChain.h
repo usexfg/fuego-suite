@@ -22,6 +22,7 @@ namespace {
 using namespace XfgSwap;
 
 const uint64_t kCounterHeight = 1000;
+const AtomicAmount kCounterAmount = 500000000;
 
 struct ScriptedChain {
   struct Lock {

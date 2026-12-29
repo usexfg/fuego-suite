@@ -24,6 +24,7 @@
 #include "crypto/crypto.h"
 #include <cstring>
 #include <HTTP/httplib.h>
+#include <openssl/crypto.h>
 #include <sstream>
 #include <mutex>
 #include <stdexcept>
@@ -34,6 +35,12 @@
 namespace XfgSwap {
 
 namespace {
+
+// The time taken does not depend on where a wrong token of the right length differs.
+bool matchesControlToken(const std::string& candidate, const std::string& token) {
+  return candidate.size() == token.size() &&
+         CRYPTO_memcmp(candidate.data(), token.data(), token.size()) == 0;
+}
 
 // Refuses a second listener on the port that holds the control token, and lets a
 // restarted daemon take the port back.
@@ -257,13 +264,13 @@ void RpcServer::stop() {
 bool RpcServer::authorize(const httplib::Request& req) const {
   if (m_controlToken.empty()) return false;
   auto it = req.headers.find("X-Swap-Token");
-  if (it != req.headers.end() && it->second == m_controlToken) return true;
+  if (it != req.headers.end() && matchesControlToken(it->second, m_controlToken)) return true;
   auto auth = req.headers.find("Authorization");
   if (auth != req.headers.end()) {
     const std::string& v = auth->second;
     const std::string bearer = "Bearer ";
     if (v.size() > bearer.size() && v.compare(0, bearer.size(), bearer) == 0 &&
-        v.substr(bearer.size()) == m_controlToken) {
+        matchesControlToken(v.substr(bearer.size()), m_controlToken)) {
       return true;
     }
   }

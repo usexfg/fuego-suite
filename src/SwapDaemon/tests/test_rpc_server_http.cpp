@@ -121,6 +121,14 @@ static void checkAccessControl(uint16_t port) {
   const auto wrong = postListSwaps(port, tokenHeaders(std::string(64, 'b')));
   check(wrong && wrong->status == 401, "a wrong token gets 401");
 
+  for (const std::string& near : {kToken.substr(1), kToken + 'a', std::string(63, 'a') + 'b'}) {
+    const auto nearMiss = postListSwaps(port, tokenHeaders(near));
+    check(nearMiss && nearMiss->status == 401, "a token of " + std::to_string(near.size()) +
+                                             " characters close to the right one gets 401");
+  }
+  check(reachedDispatch(postListSwaps(port, {{"Authorization", "Bearer " + kToken}})),
+        "the token as a bearer token is accepted");
+
   httplib::Headers foreign = tokenHeaders();
   foreign.emplace("Origin", "http://example.com");
   const auto refused = postListSwaps(port, foreign);

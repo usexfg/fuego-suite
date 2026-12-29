@@ -9488,6 +9488,7 @@ Start date: 2026-12-24
 | 1 | One copy of cpp-httplib, v0.73.0 (commit ed77289b, `httplib.h` sha256 e319edbd...), unmodified, in `src/HTTP/`; `external/httplib/` and its include paths removed; the unused local `Server::connections_count()` patch goes with the old copy; macOS links CFNetwork, CoreFoundation and Security | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 2 | Swap daemon server: 1 MiB request body limit (`RpcServer::MAX_REQUEST_BYTES`); one listener per port (`SO_EXCLUSIVEADDRUSE` on Windows, `SO_REUSEADDR` elsewhere); `test_rpc_server_http` over a real socket; mutations caught: no body limit, default socket options, no address reuse | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 3 | CoinGecko, DefiLlama and Pyth feeds stop an answer over `maxResponseBytes` while it arrives and report it with the existing reason; `test_price_feed_body_limit`; mutation caught in each feed: client limit removed | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 4 | Guardian review: the control token is compared in constant time (`CRYPTO_memcmp`); near-miss tokens and the bearer form tested | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|

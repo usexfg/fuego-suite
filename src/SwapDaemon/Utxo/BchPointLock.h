@@ -14,7 +14,9 @@
 // BCH P2SH point lock (CROSS_CURVE_PLAN X7).
 //
 // Redeem script, the HTLC script's IF/ELSE skeleton with a point check in
-// place of the hash check:
+// place of the hash check, after T_secp so that one output can serve only the
+// swap that chose T:
+//   <T> OP_DROP
 //   OP_IF <A> OP_CHECKSIGVERIFY <B> OP_CHECKSIG
 //   OP_ELSE <timeoutBlock> OP_CHECKLOCKTIMEVERIFY OP_DROP <A> OP_CHECKSIG OP_ENDIF
 // A is Alice (locker), B is Bob (claimer), both 33-byte compressed keys. The
@@ -43,6 +45,7 @@ struct BchPointLockTerms {
   BchSchnorr::Point aliceKey{};
   BchSchnorr::Point bobKey{};
   uint32_t timeoutBlock = 0;
+  BchSchnorr::Point adaptorPoint{};
 };
 
 // One pre-signed claim at one fee; see PointLockClaimOffer's comment in
@@ -80,6 +83,7 @@ uint64_t bchPointLockSpendVirtualSize(bool claimPath);
 std::vector<BchSchnorr::Signature> bchPointLockSpendSignatures(const std::vector<uint8_t>& rawTx,
                                                               const UtxoOutpoint& lock);
 
+// As in UtxoPointLock.h, the encoding leaves T out for the reader to set.
 bool isBchPointLockState(const std::string& chainState);
 std::string encodeBchPointLockState(const BchPointLockState& state);
 bool decodeBchPointLockState(const std::string& chainState, BchPointLockState& state);

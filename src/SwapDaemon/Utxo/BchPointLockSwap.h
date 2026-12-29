@@ -25,6 +25,8 @@
 
 namespace XfgSwap {
 
+bool recordedBchPointLock(const SwapParams& params, BchPointLockState& state);
+
 // Alice: terms and Bob's compressed claim key for a new lock.
 bool bchLockerTerms(const SwapParams& params, const std::vector<uint8_t>& aliceKey, BchPointLockTerms& terms,
                     std::vector<uint8_t>& bobKey, std::string& error);

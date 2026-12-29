@@ -154,6 +154,9 @@ void testUtxoLock(SwapPair pair, const std::string& wif) {
   decodeHex(params.ctrPubKey, sellerKey);
   std::copy(buyerKey.begin() + 1, buyerKey.end(), terms.aliceKey.begin());
   std::copy(sellerKey.begin() + 1, sellerKey.end(), terms.bobKey.begin());
+  std::vector<uint8_t> swapPoint;
+  decodeHex(params.secpPubHex, swapPoint);
+  std::copy(swapPoint.begin(), swapPoint.end(), terms.adaptorPoint.begin());
   terms.timeoutBlock = TIMEOUT;
   check(pointLockScriptPubKey(terms, wallet.lockScript), name + ": the lock script can be built");
 
@@ -181,6 +184,10 @@ void testUtxoLock(SwapPair pair, const std::string& wif) {
   SwapParams other = params;
   other.ctrTimeoutBlock += 1;
   check(client->findLock(other, lock) != IChainClient::LockSearch::FOUND, name + ": a lock of other terms is not taken");
+  other = params;
+  other.secpPubHex = compressedKeyHex(0x44);
+  check(client->findLock(other, lock) != IChainClient::LockSearch::FOUND,
+        name + ": another swap with the same parties, amount and timeout does not take this lock for its own");
   wallet.readable = false;
   check(client->findLock(params, lock) == IChainClient::LockSearch::UNKNOWN, name + ": no verdict without the wallet");
 }

@@ -145,7 +145,10 @@ std::vector<uint8_t> spendTransaction(const PointLockSpend& spend, const SpendSh
 }  // namespace
 
 std::vector<uint8_t> bchPointLockScript(const BchPointLockTerms& terms) {
-  std::vector<uint8_t> script{OP_IF};
+  std::vector<uint8_t> script;
+  appendPush(script, terms.adaptorPoint);
+  script.push_back(OP_DROP);
+  script.push_back(OP_IF);
   appendPush(script, terms.aliceKey);
   script.push_back(OP_CHECKSIGVERIFY);
   appendPush(script, terms.bobKey);
@@ -198,9 +201,10 @@ bool bchPointLockRefundTransaction(const BchPointLockTerms& terms, const PointLo
 uint64_t bchPointLockSpendVirtualSize(bool claimPath) {
   // Schnorr signatures have a fixed size, so these are exact for the largest
   // timeout: 66-byte pushes of signature plus hash type (two for a claim, one
-  // for a refund), the branch opcode, the 116-byte redeem script behind
-  // OP_PUSHDATA1, and a 25-byte P2PKH output.
-  return claimPath ? 336 : 270;
+  // for a refund), the branch opcode, the 151-byte redeem script behind
+  // OP_PUSHDATA1, a 3-byte length once the scriptSig passes 252 bytes (a claim's
+  // does), and a 25-byte P2PKH output.
+  return claimPath ? 373 : 305;
 }
 
 std::vector<BchSchnorr::Signature> bchPointLockSpendSignatures(const std::vector<uint8_t>& rawTx,

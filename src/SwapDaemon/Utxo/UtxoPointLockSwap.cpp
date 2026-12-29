@@ -41,6 +41,10 @@ bool adaptorPointOf(const SwapParams& params, Bip340::Point& adaptorPoint) {
   return true;
 }
 
+bool recordedPointLock(const SwapParams& params, PointLockState& state) {
+  return decodePointLockState(params.chainState, state) && adaptorPointOf(params, state.terms.adaptorPoint);
+}
+
 bool adaptorScalarOf(const SwapParams& params, Bip340::Scalar& adaptorSecret) {
   if (!hasAdaptorSecret(params)) return false;
   const uint8_t* little = reinterpret_cast<const uint8_t*>(&params.adaptorSecret);
@@ -67,6 +71,10 @@ bool lockerTerms(const SwapParams& params, const std::vector<uint8_t>& aliceKey,
     error = "timeout height out of range";
     return false;
   }
+  if (!adaptorPointOf(params, terms.adaptorPoint)) {
+    error = "no adaptor point T_secp";
+    return false;
+  }
   terms.timeoutBlock = static_cast<uint32_t>(params.ctrTimeoutBlock);
   return true;
 }
@@ -85,10 +93,8 @@ std::string pointLockStateError(const UtxoHtlcChain& chain, const SwapParams& pa
                                 const std::vector<uint8_t>& bobKey, uint64_t tip, uint64_t lockValue,
                                 uint64_t currentFee, PointLockState& state) {
   Bip340::XOnlyKey ownKey;
-  Bip340::Point adaptorPoint;
-  if (!decodePointLockState(params.chainState, state)) return "no point-lock description received from Alice";
+  if (!recordedPointLock(params, state)) return "no point-lock description received from Alice for this swap's T_secp";
   if (!xOnlyOf(bobKey, ownKey) || state.terms.bobKey != ownKey) return "the lock does not pay our claim key";
-  if (!adaptorPointOf(params, adaptorPoint)) return "no adaptor point T_secp for this swap";
   uint64_t window = 0;
   if (!minimumCounterpartyWindowBlocks(chain.pair, requiredConfirmations(params), window) ||
       tip > std::numeric_limits<uint64_t>::max() - window || state.terms.timeoutBlock < tip + window)
@@ -99,7 +105,7 @@ std::string pointLockStateError(const UtxoHtlcChain& chain, const SwapParams& pa
              std::to_string(lockValue);
     Bip340::Message sighash;
     if (!pointLockClaimSighash(state.terms, pointClaimSpend(chain, params, lockValue, offer.fee, bobKey), sighash) ||
-        !Bip340::verifyPresig(state.terms.aliceKey, sighash, adaptorPoint, offer.presig))
+        !Bip340::verifyPresig(state.terms.aliceKey, sighash, state.terms.adaptorPoint, offer.presig))
       return "Alice's claim pre-signature at fee " + std::to_string(offer.fee) + " does not open with t";
   }
   if (state.claimOffers.back().fee < currentFee)
@@ -143,14 +149,12 @@ std::string pointClaimDeadlineError(const UtxoHtlcChain& chain, const PointLockS
 
 std::string secretFromPointClaim(const SwapParams& params, const PointLockState& state,
                                  const std::vector<uint8_t>& claimTx) {
-  Bip340::Point adaptorPoint;
   Bip340::Signature aliceSignature;
-  if (!adaptorPointOf(params, adaptorPoint) ||
-      !pointLockClaimSignature(claimTx, lockOutpoint(params), state.terms, aliceSignature))
+  if (!pointLockClaimSignature(claimTx, lockOutpoint(params), state.terms, aliceSignature))
     return {};
   for (const PointLockClaimOffer& offer : state.claimOffers) {
     Bip340::Scalar adaptorSecret;
-    if (Bip340::extract(offer.presig, aliceSignature, adaptorPoint, adaptorSecret))
+    if (Bip340::extract(offer.presig, aliceSignature, state.terms.adaptorPoint, adaptorSecret))
       return littleEndianSecretHex(adaptorSecret);
   }
   return {};

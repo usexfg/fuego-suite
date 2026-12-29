@@ -27,6 +27,8 @@ namespace XfgSwap {
 
 bool isPointLockSwap(const SwapParams& params);
 bool adaptorPointOf(const SwapParams& params, Bip340::Point& adaptorPoint);
+// The lock this swap's record describes, for this swap's own T.
+bool recordedPointLock(const SwapParams& params, PointLockState& state);
 bool adaptorScalarOf(const SwapParams& params, Bip340::Scalar& adaptorSecret);
 std::string littleEndianSecretHex(const Bip340::Scalar& adaptorSecret);
 

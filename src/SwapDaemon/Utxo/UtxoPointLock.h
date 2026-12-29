@@ -13,7 +13,8 @@
 //
 // Taproot point lock for BTC and LTC (CROSS_CURVE_PLAN X6).
 //
-// Output key: BIP341's unspendable internal key tweaked with two leaves,
+// Internal key: BIP341's unspendable key plus H(T_secp)*G, so nobody can spend by
+// the key path and one output can serve only the swap that chose T. Its leaves:
 //   claim:  <A> OP_CHECKSIGVERIFY <B> OP_CHECKSIG
 //   refund: <timeout> OP_CHECKLOCKTIMEVERIFY OP_DROP <A> OP_CHECKSIG
 // A is Alice (locker), B is Bob (claimer). Alice gives Bob a BIP340 adaptor
@@ -37,6 +38,7 @@ struct PointLockTerms {
   Bip340::XOnlyKey aliceKey{};
   Bip340::XOnlyKey bobKey{};
   uint32_t timeoutBlock = 0;
+  Bip340::Point adaptorPoint{};
 };
 
 // One pre-signed claim at one fee. Alice signs a short ladder of fees so a
@@ -85,6 +87,8 @@ bool pointLockClaimSignature(const std::vector<uint8_t>& rawTx, const UtxoOutpoi
                              const PointLockTerms& terms, Bip340::Signature& aliceSignature);
 
 bool isPointLockState(const std::string& chainState);
+// The encoding leaves T out: a reader sets terms.adaptorPoint from its own swap,
+// and no output can be built until it does.
 std::string encodePointLockState(const PointLockState& state);
 bool decodePointLockState(const std::string& chainState, PointLockState& state);
 

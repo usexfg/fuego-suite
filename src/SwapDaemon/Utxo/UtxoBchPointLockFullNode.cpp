@@ -35,11 +35,9 @@ ChainClientResult UtxoHtlcFullNode::lockBchPoint(const SwapParams& params) {
   if (!m_hasKey) return ChainClientResult::fail(failurePrefix() + "no valid WIF key");
   BchPointLockState state;
   std::vector<uint8_t> bobKey;
-  Bip340::Point adaptorPoint;
   std::string error;
   if (!bchLockerTerms(params, m_pubKey, state.terms, bobKey, error))
     return ChainClientResult::fail(failurePrefix() + error);
-  if (!adaptorPointOf(params, adaptorPoint)) return ChainClientResult::fail(failurePrefix() + "no adaptor point T_secp");
   const std::vector<uint8_t> lockScriptPubKey = bchPointLockScriptPubKey(state.terms);
 
   const uint64_t amount = params.ctrAmount64();
@@ -66,7 +64,7 @@ ChainClientResult UtxoHtlcFullNode::lockBchPoint(const SwapParams& params) {
     offer.fee = fee;
     BchSchnorr::Message sighash;
     if (!bchPointLockClaimSighash(state.terms, pointClaimSpend(m_chain, locked, amount, fee, bobKey), sighash) ||
-        !BchSchnorr::presign(m_key, sighash, adaptorPoint, offer.presig))
+        !BchSchnorr::presign(m_key, sighash, state.terms.adaptorPoint, offer.presig))
       return ChainClientResult::fail(failurePrefix() + "cannot pre-sign Bob's claim (lock " + txid + " is funded)");
     state.claimOffers.push_back(offer);
   }
@@ -84,7 +82,7 @@ ChainClientResult UtxoHtlcFullNode::verifyBchPointLock(const SwapParams& params)
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  if (!decodeBchPointLockState(params.chainState, state))
+  if (!recordedBchPointLock(params, state))
     return ChainClientResult::fail(failurePrefix() + "no point-lock description received from Alice");
   expectation.scriptPubKey = bchPointLockScriptPubKey(state.terms);
   expectation.minValue = params.ctrAmount64();
@@ -129,7 +127,7 @@ ChainClientResult UtxoHtlcFullNode::refundBchPoint(const SwapParams& params) {
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  if (!decodeBchPointLockState(params.chainState, state))
+  if (!recordedBchPointLock(params, state))
     return ChainClientResult::notSent(failurePrefix() + "no point-lock state");
   if (!fetchChainTip(m_rpc, tip, error) || !lockedValue(lockOutpoint(params), lockValue, error))
     return ChainClientResult::notSent(failurePrefix() + error);
@@ -157,7 +155,7 @@ std::string UtxoHtlcFullNode::bchPointClaimDeadline(const SwapParams& params) {
   BchPointLockState state;
   uint64_t tip = 0;
   std::string error;
-  if (!decodeBchPointLockState(params.chainState, state)) return failurePrefix() + "no point-lock state";
+  if (!recordedBchPointLock(params, state)) return failurePrefix() + "no point-lock state";
   if (!fetchChainTip(m_rpc, tip, error)) return failurePrefix() + "chain tip unavailable: " + error;
   const std::string late = bchPointClaimDeadlineError(m_chain, state, tip);
   return late.empty() ? late : failurePrefix() + late;
@@ -166,7 +164,7 @@ std::string UtxoHtlcFullNode::bchPointClaimDeadline(const SwapParams& params) {
 std::string UtxoHtlcFullNode::bchPointSecret(const SwapParams& params) {
   BchPointLockState state;
   UtxoSpend spend;
-  if (!decodeBchPointLockState(params.chainState, state) || !findClaimSpend(params, spend)) return {};
+  if (!recordedBchPointLock(params, state) || !findClaimSpend(params, spend)) return {};
   return secretFromBchPointClaim(params, state, spend.rawTx);
 }
 
@@ -176,7 +174,7 @@ bool UtxoHtlcFullNode::hasConfirmedBchPointClaim(const SwapParams& params) {
   const UtxoOutpoint lock = lockOutpoint(params);
   uint64_t lockHeight = 0;
   std::string error;
-  return decodeBchPointLockState(params.chainState, state) &&
+  return recordedBchPointLock(params, state) &&
          lookupWalletTxBlockHeight(m_rpc, lock.txid, lockHeight, error) &&
          m_spends.findSpend(m_rpc, lock, lockHeight, spend, error) &&
          spend.confirmations >= requiredConfirmations(params) &&

@@ -39,7 +39,6 @@ bool UtxoHtlcFullNode::draftPointLock(const SwapParams& params, PointLockDraft& 
   if (!m_hasKey) return refused("no valid WIF key");
   if (!supportsPointLocks()) return refused("no point lock on this chain");
   if (!lockerTerms(params, m_pubKey, draft.state.terms, draft.bobKey, error)) return false;
-  if (!adaptorPointOf(params, draft.adaptorPoint)) return refused("no adaptor point T_secp");
   if (!pointLockScriptPubKey(draft.state.terms, draft.scriptPubKey)) return refused("invalid point-lock terms");
   return true;
 }
@@ -92,7 +91,7 @@ ChainClientResult UtxoHtlcFullNode::presignPointLock(const SwapParams& params, P
     offer.fee = fee;
     Bip340::Message sighash;
     if (!pointLockClaimSighash(state.terms, pointClaimSpend(m_chain, locked, amount, fee, draft.bobKey), sighash) ||
-        !Bip340::presign(m_key, sighash, draft.adaptorPoint, offer.presig))
+        !Bip340::presign(m_key, sighash, state.terms.adaptorPoint, offer.presig))
       return ChainClientResult::fail(failurePrefix() + "cannot pre-sign Bob's claim (lock " + txid + " is funded)");
     state.claimOffers.push_back(offer);
   }
@@ -111,7 +110,7 @@ ChainClientResult UtxoHtlcFullNode::verifyPointLock(const SwapParams& params) {
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  if (!decodePointLockState(params.chainState, state) ||
+  if (!recordedPointLock(params, state) ||
       !pointLockScriptPubKey(state.terms, expectation.scriptPubKey))
     return ChainClientResult::fail(failurePrefix() + "no point-lock description received from Alice");
   expectation.minValue = params.ctrAmount64();
@@ -152,7 +151,7 @@ ChainClientResult UtxoHtlcFullNode::refundPoint(const SwapParams& params) {
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  if (!decodePointLockState(params.chainState, state))
+  if (!recordedPointLock(params, state))
     return ChainClientResult::notSent(failurePrefix() + "no point-lock state");
   if (!fetchChainTip(m_rpc, tip, error) || !lockedValue(lockOutpoint(params), lockValue, error))
     return ChainClientResult::notSent(failurePrefix() + error);
@@ -181,7 +180,7 @@ std::string UtxoHtlcFullNode::pointClaimDeadline(const SwapParams& params) {
   PointLockState state;
   uint64_t tip = 0;
   std::string error;
-  if (!decodePointLockState(params.chainState, state)) return failurePrefix() + "no point-lock state";
+  if (!recordedPointLock(params, state)) return failurePrefix() + "no point-lock state";
   if (!fetchChainTip(m_rpc, tip, error)) return failurePrefix() + "chain tip unavailable: " + error;
   const std::string late = pointClaimDeadlineError(m_chain, state, tip);
   return late.empty() ? late : failurePrefix() + late;
@@ -191,7 +190,7 @@ std::string UtxoHtlcFullNode::pointSecret(const SwapParams& params) {
   if (usesBchPointLock()) return bchPointSecret(params);
   PointLockState state;
   UtxoSpend spend;
-  if (!decodePointLockState(params.chainState, state) || !findClaimSpend(params, spend)) return {};
+  if (!recordedPointLock(params, state) || !findClaimSpend(params, spend)) return {};
   return secretFromPointClaim(params, state, spend.rawTx);
 }
 
@@ -202,7 +201,7 @@ bool UtxoHtlcFullNode::hasConfirmedPointClaim(const SwapParams& params) {
   const UtxoOutpoint lock = lockOutpoint(params);
   uint64_t lockHeight = 0;
   std::string error;
-  return decodePointLockState(params.chainState, state) &&
+  return recordedPointLock(params, state) &&
          lookupWalletTxBlockHeight(m_rpc, lock.txid, lockHeight, error) &&
          m_spends.findSpend(m_rpc, lock, lockHeight, spend, error) &&
          spend.confirmations >= requiredConfirmations(params) &&
@@ -237,7 +236,7 @@ ChainClientResult UtxoHtlcFullNode::bumpClaim(const SwapParams& params) {
   uint64_t lockValue = 0;
   uint64_t claimOutput = 0;
   std::string hex, error;
-  if (!m_hasKey || !decodePointLockState(params.chainState, state) || !isTxidHex(params.ctrClaimTxId))
+  if (!m_hasKey || !recordedPointLock(params, state) || !isTxidHex(params.ctrClaimTxId))
     return ChainClientResult::notSent(failurePrefix() + "no claim to replace");
   if (!m_rpc("getrawtransaction", "[" + quoted(params.ctrClaimTxId) + ",true]", claimTx, error) ||
       !claimTx.isObject() || !claimTx.contains("hex") || !claimTx("hex").isString() ||

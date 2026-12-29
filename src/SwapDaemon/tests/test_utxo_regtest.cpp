@@ -373,6 +373,9 @@ static void testPointLockHappyPath(const Node& node, IChainClient& alice, IChain
   check(!alice.verifyLock(swap.bob).success, prefix + "a lock not paying the verifier's key is refused");
 
   PointSwap other = newPointSwap(node, bob, 40000000, swap.bob.ctrTimeoutBlock);
+  const ChainClientResult lockedForOther = alice.lock(other.alice);
+  check(lockedForOther.success && lockedForOther.txId != locked.txId,
+        prefix + "a second swap on equal terms gets a lock of its own (" + lockedForOther.error + ")");
   SwapParams otherPoint = swap.bob;
   otherPoint.secpPubHex = other.bob.secpPubHex;
   check(!bob.verifyLock(otherPoint).success, prefix + "a pre-signature to another point is refused");

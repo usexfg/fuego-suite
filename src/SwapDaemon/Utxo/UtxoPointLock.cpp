@@ -42,6 +42,7 @@ constexpr uint32_t CLAIM_SEQUENCE = 0xfffffffd;
 constexpr uint32_t REFUND_SEQUENCE = 0xfffffffe;
 constexpr uint32_t TX_VERSION = 2;
 const char STATE_PREFIX[] = "tr1:";
+const char ADAPTOR_POINT_TAG[] = "Fuego/point-lock";
 
 const secp256k1_context* verifyContext() {
   static secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY);
@@ -123,25 +124,39 @@ Hash32 tapBranchHash(const Hash32& a, const Hash32& b) {
 }
 
 struct TaprootOutput {
+  Bip340::XOnlyKey internalKey;
   Bip340::XOnlyKey outputKey;
   bool outputKeyOddY = false;
   Hash32 claimLeaf;
   Hash32 refundLeaf;
 };
 
+bool unspendableKeyBoundTo(const Bip340::Point& adaptorPoint, secp256k1_xonly_pubkey& internalKey) {
+  const Hash32 tweak =
+      taggedHash(ADAPTOR_POINT_TAG, std::vector<uint8_t>(adaptorPoint.begin(), adaptorPoint.end()));
+  secp256k1_xonly_pubkey unspendable;
+  secp256k1_pubkey validPoint, bound;
+  return secp256k1_ec_pubkey_parse(verifyContext(), &validPoint, adaptorPoint.data(), adaptorPoint.size()) == 1 &&
+         secp256k1_xonly_pubkey_parse(verifyContext(), &unspendable, UNSPENDABLE_INTERNAL_KEY.data()) == 1 &&
+         secp256k1_xonly_pubkey_tweak_add(verifyContext(), &bound, &unspendable, tweak.data()) == 1 &&
+         secp256k1_xonly_pubkey_from_pubkey(verifyContext(), &internalKey, nullptr, &bound) == 1;
+}
+
 bool taprootOutput(const PointLockTerms& terms, TaprootOutput& output) {
+  secp256k1_xonly_pubkey internalKey, outputXOnly;
+  if (!unspendableKeyBoundTo(terms.adaptorPoint, internalKey) ||
+      secp256k1_xonly_pubkey_serialize(verifyContext(), output.internalKey.data(), &internalKey) != 1)
+    return false;
   output.claimLeaf = tapLeafHash(pointLockClaimScript(terms));
   output.refundLeaf = tapLeafHash(pointLockRefundScript(terms));
-  std::vector<uint8_t> tweakData(UNSPENDABLE_INTERNAL_KEY.begin(), UNSPENDABLE_INTERNAL_KEY.end());
+  std::vector<uint8_t> tweakData(output.internalKey.begin(), output.internalKey.end());
   const Hash32 merkleRoot = tapBranchHash(output.claimLeaf, output.refundLeaf);
   tweakData.insert(tweakData.end(), merkleRoot.begin(), merkleRoot.end());
   const Hash32 tweak = taggedHash("TapTweak", tweakData);
 
-  secp256k1_xonly_pubkey internalKey, outputXOnly;
   secp256k1_pubkey outputKey;
   int parity = 0;
-  if (secp256k1_xonly_pubkey_parse(verifyContext(), &internalKey, UNSPENDABLE_INTERNAL_KEY.data()) != 1 ||
-      secp256k1_xonly_pubkey_tweak_add(verifyContext(), &outputKey, &internalKey, tweak.data()) != 1 ||
+  if (secp256k1_xonly_pubkey_tweak_add(verifyContext(), &outputKey, &internalKey, tweak.data()) != 1 ||
       secp256k1_xonly_pubkey_from_pubkey(verifyContext(), &outputXOnly, &parity, &outputKey) != 1 ||
       secp256k1_xonly_pubkey_serialize(verifyContext(), output.outputKey.data(), &outputXOnly) != 1)
     return false;
@@ -151,7 +166,7 @@ bool taprootOutput(const PointLockTerms& terms, TaprootOutput& output) {
 
 std::vector<uint8_t> controlBlock(const TaprootOutput& output, const Hash32& sibling) {
   std::vector<uint8_t> block{static_cast<uint8_t>(TAPSCRIPT_LEAF_VERSION | (output.outputKeyOddY ? 1 : 0))};
-  block.insert(block.end(), UNSPENDABLE_INTERNAL_KEY.begin(), UNSPENDABLE_INTERNAL_KEY.end());
+  block.insert(block.end(), output.internalKey.begin(), output.internalKey.end());
   block.insert(block.end(), sibling.begin(), sibling.end());
   return block;
 }

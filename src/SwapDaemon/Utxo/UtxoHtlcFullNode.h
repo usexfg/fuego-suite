@@ -67,7 +67,6 @@ private:
   struct PointLockDraft {
     PointLockState state;
     std::vector<uint8_t> bobKey;
-    Bip340::Point adaptorPoint;
     std::vector<uint8_t> scriptPubKey;
   };
   bool draftPointLock(const SwapParams& params, PointLockDraft& draft, std::string& error) const;

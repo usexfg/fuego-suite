@@ -40,12 +40,20 @@ int tryLock(int file) {
   if (::flock(file, LOCK_EX | LOCK_NB) == 0) return 1;
   return errno == EWOULDBLOCK || errno == EINTR ? 0 : -1;
 }
+
+// A lock on a file that was deleted or replaced under its name excludes nobody.
+bool stillNamed(int file, const std::string& path) {
+  struct stat held, named;
+  return ::fstat(file, &held) == 0 && ::stat(path.c_str(), &named) == 0 && held.st_dev == named.st_dev &&
+         held.st_ino == named.st_ino;
+}
 #endif
 
 }  // namespace
 
-void FileLock::lock(std::chrono::milliseconds patience, const std::function<void()>& stillWaiting) {
+void FileLock::open() {
 #ifdef _WIN32
+  // Without FILE_SHARE_DELETE the file cannot be replaced while it is open.
   m_file = ::CreateFileA(m_path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                          OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (m_file == INVALID_HANDLE_VALUE) {
@@ -56,10 +64,21 @@ void FileLock::lock(std::chrono::milliseconds patience, const std::function<void
   m_file = ::open(m_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
   if (m_file < 0) throw SwapLockError("cannot open the lock file " + m_path + ": " + std::strerror(errno));
 #endif
+}
+
+void FileLock::lock(std::chrono::milliseconds patience, const std::function<void()>& stillWaiting) {
+  open();
   const auto started = std::chrono::steady_clock::now();
   bool told = false;
   for (;;) {
-    const int locked = tryLock(m_file);
+    int locked = tryLock(m_file);
+#ifndef _WIN32
+    if (locked == 1 && !stillNamed(m_file, m_path)) {
+      unlock();
+      open();
+      locked = 0;
+    }
+#endif
     if (locked == 1) return;
     const auto waited = std::chrono::steady_clock::now() - started;
     if (locked < 0 || waited >= patience) {

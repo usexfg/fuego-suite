@@ -87,6 +87,29 @@ static void testTwoObjectsExcludeAndAKilledHolderLetsGo() {
   check(refuses(nowhere), "a lock that cannot be taken is refused");
 }
 
+// The waiter opened the file that was there before; its lock must be on the one there now.
+static void testAReplacedLockFileIsNotTakenForTheLock() {
+  const std::string path = freshDirectory() + "/replaced.guard";
+  FileLock first(path);
+  first.lock(milliseconds(100));
+  bool got = false;
+  std::thread waiter([&] {
+    FileLock late(path);
+    try {
+      late.lock(milliseconds(1000));
+      got = true;
+    } catch (const SwapLockError&) {
+    }
+  });
+  std::this_thread::sleep_for(milliseconds(300));
+  ::unlink(path.c_str());
+  FileLock second(path);
+  second.lock(milliseconds(100));
+  first.unlock();
+  waiter.join();
+  check(!got, "a lock on a replaced file excludes nobody");
+}
+
 static void testTheOrderIsKept() {
   const std::string dir = freshDirectory();
   SwapLock sale(LockRank::SALE, dir + "/sale.guard"), swap(LockRank::SWAP, dir + "/swap.guard");
@@ -183,6 +206,7 @@ static void testTwoProcessesLoseNoSave() {
 
 int main() {
   testTwoObjectsExcludeAndAKilledHolderLetsGo();
+  testAReplacedLockFileIsNotTakenForTheLock();
   testTheOrderIsKept();
   testTheDatabaseWaitsForAnotherProcess();
   testAnActiveRecordBesideAnArchivedOneIsNeverActedOn();

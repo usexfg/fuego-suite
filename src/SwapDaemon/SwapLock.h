@@ -30,6 +30,8 @@ public:
   void unlock();
 
 private:
+  void open();
+
   std::string m_path;
 #ifdef _WIN32
   void* m_file = nullptr;

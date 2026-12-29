@@ -9490,6 +9490,7 @@ Start date: 2026-12-24
 | 3 | CoinGecko, DefiLlama and Pyth feeds stop an answer over `maxResponseBytes` while it arrives and report it with the existing reason; `test_price_feed_body_limit`; mutation caught in each feed: client limit removed | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 4 | Guardian review: the control token is compared in constant time (`CRYPTO_memcmp`); near-miss tokens and the bearer form tested; mutation caught: prefix comparison | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 5 | Behaviour check by reading and test: every client in `src/` outside the test harness `test_evm_anvil_gate` sets connection and read timeouts; no client turns on redirects; no `httplib` client turns certificate checks off; nothing compares library error texts; the Go TUI swap client passes its 35 tests and a live run against `xfg-swapd` | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 6 | `test_rpc_server_http` compiles with MSVC: a variable named `near` collided with a `windows.h` macro | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|

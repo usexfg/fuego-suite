@@ -9,6 +9,7 @@
 |---|------|-------|------|--------|
 | 1 | A transaction without one signature set per input is refused (`checkTransactionInputs`, `check_tx_mixin`); test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 | 2 | `get_epoch_history` returns the newest closed epoch and starts each summary from zero; test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 4 | `AGENTS.md`: a thread pushes its spec first and lists branches on the same directory; the two swap fee sentences say swapd pays it | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |------|--------|----------|

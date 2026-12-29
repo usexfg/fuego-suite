@@ -239,6 +239,14 @@ bool SwapDatabase::loadSwap(const std::string& swapId, SwapStateMachine& sm) {
   return loadSwapLocked(swapId, sm);
 }
 
+bool SwapDatabase::isClosed(const std::string& swapId) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  if (!isValidSwapId(swapId)) return false;
+  if (std::ifstream(archiveFilePath(swapId), std::ios::binary).is_open()) return true;
+  SwapStateMachine stored;
+  return loadSwapLocked(swapId, stored) && stored.isTerminal();
+}
+
 std::string SwapDatabase::loadRefusal(const std::string& swapId) {
   std::lock_guard<std::mutex> lock(m_mutex);
   if (!isValidSwapId(swapId)) return "";

@@ -441,7 +441,7 @@ public:
   void replaceStalledClaim(SwapStateMachine& sm, IChainClient* client);
   void withdrawClaimThatNeverLeft(SwapStateMachine& sm);
   // The counterparty terms for a claim, with the slot saved as it changes.
-  SwapParams claimTerms(SwapStateMachine& sm);
+  SwapParams claimTerms(SwapStateMachine& sm, bool secretIsPublic = false);
   // Records `reference` as this swap's own lock once the chain matches it.
   std::string takeOwnLock(SwapStateMachine& sm, IChainClient& client, const std::string& reference);
   void keepClaimSlot(SwapStateMachine& sm, const ChainClientResult& result);
@@ -553,7 +553,11 @@ public:
   // caller's SwapParams reference may be invalidated by the reload).
   // Called before anything is sent. False, and nothing may be sent, unless the
   // record is open, still the one on disk, and saved.
-  bool saveIntent(SwapStateMachine& sm) { return !sm.isTerminal() && m_db.saveSwap(sm); }
+  bool saveIntent(SwapStateMachine& sm);
+  // For a claim whose t is already public: it goes out although the record
+  // cannot be saved, at most once in 180 s.
+  bool allowUnsavedClaim(SwapStateMachine& sm);
+  bool maySendPublicClaim(SwapStateMachine& sm) { return saveIntent(sm) || allowUnsavedClaim(sm); }
 
   template <typename F>
   bool saveSwapMerged(SwapStateMachine& sm, F&& apply) {
@@ -660,8 +664,12 @@ public:
   SwapLock m_saleMutex{LockRank::SALE, m_db.dataDir() + "/sale.guard"};
   // Why each sale's funding was last not sent, so a tick says it once.
   std::map<std::string, int> m_fundingStalls;
-  // What was last said of each unrecorded lock, and when.
-  std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>> m_unrecordedSaid;
+  // What was last said under each key, and when.
+  std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>> m_said;
+  std::mutex m_saidMutex;
+  std::map<std::string, std::chrono::steady_clock::time_point> m_unsavedClaimSentAt;
+  // True at first, when the message changes and hourly after that.
+  bool sayNow(const std::string& key, const std::string& message);
    std::map<std::pair<SwapPair, SwapRole>, ReadinessCacheEntry> m_readinessCache;
    std::unique_ptr<SwapP2P> m_p2p;
 

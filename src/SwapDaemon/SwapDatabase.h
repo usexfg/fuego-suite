@@ -58,6 +58,8 @@ public:
   bool updateSwap(const std::string& swapId,
                   const std::function<bool(SwapStateMachine&)>& fn);
 
+  // Ended or archived.
+  bool isClosed(const std::string& swapId);
   void setLockPatience(std::chrono::milliseconds patience) { m_writeLock.setPatience(patience); }
 
   // Get the data directory path.

@@ -2263,8 +2263,8 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
     return;
   }
   if (tip < params.ctrClaimSubmittedHeight + CLAIM_REPLACEMENT_INTERVAL_BLOCKS) return;
-  if (!saveIntent(sm)) return;
-  const ChainClientResult replaced = client->bumpClaim(counterChainTerms(params));
+  if (!maySendPublicClaim(sm)) return;
+  const ChainClientResult replaced = client->bumpClaim(counterChainTerms(sm.params()));
   if (!replaced.success || replaced.txId.empty()) {
     if (!replaced.nothingSent)
       m_logger(Logging::WARNING) << "  Raising the claim fee may have reached the network: " << replaced.error;
@@ -2281,10 +2281,48 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
     m_logger(Logging::INFO) << "  Stalled claim fee raised by " << describeClaimFeeBump(replaced);
 }
 
-SwapParams SwapDaemon::claimTerms(SwapStateMachine& sm) {
+bool SwapDaemon::sayNow(const std::string& key, const std::string& message) {
+  std::lock_guard<std::mutex> lock(m_saidMutex);
+  auto& said = m_said[key];
+  const auto now = std::chrono::steady_clock::now();
+  if (said.first == message && now - said.second < std::chrono::hours(1)) return false;
+  said = {message, now};
+  return true;
+}
+
+bool SwapDaemon::saveIntent(SwapStateMachine& sm) {
+  const std::string swapId = sm.params().swapId;
+  const std::string key = "save " + swapId;
+  if (!sm.isTerminal() && m_db.saveSwap(sm)) {
+    std::lock_guard<std::mutex> lock(m_saidMutex);
+    m_said.erase(key);
+    return true;
+  }
+  const std::string message = "Swap " + swapId +
+      (sm.isTerminal() || m_db.isClosed(swapId) ? ": the record is closed" : ": the record cannot be saved");
+  if (sayNow(key, message)) m_logger(Logging::ERROR) << message;
+  return false;
+}
+
+bool SwapDaemon::allowUnsavedClaim(SwapStateMachine& sm) {
+  static constexpr std::chrono::seconds INTERVAL{180};
+  const std::string swapId = sm.params().swapId;
+  if (sm.isTerminal() || m_db.isClosed(swapId)) return false;
+  const auto now = std::chrono::steady_clock::now();
+  const auto last = m_unsavedClaimSentAt.find(swapId);
+  if (last != m_unsavedClaimSentAt.end() && now - last->second < INTERVAL) return false;
+  m_unsavedClaimSentAt[swapId] = now;
+  m_logger(Logging::ERROR) << "Swap " << swapId
+                           << ": sending the claim without saving the record, since t is already public";
+  return true;
+}
+
+SwapParams SwapDaemon::claimTerms(SwapStateMachine& sm, bool secretIsPublic) {
   SwapParams terms = counterChainTerms(sm.params());
-  terms.saveClaimSlot = [this, &sm](const std::string& slot) {
-    return saveSwapMerged(sm, [slot](SwapStateMachine& latest) { latest.params().ctrClaimSlot = slot; });
+  terms.claimSecretIsPublic = secretIsPublic;
+  terms.saveClaimSlot = [this, &sm, secretIsPublic](const std::string& slot) {
+    const bool saved = saveSwapMerged(sm, [slot](SwapStateMachine& latest) { latest.params().ctrClaimSlot = slot; });
+    return saved || secretIsPublic;
   };
   return terms;
 }
@@ -2314,9 +2352,9 @@ void SwapDaemon::keepClaimAlive(SwapStateMachine& sm, IChainClient* client) {
   const uint64_t now = static_cast<uint64_t>(std::time(nullptr));
   const uint64_t sentAt = sm.params().ctrClaimSentAt;
   if (sentAt != 0 && now >= sentAt && now - sentAt < CLAIM_RESEND_SECONDS) return;
-  if (!saveSwapMerged(sm, [now](SwapStateMachine& latest) { latest.params().ctrClaimSentAt = now; })) return;
-  if (sentAt == 0) return;
-  const ChainClientResult result = client->bumpClaim(claimTerms(sm));
+  const bool saved = saveSwapMerged(sm, [now](SwapStateMachine& latest) { latest.params().ctrClaimSentAt = now; });
+  if (saved ? sentAt == 0 : !allowUnsavedClaim(sm)) return;
+  const ChainClientResult result = client->bumpClaim(claimTerms(sm, true));
   keepClaimSlot(sm, result);
   if (!result.success || result.txId.empty()) {
     m_logger(Logging::WARNING) << "  Swap " << swapId << ": the claim is still pending: " << result.error;
@@ -2329,9 +2367,8 @@ void SwapDaemon::keepClaimAlive(SwapStateMachine& sm, IChainClient* client) {
 
 // A mined claim that reverted claimed nothing, and it published t.
 void SwapDaemon::resendRevertedClaim(SwapStateMachine& sm, IChainClient* client) {
-  if (!saveIntent(sm)) return;
-  SwapParams terms = claimTerms(sm);
-  terms.claimSecretIsPublic = true;
+  if (!maySendPublicClaim(sm)) return;
+  const SwapParams terms = claimTerms(sm, true);
   const ChainClientResult result = client->claim(terms);
   keepClaimSlot(sm, result);
   if (!result.success || result.txId.empty()) {

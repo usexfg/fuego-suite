@@ -9,6 +9,7 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include "SwapDaemon/SwapLock.h"
 #include "Common/JsonValue.h"
 #include "SwapDaemon/SwapDatabase.h"
 #include "SwapDaemon/SwapTypes.h"
@@ -40,8 +41,14 @@ struct SwapDaemonTestAccess {
   static void resendRevertedClaim(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
     daemon.resendRevertedClaim(sm, client);
   }
-  static void ageUnrecordedNotice(SwapDaemon& daemon, const std::string& swapId) {
-    daemon.m_unrecordedSaid.at(swapId).second -= std::chrono::hours(2);
+  static void ageNotice(SwapDaemon& daemon, const std::string& key) {
+    daemon.m_said.at(key).second -= std::chrono::hours(2);
+  }
+  static void ageUnsavedClaim(SwapDaemon& daemon, const std::string& swapId) {
+    daemon.m_unsavedClaimSentAt.at(swapId) -= std::chrono::seconds(181);
+  }
+  static void replaceStalledClaim(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
+    daemon.replaceStalledClaim(sm, client);
   }
   static void shortGuardPatience(SwapDaemon& daemon) {
     daemon.m_saleMutex.setPatience(std::chrono::milliseconds(200));
@@ -1543,7 +1550,7 @@ static bool test_an_unrecorded_lock_is_said_with_the_command() {
     once = occurrences(logger.text, "record-lock unrecorded ") == 1;
     sm.params().xfgTimeoutHeight = 4400;
     SwapDaemonTestAccess::processNoteSwap(daemon, sm, 102);
-    SwapDaemonTestAccess::ageUnrecordedNotice(daemon, "unrecorded");
+    SwapDaemonTestAccess::ageNotice(daemon, "lock unrecorded");
     SwapDaemonTestAccess::processNoteSwap(daemon, sm, 103);
     SwapDaemonTestAccess::processNoteSwap(daemon, sm, 104);
   }
@@ -1631,6 +1638,55 @@ static bool test_nothing_is_sent_for_a_record_closed_meanwhile() {
   return ok;
 }
 
+namespace {
+// Sends only when the claim's slot is kept, as the EVM client does.
+class SlotClaimClient : public StalledClaimClient {
+public:
+  int sends = 0;
+  ChainClientResult claim(const SwapParams& params) override {
+    if (!params.saveClaimSlot("nonce-and-fee")) return ChainClientResult::notSent("slot not saved");
+    ++sends;
+    return ChainClientResult::ok(std::string(64, 'a'));
+  }
+};
+} // namespace
+
+// Once t is public a full disk or a held database must not let the lock expire.
+static bool test_a_public_claim_goes_out_when_the_record_cannot_be_saved() {
+  std::cout << "  test_a_public_claim_goes_out_when_the_record_cannot_be_saved... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-unsaved-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  CapturingLogger logger;
+  SlotClaimClient client;
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("unsaved-claim-test-key");
+    SwapStateMachine sm = bobAwaitingClaim("unsaved", false);
+    sm.params().lockType = SwapLockType::PTLC;
+    ok = daemon.database().saveSwap(sm);
+    daemon.database().setLockPatience(std::chrono::milliseconds(20));
+    FileLock holder((dir / "db.lock").string());
+    holder.lock(std::chrono::milliseconds(20));
+
+    SwapDaemonTestAccess::resendRevertedClaim(daemon, sm, &client);
+    SwapDaemonTestAccess::resendRevertedClaim(daemon, sm, &client);
+    ok = ok && client.sends == 1;
+    SwapDaemonTestAccess::ageUnsavedClaim(daemon, "unsaved");
+    sm.params().ctrClaimTxId = std::string(64, 'a');
+    sm.params().ctrClaimSubmittedHeight = 990;
+    SwapDaemonTestAccess::replaceStalledClaim(daemon, sm, &client);
+    ok = ok && client.replacements == 1;
+    ok = ok && occurrences(logger.text, "unsaved: the record cannot be saved") == 1 &&
+         occurrences(logger.text, "since t is already public") == 2;
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 // An EVM claim leaves only after its slot is saved: without one it never left.
 static bool test_a_claim_without_a_slot_was_never_sent() {
   std::cout << "  test_a_claim_without_a_slot_was_never_sent... ";
@@ -1663,7 +1719,7 @@ static bool test_a_claim_without_a_slot_was_never_sent() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 37;
+  int pass = 0, total = 38;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1701,6 +1757,7 @@ int main() {
   if (test_a_command_gives_up_on_a_held_guard()) ++pass;
   if (test_nothing_is_sent_for_a_record_closed_meanwhile()) ++pass;
   if (test_a_claim_without_a_slot_was_never_sent()) ++pass;
+  if (test_a_public_claim_goes_out_when_the_record_cannot_be_saved()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";
   return (pass == total) ? 0 : 1;

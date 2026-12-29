@@ -869,12 +869,7 @@ bool SwapDaemon::settleUnrecordedLock(SwapStateMachine& sm) {
       params.swapId + " " + (reference.empty() ? std::string("<txid of your wallet's payment to the lock>") : reference) +
       " ; only if nothing was sent, run: clear-payment-intent " + params.swapId + " ; settle this before XFG height " +
       std::to_string(params.xfgTimeoutHeight) + ", when the seller can take the XFG back";
-  // Said when first seen, when it changes and hourly after that.
-  auto& said = m_unrecordedSaid[params.swapId];
-  const auto now = std::chrono::steady_clock::now();
-  if (said.first == message && now - said.second < std::chrono::hours(1)) return false;
-  said = {message, now};
-  m_logger(ERROR) << message;
+  if (sayNow("lock " + params.swapId, message)) m_logger(ERROR) << message;
   return false;
 }
 
@@ -896,10 +891,9 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
 
 bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
   SwapParams& params = sm.params();
-  SwapParams terms = claimTerms(sm);
   // Whether the earlier claim arrived is unknown, so t counts as public and only
   // the counterparty lock's own deadline stops sending it again.
-  terms.claimSecretIsPublic = params.ctrClaimAttempted;
+  const SwapParams terms = claimTerms(sm, params.ctrClaimAttempted);
   if (client->hasConfirmedClaim(terms))
     return sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) && m_db.saveSwap(sm);
   const std::string late = client->claimDeadlineError(terms);
@@ -907,7 +901,7 @@ bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
     m_logger(ERROR) << "Swap " << params.swapId << ": not claiming again: " << late;
     return false;
   }
-  if (!saveIntent(sm)) return false;
+  if (!(terms.claimSecretIsPublic ? maySendPublicClaim(sm) : saveIntent(sm))) return false;
   const ChainClientResult result = client->claim(terms);
   keepClaimSlot(sm, result);
   if (!result.success || result.txId.empty()) {

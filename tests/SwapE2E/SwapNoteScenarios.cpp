@@ -39,6 +39,7 @@
 #include "Wallet/WalletRpcServer.h"
 #include "WalletLegacy/WalletLegacy.h"
 #include "crypto/crypto.h"
+#include "NewNoteSwap.h"
 #include "ScriptedChain.h"
 #include "SwapDaemon/RpcServer.h"
 #include "Logging/LoggerGroup.h"
@@ -200,7 +201,6 @@ const uint64_t kChainClockLeadSeconds = 20 * 60 * 60;
 const size_t kRingMinimum = 8;
 const uint64_t kSwapAmount = 1500000;
 const uint64_t kOtherSwapAmount = 4500000;
-const AtomicAmount kCounterAmount = 500000000;
 const uint32_t kRefundAfterBlocks = 260;
 const char* const kRpcUser = "swap";
 const char* const kRpcPassword = "swap-e2e-password";
@@ -554,27 +554,16 @@ protected:
   }
 
   void createSwap(const std::string& swapId, uint64_t amount = kSwapAmount, uint32_t refundHeight = 0) {
-    Crypto::PublicKey keys[2];
-    Crypto::SecretKey secrets[2];
-    for (int i = 0; i < 2; ++i) Crypto::generate_keys(keys[i], secrets[i]);
-    for (int i = 0; i < 2; ++i) {
-      SwapStateMachine machine;
-      SwapParams& params = machine.params();
-      params.swapId = swapId;
-      params.pair = SwapPair::ETH;
-      params.role = i == 0 ? SwapRole::ALICE : SwapRole::BOB;
-      params.xfgAmount = amount;
-      params.ctrAmount = kCounterAmount;
-      params.escrowFormat = EscrowFormat::NOTE_SPLIT;
-      params.ourSwapPubKey = keys[i];
-      params.ourSwapSecKey = secrets[i];
-      params.expectedPeerSwapPubKey = keys[1 - i];
-      params.xfgTimeoutHeight = refundHeight ? refundHeight : height() + kRefundAfterBlocks;
-      params.ctrTimeoutBlock = kCounterHeight + 1000;
-      params.peerEndpoint = "127.0.0.1:" + std::to_string(i == 0 ? bob.peerPort : alice.peerPort);
-      Party& party = i == 0 ? alice : bob;
-      ASSERT_TRUE(SwapDaemonTestAccess::db(*party.daemon).saveSwap(machine));
-    }
+    NewNoteSwap swap;
+    swap.swapId = swapId;
+    swap.xfgAmount = amount;
+    swap.xfgRefundHeight = refundHeight ? refundHeight : height() + kRefundAfterBlocks;
+    swap.counterBlocks = 1000;
+    swap.buyerPeerPort = alice.peerPort;
+    swap.sellerPeerPort = bob.peerPort;
+    const std::array<SwapStateMachine, 2> records = newNoteSwapRecords(swap);
+    ASSERT_TRUE(SwapDaemonTestAccess::db(*alice.daemon).saveSwap(records[0]));
+    ASSERT_TRUE(SwapDaemonTestAccess::db(*bob.daemon).saveSwap(records[1]));
   }
 
   SwapStateMachine record(Party& party, const std::string& swapId) {

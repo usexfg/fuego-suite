@@ -1058,6 +1058,19 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
     record.abandoned = true;
     return m_db.saveSwap(sm);
   }
+  // A sale for which no funding was ever asked of the wallet ends here, with
+  // nothing to take back.
+  if (!fundingAttempted(params, false) && !fundingAttempted(params, true)) {
+    record.abandoned = true;
+    if (!sm.transition(SwapState::FAILED) || !m_db.saveSwap(sm)) return false;
+    m_fundingStalls.erase(params.swapId);
+    {
+      std::lock_guard<std::mutex> lock(m_readinessMutex);
+      m_offerFunding.clear();
+    }
+    m_logger(INFO) << "Swap " << params.swapId << ": given up; nothing had been sent for it";
+    return true;
+  }
   if (claimWasStarted(params)) {
     uint32_t tip = 0;
     if (!m_rpc.getHeight(tip) || !noteRefundOpenAfterClaim(params, tip)) {
@@ -1066,7 +1079,7 @@ bool SwapDaemon::refundNoteEscrow(SwapStateMachine& sm) {
       return false;
     }
   }
-  if (record.notes.empty() || (!fundingAttempted(params, false) && !fundingAttempted(params, true))) return false;
+  if (record.notes.empty()) return false;
   SwapPayment funding;
   if (!fundingRecorded(record)) trackNoteFunding(sm, funding);
   uint32_t height = 0;

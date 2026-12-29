@@ -4543,3 +4543,49 @@ TEST_F(SwapNoteScenario, AnOutputLockedFarAheadByItsSenderHoldsNothingUp) {
   uint64_t fee = 0;
   EXPECT_TRUE(bob.daemon->splitSwapOutputs(kSwapAmount, "", state.report.splitFee, txHash, fee, error)) << error;
 }
+
+// A sale nobody joined can be given up at once; one the wallet was asked to fund cannot.
+TEST_F(SwapNoteScenario, ASellerGivesUpOnlyASaleNothingWasSentFor) {
+  funderPieces = {3000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string unjoined(64, '6'), planned(64, '7');
+  const auto totals = [&] {
+    SwapDaemon::SwapFundingTotals found;
+    EXPECT_TRUE(bob.daemon->swapFundingTotals(kSwapAmount, "", found));
+    return found.escrow + found.fee;
+  };
+  const uint64_t alone = totals();
+  createSwap(unjoined);
+  ASSERT_EQ(alone * 2, totals());
+  EXPECT_TRUE(bob.daemon->refund(unjoined));
+  EXPECT_EQ(SwapState::FAILED, state(bob, unjoined));
+  EXPECT_EQ(alone, totals()) << "a sale given up still holds outputs";
+  EXPECT_FALSE(bob.daemon->accept(unjoined).success);
+
+  // Joined, its notes planned, and the wallet unable to fund it.
+  createSwap(planned);
+  for (int i = 0; i < 6; ++i) {
+    tick(alice, planned);
+    tick(bob, planned);
+  }
+  ASSERT_FALSE(record(bob, planned).params().noteEscrow.notes.empty());
+  for (const bool feeNotes : {true, false}) {
+    const uint32_t tip = height();
+    edit(bob, planned, [&](SwapParams& params) {
+      params.noteEscrow.feeFundingIntentHeight = feeNotes ? tip : 0;
+      params.noteEscrow.fundingIntentHeight = feeNotes ? 0 : tip;
+    });
+    bob.daemon->refund(planned);
+    ASSERT_FALSE(record(bob, planned).isTerminal()) << (feeNotes ? "fee" : "escrow") << " funding was asked for";
+  }
+  edit(bob, planned, [](SwapParams& params) {
+    params.noteEscrow.feeFundingIntentHeight = 0;
+    params.noteEscrow.fundingIntentHeight = 0;
+    params.noteEscrow.cooperativeRefundRequested = false;
+  });
+  EXPECT_TRUE(bob.daemon->refund(planned));
+  EXPECT_EQ(SwapState::FAILED, state(bob, planned));
+  EXPECT_EQ(3000000u, bob.wallet->wallet.actualBalance());
+  EXPECT_EQ(0u, bob.wallet->wallet.pendingBalance());
+}

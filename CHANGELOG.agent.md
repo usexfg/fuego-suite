@@ -1,3 +1,22 @@
+## Swap hardening
+
+**Started**: 2026-12-28
+**Agent**: Claude Sonnet 5.6
+**Status**: IN PROGRESS
+**Spec**: `docs/plans/2026-12-28-swap-hardening.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | A transaction without one signature set per input is refused (`checkTransactionInputs`, `check_tx_mixin`); test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+
+| Gate | Result | Sign-off |
+|------|--------|----------|
+| Build compiles | `cmake --build build -j4`, exit 0 | Claude Sonnet 5.6, 2026-12-29 |
+| Tests pass | `build/src/test_daemons/core_tests` 2806 of 2806; with the `Core.cpp` check off 2802, with the `Blockchain.cpp` check off 2804 | Claude Sonnet 5.6, 2026-12-29 |
+
+
+---
+
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25

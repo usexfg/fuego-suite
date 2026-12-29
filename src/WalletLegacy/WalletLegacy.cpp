@@ -225,7 +225,7 @@ void WalletLegacy::addObserver(IWalletLegacyObserver* observer) {
 }
 
 void WalletLegacy::removeObserver(IWalletLegacyObserver* observer) {
-  m_observerManager.remove(observer);
+  m_observerManager.removeAndWait(observer);
 }
 
 void WalletLegacy::initAndGenerate(const std::string& password) {

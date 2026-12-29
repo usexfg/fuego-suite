@@ -18,11 +18,15 @@
 #pragma once
 
 #include <algorithm>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace Tools {
 
+// The manager must outlive every notify that is running.
 template<typename T>
 class ObserverManager {
 public:
@@ -49,104 +53,19 @@ public:
     }
   }
 
+  // Once this returns, the observer may be destroyed. The caller must not hold a
+  // lock that the observer's callbacks take, and two observers must not remove
+  // each other from their own callbacks: both would wait forever.
+  void removeAndWait(T* observer) {
+    std::unique_lock<std::mutex> lock(m_observersMutex);
+    m_observers.erase(std::remove(m_observers.begin(), m_observers.end(), observer), m_observers.end());
+    m_callFinished.wait(lock, [&] { return !isCalledByAnotherThread(observer); });
+  }
+
   void clear() {
     std::unique_lock<std::mutex> lock(m_observersMutex);
     m_observers.clear();
   }
-
-#if defined(_MSC_VER)
-  template<typename F>
-  void notify(F notification) {
-    std::vector<T*> observersCopy;
-    {
-      std::unique_lock<std::mutex> lock(m_observersMutex);
-      observersCopy = m_observers;
-    }
-
-    for (T* observer : observersCopy) {
-      (observer->*notification)();
-    }
-  }
-
-  template<typename F, typename Arg0>
-  void notify(F notification, const Arg0& arg0) {
-    std::vector<T*> observersCopy;
-    {
-      std::unique_lock<std::mutex> lock(m_observersMutex);
-      observersCopy = m_observers;
-    }
-
-    for (T* observer : observersCopy) {
-      (observer->*notification)(arg0);
-    }
-  }
-
-  template<typename F, typename Arg0, typename Arg1>
-  void notify(F notification, const Arg0& arg0, const Arg1& arg1) {
-    std::vector<T*> observersCopy;
-    {
-      std::unique_lock<std::mutex> lock(m_observersMutex);
-      observersCopy = m_observers;
-    }
-
-    for (T* observer : observersCopy) {
-      (observer->*notification)(arg0, arg1);
-    }
-  }
-
-  template<typename F, typename Arg0, typename Arg1, typename Arg2>
-  void notify(F notification, const Arg0& arg0, const Arg1& arg1, const Arg2& arg2) {
-    std::vector<T*> observersCopy;
-    {
-      std::unique_lock<std::mutex> lock(m_observersMutex);
-      observersCopy = m_observers;
-    }
-
-    for (T* observer : observersCopy) {
-      (observer->*notification)(arg0, arg1, arg2);
-    }
-  }
-
-  template<typename F, typename Arg0, typename Arg1, typename Arg2, typename Arg3>
-  void notify(F notification, const Arg0& arg0, const Arg1& arg1, const Arg2& arg2, const Arg3& arg3) {
-    std::vector<T*> observersCopy;
-    {
-      std::unique_lock<std::mutex> lock(m_observersMutex);
-      observersCopy = m_observers;
-    }
-
-    for (T* observer : observersCopy) {
-      (observer->*notification)(arg0, arg1, arg2, arg3);
-    }
-  }
-
-  template<typename F, typename Arg0, typename Arg1, typename Arg2, typename Arg3, typename Arg4>
-  void notify(F notification, const Arg0& arg0, const Arg1& arg1, const Arg2& arg2, const Arg3& arg3, const Arg4& arg4) {
-    std::vector<T*> observersCopy;
-    {
-      std::unique_lock<std::mutex> lock(m_observersMutex);
-      observersCopy = m_observers;
-    }
-
-    for (T* observer : observersCopy) {
-      (observer->*notification)(arg0, arg1, arg2, arg3, arg4);
-    }
-  }
-
-  template<typename F, typename Arg0, typename Arg1, typename Arg2, typename Arg3, typename Arg4, typename Arg5>
-  void notify(F notification, const Arg0& arg0, const Arg1& arg1, const Arg2& arg2, const Arg3& arg3, const Arg4& arg4, const Arg5& arg5) {
-    std::vector<T*> observersCopy;
-    {
-      std::unique_lock<std::mutex> lock(m_observersMutex);
-      observersCopy = m_observers;
-    }
-
-    for (T* observer : observersCopy) {
-      (observer->*notification)(arg0, arg1, arg2, arg3, arg4, arg5);
-    }
-  }
-
-#else
 
   template<typename F, typename... Args>
   void notify(F notification, Args... args) {
@@ -157,13 +76,57 @@ public:
     }
 
     for (T* observer : observersCopy) {
-      (observer->*notification)(args...);
+      RunningCall call(*this, observer);
+      if (call.isAllowed()) {
+        (observer->*notification)(args...);
+      }
     }
   }
-#endif
 
 private:
+  using CallerAndObserver = std::pair<std::thread::id, T*>;
+
+  class RunningCall {
+  public:
+    RunningCall(ObserverManager& manager, T* observer)
+        : m_manager(manager), m_entry(std::this_thread::get_id(), observer) {
+      std::unique_lock<std::mutex> lock(m_manager.m_observersMutex);
+      const auto& registered = m_manager.m_observers;
+      m_isAllowed = std::find(registered.begin(), registered.end(), observer) != registered.end();
+      if (m_isAllowed) {
+        m_manager.m_runningCalls.push_back(m_entry);
+      }
+    }
+
+    ~RunningCall() {
+      if (!m_isAllowed) return;
+      std::unique_lock<std::mutex> lock(m_manager.m_observersMutex);
+      auto& running = m_manager.m_runningCalls;
+      running.erase(std::find(running.begin(), running.end(), m_entry));
+      m_manager.m_callFinished.notify_all();
+    }
+
+    RunningCall(const RunningCall&) = delete;
+    RunningCall& operator=(const RunningCall&) = delete;
+
+    bool isAllowed() const { return m_isAllowed; }
+
+  private:
+    ObserverManager& m_manager;
+    const CallerAndObserver m_entry;
+    bool m_isAllowed;
+  };
+
+  bool isCalledByAnotherThread(T* observer) const {
+    const auto self = std::this_thread::get_id();
+    return std::any_of(m_runningCalls.begin(), m_runningCalls.end(), [&](const CallerAndObserver& call) {
+      return call.second == observer && call.first != self;
+    });
+  }
+
   std::vector<T*> m_observers;
+  std::vector<CallerAndObserver> m_runningCalls;
+  std::condition_variable m_callFinished;
   std::mutex m_observersMutex;
 };
 

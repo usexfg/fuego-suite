@@ -488,6 +488,7 @@ public:
   bool lockNoteCounterChain(SwapStateMachine& sm);
   bool claimNotes(SwapStateMachine& sm);
   bool resendNoteClaim(SwapStateMachine& sm, IChainClient* client);
+  void resendRevertedClaim(SwapStateMachine& sm, IChainClient* client);
   bool settleNoteSpend(SwapStateMachine& sm, const std::string& txId, const std::string& txHex, SwapState settled);
   bool refundNoteEscrow(SwapStateMachine& sm);
   bool advanceCooperativeNoteRefund(SwapStateMachine& sm);

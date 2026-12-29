@@ -1942,7 +1942,8 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
         return false;
       }
       if (!hasConfirmedCounterpartyClaim(params, client)) {
-        replaceStalledClaim(sm, client);
+        if (client->transactionReverted(params.ctrClaimTxId)) resendRevertedClaim(sm, client);
+        else replaceStalledClaim(sm, client);
         m_logger(Logging::INFO) << "  CTR claim awaiting chain confirmations";
         return false;
       }
@@ -2225,6 +2226,20 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
                              << " but persistence failed";
   else
     m_logger(Logging::INFO) << "  Stalled claim fee raised by " << describeClaimFeeBump(replaced);
+}
+
+// A mined claim that reverted claimed nothing, and it published t.
+void SwapDaemon::resendRevertedClaim(SwapStateMachine& sm, IChainClient* client) {
+  SwapParams terms = counterChainTerms(sm.params());
+  terms.claimSecretIsPublic = true;
+  const ChainClientResult result = client->claim(terms);
+  if (!result.success || result.txId.empty()) {
+    m_logger(Logging::ERROR) << "  The claim reverted and was not sent again: " << result.error;
+    return;
+  }
+  const std::string claimTxId = result.txId;
+  if (!saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) { latest.params().ctrClaimTxId = claimTxId; }))
+    m_logger(Logging::ERROR) << "  Claim sent again but persistence failed";
 }
 
 bool SwapDaemon::withdrawUnsentClaimIntent(SwapStateMachine& sm, const std::string& chainName,
@@ -3059,7 +3074,10 @@ bool SwapDaemon::refundFundedLeg(SwapStateMachine& sm,
       return settleRefund();
     if (reconcileConfirmedClaim()) return true;
     if (claimReconciliationSaveFailed) return false;
-    if (!retryDue || (status.success && status.confirmed)) {
+    // A reverted refund is tried again on this pass, not after the spacing.
+    const bool reverted = onChain == LockRefund::NOT_REFUNDED &&
+        client->transactionReverted(params.ctrRefundTxId);
+    if ((!retryDue && !reverted) || (status.success && status.confirmed)) {
       m_logger(Logging::INFO) << "  Counterparty refund submitted; awaiting confirmation";
       return false;
     }

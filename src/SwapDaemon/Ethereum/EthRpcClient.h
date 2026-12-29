@@ -116,7 +116,7 @@ public:
                     const std::string& block_tag = "latest");
 
   // Send raw signed transaction
-  bool sendRawTransaction(const std::string& signedTxHex, std::string& txHash);
+  bool sendRawTransaction(const std::string& signedTxHex, std::string& txHash, bool* refused = nullptr);
 
   static bool isValidEvmAddress(const std::string& address);
 
@@ -152,7 +152,8 @@ public:
                  const std::string& pointAddress,
                  uint64_t deadline,
                  const AtomicAmount& valueWei,
-                 std::string& contractIdHex);
+                 std::string& contractIdHex,
+                   bool* mayBeSent = nullptr);
 
   // Verify via getContract(contractId): amount, recipient, pointAddress,
   // not claimed/refunded. Empty expected* args skip that comparison.
@@ -181,7 +182,8 @@ public:
   bool claimPoint(const std::string& fromAddress,
                   const std::string& contractIdHex,
                   const std::string& secretHex32,
-                  std::string& claimTxHash);
+                  std::string& claimTxHash,
+                   bool* mayBeSent = nullptr);
 
   using SlotSaver = std::function<bool(const std::string&)>;
 
@@ -191,7 +193,8 @@ public:
                    const std::string& contractIdHex,
                    std::string& refundTxHash,
                   std::string* slot = nullptr,
-                  const SlotSaver& save = SlotSaver());
+                  const SlotSaver& save = SlotSaver(),
+                   bool* mayBeSent = nullptr);
 
   // Estimate gas for a transaction (eth_estimateGas).
   bool estimateGas(const std::string& to, const std::string& data,
@@ -199,7 +202,7 @@ public:
 
 private:
   bool sendClaim(const std::string& registry, const std::string& contractIdHex, const std::string& secretHex32,
-                 std::string& claimTxHash);
+                 std::string& claimTxHash, bool* mayBeSent = nullptr);
   // Test access for offline transaction-envelope vectors. Production callers
   // use sendTransaction(), which estimates fees and broadcasts the result.
   friend struct EthRpcClientTestAccess;
@@ -223,7 +226,8 @@ private:
                    uint64_t gasCeiling,
                    std::string& txHash,
                    std::string* slot = nullptr,
-                   const SlotSaver& save = SlotSaver());
+                   const SlotSaver& save = SlotSaver(),
+                   bool* mayBeSent = nullptr);
 
   struct SentSlot {
     uint64_t nonce = 0;

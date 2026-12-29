@@ -864,7 +864,8 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
 
 bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
   SwapParams& params = sm.params();
-  const SwapParams terms = counterChainTerms(params);
+  SwapParams terms = counterChainTerms(params);
+  terms.claimSecretIsPublic = !params.ctrClaimTxId.empty();
   if (client->hasConfirmedClaim(terms))
     return sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) && m_db.saveSwap(sm);
   uint32_t height = 0;

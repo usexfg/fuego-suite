@@ -557,6 +557,7 @@ protected:
       params.swapId = swapId;
       params.pair = SwapPair::ETH;
       params.role = i == 0 ? SwapRole::ALICE : SwapRole::BOB;
+      params.lockType = SwapLockType::PTLC;
       params.xfgAmount = amount;
       params.ctrAmount = kCounterAmount;
       params.escrowFormat = EscrowFormat::NOTE_SPLIT;
@@ -564,7 +565,7 @@ protected:
       params.ourSwapSecKey = secrets[i];
       params.expectedPeerSwapPubKey = keys[1 - i];
       params.xfgTimeoutHeight = refundHeight ? refundHeight : height() + kRefundAfterBlocks;
-      params.ctrDeadline = kCounterHeight + 1000;
+      params.ctrDeadline = kCounterHeight + kCounterLock;
       params.peerEndpoint = "127.0.0.1:" + std::to_string(i == 0 ? bob.peerPort : alice.peerPort);
       Party& party = i == 0 ? alice : bob;
       ASSERT_TRUE(SwapDaemonTestAccess::db(*party.daemon).saveSwap(machine));
@@ -1056,11 +1057,11 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
   EXPECT_EQ("not enough time is left for a lock",
             lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 1000000; }));
   EXPECT_EQ("the counterparty lock would run for more than 12 hours",
-            lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 3601; }));
-  EXPECT_EQ("", lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 3600; }));
+            lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 43201; }));
+  EXPECT_EQ("", lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 43200; }));
   EXPECT_EQ("the counterparty deadline leaves too little time to claim",
-            lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 311; }));
-  EXPECT_EQ("", lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 312; }));
+            lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 14399; }));
+  EXPECT_EQ("", lockRefusal([](SwapParams& p) { p.ctrDeadline = kCounterHeight + 14400; }));
   EXPECT_EQ("not enough time is left for a lock", lockRefusal([&](SwapParams& p) {
               p.noteEscrow.refundHeight = height() + 60;
               p.xfgTimeoutHeight = p.noteEscrow.refundHeight;
@@ -1109,7 +1110,7 @@ TEST_F(SwapNoteScenario, ASellerWhoNamesNoTimeoutsMakesAnOfferTheBuyerCanTake) {
   Crypto::generate_keys(offer.ourSwapPubKey, offer.ourSwapSecKey);
   ASSERT_TRUE(bob.daemon->initiate(offer));
   EXPECT_EQ(height() + 210, offer.xfgTimeoutHeight);
-  EXPECT_EQ(kCounterHeight + 3000, offer.ctrDeadline);
+  EXPECT_EQ(kCounterHeight + 30000, offer.ctrDeadline);
 
   SwapParams joined;
   joined.swapId = offer.swapId;
@@ -1165,7 +1166,7 @@ TEST_F(SwapNoteScenario, ASwapWhoseCounterpartyLockWouldRunTooLongIsNeverFunded)
   const std::string swapId(64, 'e');
   createSwap(swapId, kSwapAmount, height() + 400);
   for (Party* party : {&alice, &bob}) {
-    edit(*party, swapId, [](SwapParams& p) { p.ctrDeadline = kCounterHeight + 3601; });
+    edit(*party, swapId, [](SwapParams& p) { p.ctrDeadline = kCounterHeight + 43201; });
   }
   const uint64_t before = balance(*bob.wallet);
   for (int i = 0; i < 10; ++i) turn(swapId);
@@ -1680,7 +1681,7 @@ TEST_F(SellerBeforeItsClaim, DoesNotClaimWhenTheFundingSitsInAnotherBlockThanThe
 class BuyerCounterpartyRefund : public SwapNoteScenario {
 protected:
   const std::string swapId = std::string(64, 'a');
-  const uint64_t retryBlocks = 300;
+  const uint64_t retrySeconds = 7200;
 
   void lockAndLetItExpire() {
     startParties();
@@ -1752,11 +1753,38 @@ TEST_F(BuyerCounterpartyRefund, IsSentAgainWhenTheTransactionNeverConfirms) {
   check();
   EXPECT_EQ(1u, chain.refundCalls);
   EXPECT_NE(SwapState::ADAPTOR_REFUNDED, state(alice, swapId)) << "refunded on the word of a transaction id";
-  chain.height += retryBlocks;
+  chain.height += retrySeconds;
   check();
   check();
   EXPECT_EQ(2u, chain.refundCalls);
   EXPECT_EQ(SwapState::ADAPTOR_REFUNDED, state(alice, swapId));
+}
+
+TEST_F(BuyerCounterpartyRefund, IsSentAgainOnTheNextPassWhenItReverted) {
+  lockAndLetItExpire();
+  ASSERT_FALSE(HasFatalFailure());
+  chain.refundsToDrop = 1;
+  check();
+  check();
+  EXPECT_EQ(1u, chain.refundCalls);
+  chain.refundReverted = true;
+  check();
+  EXPECT_EQ(2u, chain.refundCalls) << "a reverted refund waited for the retry spacing";
+}
+
+TEST_F(SwapNoteScenario, ARevertedClaimIsSentAgainAsAPublicSecret) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, 'b');
+  createSwap(swapId);
+  chain.holdClaims = true;
+  ASSERT_TRUE(runUntil(swapId, [&] { return chain.claimCalls == 1; })) << describe(swapId);
+  for (int i = 0; i < 3; ++i) turn(swapId);
+  EXPECT_EQ(1u, chain.claimCalls) << "a claim still waiting was sent again";
+  chain.claimReverted = true;
+  turn(swapId);
+  EXPECT_EQ(2u, chain.claimCalls) << describe(swapId);
+  EXPECT_EQ(1u, chain.publicClaimCalls);
 }
 
 TEST_F(SwapNoteScenario, ALockThatCouldNotBeSavedIsSavedBeforeAnythingElse) {
@@ -1856,7 +1884,7 @@ TEST_F(SwapNoteScenario, NoSwapStartsOnAPairThatIsNotOpen) {
     started.ctrAmount = kCounterAmount;
     started.ctrAddress = "0x0000000000000000000000000000000000000001";
     started.xfgTimeoutHeight = height() + kRefundAfterBlocks;
-    started.ctrDeadline = kCounterHeight + 1000;
+    started.ctrDeadline = kCounterHeight + kCounterLock;
     Crypto::generate_keys(started.ourSwapPubKey, started.ourSwapSecKey);
     Crypto::SecretKey peerSecret;
     Crypto::generate_keys(started.peerSwapPubKey, peerSecret);
@@ -2412,7 +2440,7 @@ TEST_F(SwapNoteScenario, ASwapWithANoteTooSmallToClaimIsNotStarted) {
   offer.ctrAmount = kCounterAmount;
   offer.ctrAddress = "0x0000000000000000000000000000000000000001";
   offer.xfgAmount = 33000;
-  offer.ctrDeadline = kCounterHeight + 1000;
+  offer.ctrDeadline = kCounterHeight + kCounterLock;
   offer.xfgTimeoutHeight = height() + 260;
   Crypto::generate_keys(offer.ourSwapPubKey, offer.ourSwapSecKey);
   EXPECT_NE(std::string::npos,
@@ -2876,7 +2904,7 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
   ASSERT_TRUE(started.contains("result")) << started.toString();
   const std::string swapId = started("result")("swap_id").getString();
   const std::string makerKey = started("result")("our_swap_pubkey").getString();
-  EXPECT_EQ(static_cast<int64_t>(kCounterHeight + 3000), started("result")("ctr_deadline").getInteger())
+  EXPECT_EQ(static_cast<int64_t>(kCounterHeight + 30000), started("result")("ctr_deadline").getInteger())
       << "the default counterparty window is not ten hours";
 
   const std::string join = "{" + terms("alice", 0, kSwapAmount) + ",\"swap_id\":\"" + swapId +

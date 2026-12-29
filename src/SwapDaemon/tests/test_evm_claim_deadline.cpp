@@ -65,6 +65,10 @@ struct Chain {
   uint64_t finalizedTime = latestTime - 900;
   bool hasFinalized = true;
   bool silent = false;
+  std::string sendError;  // empty: the node takes the transaction
+  unsigned sends = 0;
+  bool estimateFails = false;
+  std::string receiptStatus;  // empty: not mined
   LockView latest;
   LockView finalized;
 };
@@ -75,9 +79,15 @@ public:
     m_server.Post("/", [this](const httplib::Request& request, httplib::Response& response) {
       const Common::JsonValue call = Common::JsonValue::fromString(request.body);
       std::lock_guard<std::mutex> guard(m_mutex);
-      const std::string result = chain.silent ? "" : answer(call("method").getString(), call("params"));
+      const std::string method = call("method").getString();
+      std::string error = "no answer";
+      if (method == "eth_sendRawTransaction") {
+        ++chain.sends;
+        if (!chain.sendError.empty()) error = chain.sendError;
+      }
+      const std::string result = chain.silent ? "" : answer(method, call("params"));
       response.set_content("{\"jsonrpc\":\"2.0\",\"id\":" + call("id").toString() +
-                               (result.empty() ? ",\"error\":{\"code\":-1,\"message\":\"no answer\"}}"
+                               (result.empty() ? ",\"error\":{\"code\":-1,\"message\":\"" + error + "\"}}"
                                                : ",\"result\":" + result + "}"),
                            "application/json");
     });
@@ -89,6 +99,11 @@ public:
     if (m_thread.joinable()) m_thread.join();
   }
   std::string url() const { return "http://127.0.0.1:" + std::to_string(m_port); }
+
+  unsigned sends() {
+    std::lock_guard<std::mutex> guard(m_mutex);
+    return chain.sends;
+  }
 
   void set(const std::function<void(Chain&)>& change) {
     std::lock_guard<std::mutex> guard(m_mutex);
@@ -125,6 +140,18 @@ private:
       const std::string tag = params[1].getString();
       if (tag == "finalized") return chain.hasFinalized ? contract(chain.finalized) : std::string();
       return contract(chain.latest);
+    }
+    if (method == "eth_maxPriorityFeePerGas") return quantity(1000000000);
+    if (method == "eth_estimateGas") return chain.estimateFails ? std::string() : quantity(80000);
+    if (method == "eth_getBalance") return quantity(1000000000000000000ULL);
+    if (method == "eth_getTransactionCount") return quantity(7);
+    if (method == "eth_getTransactionByHash") return "null";
+    if (method == "eth_sendRawTransaction")
+      return chain.sendError.empty() ? "\"0x" + std::string(64, 'f') + "\"" : std::string();
+    if (method == "eth_getTransactionReceipt") {
+      if (chain.receiptStatus.empty()) return "null";
+      return "{\"transactionHash\":\"0x" + std::string(64, 'f') + "\",\"gasUsed\":\"0x5208\",\"blockNumber\":" +
+             quantity(BLOCK) + ",\"status\":\"" + chain.receiptStatus + "\"}";
     }
     return "";
   }
@@ -230,9 +257,112 @@ static void testFinality() {
   check(client->lockRefunded(params) == LockRefund::UNKNOWN, "a node that does not answer gives no verdict");
 }
 
+static void testClockTrust() {
+  ScriptedEvmNode node;
+  auto client = clientFor(node);
+  SwapParams params = lockedSwap();
+  uint64_t now = 0;
+  uint64_t refundNow = 0;
+
+  for (const int64_t skew : {-660, 660}) {
+    openLock(node, clockNow() + 6 * 3600);
+    node.set([skew](Chain& chain) {
+      chain.latestTime += skew;
+      chain.finalizedTime = chain.latestTime - 900;
+    });
+    const std::string label = std::to_string(skew) + " s off: ";
+    params.ctrDeadline = clockNow() + 6 * 3600;
+    check(!client->getDeadlineClockNow(now), label + "the clock is not trusted");
+    check(client->readinessError().find("differ") != std::string::npos, label + "no new swap");
+    check(!client->verifyLock(params).success, label + "no lock is accepted");
+    const ChainClientResult locked = client->lock(params);
+    const ChainClientResult claimed = client->claim(params);
+    check(!locked.success && locked.nothingSent && !claimed.success && claimed.nothingSent && node.sends() == 0,
+          label + "nothing is locked or claimed");
+    check(client->getRefundClockNow(refundNow), label + "a refund still reads the block time");
+  }
+
+  openLock(node, clockNow() + 6 * 3600);
+  node.set([](Chain& chain) {
+    chain.latestTime += 500;
+    chain.finalizedTime = chain.latestTime - 900;
+  });
+  check(client->getDeadlineClockNow(now) && now >= clockNow() + 490, "a block time ahead within tolerance counts");
+  openLock(node, clockNow() + 6 * 3600);
+  node.set([](Chain& chain) { chain.latestTime -= 500; });
+  check(client->getDeadlineClockNow(now) && now >= clockNow() - 5, "a block time behind gives way to the local clock");
+  check(client->getRefundClockNow(refundNow) && refundNow <= clockNow() - 490, "a refund goes by the block time");
+
+  const uint64_t deadline = clockNow() - 600;
+  openLock(node, deadline);
+  node.set([deadline](Chain& chain) { chain.latestTime = deadline - 3600; });
+  check(!client->claimDeadlineError(params).empty(), "a halted chain gets no claim");
+  check(client->getRefundClockNow(refundNow) && refundNow < deadline, "and no refund before its time passes");
+  node.set([deadline](Chain& chain) { chain.latestTime = deadline + 600; });
+  check(client->getRefundClockNow(refundNow) && refundNow >= deadline, "once resumed past the deadline it refunds");
+  check(!client->claimDeadlineError(params).empty(), "and is not claimed");
+
+  node.set([](Chain& chain) { chain.latestTime = 12; });
+  check(!client->getRefundClockNow(refundNow), "a block time that is no unix time is refused");
+  node.set([](Chain& chain) { chain.latestTime = 1800000000000ULL; });
+  check(!client->getRefundClockNow(refundNow), "a block time in milliseconds is refused");
+}
+
+static void testSending() {
+  ScriptedEvmNode node;
+  auto client = clientFor(node);
+  SwapParams params = lockedSwap();
+  openLock(node, clockNow() + 4 * 3600);
+  check(client->claim(params).success && node.sends() == 1, "a claim goes out");
+
+  node.set([](Chain& chain) { chain.estimateFails = true; });
+  ChainClientResult result = client->claim(params);
+  check(!result.success && result.nothingSent, "a claim that cannot be estimated was not sent");
+  node.set([](Chain& chain) {
+    chain.estimateFails = false;
+    chain.sendError = "insufficient funds for gas * price + value";
+  });
+  result = client->claim(params);
+  check(!result.success && result.nothingSent, "a claim the node refuses was not sent");
+  node.set([](Chain& chain) { chain.sendError = "request timed out"; });
+  result = client->claim(params);
+  check(!result.success && !result.nothingSent, "any other failed send may have been sent");
+
+  std::string slot;
+  params.saveRefundSlot = [&slot](const std::string& next) {
+    slot = next;
+    return true;
+  };
+  node.set([](Chain& chain) { chain.sendError = "transaction underpriced"; });
+  result = client->refund(params);
+  check(!result.success && result.nothingSent && slot.empty(), "a refused refund leaves no fee to outbid");
+  node.set([](Chain& chain) { chain.sendError.clear(); });
+  check(client->refund(params).success, "and goes out unchanged when the node takes it");
+
+  openLock(node, clockNow() + 1800);
+  const unsigned sent = node.sends();
+  result = client->claim(params);
+  check(!result.success && result.nothingSent && node.sends() == sent, "no first claim inside the runway");
+  params.claimSecretIsPublic = true;
+  check(client->claim(params).success, "a claim with a public t goes out inside the runway");
+  openLock(node, clockNow() - 1);
+  result = client->claim(params);
+  check(!result.success && result.nothingSent, "but never past the deadline");
+
+  const std::string txId = "0x" + std::string(64, 'f');
+  check(!client->transactionReverted(txId), "a transaction not yet mined has not reverted");
+  node.set([](Chain& chain) { chain.receiptStatus = "0x1"; });
+  check(!client->transactionReverted(txId), "a successful one has not reverted");
+  node.set([](Chain& chain) { chain.receiptStatus = "0x0"; });
+  check(client->transactionReverted(txId), "status 0 is a revert");
+  check(!client->hasConfirmedClaim(params), "and records no claim");
+}
+
 int main() {
   testClaimRunway();
   testFinality();
+  testClockTrust();
+  testSending();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

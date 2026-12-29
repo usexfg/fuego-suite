@@ -23,6 +23,8 @@ constexpr uint64_t MIN_CLAIM_RUNWAY_MS = 3600ULL * 1000ULL;
 constexpr uint64_t MIN_CLAIM_RUNWAY_HEIGHT_TICKS = 30;
 // An Arbitrum sequencer may set block time up to one hour ahead.
 constexpr uint64_t MIN_UNIX_CLAIM_RUNWAY_MS = 2ULL * 3600ULL * 1000ULL;
+// How far an EVM node's latest block time may sit from the local clock.
+constexpr uint64_t EVM_MAX_CLOCK_SKEW_SECONDS = 600;
 // Seconds an EVM transaction may take to be covered by the "finalized" tag.
 constexpr uint64_t EVM_FINALITY_ALLOWANCE_SECONDS = 3600;
 

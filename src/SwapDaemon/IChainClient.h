@@ -114,6 +114,12 @@ public:
     return "";
   }
 
+  // True when the chain mined this transaction and it changed nothing.
+  virtual bool transactionReverted(const std::string& txId) {
+    (void)txId;
+    return false;
+  }
+
   // Chain-state proof that this exact lock was claimed with sufficient
   // finality. Alice cannot depend on Bob sending a claim transaction ID.
   // Replaces an unconfirmed claim with a higher pre-signed fee (point locks).

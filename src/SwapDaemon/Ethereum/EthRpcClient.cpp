@@ -872,7 +872,12 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                 uint64_t gasCeiling,
                                 std::string& txHash,
                                 std::string* slot,
-                                const SlotSaver& save) {
+                                const SlotSaver& save,
+                                bool* mayBeSent) {
+  bool unused = false;
+  bool& sentToNode = mayBeSent ? *mayBeSent : unused;
+  // An earlier transaction in this slot may still be waiting.
+  sentToNode = slot && !slot->empty();
   if (!m_hasSigner) {
     throw std::runtime_error("EthRpcClient::signAndSend: no signer configured — "
                              "construct with EthRpcClient(host, port, privKeyHex, address, chainId)");
@@ -949,19 +954,35 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
   }
 
   std::string rawHex = bytesToHex(rawTx);
+  std::array<uint8_t, 32> digest;
+  keccak(rawTx.data(), static_cast<int>(rawTx.size()), digest.data(), static_cast<int>(digest.size()));
+  const std::string localHash = bytesToHex(digest.data(), digest.size());
+  const std::string previousSlot = slot ? *slot : std::string();
   if (slot) {
-    std::array<uint8_t, 32> digest;
-    keccak(rawTx.data(), static_cast<int>(rawTx.size()), digest.data(), static_cast<int>(digest.size()));
     sent.nonce = nonce;
     sent.maxFee = gasPriceWei;
     sent.priorityFee = maxPriorityFeePerGas;
     sent.acknowledged = false;
-    sent.hashes.push_back(bytesToHex(digest.data(), digest.size()));
+    sent.hashes.push_back(localHash);
     if (sent.hashes.size() > MAX_SLOT_HASHES) sent.hashes.erase(sent.hashes.begin());
     *slot = encodeSlot(sent);
     if (save && !save(*slot)) return false;
   }
-  if (!sendRawTransaction(rawHex, txHash)) return false;
+  const bool sentBefore = sentToNode;
+  sentToNode = true;
+  bool refused = false;
+  if (!sendRawTransaction(rawHex, txHash, &refused)) {
+    if (!refused) return false;
+    if (lookUpTransaction(localHash) != TxLookup::NOT_FOUND) return false;
+    // Turned down, so the next attempt starts from the fee that was there
+    // before, not from this one.
+    sentToNode = sentBefore;
+    if (slot) {
+      *slot = previousSlot;
+      if (save) save(*slot);
+    }
+    return false;
+  }
   if (slot) {
     sent.acknowledged = true;
     *slot = encodeSlot(sent);
@@ -1022,7 +1043,7 @@ bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, const std::
 }
 
 bool EthRpcClient::sendClaim(const std::string& registry, const std::string& contractIdHex,
-                             const std::string& secretHex32, std::string& claimTxHash) {
+                             const std::string& secretHex32, std::string& claimTxHash, bool* mayBeSent) {
   if (registry.empty()) return false;
   const std::vector<uint8_t> secretBytes = hexToBytes(secretHex32);
   if (secretBytes.size() != 32) return false;
@@ -1030,30 +1051,46 @@ bool EthRpcClient::sendClaim(const std::string& registry, const std::string& con
   std::copy(secretBytes.begin(), secretBytes.end(), reinterpret_cast<uint8_t*>(&secret));
   const std::string calldata = EthAbi::encodeClaim(contractIdHex, secret);
   return signAndSend(hexToBytes(registry), hexToBytes(calldata.substr(2)), /*valueWei=*/0, CLAIM_GAS_CEILING,
-                     claimTxHash);
+                     claimTxHash, nullptr, {}, mayBeSent);
 }
 
 // PointTimelock.claim(bytes32,bytes32) takes the canonical big-endian scalar t.
 bool EthRpcClient::claimPoint(const std::string& /*fromAddress*/, const std::string& contractIdHex,
-                              const std::string& secretHex32, std::string& claimTxHash) {
-  return sendClaim(m_ptlcRegistry, contractIdHex, secretHex32, claimTxHash);
+                              const std::string& secretHex32, std::string& claimTxHash, bool* mayBeSent) {
+  if (mayBeSent) *mayBeSent = false;
+  return sendClaim(m_ptlcRegistry, contractIdHex, secretHex32, claimTxHash, mayBeSent);
 }
 
 bool EthRpcClient::refundPoint(const std::string& fromAddress,
                                  const std::string& contractIdHex,
                                  std::string& refundTxHash,
                               std::string* slot,
-                              const SlotSaver& save) {
+                              const SlotSaver& save,
+                              bool* mayBeSent) {
+  if (mayBeSent) *mayBeSent = slot && !slot->empty();
   if (m_ptlcRegistry.empty()) return false;
   std::string calldata = EthAbi::encodeRefund(contractIdHex);
   auto toBytes   = hexToBytes(m_ptlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
-  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot, save);
+  return signAndSend(toBytes, dataBytes, /*valueWei=*/0, REFUND_GAS_CEILING, refundTxHash, slot, save, mayBeSent);
 }
 
-bool EthRpcClient::sendRawTransaction(const std::string& signedTxHex, std::string& txHash) {
+// Errors by which a node says it did not accept the transaction. Any other
+// failed send may still have reached the network.
+static bool isRefusalToBroadcast(std::string response) {
+  for (char& c : response) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  for (const char* reason : {"insufficient funds", "nonce too low", "underpriced", "fee too low",
+                             "less than block base fee", "intrinsic gas too low", "exceeds block gas limit",
+                             "txpool is full", "exceeds the configured cap", "invalid sender"}) {
+    if (response.find(reason) != std::string::npos) return true;
+  }
+  return false;
+}
+
+bool EthRpcClient::sendRawTransaction(const std::string& signedTxHex, std::string& txHash, bool* refused) {
   std::string params = "[\"" + signedTxHex + "\"]";
   std::string resp = jsonRpc("eth_sendRawTransaction", params);
+  if (refused) *refused = !resp.empty() && jsonHasError(resp) && isRefusalToBroadcast(resp);
   if (resp.empty() || jsonHasError(resp)) return false;
 
   txHash = jsonGetResult(resp);
@@ -1098,7 +1135,9 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
                              const std::string& pointAddress,
                              uint64_t deadline,
                              const AtomicAmount& valueWei,
-                             std::string& contractIdHex) {
+                             std::string& contractIdHex,
+                             bool* mayBeSent) {
+  if (mayBeSent) *mayBeSent = false;
   if (m_ptlcRegistry.empty()) {
     throw std::runtime_error("EthRpcClient::lockPoint: PointTimelock registry address not set "
                              "(configure setPtlcRegistry() with the deployed PointTimelock address)");
@@ -1109,7 +1148,7 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
   auto dataBytes = hexToBytes(calldata.substr(2));
 
   std::string txHash;
-  if (!signAndSend(toBytes, dataBytes, valueWei, LOCK_GAS_CEILING, txHash))
+  if (!signAndSend(toBytes, dataBytes, valueWei, LOCK_GAS_CEILING, txHash, nullptr, {}, mayBeSent))
     return false;
 
   EthTxReceipt receipt;

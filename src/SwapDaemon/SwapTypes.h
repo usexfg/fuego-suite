@@ -288,6 +288,8 @@ struct SwapParams {
   std::string ctrRefundSlot;
   // Not stored. Saves the slot before the refund it names is sent.
   std::function<bool(const std::string&)> saveRefundSlot;
+  // Runtime only: a node has already accepted a claim carrying t.
+  bool claimSecretIsPublic = false;
   std::string ctrRefundTxId;
   bool escrowRefundBroadcast = false;
   // Signed once and persisted before broadcast so a lost RPC response retries

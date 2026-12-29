@@ -22,11 +22,14 @@ namespace {
 using namespace XfgSwap;
 
 const uint64_t kCounterHeight = 1000;
+// The scripted ETH clock counts seconds, so kCounterHeight is its start time.
+const uint64_t kCounterLock = 30000;
 
 struct ScriptedChain {
   struct Lock {
     AtomicAmount amount;
     Crypto::Hash hashLock;
+    std::string point = "-";
     uint64_t timeout = 0;
     bool claimed = false;
     bool refunded = false;
@@ -47,6 +50,9 @@ struct ScriptedChain {
   uint32_t refundAnswersToLose = 0;
   std::function<void()> afterSlotSaved;
   uint32_t refundsToDrop = 0;
+  bool claimReverted = false;
+  bool refundReverted = false;
+  uint32_t publicClaimCalls = 0;
   uint32_t refundsNotToSend = 0;
   std::string file;
 
@@ -57,7 +63,7 @@ struct ScriptedChain {
     std::string name, amount, hash, secret;
     stored >> lockCalls >> claimCalls;
     Lock lock;
-    while (stored >> name >> amount >> lock.timeout >> lock.claimed >> lock.refunded >> hash >> secret) {
+    while (stored >> name >> amount >> lock.point >> lock.timeout >> lock.claimed >> lock.refunded >> hash >> secret) {
       parseAtomicAmount(amount, lock.amount);
       Common::podFromHex(hash, lock.hashLock);
       Common::podFromHex(secret, lock.secret);
@@ -70,7 +76,8 @@ struct ScriptedChain {
       std::ofstream out(file + ".tmp", std::ios::trunc);
       out << lockCalls << ' ' << claimCalls << '\n';
       for (const auto& entry : locks) {
-        out << entry.first << ' ' << atomicAmountToString(entry.second.amount) << ' ' << entry.second.timeout << ' '
+        out << entry.first << ' ' << atomicAmountToString(entry.second.amount) << ' ' << entry.second.point << ' '
+            << entry.second.timeout << ' '
             << entry.second.claimed << ' ' << entry.second.refunded << ' ' << Common::podToHex(entry.second.hashLock)
             << ' ' << Common::podToHex(entry.second.secret) << '\n';
       }
@@ -106,12 +113,14 @@ public:
   static std::string reference(const SwapParams& params) { return "lock" + params.swapId; }
 
   std::string chainName() const override { return "scripted"; }
+  PointLockSupport pointLockSupport() const override { return PointLockSupport::AVAILABLE; }
   ChainClientResult lock(const SwapParams& params) override {
     ChainAccess access(m_chain);
     ++m_chain.lockCalls;
     ScriptedChain::Lock lock;
     lock.amount = params.ctrAmount;
     lock.hashLock = params.hashLock;
+    if (!params.secpPubHex.empty()) lock.point = params.secpPubHex;
     lock.timeout = params.ctrDeadline;
     m_chain.locks[reference(params)] = lock;
     if (m_chain.afterLock) m_chain.afterLock(params.swapId);
@@ -122,7 +131,7 @@ public:
     ChainAccess access(m_chain);
     const auto found = m_chain.locks.find(reference(params));
     if (found == m_chain.locks.end() || found->second.amount < params.ctrAmount ||
-        std::memcmp(&found->second.hashLock, &params.hashLock, sizeof(Crypto::Hash)) != 0)
+        !sameCondition(found->second, params))
       return ChainClientResult::fail("no matching lock");
     return ChainClientResult::ok(reference(params));
   }
@@ -138,13 +147,14 @@ public:
     const auto found = m_chain.locks.find(params.ctrLockTxId);
     if (m_chain.unreadable || params.ctrLockTxId != reference(params) || found == m_chain.locks.end() ||
         found->second.amount != params.ctrAmount || found->second.timeout != params.ctrDeadline ||
-        std::memcmp(&found->second.hashLock, &params.hashLock, sizeof(Crypto::Hash)) != 0)
+        !sameCondition(found->second, params))
       return ChainClientResult::fail("no matching lock");
     return ChainClientResult::ok(params.ctrLockTxId);
   }
   ChainClientResult claim(const SwapParams& params) override {
     ChainAccess access(m_chain);
     ++m_chain.claimCalls;
+    if (params.claimSecretIsPublic) ++m_chain.publicClaimCalls;
     ScriptedChain::Lock& lock = m_chain.locks.at(reference(params));
     if (lock.refunded) return ChainClientResult::fail("refunded");
     lock.secret = params.adaptorSecret;
@@ -215,6 +225,11 @@ public:
     }
     return result;
   }
+  bool transactionReverted(const std::string& txId) override {
+    ChainAccess access(m_chain);
+    return txId.rfind("claim", 0) == 0 ? m_chain.claimReverted
+                                        : txId.rfind("refund", 0) == 0 && m_chain.refundReverted;
+  }
   bool hasConfirmedClaim(const SwapParams& params) override { return !tryExtractClaimedSecret(params).empty(); }
   LockRefund lockRefunded(const SwapParams& params) override {
     ChainAccess access(m_chain);
@@ -228,6 +243,12 @@ public:
   }
 
 private:
+  // A point lock is matched by its point, a hash lock by its hash.
+  static bool sameCondition(const ScriptedChain::Lock& lock, const SwapParams& params) {
+    if (params.lockType == SwapLockType::PTLC) return !params.secpPubHex.empty() && lock.point == params.secpPubHex;
+    return std::memcmp(&lock.hashLock, &params.hashLock, sizeof(Crypto::Hash)) == 0;
+  }
+
   ScriptedChain& m_chain;
 };
 

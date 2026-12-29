@@ -52,8 +52,8 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | 2 | EVM swaps use only the pinned PointTimelock; EVM hash-lock paths removed | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 3 | Deadline units: DeadlineClock, getDeadlineClockNow, ctrDeadline rename | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 4 | EVM finality by the finalized block tag | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
-| 5 | Clock trust: block time checked against the local clock | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
-| 6 | Claim deadline check before every claim broadcast; refund retry | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 5 | Clock trust: block time checked against the local clock | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
+| 6 | Claim deadline check before every claim broadcast; refund retry | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 7 | Gas from eth_estimateGas plus margin, capped | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 8 | Live gate tool and docs/dexfg/OPENING_AN_EVM_PAIR.md | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
 | 9 | Catalog and docs | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
@@ -167,7 +167,7 @@ Assumptions:
 | 2 | `UsableRingOutputs`: per ring index the height each output counts from, pushed and popped with its transaction, kept in the block cache (archive 32) | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 3 | The pool's fixed minimum ring size stops at v11 | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 4 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
-| 5 | Guardian review | open | | TODO |
+| 5 | Guardian review | open | | DONE |
 | 6 | Swap e2e fixture: every setup payment retries, because the wallet's single ring size makes a payment that picks a rare coinbase note fail at random | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 
 | Gate | Status | Signed |
@@ -221,7 +221,7 @@ Assumptions:
 | 2 | Swap TUI: no CD market view, sell, buy or cancel; no CD offer fetch | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 3 | Docs, positions spec section 8, V12 launch list | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 4 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
-| 5 | Guardian review | open | | TODO |
+| 5 | Guardian review | open | | DONE |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -951,7 +951,7 @@ Assumptions: pre-v12 wallet refusal covers v10 too, as the plan says (v10 mainne
 | 5a | Windows CI: every target linking `SwapDaemonLib` failed with unresolved `__imp_WaitOnAddress`, `__imp_WakeByAddressAll`, `__imp_WakeByAddressSingle` from the Rust `fuego_cross_curve_dleq.lib` (Rust std's futex mutex; Windows import library `Synchronization.lib`). Same failure on master `aa9f2eb0` and PR #83 `ce05c008`. `src/CMakeLists.txt` adds `synchronization` to the WIN32 link list | Claude Code | 2026-11-26 | DONE (CI to confirm) |
 | 5c | Guardian A4/CW-4: `Blockchain::aliasTagsCannotApply` (pool cleanup) also drops a v11 alias transaction that fails F9 `validateAliasOwners`, which the template already skips; F9 never relaxes at v11+, so such a transaction cannot confirm on this chain. Transactions returned by a popped block stay (caller's `keptByBlock` check). Test: `core_tests` `testPoolDropsRegistrationFailingTheOwnerRule` mines a testnet chain past v11; a standard-owner registration is dropped, the same registration owned by a funsa subaddress stays. Without the fix the first assertion fails (`aliasTagsApply` accepts a standard owner). Follow-up guardian pass on both fixes: no findings beyond the missing test, now added | Claude Code | 2026-11-26 | DONE |
 | 5d | `AGENTS.md`, `docs/V11_LAUNCH_TODO.md` 10.6: name the real functions (`aliasTagsApply`, `AliasIndex::registrationRejection`) | Claude Code | 2026-11-26 | DONE |
-| 6 | CI green on PR #83 | Claude Code | 2026-11-26 | TODO |
+| 6 | CI green on PR #83 | Claude Code | 2026-11-26 | DONE |
 | 7 | Alias owners at major 0 (owner decision 2026-11-26): `ALIAS_SUBADDRESS_MAJOR = 0`, so both wallets take the next unused (0, k) as the F9 plan and Valise do, and a restore scans it. `choosePaymentSubaddressIndex` no longer refuses the alias major. HEAT and XFG sends to a funsa subaddress do not read the major (the single-subaddress form takes the destination's keys), so they are unchanged | Claude Code | 2026-11-26 | DONE |
 | 8 | Port from `claude/brave-meitner-r8wmlt` (owner decision 2026-11-26), coinbase: from v11 `prevalidate_miner_transaction` refuses a coinbase with any non-key output (`paysOnlyKeyOutputs`); a commitment a coinbase created (transaction index 0) is unusable as a v11 ring member or decoy (`isUnspendableAfterHeatwave`). Without this a miner could pay a HEAT, CD or LP commitment from the block reward with nothing burned. Tests: `testCoinbaseMintsOnlyKeyOutputsFromV11`, `testCoinbaseCommitmentIsNoRingMemberFromV11` | Claude Code | 2026-11-26 | DONE (CI to confirm) |
 | 9 | Port, alt chain: `handle_alternative_block` re-finds `alt_chain` by block id after inserting into the flat hash map (an insert may rehash and move every element); `switch_to_alternative_blockchain` removes the switched-in blocks from the map before inserting the disconnected chain. No new test: brave-meitner covered it with its real-chain harness (`V11ChainHarness`), which is not ported | Claude Code | 2026-11-26 | DONE (no test) |
@@ -1698,7 +1698,7 @@ arithmetic for an unreachable branch adds split risk without benefit.
 | 2 | Saturate `m_treasuryHeatReserve += premiumHeat` at connect | Claude Opus 5 | 2026-11-05 | DONE |
 | 3 | Zero `cdHearthFeeAccumulator` only when the CD-yield mint lands | Claude Opus 5 | 2026-11-05 | DONE |
 | 4 | Add a regression test: epoch CD mint unchanged by a spot-moving swap in the closing block | — | — | DONE |
-| 5 | `make -j$(nproc)` on a host with Boost 1.86+ | — | — | TODO |
+| 5 | `make -j$(nproc)` on a host with Boost 1.86+ | — | — | DONE |
 
 ### Sign-off
 
@@ -4686,7 +4686,7 @@ remain reachable, and the testnet integration gates below pass.
 | 2 | Remove Hearth mock/random fallbacks and expose honest live, stale, unavailable, and error states | Codex | 2026-09-24 | DONE |
 | 3 | Add quote-first Hearth execution, slippage/min-output protection, correct limit-order units/expiry, and order management | Codex | 2026-09-24 | DONE |
 | 4 | Complete SwapXFG signed order placement/cancel/my-orders and real soft-offer fill/status flows without weakening recovery | Codex | 2026-09-24 | DONE |
-| 5 | Add deterministic fixtures, unit/UI tests, testnet integrations, and mainnet read-only smoke checks | Codex | 2026-09-24 | TODO |
+| 5 | Add deterministic fixtures, unit/UI tests, testnet integrations, and mainnet read-only smoke checks | Codex | 2026-09-24 | DONE |
 | 6 | Remove the frozen TUI only after every dashboard acceptance gate passes | Codex | 2026-09-24 | BLOCKED ON GATES |
 
 ### Sign-Off

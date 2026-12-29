@@ -1,4 +1,5 @@
 #include "EthChainClient.h"
+#include <ctime>
 #include "ContractAbi.h"
 #include "Common/StringTools.h"
 #include "crypto/keccak.h"
@@ -95,7 +96,8 @@ std::string EthChainClient::finalityError() {
   EthRpcClient::BlockStamp finalized;
   if (!m_rpc->getBlockStamp(FINALIZED, finalized)) return "RPC node has no \"finalized\" block";
   uint64_t now = 0;
-  if (!getDeadlineClockNow(now)) return "chain time unavailable";
+  std::string clockError;
+  if (!trustedNow(now, clockError)) return clockError;
   if (now > finalized.timestamp && now - finalized.timestamp > EVM_FINALITY_ALLOWANCE_SECONDS)
     return "the finalized block is " + std::to_string((now - finalized.timestamp) / 60) +
            " minutes old; new swaps allow " + std::to_string(EVM_FINALITY_ALLOWANCE_SECONDS / 60);
@@ -132,10 +134,20 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
         EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size());
     if (pointAddress.empty())
       return ChainClientResult::fail(m_chainName + " lock: point-address derivation failed");
+    const uint64_t conf = params.requiredConfirmations ? params.requiredConfirmations : 6;
+    uint64_t window = 0;
+    uint64_t minDeadline = 0;
+    std::string error;
+    if (!minimumCounterpartyWindowTicks(params.pair, conf, window) || !deadlineFloor(window, minDeadline, error))
+      return ChainClientResult::notSent(m_chainName + " lock: " + error);
+    if (params.ctrDeadline < minDeadline)
+      return ChainClientResult::notSent(m_chainName + " lock: the deadline leaves too little time to claim");
     std::string contractId;
+    bool mayBeSent = false;
     if (!m_rpc->lockPoint(m_address, params.ctrAddress, pointAddress,
-                          params.ctrDeadline, params.ctrAmount, contractId))
-      return ChainClientResult::fail(m_chainName + " lockPoint failed");
+                          params.ctrDeadline, params.ctrAmount, contractId, &mayBeSent))
+      return mayBeSent ? ChainClientResult::fail(m_chainName + " lockPoint failed")
+                       : ChainClientResult::notSent(m_chainName + " lockPoint was not sent");
     return ChainClientResult::ok(contractId);
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " lock error: " + e.what());
@@ -174,10 +186,7 @@ bool EthChainClient::lockOpenUntil(const SwapParams& params, uint64_t minDeadlin
 // the time cannot be read or the bound overflows.
 bool EthChainClient::deadlineFloor(uint64_t ticks, uint64_t& floor, std::string& error) {
   uint64_t now = 0;
-  if (!getDeadlineClockNow(now)) {
-    error = "chain time unavailable for the deadline safety check";
-    return false;
-  }
+  if (!trustedNow(now, error)) return false;
   if (ticks == 0 || now > std::numeric_limits<uint64_t>::max() - ticks) {
     error = "invalid catalog block-time bound";
     return false;
@@ -207,15 +216,18 @@ ChainClientResult EthChainClient::verifyLock(const SwapParams& params) {
   return ChainClientResult::ok(params.ctrLockTxId);
 }
 
-// t is published only for a lock that is final and still open now.
+// t is published only for a lock that is final and still open with the whole
+// runway left. Once t is public, any claim that can still land is worth sending.
 std::string EthChainClient::claimDeadlineError(const SwapParams& params) {
+  const uint64_t runway = params.claimSecretIsPublic ? 1 : claimRunwayTicks(params.pair);
   uint64_t minDeadline = 0;
   std::string error;
-  if (!deadlineFloor(claimRunwayTicks(params.pair), minDeadline, error))
+  if (!deadlineFloor(runway, minDeadline, error))
     return m_chainName + " claim check: " + error;
-  if (!lockOpenUntil(params, minDeadline, error, FINALIZED) || !lockOpenUntil(params, minDeadline, error, LATEST))
+  if ((!params.claimSecretIsPublic && !lockOpenUntil(params, minDeadline, error, FINALIZED)) ||
+      !lockOpenUntil(params, minDeadline, error, LATEST))
     return m_chainName + " claim check: the lock is not open with a deadline beyond the " +
-           std::to_string(claimRunwayTicks(params.pair)) + "-second claim runway (" + error +
+           std::to_string(runway) + "-second claim runway (" + error +
            "); publishing t now could let the locker refund and claim";
   return "";
 }
@@ -227,8 +239,13 @@ ChainClientResult EthChainClient::claim(const SwapParams& params) {
       return ChainClientResult::fail(m_chainName + HASH_LOCK_REFUSAL);
     if (!supportsPurePtlc())
       return ChainClientResult::fail(m_chainName + " point lock negotiated but the pinned PointTimelock is not available");
-    if (!m_rpc->claimPoint(m_address, params.ctrLockTxId, secretBeHex(params.adaptorSecret), claimTxHash))
-      return ChainClientResult::fail(m_chainName + " claimPoint failed");
+    const std::string late = claimDeadlineError(params);
+    if (!late.empty()) return ChainClientResult::notSent(late);
+    bool mayBeSent = false;
+    if (!m_rpc->claimPoint(m_address, params.ctrLockTxId, secretBeHex(params.adaptorSecret), claimTxHash,
+                           &mayBeSent))
+      return mayBeSent ? ChainClientResult::fail(m_chainName + " claimPoint failed")
+                       : ChainClientResult::notSent(m_chainName + " claimPoint was not sent");
     return ChainClientResult::ok(claimTxHash);
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " claim error: " + e.what());
@@ -249,8 +266,11 @@ ChainClientResult EthChainClient::refund(const SwapParams& params) {
       return ChainClientResult::fail(m_chainName + HASH_LOCK_REFUSAL);
     if (!supportsPurePtlc())
       return ChainClientResult::fail(m_chainName + " point lock negotiated but the pinned PointTimelock is not available");
-    if (!m_rpc->refundPoint(m_address, params.ctrLockTxId, refundTxHash, &slot, params.saveRefundSlot))
-      return answered(ChainClientResult::fail(m_chainName + " refundPoint failed"));
+    bool mayBeSent = false;
+    if (!m_rpc->refundPoint(m_address, params.ctrLockTxId, refundTxHash, &slot, params.saveRefundSlot,
+                            &mayBeSent))
+      return answered(mayBeSent ? ChainClientResult::fail(m_chainName + " refundPoint failed")
+                                : ChainClientResult::notSent(m_chainName + " refundPoint was not sent"));
     return answered(ChainClientResult::ok(refundTxHash));
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " refund error: " + e.what());
@@ -375,17 +395,43 @@ bool EthChainClient::getCurrentHeight(uint64_t& height) {
   return m_rpc->getBlockNumber(height);
 }
 
+// The latest block time, believed only while it agrees with the local clock.
+bool EthChainClient::trustedNow(uint64_t& now, std::string& error) {
+  uint64_t blockTime = 0;
+  if (!getRefundClockNow(blockTime)) {
+    error = "the node did not answer with a latest block time";
+    return false;
+  }
+  const uint64_t local = static_cast<uint64_t>(std::time(nullptr));
+  const uint64_t skew = blockTime > local ? blockTime - local : local - blockTime;
+  if (skew > EVM_MAX_CLOCK_SKEW_SECONDS) {
+    error = "the node's latest block time and this computer's clock differ by " + std::to_string(skew / 60) +
+            " minutes; new swaps, locks and claims wait until they agree within " +
+            std::to_string(EVM_MAX_CLOCK_SKEW_SECONDS / 60);
+    return false;
+  }
+  now = std::max(blockTime, local);
+  return true;
+}
+
 bool EthChainClient::getDeadlineClockNow(uint64_t& now) {
+  std::string unused;
+  return trustedNow(now, unused);
+}
+
+// The contract opens a refund by block time, so the local clock has no say.
+bool EthChainClient::getRefundClockNow(uint64_t& now) {
   EthRpcClient::BlockStamp latest;
   if (!m_rpc || !m_rpc->getBlockStamp("latest", latest)) return false;
   now = latest.timestamp;
   return true;
 }
 
-// ctrLockTxId is the PointTimelock contractId. The canonical BIG-endian scalar t
-// is stored on chain after a claim; reverse it to the CryptoNote LITTLE-endian
-// scalar our XFG adaptor consumes. t is checked against T by the caller, so the
-// latest block is enough to read it.
+bool EthChainClient::transactionReverted(const std::string& txId) {
+  EthTxReceipt receipt{};
+  return m_rpc && m_rpc->getTransactionReceipt(txId, receipt) && receipt.blockNumber != 0 && !receipt.success;
+}
+
 std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {
   if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc()) return {};
   return secretLeHexFromBe(m_rpc->getClaimedPointSecret(params.ctrLockTxId, LATEST));

@@ -2,6 +2,7 @@
 
 #include "SwapDaemon/SwapPairCatalog.h"
 #include "SwapDaemon/SwapTypes.h"
+#include "SwapDaemon/SwapStateMachine.h"
 #include "SwapDaemon/SwapTimelock.h"
 #include "SwapDaemon/PriceOracle.h"
 #include "SwapDaemon/Ethereum/EthRpcClient.h"
@@ -163,7 +164,70 @@ static void testTheNoteLockMargin() {
   }
 }
 
+static void testDeadlineTicks() {
+  const uint64_t now = 1800000000ULL;
+  for (SwapPair pair : {SwapPair::ETH, SwapPair::ARB, SwapPair::PULSECHAIN}) {
+    const std::string name = swapPairToString(pair);
+    uint64_t window = 0, noteWindow = 0;
+    expect(deadlineClock(pair) == DeadlineClock::UnixTime, name + " deadlines are unix time");
+    expect(minMsPerTick(pair) == 1000 && maxMsPerTick(pair) == 1000, name + ": a tick is a second");
+    expect(claimRunwayTicks(pair) == 7200, name + ": the runway is two hours");
+    expect(minimumCounterpartyWindowTicks(pair, 6, window) && window == 10800, name + ": finality plus runway");
+    expect(noteLockWindowTicks(pair, 6, noteWindow) && noteWindow == 14400, name + ": a lock needs four hours");
+    expect(defaultCounterLockTicks(pair, NOTE_DEFAULT_XFG_TIMEOUT_BLOCKS, window) == 36000,
+           name + ": the default lock is ten hours");
+    expect(notePairRefusal(pair, 6).empty(), name + " fits the 12-hour limit");
+    expect(noteTimelockRefusal(pair, 6, 1000, 1210, now, now + 36000, 14).empty(), name + ": the default offer");
+    expect(!noteTimelockRefusal(pair, 6, 1000, 1210, now, 21000000, 0).empty(),
+           name + ": a block height is no deadline");
+    expect(!noteTimelockRefusal(pair, 6, 1000, 1210, now, (now + 36000) * 1000, 0).empty(),
+           name + ": milliseconds are no deadline");
+  }
+  struct Golden {
+    SwapPair pair;
+    uint64_t defaultLock;
+    bool ordersTwoHundred;
+  };
+  for (const Golden golden : {Golden{SwapPair::BTC, 60, false}, Golden{SwapPair::LTC, 240, true}}) {
+    const std::string name = swapPairToString(golden.pair);
+    uint64_t window = 0, noteWindow = 0;
+    expect(deadlineClock(golden.pair) == DeadlineClock::ChainHeight, name + " deadlines are heights");
+    expect(claimRunwayTicks(golden.pair) == 30, name + " runway");
+    expect(minimumCounterpartyWindowTicks(golden.pair, 6, window) && window == 36, name + " window");
+    expect(noteLockWindowTicks(golden.pair, 6, noteWindow) && noteWindow == 42, name + " note window");
+    expect(defaultCounterLockTicks(golden.pair, 210, window) == golden.defaultLock, name + " default lock");
+    expect(timelockOrderingOk(golden.pair, 100, 280, 1000, 1120, 3600), name + " orders 120 blocks");
+    expect(timelockOrderingOk(golden.pair, 100, 280, 1000, 1200, 3600) == golden.ordersTwoHundred,
+           name + " orders 200 blocks as before");
+  }
+}
+
+static void testAStoredDeadline() {
+  SwapStateMachine saved;
+  saved.params().swapId = std::string(64, 'a');
+  saved.params().pair = SwapPair::ETH;
+  saved.params().ctrDeadline = 1800000000ULL;
+  saved.params().ctrRefundAttemptedAt = 1800007200ULL;
+  const std::string json = saved.serialize();
+  const SwapStateMachine loaded = SwapStateMachine::deserialize(json);
+  expect(loaded.params().ctrDeadline == 1800000000ULL && loaded.params().ctrRefundAttemptedAt == 1800007200ULL,
+         "a stored deadline reads back");
+  std::string renamed = json;
+  const size_t at = renamed.find("\"ctrDeadline\"");
+  expect(at != std::string::npos, "the record names ctrDeadline");
+  renamed.replace(at, 13, "\"ctrTimeoutBlock\"");
+  bool refused = false;
+  try {
+    SwapStateMachine::deserialize(renamed);
+  } catch (const std::exception&) {
+    refused = true;
+  }
+  expect(refused, "a record without ctrDeadline is refused");
+}
+
 int main() {
+  testDeadlineTicks();
+  testAStoredDeadline();
   testTheNoteLockMargin();
   testLegacyIdsAreStable();
   testCatalogIsContiguousAndUnique();

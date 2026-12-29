@@ -660,6 +660,8 @@ public:
   SwapLock m_saleMutex{LockRank::SALE, m_db.dataDir() + "/sale.guard"};
   // Why each sale's funding was last not sent, so a tick says it once.
   std::map<std::string, int> m_fundingStalls;
+  // What was last said of each unrecorded lock, and when.
+  std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>> m_unrecordedSaid;
    std::map<std::pair<SwapPair, SwapRole>, ReadinessCacheEntry> m_readinessCache;
    std::unique_ptr<SwapP2P> m_p2p;
 

@@ -858,17 +858,23 @@ bool SwapDaemon::settleUnrecordedLock(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   IChainClient* client = m_chainRegistry.getClient(params.pair);
   std::string reference;
+  std::string refused;
   if (client && client->findLock(counterChainTerms(params), reference) == IChainClient::LockSearch::FOUND) {
-    const std::string refused = takeOwnLock(sm, *client, reference);
+    refused = takeOwnLock(sm, *client, reference);
     if (refused.empty()) return true;
-    m_logger(ERROR) << "Swap " << params.swapId << ": " << refused;
   }
-  m_logger(ERROR) << "Swap " << params.swapId << ": a counterparty lock may have been sent and is not recorded. "
-                  << "If the chain shows it, run: record-lock " << params.swapId << " "
-                  << (reference.empty() ? std::string("<txid of your wallet's payment to the lock>") : reference)
-                  << " ; only if nothing was sent, run: clear-payment-intent " << params.swapId
-                  << " ; settle this before XFG height " << params.xfgTimeoutHeight
-                  << ", when the seller can take the XFG back";
+  const std::string message =
+      "Swap " + params.swapId + ": a counterparty lock may have been sent and is not recorded" +
+      (refused.empty() ? std::string() : " (" + refused + ")") + ". If the chain shows it, run: record-lock " +
+      params.swapId + " " + (reference.empty() ? std::string("<txid of your wallet's payment to the lock>") : reference) +
+      " ; only if nothing was sent, run: clear-payment-intent " + params.swapId + " ; settle this before XFG height " +
+      std::to_string(params.xfgTimeoutHeight) + ", when the seller can take the XFG back";
+  // Said when first seen, when it changes and hourly after that.
+  auto& said = m_unrecordedSaid[params.swapId];
+  const auto now = std::chrono::steady_clock::now();
+  if (said.first == message && now - said.second < std::chrono::hours(1)) return false;
+  said = {message, now};
+  m_logger(ERROR) << message;
   return false;
 }
 

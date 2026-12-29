@@ -40,6 +40,9 @@ struct SwapDaemonTestAccess {
   static void resendRevertedClaim(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
     daemon.resendRevertedClaim(sm, client);
   }
+  static void ageUnrecordedNotice(SwapDaemon& daemon, const std::string& swapId) {
+    daemon.m_unrecordedSaid.at(swapId).second -= std::chrono::hours(2);
+  }
   static void shortGuardPatience(SwapDaemon& daemon) {
     daemon.m_saleMutex.setPatience(std::chrono::milliseconds(200));
     daemon.m_swapMutex.setPatience(std::chrono::milliseconds(200));
@@ -1526,6 +1529,7 @@ static bool test_an_unrecorded_lock_is_said_with_the_command() {
   sm.params().noteEscrow.ctrLockIntended = true;
   sm.params().xfgTimeoutHeight = 4321;
   CapturingLogger logger;
+  bool once = false;
   {
     SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
     daemon.database().setEncryptionKey("unrecorded-test-key");
@@ -1536,8 +1540,14 @@ static bool test_an_unrecorded_lock_is_said_with_the_command() {
     daemon.setMakerKeys(secret, maker);
     SwapDaemonTestAccess::processNoteSwap(daemon, sm, 100);
     SwapDaemonTestAccess::processNoteSwap(daemon, sm, 101);
+    once = occurrences(logger.text, "record-lock unrecorded ") == 1;
+    sm.params().xfgTimeoutHeight = 4400;
+    SwapDaemonTestAccess::processNoteSwap(daemon, sm, 102);
+    SwapDaemonTestAccess::ageUnrecordedNotice(daemon, "unrecorded");
+    SwapDaemonTestAccess::processNoteSwap(daemon, sm, 103);
+    SwapDaemonTestAccess::processNoteSwap(daemon, sm, 104);
   }
-  const bool ok = occurrences(logger.text, "record-lock unrecorded <txid of your wallet") == 2 &&
+  const bool ok = once && occurrences(logger.text, "record-lock unrecorded <txid of your wallet") == 3 &&
                   logger.text.find("XFG height 4321") != std::string::npos;
   std::error_code ignored;
   fs::remove_all(dir, ignored);

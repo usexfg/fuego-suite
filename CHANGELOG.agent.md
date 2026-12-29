@@ -9542,6 +9542,25 @@ Start date: 2026-12-24
 
 ---
 
+## HEAT test waits for credited payments
+
+**Started**: 2026-12-29
+**Agent**: Claude Opus 5.6
+
+`heat_e2e_tests` failed once in `WalletdAliasIsOwnedByAFreshSubaddress` with "Insufficient funds". The walletd test wallet counts a block before it credits the block's payments, and the test waited only for the count.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `GreenScenarioWallet::waitSyncedTo` also waits for the wallet's progress event, which follows the credit | Claude Opus 5.6 | 2026-12-29 | DONE |
+
+| Gate | Result | Sign-off |
+|---|---|---|
+| Proof | with the credit held back 700 ms in the wallet, the old test fails at the same line and the new one passes | Claude Opus 5.6, 2026-12-29 |
+| Build, tests | `heat_e2e_tests` built without warnings; all 36 scenarios pass in three parts | Claude Opus 5.6, 2026-12-29 |
+| All tasks done | 1; test code only | Claude Opus 5.6, 2026-12-29 |
+
+---
+
 ## Node stop signal
 
 **Started**: 2026-12-29

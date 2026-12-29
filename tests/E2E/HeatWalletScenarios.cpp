@@ -7,6 +7,7 @@
 // against the node's own state. Each layer has unit tests; these cover the path
 // between them, where the 2026-10-22 readiness check had none.
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -47,7 +48,9 @@
 #include "WalletLegacy/WalletOperations.h"
 #include "Wallet/WalletGreen.h"
 #include "Wallet/WalletErrors.h"
+#include "System/ContextGroup.h"
 #include "System/Dispatcher.h"
+#include "System/InterruptedException.h"
 #include "System/Timer.h"
 
 using namespace CryptoNote;
@@ -1086,12 +1089,17 @@ public:
       : timer(dispatcher), wallet(dispatcher, currency, node, logger), api(wallet) {
     api.initialize(path, "pass");
     address = api.createAddress();
+    eventReader.spawn([this] { readEvents(); });
   }
-  ~GreenScenarioWallet() { api.shutdown(); }
+  ~GreenScenarioWallet() {
+    eventReader.interrupt();
+    eventReader.wait();
+    api.shutdown();
+  }
 
   bool waitSyncedTo(uint32_t blockCount) {
     for (int attempt = 0; attempt < kGreenSyncAttempts; ++attempt) {
-      if (api.getBlockCount() >= blockCount) {
+      if (api.getBlockCount() >= blockCount && creditedBlockCount >= blockCount) {
         return true;
       }
       timer.sleep(std::chrono::milliseconds(50));
@@ -1110,6 +1118,23 @@ public:
 
 private:
   static const int kGreenSyncAttempts = 1200;
+
+  // The wallet counts a block before it credits the block's payments; its
+  // progress event comes after both.
+  void readEvents() {
+    try {
+      while (true) {
+        const WalletEvent event = api.getEvent();
+        if (event.type == WalletEventType::SYNC_PROGRESS_UPDATED) {
+          creditedBlockCount = std::max(creditedBlockCount, event.synchronizationProgressUpdated.processedBlockCount);
+        }
+      }
+    } catch (const System::InterruptedException&) {
+    }
+  }
+
+  uint32_t creditedBlockCount = 0;
+  System::ContextGroup eventReader{dispatcher};
 };
 
 // walletd funded by a console wallet: each walletd scenario starts here.

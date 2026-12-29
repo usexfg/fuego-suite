@@ -1426,6 +1426,7 @@ static bool test_a_claim_of_unknown_outcome_is_sent_again_as_public() {
   sm.params().pair = SwapPair::ETH;
   sm.params().escrowFormat = EscrowFormat::NOTE_SPLIT;
   sm.params().ctrClaimAttempted = true;
+  sm.params().ctrClaimSlot = "nonce-and-fee";
   Logging::ConsoleLogger logger(Logging::FATAL);
   bool ok = true;
   {
@@ -1620,9 +1621,39 @@ static bool test_nothing_is_sent_for_a_record_closed_meanwhile() {
   return ok;
 }
 
+// An EVM claim leaves only after its slot is saved: without one it never left.
+static bool test_a_claim_without_a_slot_was_never_sent() {
+  std::cout << "  test_a_claim_without_a_slot_was_never_sent... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-unsent-slot-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  SwapStateMachine sm = bobAwaitingClaim("no-slot", false);
+  sm.params().pair = SwapPair::ETH;
+  sm.params().escrowFormat = EscrowFormat::NOTE_SPLIT;
+  sm.params().ctrClaimAttempted = true;
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    auto owned = std::make_unique<LostClaimClient>();
+    LostClaimClient* client = owned.get();
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::ETH, std::move(owned));
+    daemon.database().setEncryptionKey("unsent-slot-test-key");
+    daemon.database().saveSwap(sm);
+    daemon.processSwap("no-slot");
+    SwapStateMachine loaded;
+    ok = daemon.database().loadSwap("no-slot", loaded) && !loaded.params().ctrClaimAttempted &&
+         client->claimsPublic.empty();
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 36;
+  int pass = 0, total = 37;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1659,6 +1690,7 @@ int main() {
   if (test_an_unrecorded_lock_is_said_with_the_command()) ++pass;
   if (test_a_command_gives_up_on_a_held_guard()) ++pass;
   if (test_nothing_is_sent_for_a_record_closed_meanwhile()) ++pass;
+  if (test_a_claim_without_a_slot_was_never_sent()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";
   return (pass == total) ? 0 : 1;

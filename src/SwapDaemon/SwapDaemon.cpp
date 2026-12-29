@@ -2679,8 +2679,23 @@ bool SwapDaemon::keepUnsavedLock(SwapStateMachine& sm) {
   return true;
 }
 
+void SwapDaemon::withdrawClaimThatNeverLeft(SwapStateMachine& sm) {
+  const SwapParams& params = sm.params();
+  // An EVM claim's nonce and fee are saved before it is sent, so without them
+  // and without an id nothing went out, and t has not been published.
+  if (sm.isTerminal() || params.role != SwapRole::BOB || !isEvmPair(params.pair) || !params.ctrClaimAttempted ||
+      !params.ctrClaimTxId.empty() || !params.ctrClaimSlot.empty() || params.adaptorSecretRevealedToPeer)
+    return;
+  if (saveSwapMerged(sm, [](SwapStateMachine& latest) {
+        if (latest.params().ctrClaimTxId.empty() && latest.params().ctrClaimSlot.empty())
+          latest.params().ctrClaimAttempted = false;
+      }))
+    m_logger(Logging::INFO) << "  Swap " << sm.params().swapId << ": the earlier claim was never sent";
+}
+
 bool SwapDaemon::processSwap(SwapStateMachine& sm) {
   if (!keepUnsavedLock(sm)) return false;
+  withdrawClaimThatNeverLeft(sm);
   const std::string swapId = sm.params().swapId;
 
   if (sm.isTerminal()) {
@@ -2950,6 +2965,7 @@ bool SwapDaemon::refund(const std::string& swapId) {
   }
 
   if (!keepUnsavedLock(sm)) return false;
+  withdrawClaimThatNeverLeft(sm);
 
   uint32_t currentHeight = 0;
   if (!m_rpc.getHeight(currentHeight)) {

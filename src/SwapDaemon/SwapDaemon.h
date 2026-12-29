@@ -439,6 +439,7 @@ public:
   bool handleEscrowFunded(SwapStateMachine& sm, uint32_t currentHeight);
   bool handleWaitingSpv(SwapStateMachine& sm);
   void replaceStalledClaim(SwapStateMachine& sm, IChainClient* client);
+  void withdrawClaimThatNeverLeft(SwapStateMachine& sm);
   // The counterparty terms for a claim, with the slot saved as it changes.
   SwapParams claimTerms(SwapStateMachine& sm);
   // Records `reference` as this swap's own lock once the chain matches it.

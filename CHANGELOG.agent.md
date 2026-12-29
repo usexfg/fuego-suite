@@ -9569,3 +9569,4 @@ Start date: 2026-12-24
 | 4 | An active record left beside an archived one is never loaded, listed, updated, saved over or named; the version check reads the archive first | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 5 | A split over max_fee carries needed_fee (wallet RPC, daemon RPC); CLI and terminal app ask again with it; --approve-split covers only the fee first shown | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 6 | A funding refusal that counts other saved sales names them; the check itself is unchanged and stays on the careful side | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 7 | An EVM claim with no saved slot and no id was never sent: the intent is withdrawn and the claim is judged as a first one | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

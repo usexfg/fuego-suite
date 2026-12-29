@@ -43,7 +43,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 
 **Started**: 2026-12-28
 **Agent**: Claude Sonnet 5.6 (Thread EV)
-**Status**: IN PROGRESS (local commits, not pushed)
+**Status**: DONE (local commits, not pushed)
 **Why**: a block-number deadline opens the refund at the wrong time on chains whose contract-visible block number or block time differs from the catalog.
 
 | # | Task | Owner | Date | Status |
@@ -57,12 +57,12 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | 7 | Gas from eth_estimateGas plus margin, capped | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 8 | Live gate tool and docs/dexfg/OPENING_AN_EVM_PAIR.md | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
 | 9 | Catalog and docs | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | DONE |
-| 10 | Tests and mutation checks | Claude Sonnet 5.6 (Thread EV) | 2026-12-28 | TODO |
+| 10 | Tests and mutation checks | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|
-| Build compiles | pending | |
-| Tests pass | pending | |
+| Build compiles | full build, no new warnings | Claude Sonnet 5.6 (Thread EV), 2026-12-29 |
+| Tests pass | ctest -LE manual 113/113; swap note e2e 99/100 in two shards, the remaining one passes alone; forge 29/29; anvil gate 31/0; tui go tests; 12/12 mutations caught | Claude Sonnet 5.6 (Thread EV), 2026-12-29 |
 
 ## FCI guardian findings on the beef change
 

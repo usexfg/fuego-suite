@@ -2105,18 +2105,35 @@ TEST_F(SwapNoteScenario, ASwapThatCouldMeetAnUpgradeIsNeitherAcceptedNorFunded) 
       << describe(early);
 }
 
+TEST_F(SwapNoteScenario, ALockWhoseAnswerWasLostIsTakenUpByItsIdAndSentOnce) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '8');
+  createSwap(swapId);
+  chain.loseLockAnswer = true;
+  ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 120)) << describe(swapId);
+  ASSERT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
+  restart(alice);
+  ASSERT_TRUE(runUntil(swapId, [&] { return !record(alice, swapId).params().ctrLockTxId.empty(); }, 20))
+      << describe(swapId);
+  EXPECT_EQ(ScriptedClient::reference(record(alice, swapId).params()), record(alice, swapId).params().ctrLockTxId);
+  EXPECT_EQ(1u, chain.lockCalls);
+}
+
 TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId = "5656565656565656565656565656565656565656565656565656565656565656";
   createSwap(swapId);
   chain.loseLockAnswer = true;
+  chain.unreadable = true;
   ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 120)) << describe(swapId);
   restart(alice);
   for (int i = 0; i < 5; ++i) turn(swapId);
   EXPECT_EQ(1u, chain.lockCalls);
   ASSERT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
 
+  chain.unreadable = false;
   EXPECT_FALSE(alice.daemon->clearPaymentIntent(swapId)) << "cleared although the lock is on the chain";
   chain.unreadable = true;
   EXPECT_FALSE(alice.daemon->clearPaymentIntent(swapId)) << "cleared without reading the chain";

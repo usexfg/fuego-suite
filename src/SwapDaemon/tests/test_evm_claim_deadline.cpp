@@ -17,10 +17,12 @@
 
 #include "Common/JsonValue.h"
 #include "ScriptedPointTimelock.h"
+#include "SwapDaemon/Ethereum/ContractAbi.h"
 #include "SwapDaemon/Ethereum/EthChainClient.h"
 #include "SwapDaemon/Ethereum/EthRpcClient.h"
 #include "SwapDaemon/SwapStateMachine.h"
 #include "SwapDaemon/SwapTimelock.h"
+#include "crypto/secp_adaptor.h"
 #include <HTTP/httplib.h>
 
 #include <cstdio>
@@ -489,6 +491,46 @@ static void testQueuedTransactions() {
         "no other transaction of this account goes out between the check and the claim");
 }
 
+static void testLostLockAnswer() {
+  ScriptedEvmNode node;
+  auto alice = clientFor(node);
+  SwapParams params = lockedSwap();
+  params.ctrDeadline = clockNow() + 36000;
+  const std::string signer = "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A";
+  Crypto::SecpPubKey secpPub;
+  Crypto::hexToSecpPubKey(params.secpPubHex, secpPub);
+  const std::string id = EthRpcClient::computePointContractId(
+      signer, params.ctrAddress, params.ctrAmount,
+      EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size()), params.ctrDeadline);
+
+  openLock(node, params.ctrDeadline);
+  node.set([](Chain& chain) { chain.sendError = "request timed out"; });
+  const ChainClientResult lost = alice->lock(params);
+  check(!lost.success && !lost.nothingSent && lost.txId == id, "a lost lock answer still names the contract id");
+  check(lost.error.find(id) != std::string::npos && lost.error.find("transaction 0x") != std::string::npos,
+        "and logs it with the transaction hash: " + lost.error);
+
+  std::string found;
+  check(alice->findLock(params, found) == IChainClient::LockSearch::FOUND && found == id, "the lock is found");
+  node.set([](Chain& chain) { --chain.latest.deadline; });
+  check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "an earlier deadline is not this lock");
+
+  node.set([](Chain& chain) { chain.latest.present = chain.finalized.present = false; });
+  check(alice->findLock(params, found) == IChainClient::LockSearch::ABSENT, "no lock and nothing waiting");
+  node.set([](Chain& chain) { chain.pendingNonce = 8; });
+  check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "a waiting transaction may be the lock");
+  node.set([](Chain& chain) {
+    chain.pendingNonce = 7;
+    chain.hasFinalized = false;
+  });
+  check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "no finalized block, no answer");
+  node.set([](Chain& chain) {
+    chain.hasFinalized = true;
+    chain.finalized.present = true;
+  });
+  check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "a finalized lock is never absent");
+}
+
 static void testGas() {
   ScriptedEvmNode node;
   auto client = clientFor(node);
@@ -513,6 +555,7 @@ int main() {
   testSending();
   testClaimResend();
   testQueuedTransactions();
+  testLostLockAnswer();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

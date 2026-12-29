@@ -408,6 +408,8 @@ public:
   void replaceStalledClaim(SwapStateMachine& sm, IChainClient* client);
   // The counterparty terms for a claim, with the slot saved as it changes.
   SwapParams claimTerms(SwapStateMachine& sm);
+  // Records `reference` as this swap's own lock once the chain matches it.
+  std::string takeOwnLock(SwapStateMachine& sm, IChainClient& client, const std::string& reference);
   void keepClaimSlot(SwapStateMachine& sm, const ChainClientResult& result);
   void keepClaimAlive(SwapStateMachine& sm, IChainClient* client);
   bool withdrawUnsentClaimIntent(SwapStateMachine& sm, const std::string& chainName,

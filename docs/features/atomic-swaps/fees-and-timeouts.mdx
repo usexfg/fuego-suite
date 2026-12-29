@@ -94,7 +94,7 @@ The daemon never repeats a payment it cannot account for. If it stopped between 
 For a counterparty lock:
 
 - If the lock was sent, run `xfg-swapd record-lock <swap_id> <reference>`. The daemon reads that chain and accepts the reference only for a lock with this swap's hash, amount, recipient and deadline.
-- `clear-payment-intent` searches the chain first, and refuses when it finds the lock or cannot tell. The chain adapters in this release cannot search, so they refuse. If nothing was sent, leave the swap: you have locked nothing, and it ends on its own.
+- `clear-payment-intent` searches the chain first, and refuses when it finds the lock or cannot tell. EVM chains can search, because a lock's id follows from its terms: the daemon takes up a mined lock by itself, records it and refunds it at its deadline if the swap stalls, and calls a lock absent only when the finalized block has none and your account has no waiting transaction. BTC and LTC cannot search, so they refuse. If nothing was sent, leave the swap: you have locked nothing, and it ends on its own.
 - `record-lock` works where the adapter can check a lock from its reference alone (EVM chains). Chains whose lock needs a saved redeem script cannot: refund such a lock by hand after its deadline.
 
 ## When a swap can end badly

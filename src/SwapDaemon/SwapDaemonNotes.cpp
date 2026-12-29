@@ -847,6 +847,15 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
   if (record.ctrLockIntended) {
+    // An EVM lock's id follows from the terms, so a lock that was mined is taken up.
+    IChainClient* client = isEvmPair(params.pair) ? m_chainRegistry.getClient(params.pair) : nullptr;
+    std::string reference;
+    if (client && client->findLock(counterChainTerms(params), reference) == IChainClient::LockSearch::FOUND) {
+      const std::string refused = takeOwnLock(sm, *client, reference);
+      if (refused.empty()) return true;
+      m_logger(ERROR) << "Swap " << params.swapId << ": " << refused;
+      return false;
+    }
     m_logger(ERROR) << "Swap " << params.swapId << ": a counterparty lock was being sent when the daemon stopped. "
                     << "Check that chain; if nothing was sent, run clear-payment-intent";
     return false;
@@ -1297,9 +1306,14 @@ std::string SwapDaemon::recordLock(const std::string& swapId, const std::string&
     return "that swap has no lock waiting for its reference";
   IChainClient* client = m_chainRegistry.getClient(params.pair);
   if (!client) return "the counterparty chain is not configured";
+  return takeOwnLock(sm, *client, reference);
+}
+
+std::string SwapDaemon::takeOwnLock(SwapStateMachine& sm, IChainClient& client, const std::string& reference) {
+  SwapParams& params = sm.params();
   SwapParams terms = counterChainTerms(params);
   terms.ctrLockTxId = reference;
-  const ChainClientResult match = client->matchOwnLock(terms);
+  const ChainClientResult match = client.matchOwnLock(terms);
   if (!match.success) return "not this swap's lock: " + match.error;
   params.ctrLockTxId = reference;
   if (!sm.transition(SwapState::ADAPTOR_CTR_LOCKED) || !m_db.saveSwap(sm)) return "the record could not be saved";

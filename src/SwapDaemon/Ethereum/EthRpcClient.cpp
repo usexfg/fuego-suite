@@ -902,15 +902,7 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
     queryGasPrice(gasPriceWei); // use dynamic if available, fallback otherwise
   }
 
-  if (waiting) {
-    uint64_t mined = 0;
-    uint64_t pending = 0;
-    if (!getTransactionCount(m_signerAddress, "latest", mined) || !getNonce(m_signerAddress, pending)) return false;
-    if (pending > mined) {
-      *waiting = pending - mined;
-      return false;
-    }
-  }
+  if (waiting && (!getWaitingTransactions(*waiting) || *waiting > 0)) return false;
 
   // The buffered estimate is the transaction's gas limit; `gasCeiling` bounds
   // what a misreporting RPC can make the signer commit to.
@@ -984,6 +976,7 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
     *slot = encodeSlot(sent);
     if (save && !save(*slot)) return false;
   }
+  txHash = localHash;
   const bool sentBefore = sentToNode;
   sentToNode = true;
   bool refused = false;
@@ -1045,6 +1038,24 @@ static std::string normalizeAddr20(const std::string& addr) {
   // lowercase for consistency
   for (char& c : a) if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
   return a;
+}
+
+bool EthRpcClient::getLockExists(const std::string& contractIdHex, const std::string& block_tag, bool& exists) {
+  std::string result;
+  if (m_ptlcRegistry.empty() || !callContract(m_ptlcRegistry, EthAbi::encodeGetContract(contractIdHex), result, block_tag))
+    return false;
+  EthAbi::PointContractInfo info;
+  if (!EthAbi::decodeGetContractPoint(result, info)) return false;
+  exists = info.amount != 0;
+  return true;
+}
+
+bool EthRpcClient::getWaitingTransactions(uint64_t& waiting) {
+  uint64_t mined = 0;
+  uint64_t pending = 0;
+  if (!getTransactionCount(m_signerAddress, "latest", mined) || !getNonce(m_signerAddress, pending)) return false;
+  waiting = pending > mined ? pending - mined : 0;
+  return true;
 }
 
 bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, const std::string& block_tag, bool& refunded) {
@@ -1154,7 +1165,8 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
                              uint64_t deadline,
                              const AtomicAmount& valueWei,
                              std::string& contractIdHex,
-                             bool* mayBeSent) {
+                             bool* mayBeSent,
+                             std::string* sentTxHash) {
   if (mayBeSent) *mayBeSent = false;
   if (m_ptlcRegistry.empty()) {
     throw std::runtime_error("EthRpcClient::lockPoint: PointTimelock registry address not set "
@@ -1165,9 +1177,12 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
   auto toBytes   = hexToBytes(m_ptlcRegistry);
   auto dataBytes = hexToBytes(calldata.substr(2));
 
+  contractIdHex = computePointContractId(fromAddress, recipientAddress, valueWei, pointAddress, deadline);
   std::string txHash;
-  if (!signAndSend(toBytes, dataBytes, valueWei, CALL_GAS_CEILING, txHash, nullptr, {}, mayBeSent))
-    return false;
+  const bool sent =
+      signAndSend(toBytes, dataBytes, valueWei, CALL_GAS_CEILING, txHash, nullptr, {}, mayBeSent);
+  if (sentTxHash) *sentTxHash = txHash;
+  if (!sent) return false;
 
   EthTxReceipt receipt;
   for (int i = 0; i < 60; ++i) {
@@ -1178,11 +1193,7 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
     usleep(1000000);
 #endif
   }
-  if (!receipt.success) return false;
-
-  contractIdHex = computePointContractId(fromAddress, recipientAddress, valueWei,
-                                        pointAddress, deadline);
-  return !contractIdHex.empty();
+  return receipt.success && !contractIdHex.empty();
 }
 
 bool EthRpcClient::verifyPointLock(const std::string& contractIdHex,

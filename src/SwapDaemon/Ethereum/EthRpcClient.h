@@ -147,14 +147,23 @@ public:
                                             const std::string& pointAddress,
                                             uint64_t deadline);
 
-  // Call lock() on the PointTimelock registry; on success sets contractIdHex.
+  // Call lock() on the PointTimelock registry. contractIdHex is the id the lock
+  // has if it is mined, set even when the call fails after sending; sentTxHash
+  // is the hash of the transaction that was sent.
   bool lockPoint(const std::string& fromAddress,
                  const std::string& recipientAddress,
                  const std::string& pointAddress,
                  uint64_t deadline,
                  const AtomicAmount& valueWei,
                  std::string& contractIdHex,
-                   bool* mayBeSent = nullptr);
+                   bool* mayBeSent = nullptr,
+                   std::string* sentTxHash = nullptr);
+
+  // Whether the registry holds a lock under this id at `block_tag`. False when
+  // that cannot be read.
+  bool getLockExists(const std::string& contractIdHex, const std::string& block_tag, bool& exists);
+  // Transactions of the signer that are sent and not mined.
+  bool getWaitingTransactions(uint64_t& waiting);
 
   // Verify via getContract(contractId): amount, recipient, pointAddress,
   // not claimed/refunded. Empty expected* args skip that comparison.

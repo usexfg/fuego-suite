@@ -143,11 +143,17 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
     if (params.ctrDeadline < minDeadline)
       return ChainClientResult::notSent(m_chainName + " lock: the deadline leaves too little time to claim");
     std::string contractId;
+    std::string txHash;
     bool mayBeSent = false;
     if (!m_rpc->lockPoint(m_address, params.ctrAddress, pointAddress,
-                          params.ctrDeadline, params.ctrAmount, contractId, &mayBeSent))
-      return mayBeSent ? ChainClientResult::fail(m_chainName + " lockPoint failed")
-                       : ChainClientResult::notSent(m_chainName + " lockPoint was not sent");
+                          params.ctrDeadline, params.ctrAmount, contractId, &mayBeSent, &txHash)) {
+      if (!mayBeSent) return ChainClientResult::notSent(m_chainName + " lockPoint was not sent");
+      ChainClientResult unknown = ChainClientResult::fail(
+          m_chainName + " lockPoint got no receipt; the lock may have been sent: contract " + contractId +
+          ", transaction " + txHash);
+      unknown.txId = contractId;
+      return unknown;
+    }
     return ChainClientResult::ok(contractId);
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " lock error: " + e.what());
@@ -193,6 +199,31 @@ bool EthChainClient::deadlineFloor(uint64_t ticks, uint64_t& floor, std::string&
   }
   floor = now + ticks;
   return true;
+}
+
+IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, std::string& reference) {
+  Crypto::SecpPubKey secpPub;
+  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc() ||
+      !Crypto::hexToSecpPubKey(params.secpPubHex, secpPub))
+    return LockSearch::UNKNOWN;
+  SwapParams terms = params;
+  terms.ctrLockTxId = EthRpcClient::computePointContractId(
+      m_address, params.ctrAddress, params.ctrAmount,
+      EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size()), params.ctrDeadline);
+  std::string unused;
+  if (lockOpenUntil(terms, params.ctrDeadline, unused)) {
+    reference = terms.ctrLockTxId;
+    return LockSearch::FOUND;
+  }
+  // Waiting transactions are counted first: one mined meanwhile is then seen.
+  uint64_t waiting = 0;
+  bool atLatest = true;
+  bool atFinalized = true;
+  if (!m_rpc->getWaitingTransactions(waiting) || waiting != 0 ||
+      !m_rpc->getLockExists(terms.ctrLockTxId, LATEST, atLatest) || atLatest ||
+      !m_rpc->getLockExists(terms.ctrLockTxId, FINALIZED, atFinalized) || atFinalized)
+    return LockSearch::UNKNOWN;
+  return LockSearch::ABSENT;
 }
 
 ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {

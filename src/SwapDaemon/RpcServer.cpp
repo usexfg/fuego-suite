@@ -792,6 +792,7 @@ std::string RpcServer::fundingError(const SwapDaemon::SwapFundingState& funding)
                                                      : "unavailable"));
   const auto number = [&data](const char* name, uint64_t value) { data.insert(name, static_cast<int64_t>(value)); };
   number("xfg_amount", funding.xfgAmount);
+  if (!funding.swapId.empty()) data.insert("swap_id", funding.swapId);
   number("spendable", funding.report.spendable);
   number("spendable_outputs", funding.report.spendableOutputs);
   number("locked_amount", funding.report.lockedAmount);
@@ -817,10 +818,12 @@ std::string RpcServer::handleSplitSwapOutputs(const std::string& params) {
     if (!root.contains("approved") || !root("approved").isBool() || !root("approved").getBool()) {
       return rpcError(-32602, "a split needs the user's approval: approved must be true");
     }
+    const std::string swapId = root.contains("swap_id") ? root("swap_id").getString() : "";
+    if (!swapId.empty() && !isValidSwapId(swapId)) return rpcError(-32602, "Invalid swap_id");
     std::string txHash;
     std::string error;
     uint64_t fee = 0;
-    if (!m_daemon.splitSwapOutputs(xfgAmount, maxFee, txHash, fee, error)) return rpcError(-32000, error);
+    if (!m_daemon.splitSwapOutputs(xfgAmount, swapId, maxFee, txHash, fee, error)) return rpcError(-32000, error);
     Common::JsonValue result(Common::JsonValue::OBJECT);
     result.insert("tx_hash", txHash);
     result.insert("fee", static_cast<int64_t>(fee));

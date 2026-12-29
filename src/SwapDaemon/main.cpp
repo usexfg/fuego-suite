@@ -133,6 +133,7 @@ void printUsage() {
     "Commands:\n"
     "  initiate <pair> <xfg_amount> <ctr_amount> <peer>  -- start a swap\n"
     "  accept <swap_id>                                    -- accept incoming swap\n"
+    "  split-outputs <swap_id>                             -- split outputs for a sale\n"
     "  status [swap_id]                                    -- show swap(s) status\n"
     "  refund <swap_id>                                    -- force refund (if timeout elapsed)\n"
     "  clear-payment-intent <swap_id>                      -- after checking that a payment was never sent\n"
@@ -149,7 +150,8 @@ void printUsage() {
     "  --wallet-rpc-user <user>  Wallet RPC user; its password is read from XFG_SWAPD_WALLET_RPC_PASSWORD\n"
     "  --swap-config <file>    JSON config with chain RPC + signer keys\n"
     "  --offer-config <file>   JSON config for managed auto-pricing offers\n"
-    "  --approve-split         With initiate: split the wallet's outputs when a sale needs it,\n"
+    "  --approve-split         With initiate, accept or split-outputs: split the wallet's outputs\n"
+    "                           when a sale needs it,\n"
     "                           without asking. Nothing is started by the same run.\n"
     "  --service               Run as background service (no interactive commands)\n"
     "  --auto-complete         Automatically complete swaps when counterparty reveals secret\n"
@@ -401,8 +403,8 @@ std::string xfgText(uint64_t atomic) {
 }
 
 // Follows a refused sale: explains it and, only with the user's approval, splits.
-void offerOutputSplit(XfgSwap::SwapDaemon& daemon, uint64_t xfgAmount,
-                      const XfgSwap::SwapDaemon::SwapFundingState& funding, bool approved) {
+void offerOutputSplit(XfgSwap::SwapDaemon& daemon, const XfgSwap::SwapDaemon::SwapFundingState& funding,
+                      bool approved, const std::string& afterwards) {
   const auto minutes = [&daemon](uint64_t blocks) { return (blocks * daemon.blockSeconds() + 59) / 60; };
   if (!funding.answered) return;
   if (funding.report.status == CryptoNote::SwapFundingStatus::Locked) {
@@ -438,12 +440,12 @@ void offerOutputSplit(XfgSwap::SwapDaemon& daemon, uint64_t xfgAmount,
   std::string txHash;
   std::string error;
   uint64_t fee = 0;
-  if (!daemon.splitSwapOutputs(xfgAmount, funding.report.splitFee, txHash, fee, error)) {
+  if (!daemon.splitSwapOutputs(funding.xfgAmount, funding.swapId, funding.report.splitFee, txHash, fee, error)) {
     std::cerr << "Split failed: " << error << std::endl;
     return;
   }
   std::cout << "split_tx_hash=" << txHash << std::endl;
-  std::cerr << "Split sent. Start the swap again when it has confirmed; nothing was started." << std::endl;
+  std::cerr << "Split sent. " << afterwards << std::endl;
 }
 
 } // anonymous namespace
@@ -873,7 +875,7 @@ int main(int argc, char* argv[]) {
 
       XfgSwap::SwapDaemon::SwapFundingState funding;
       if (!daemon.initiate(params, &funding)) {
-        offerOutputSplit(daemon, params.xfgAmount, funding, approveSplit);
+        offerOutputSplit(daemon, funding, approveSplit, "Start the swap again when it has confirmed; nothing was started.");
         return 1;
       }
       std::cout << "our_swap_pubkey=" << Common::podToHex(params.ourSwapPubKey) << std::endl;
@@ -884,9 +886,41 @@ int main(int argc, char* argv[]) {
         return 1;
       }
       std::string swapId = argv[argIdx++];
+      if (argIdx < argc && std::string(argv[argIdx]) == "--approve-split") {
+        approveSplit = true;
+        ++argIdx;
+      }
       auto result = daemon.accept(swapId);
       if (!result.success) {
         std::cerr << "Error: " << result.warning << std::endl;
+        if (result.funding)
+          offerOutputSplit(daemon, *result.funding, approveSplit,
+                           "Accept the swap again when it has confirmed; nothing was accepted.");
+        return 1;
+      }
+
+    } else if (command == "split-outputs") {
+      if (argIdx >= argc) {
+        std::cerr << "Usage: xfg-swapd split-outputs <swap_id> [--approve-split]" << std::endl;
+        return 1;
+      }
+      const std::string swapId = argv[argIdx++];
+      if (argIdx < argc && std::string(argv[argIdx]) == "--approve-split") {
+        approveSplit = true;
+        ++argIdx;
+      }
+      XfgSwap::SwapStateMachine sale;
+      if (!daemon.database().loadSwap(swapId, sale) || sale.isTerminal() ||
+          sale.params().role != XfgSwap::SwapRole::BOB) {
+        std::cerr << "No open sale " << swapId << std::endl;
+        return 1;
+      }
+      const auto funding = daemon.checkSwapFunding(sale.params().xfgAmount, swapId);
+      if (funding.ready()) {
+        std::cout << "No split needed." << std::endl;
+      } else {
+        std::cerr << funding.refusal << std::endl;
+        offerOutputSplit(daemon, funding, approveSplit, "The sale goes on by itself once it has confirmed.");
         return 1;
       }
 

@@ -644,13 +644,14 @@ bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
   const PaymentResult result =
       m_rpc.fundSwapNotes(destinations, CryptoNote::parameters::MIN_TX_MIXIN_SIZE, sent, reserve);
   if (result == PaymentResult::NOTHING_SENT) {
-    m_logger(ERROR) << "Swap " << swapId << ": the wallet sent no funding; trying again";
     saveSwapMerged(sm, [feeNotes](SwapStateMachine& latest) {
       NoteEscrowRecord& saved = latest.params().noteEscrow;
       (feeNotes ? saved.feeFundingIntentHeight : saved.fundingIntentHeight) = 0;
     });
+    reportFundingStall(sm.params());
     return false;
   }
+  m_fundingStalls.erase(swapId);
   if (result != PaymentResult::SENT || !Common::podFromHex(sent.txHash, fundingHash)) {
     m_logger(ERROR) << "Swap " << swapId << ": the wallet did not confirm the funding; it will be looked for";
     return false;

@@ -100,3 +100,23 @@ func TestOtherRefusalsAskNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestASplitNamesTheSavedSale(t *testing.T) {
+	for _, id := range []string{"", "5555"} {
+		var sent []map[string]any
+		start := model{swapClient: splitTestDaemon(t, &sent)}
+		data := needsSplit
+		if id != "" {
+			data = strings.Replace(needsSplit, `{`, `{"swap_id":"`+id+`",`, 1)
+		}
+		asked, _ := start.handleSwapMutation(refusal(t, data))
+		question := asked.(model)
+		question.inputBuf = "YES"
+		_, command := question.handleCrossSwapInput("enter")
+		command()
+		got, named := sent[0]["swap_id"]
+		if named != (id != "") || (named && got != id) {
+			t.Fatalf("sale %q, sent %v", id, sent[0])
+		}
+	}
+}

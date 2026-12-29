@@ -20,6 +20,7 @@
 | 10 | A wallet without `swap_funding_check` / `split_for_swap` starts and sends nothing; the split error says to update the wallet (test fails if a silent wallet counts as ready) | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 11 | Run both questions in a pseudo-terminal. Fixed: the terminal app showed none of the results (the menu has no message line), so sent, cancelled, waiting and refused now have their own screen; on the command line a YES with no line end is no answer; "1 minute" | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 12 | Rebased onto `claude/v11-evm-time` (9d5aaf92), no conflicts; `ctr_deadline` in the new scenario | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
+| 13 | A split for a saved sale counted that sale twice and was refused: `swap_id` through RPC, command line (`accept`, new `split-outputs`) and terminal app; a funding the wallet did not send logs the reason and the command once per reason | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 
 | Gate | Result |
 |------|--------|

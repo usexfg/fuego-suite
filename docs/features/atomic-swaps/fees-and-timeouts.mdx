@@ -51,7 +51,7 @@ The daemon asks the wallet before a sale is saved, announced or accepted. If the
 | `locked` | Enough once change or recent outputs have confirmed. |
 | `insufficient` | Not enough XFG, counting the split's fee. |
 
-The split sends one ordinary note to your own address and takes the usual network fee. The terminal app and `xfg-swapd initiate` show the fee and the wait (4 blocks, about 32 minutes) and ask you to type `YES`; anything else sends nothing. Without a terminal, `initiate` refuses unless it is given `--approve-split`. No swap is started by the split: start it again once it has confirmed, at the price you see then. The daemon never splits by itself.
+The split sends one ordinary note to your own address and takes the usual network fee. The terminal app and `xfg-swapd initiate` show the fee and the wait (4 blocks, about 32 minutes) and ask you to type `YES`; anything else sends nothing. Without a terminal, `initiate` refuses unless it is given `--approve-split`. No swap is started by the split: start it again once it has confirmed, at the price you see then. The daemon never splits by itself. For a sale already saved, `xfg-swapd split-outputs <swap_id>` asks the same question; the log names that command when a funding cannot be sent for this reason.
 
 The fee funding also tells the wallet to leave the escrow funding its inputs. If it cannot, the wallet sends nothing and the daemon tries again. A managed offer that stops being fundable is held back, with a line in the log.
 

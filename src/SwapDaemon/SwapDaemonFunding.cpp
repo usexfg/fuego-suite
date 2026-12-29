@@ -67,7 +67,14 @@ bool SwapDaemon::swapFundingTotals(uint64_t xfgAmount, const std::string& swapId
     if (fee) into.fee += CryptoNote::swapFundingTarget(m_currency, feeNotes);
     return true;
   };
-  if (!add(xfgAmount, true, true, totals)) return false;
+  // A saved sale named here has only what it has not sent left to fund.
+  SwapStateMachine named;
+  bool escrow = true, fee = true;
+  if (!swapId.empty() && m_db.loadSwap(swapId, named)) {
+    escrow = unset(named.params().escrowTxHash) && named.params().noteEscrow.fundingIntentHeight == 0;
+    fee = unset(named.params().noteEscrow.feeFundingTxHash) && named.params().noteEscrow.feeFundingIntentHeight == 0;
+  }
+  if (!add(xfgAmount, escrow, fee, totals)) return false;
   // A sale whose refund height has come can never be funded, so it holds nothing back.
   uint32_t height = 0;
   if (!m_rpc.getHeight(height)) height = 0;
@@ -88,6 +95,7 @@ bool SwapDaemon::swapFundingTotals(uint64_t xfgAmount, const std::string& swapId
 SwapDaemon::SwapFundingState SwapDaemon::checkSwapFunding(uint64_t xfgAmount, const std::string& swapId) {
   SwapFundingState state;
   state.xfgAmount = xfgAmount;
+  state.swapId = swapId;
   SwapFundingTotals totals;
   if (!swapFundingTotals(xfgAmount, swapId, totals)) {
     state.refusal = "the swap amount cannot be split into notes";
@@ -123,10 +131,23 @@ bool SwapDaemon::offerCanBeFunded(uint64_t xfgAmount) {
   return state.ready();
 }
 
-bool SwapDaemon::splitSwapOutputs(uint64_t xfgAmount, uint64_t maxFee, std::string& txHash, uint64_t& fee,
-                                  std::string& error) {
+void SwapDaemon::reportFundingStall(const SwapParams& params) {
+  const SwapFundingState state = checkSwapFunding(params.xfgAmount, params.swapId);
+  const int reason = state.answered ? static_cast<int>(state.report.status) : -1;
+  const auto last = m_fundingStalls.find(params.swapId);
+  if (last != m_fundingStalls.end() && last->second == reason) return;
+  m_fundingStalls[params.swapId] = reason;
+  std::string why = state.ready() ? "its outputs can fund it, see the wallet's log for the reason" : state.refusal;
+  if (state.answered && state.report.status == CryptoNote::SwapFundingStatus::NeedsSplit) {
+    why += ". To split them: xfg-swapd split-outputs " + params.swapId;
+  }
+  m_logger(ERROR) << "Swap " << params.swapId << ": the wallet sent no funding and will be asked again: " << why;
+}
+
+bool SwapDaemon::splitSwapOutputs(uint64_t xfgAmount, const std::string& swapId, uint64_t maxFee,
+                                  std::string& txHash, uint64_t& fee, std::string& error) {
   SwapFundingTotals totals;
-  if (!swapFundingTotals(xfgAmount, "", totals)) {
+  if (!swapFundingTotals(xfgAmount, swapId, totals)) {
     error = "the swap amount cannot be split into notes";
     return false;
   }

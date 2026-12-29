@@ -4429,7 +4429,7 @@ TEST_F(SwapNoteScenario, ASellersAcceptWaitsForTheSplitAndSaysNothingToThePeerBe
 
   std::string txHash, error;
   uint64_t fee = 0;
-  ASSERT_TRUE(bob.daemon->splitSwapOutputs(kSwapAmount, refused.funding->report.splitFee, txHash, fee, error)) << error;
+  ASSERT_TRUE(bob.daemon->splitSwapOutputs(kSwapAmount, sale, refused.funding->report.splitFee, txHash, fee, error)) << error;
   mine(4);
   ASSERT_TRUE(waitFor([&] { return bob.daemon->checkSwapFunding(kSwapAmount, sale).ready(); }));
 
@@ -4475,7 +4475,7 @@ TEST_F(SwapNoteScenario, AWalletWithoutTheFundingMethodsStartsNoSale) {
 
   std::string txHash, error;
   uint64_t fee = 0;
-  EXPECT_FALSE(bob.daemon->splitSwapOutputs(kSwapAmount, 1000000, txHash, fee, error));
+  EXPECT_FALSE(bob.daemon->splitSwapOutputs(kSwapAmount, "", 1000000, txHash, fee, error));
   EXPECT_NE(std::string::npos, error.find("update the wallet")) << error;
   EXPECT_TRUE(txHash.empty());
 
@@ -4485,3 +4485,34 @@ TEST_F(SwapNoteScenario, AWalletWithoutTheFundingMethodsStartsNoSale) {
 }
 
 }  // namespace
+
+// The sale the split is for counts once, so a wallet that can fund exactly it is split.
+TEST_F(SwapNoteScenario, ASavedSaleIsSplitForAndThenFunded) {
+  funderPieces = {3000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string sale(64, '5');
+  createSwap(sale);
+  const SwapDaemon::AcceptResult refused = bob.daemon->accept(sale);
+  ASSERT_TRUE(refused.funding.has_value()) << refused.warning;
+  ASSERT_EQ(CryptoNote::SwapFundingStatus::NeedsSplit, refused.funding->report.status);
+  EXPECT_EQ(sale, refused.funding->swapId);
+
+  testing::internal::CaptureStdout();
+  for (int i = 0; i < 12; ++i) {
+    tick(alice, sale);
+    tick(bob, sale);
+  }
+  const std::string log = testing::internal::GetCapturedStdout();
+  const std::string command = "xfg-swapd split-outputs " + sale;
+  EXPECT_NE(std::string::npos, log.find(command)) << log;
+  EXPECT_EQ(log.find(command), log.rfind(command)) << "the same reason was logged again";
+
+  std::string txHash, error;
+  uint64_t fee = 0;
+  ASSERT_TRUE(bob.daemon->splitSwapOutputs(kSwapAmount, sale, refused.funding->report.splitFee, txHash, fee, error))
+      << error;
+  mine(4);
+  ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.pendingBalance() == 0; }));
+  expectBothFundingsAtOnce(sale);
+}

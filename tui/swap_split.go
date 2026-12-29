@@ -20,6 +20,7 @@ const splitConfirmationBlocks = 4
 type swapFundingData struct {
 	Status           string `json:"status"`
 	XFGAmount        uint64 `json:"xfg_amount"`
+	SwapID           string `json:"swap_id"`
 	SpendableOutputs uint64 `json:"spendable_outputs"`
 	SplitFee         uint64 `json:"split_fee"`
 	WaitBlocks       uint64 `json:"wait_blocks"`
@@ -53,7 +54,7 @@ type swapSplitMsg struct {
 	err    error
 }
 
-func (c *SwapDaemonClient) SplitSwapOutputs(ctx context.Context, xfgAmount, maxFee uint64) (string, error) {
+func (c *SwapDaemonClient) SplitSwapOutputs(ctx context.Context, funding swapFundingData) (string, error) {
 	if err := c.verifyContext(ctx); err != nil {
 		return "", err
 	}
@@ -61,9 +62,12 @@ func (c *SwapDaemonClient) SplitSwapOutputs(ctx context.Context, xfgAmount, maxF
 		TxHash string `json:"tx_hash"`
 	}
 	params := map[string]any{
-		"xfg_amount": strconv.FormatUint(xfgAmount, 10),
-		"max_fee":    strconv.FormatUint(maxFee, 10),
+		"xfg_amount": strconv.FormatUint(funding.XFGAmount, 10),
+		"max_fee":    strconv.FormatUint(funding.SplitFee, 10),
 		"approved":   true,
+	}
+	if funding.SwapID != "" {
+		params["swap_id"] = funding.SwapID
 	}
 	err := c.call(ctx, "split_swap_outputs", params, &response, true)
 	return response.TxHash, err
@@ -73,7 +77,7 @@ func splitSwapOutputsCmd(client *SwapDaemonClient, funding swapFundingData) tea.
 	return func() tea.Msg {
 		ctx, cancel := swapCommandContext()
 		defer cancel()
-		txHash, err := client.SplitSwapOutputs(ctx, funding.XFGAmount, funding.SplitFee)
+		txHash, err := client.SplitSwapOutputs(ctx, funding)
 		return swapSplitMsg{txHash: txHash, err: err}
 	}
 }

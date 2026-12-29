@@ -346,6 +346,7 @@ public:
   struct SwapFundingState {
     bool answered = false;
     uint64_t xfgAmount = 0;
+    std::string swapId;
     CryptoNote::SwapFundingReport report;
     std::string refusal;
     bool ready() const { return answered && report.status == CryptoNote::SwapFundingStatus::Ready; }
@@ -355,7 +356,9 @@ public:
   bool offerCanBeFunded(uint64_t xfgAmount);
   uint64_t blockSeconds() const { return m_currency.difficultyTarget(); }
   // Sends only after the user's approval: nothing in the daemon calls it on its own.
-  bool splitSwapOutputs(uint64_t xfgAmount, uint64_t maxFee, std::string& txHash, uint64_t& fee, std::string& error);
+  // `swapId` names a saved sale the split is for, or is empty for a new one.
+  bool splitSwapOutputs(uint64_t xfgAmount, const std::string& swapId, uint64_t maxFee, std::string& txHash,
+                        uint64_t& fee, std::string& error);
 
   // Start a new swap as initiator (Bob: has XFG, wants counterparty coin).
   // `funding` receives the wallet's answer when the swap is a sale.
@@ -490,6 +493,7 @@ public:
   bool findNoteFundings(const SwapParams& params, SwapPayment& escrow, SwapPayment& fee);
   void recordPartialFunding(SwapStateMachine& sm);
   bool fundNotes(SwapStateMachine& sm, bool feeNotes);
+  void reportFundingStall(const SwapParams& params);
   bool completeNoteSpends(SwapStateMachine& sm, uint32_t height);
   bool sendNoteFee(const SwapParams& params, uint32_t height);
   bool settleFunderFee(SwapStateMachine& sm, uint32_t height);
@@ -644,6 +648,8 @@ public:
     bool fundable = false;
   };
   std::map<uint64_t, OfferFundingCache> m_offerFunding;
+  // Why each sale's funding was last not sent, so a tick says it once.
+  std::map<std::string, int> m_fundingStalls;
    std::map<std::pair<SwapPair, SwapRole>, ReadinessCacheEntry> m_readinessCache;
    std::unique_ptr<SwapP2P> m_p2p;
 

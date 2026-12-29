@@ -283,6 +283,8 @@ struct SwapParams {
   uint64_t ctrClaimSentAt = 0;
   // EVM: nonce, fees and hashes of the claim, so that a resend replaces it.
   std::string ctrClaimSlot;
+  // The record was written before slots were stored, so an empty one proves nothing.
+  bool ctrClaimSlotUnknown = false;
   // Not stored. Saves the slot before the claim it names is sent.
   std::function<bool(const std::string&)> saveClaimSlot;
   // Written before Alice calls refund(). A lost RPC response leaves the

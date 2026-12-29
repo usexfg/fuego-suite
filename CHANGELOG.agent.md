@@ -9575,3 +9575,4 @@ Start date: 2026-12-24
 | 10 | The unrecorded-lock message is said at first, on a change and hourly | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 11 | test_swap_lock is listed with the test daemons only where it is built; configure failed on Windows (checked by forcing the condition off) | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 12 | A claim whose t is already public goes out although the record cannot be saved (ERROR, at most one per 180 s per swap); first claims, refunds, locks and funding still need the save; a failed save is logged once per change and hourly | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 13 | Only a note-split record written with the claim slot field withdraws an unsent claim; e2e scenarios that simulate a sent claim give it a slot, and the scripted chain saves one before sending (the 4446e074 run failed one scenario without this) | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

@@ -2721,6 +2721,7 @@ void SwapDaemon::withdrawClaimThatNeverLeft(SwapStateMachine& sm) {
   // An EVM claim's nonce and fee are saved before it is sent, so without them
   // and without an id nothing went out, and t has not been published.
   if (sm.isTerminal() || params.role != SwapRole::BOB || !isEvmPair(params.pair) || !params.ctrClaimAttempted ||
+      params.escrowFormat != EscrowFormat::NOTE_SPLIT || params.ctrClaimSlotUnknown ||
       !params.ctrClaimTxId.empty() || !params.ctrClaimSlot.empty() || params.adaptorSecretRevealedToPeer)
     return;
   if (saveSwapMerged(sm, [](SwapStateMachine& latest) {

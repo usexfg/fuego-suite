@@ -1710,6 +1710,21 @@ static bool test_a_claim_without_a_slot_was_never_sent() {
     SwapStateMachine loaded;
     ok = daemon.database().loadSwap("no-slot", loaded) && !loaded.params().ctrClaimAttempted &&
          client->claimsPublic.empty();
+
+    // A record from before slots were stored keeps its hold, also once rewritten.
+    std::string old = sm.serialize();
+    const size_t at = old.find("\"ctrClaimSlot\"");
+    const size_t unknown = old.find("\"ctrClaimSlotUnknown\"");
+    ok = ok && at != std::string::npos && unknown != std::string::npos;
+    if (ok) {
+      old.replace(unknown, 21, "\"was_ClaimSlotUnknown\"");
+      old.replace(at, 14, "\"was_ClaimSlot\"");
+      SwapStateMachine before = SwapStateMachine::deserialize(SwapStateMachine::deserialize(old).serialize());
+      before.params().swapId = "old-record";
+      ok = daemon.database().saveSwap(before);
+      daemon.processSwap("old-record");
+      ok = ok && daemon.database().loadSwap("old-record", loaded) && loaded.params().ctrClaimAttempted;
+    }
   }
   std::error_code ignored;
   fs::remove_all(dir, ignored);

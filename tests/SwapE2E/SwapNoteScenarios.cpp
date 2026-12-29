@@ -1221,6 +1221,16 @@ TEST_F(SwapNoteScenario, ASellerWhoNamesNoTimeoutsMakesAnOfferTheBuyerCanTake) {
   EXPECT_TRUE(alice.daemon->initiate(joined));
 }
 
+// What a claim whose answer was lost leaves in the record.
+static void claimWasSent(SwapParams& params) {
+  params.ctrClaimAttempted = true;
+  params.ctrClaimSlot = "slot";
+}
+static void claimWasNotSent(SwapParams& params) {
+  params.ctrClaimAttempted = false;
+  params.ctrClaimSlot.clear();
+}
+
 TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
@@ -1229,19 +1239,19 @@ TEST_F(SwapNoteScenario, TheFunderNeitherClaimsTooLateNorRefundsAfterClaiming) {
   ASSERT_TRUE(runUntil(swapId, [&] { return state(alice, swapId) == SwapState::ADAPTOR_CTR_LOCKED; }))
       << describe(swapId);
   const uint32_t refundHeight = record(bob, swapId).params().xfgTimeoutHeight;
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
+  edit(bob, swapId, claimWasSent);
   ASSERT_LT(height(), refundHeight - NOTE_LOCK_MARGIN_BLOCKS);
   mine(refundHeight - NOTE_LOCK_MARGIN_BLOCKS - height());
   EXPECT_FALSE(bob.daemon->refund(swapId)) << "a refund after the counterparty leg was claimed";
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = false; });
+  edit(bob, swapId, claimWasNotSent);
   for (int i = 0; i < 6; ++i) tick(bob, swapId);
   EXPECT_EQ(0u, chain.claimCalls) << "claimed with no time left for the claimer";
 
   mine(NOTE_LOCK_MARGIN_BLOCKS);
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
+  edit(bob, swapId, claimWasSent);
   EXPECT_FALSE(bob.daemon->refund(swapId));
   EXPECT_TRUE(record(bob, swapId).params().escrowRefundTxHex.empty());
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = false; });
+  edit(bob, swapId, claimWasNotSent);
   for (int i = 0; i < 30 && state(bob, swapId) != SwapState::ADAPTOR_REFUNDED; ++i) {
     tick(bob, swapId);
     mine(1);
@@ -1261,7 +1271,7 @@ TEST_F(SwapNoteScenario, ANotedClaimIsSentAgainAsPublicWithNoTimeLeftForTheClaim
       << describe(swapId);
   const uint32_t refundHeight = record(bob, swapId).params().xfgTimeoutHeight;
   mine(refundHeight - NOTE_LOCK_MARGIN_BLOCKS - height());
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
+  edit(bob, swapId, claimWasSent);
   tick(bob, swapId);
   EXPECT_EQ(1u, chain.claimCalls);
   EXPECT_EQ(1u, chain.publicClaimCalls);
@@ -2559,7 +2569,7 @@ TEST_F(SwapNoteScenario, AClaimThatWasNotedAndNeverSentIsSentAfterARestart) {
   ASSERT_TRUE(runUntil(swapId, [&] { return state(bob, swapId) == SwapState::ADAPTOR_CTR_LOCKED; }, 120))
       << describe(swapId);
   ASSERT_EQ(0u, chain.claimCalls);
-  edit(bob, swapId, [](SwapParams& params) { params.ctrClaimAttempted = true; });
+  edit(bob, swapId, claimWasSent);
   restart(bob);
   ASSERT_TRUE(runUntil(swapId, [&] {
     return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;

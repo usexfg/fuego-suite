@@ -162,6 +162,8 @@ public:
     if (params.claimSecretIsPublic) ++m_chain.publicClaimCalls;
     ScriptedChain::Lock& lock = m_chain.locks.at(reference(params));
     if (lock.refunded) return ChainClientResult::fail("refunded");
+    // As the EVM client does: the slot is kept before anything is sent.
+    if (params.saveClaimSlot && !params.saveClaimSlot("slot")) return ChainClientResult::notSent("slot not saved");
     lock.secret = params.adaptorSecret;
     lock.claimed = !m_chain.holdClaims;
     return ChainClientResult::ok("claim" + params.swapId);

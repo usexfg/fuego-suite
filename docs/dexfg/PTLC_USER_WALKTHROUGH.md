@@ -40,7 +40,8 @@ DeXFG → Amounts → [ ] Require PTLC → Initiate
 → ESCROW_FUNDED (Bob funds XFG→P)
 → PRESIGS_READY (nonces + adaptor presigs)
 → CTR_LOCKED (Alice locks CTR)
-  • HTLC:   IChainClient::lock → HashedTimelock.sol / BtcHtlcScript P2WSH
+  • EVM:    IChainClient::lock → PointTimelock.sol (point lock, unix-seconds deadline)
+  • HTLC:   IChainClient::lock → BtcHtlcScript P2WSH
   • BRIDGE: same HTLC + ptlcPoint stored "|ptlc:..." off-chain
   • PTLC:   BtcPtlcScript P2WSH point commitment
 → SECRET_REVEALED (Bob claims CTR with t → Alice extracts)
@@ -60,21 +61,19 @@ Same states but you are Bob: you fund escrow, send `T+Q+proof+H(t)`.
 
 ## 3. Walkthroughs
 
-### A. BRIDGE (XFG ↔ ETH) — What Most Users Do Today
+### A. Point lock (XFG ↔ ETH)
 
 **Alice (CTR=ETH, XFG-wanter):**
-1. DeXFG → `XFG/ETH` → `XFG amount: 10` `ETH amount: 0.05` `ETH address: 0xYourEth…` `Require PTLC: off` → **Initiate**.
-2. Log: `PTLC negotiation: CTR ETH HTLC-only → PTLC_HTLC_BRIDGE` `Adaptor point T: 02ab…` `DLEQ ok`.
+1. DeXFG → `XFG/ETH` → `XFG amount: 10` `ETH amount: 0.05` `ETH address: 0xYourEth…` → **Initiate**.
+2. Log: `Adaptor point T: 02ab…` `DLEQ ok`.
 3. Wait `ESCROW_FUNDED` (Bob's XFG tx). Dashboard shows `escrowTxHash`.
-4. Auto `PRESIGS_READY`. Then you fund ETH: `EthChainClient::lock` deploys `HashedTimelock` with `hashLock=keccak256(t)` + event `PtlcLocked(ptlcPoint)`. TxId appears `ctrLockTxId`.
-5. `CTR_LOCKED`. Bob's daemon will `claim` ETH by sending `t`.
-6. Your daemon polls `tryExtractClaimedSecret` → `t*G==T` ok, `keccak256(t)==hashLock` ok → `SECRET_REVEALED`.
+4. Auto `PRESIGS_READY`. Then you fund ETH: `EthChainClient::lock` calls `PointTimelock` with the point address of `T` and a deadline in unix seconds. The contract id appears as `ctrLockTxId`.
+5. `CTR_LOCKED`. Bob's daemon waits until the lock is in the `finalized` block, then claims with `t`.
+6. Your daemon polls `tryExtractClaimedSecret` → `t*G==T` ok → `SECRET_REVEALED`.
 7. Auto `finalizeEscrowSpend` → `XFG_SPENT`. ETH claimed, XFG paid.
 
 **Bob (XFG-holder):**
-- Same but you see `Delivered ADAPTOR_EXCHANGE (T + H(t) + ptlcPoint)` then you fund XFG then wait for Alice's ETH lock then claim ETH.
-
-**If `Require PTLC` on:** Alice had `Require PTLC: on` but ETH is HTLC-only. At initiate `SwapDaemon.cpp:812` aborts `requirePtlc=true but CTR chain does not support PTLC — aborting`. You see `INITIATE failed: requirePtlc abort`. Turn it **off** or pick a PTLC chain (XMR).
+- You fund XFG, wait for Alice's ETH lock to be final, then claim ETH.
 
 ### B. PTLC (XFG ↔ XMR) — Native Adaptor
 
@@ -119,12 +118,12 @@ Downgrade attack resistance: If you have `requirePtlc on`, a malicious peer cann
 | `DLEQ proof verification failed!` | Peer sent bad `T`/`Q` (bad t or corrupted) | Swap aborts, no funds moved. Retry. If persistent, peer is malicious — `FAILED`. |
 | `Extracted preimage does not match adaptorPoint T — rejecting` | Claim tx reveals wrong `t` or malleated `s'` | Daemon rejects, stays `CTR_LOCKED`, waits for correct claim or timeout refund. Do not manual claim. |
 | `H(t) does not match hashLock — rejecting` | HTLC hash mismatch (wrong secret) | Same — rejected, wait. |
-| Stuck `CTR_LOCKED` 10m | Bob hasn't claimed CTR yet | Normal — Bob must claim before `ctrTimeoutBlock`. If past timeout, you can `refund` CTR via `swap_daemon_client refund` or wait auto-refund. XFG escrow refunds after `xfgTimeoutHeight` via `broadcastEscrowRefundDirect`. |
+| Stuck `CTR_LOCKED` 10m | Bob hasn't claimed CTR yet | Normal — Bob must claim before the counterparty deadline. If past it, you can `refund` CTR via `swap_daemon_client refund` or wait auto-refund. XFG escrow refunds after `xfgTimeoutHeight` via `broadcastEscrowRefundDirect`. |
 | Stuck `WAITING_SPV` | Need more confirmations on BCH/DCR | Open `xfg-swapd status` `curl localhost:18900/status`, check `confirmations`. Wait. |
 | `chainState invalid redeem` | `|ptlc:` suffix not stripped (old build) | Update `xfg-swapd` to >= PTLC build. |
 | `PTLC downgrade blocked` in logs | Peer tried to force HTLC | Good — your `requirePtlc` protected you. If you did not want that, turn `Require PTLC` off. |
 
-**Timeout safety:** `timelockOrderingOk` ensures `xfgTimeoutHeight` outlasts `ctrTimeoutBlock` by `SAFETY_MARGIN 3600s` wall-clock (`SwapTimelock.h:15`, `SwapDaemon.cpp:797`). Never set `ctrTimeoutBlock` manually unless you understand block times (`SwapTimelock.cpp:19` `msPerBlock`: XFG 480s, BTC 600s, ETH 12s, SOL 400ms). Auto-derive is safe.
+**Timeout safety:** `timelockOrderingOk` ensures the XFG refund height outlasts the counterparty deadline by a safety margin in wall-clock time. The deadline is unix seconds on EVM chains and a block height elsewhere (`SwapTimelock.h`, `DeadlineClock`). Leave it unset unless you understand both; auto-derive is safe.
 
 ---
 

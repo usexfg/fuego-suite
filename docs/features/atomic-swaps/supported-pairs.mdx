@@ -22,7 +22,7 @@ Every other pair in the catalog is refused: no offer, order, initiation, accepta
 
 A pair is opened only after both of these hold:
 
-1. Its block time and contract clock have been checked on a live test network.
+1. On an EVM chain, the live gate passes on its test network (`docs/dexfg/OPENING_AN_EVM_PAIR.md` in the repository). On other chains, its block time and contract clock have been checked on a live test network.
 2. Its adapter can report a refunded lock.
 
 Direct XFG-XMR swaps are not offered: they were dropped for now.

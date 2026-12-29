@@ -41,9 +41,20 @@ Run `xfg-swapd` with a wallet RPC (`--wallet-rpc-host`, `--wallet-rpc-port`, `--
 
 ## Starting a swap
 
-The seller of XFG starts first. Their daemon prints one line: the swap ID, the XFG refund height and the counterparty timeout block. The seller gives that line and their swap public key to the buyer.
+The seller of XFG starts first. Their daemon prints one line: the swap ID, the XFG refund height and the counterparty deadline. The seller gives that line and their swap public key to the buyer.
 
-The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TUI, and enters all of it. The buyer's daemon refuses to join without the two timeouts, and refuses values that do not leave the refund window the protocol requires. `accept` has no step in this flow: the two daemons exchange keys on their own.
+The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TUI, and enters all of it. The buyer's daemon refuses to join without the refund height and the deadline, and refuses values that do not leave the refund window the protocol requires. `accept` has no step in this flow: the two daemons exchange keys on their own.
+
+## Counterparty deadlines
+
+The unit of the counterparty deadline is fixed by the chain. On Ethereum and the other EVM chains it is a unix time in seconds, and `status` shows it in UTC. On every other chain it is a block height. `ctr_deadline_clock` in RPC answers is `unix` or `height`.
+
+On EVM chains:
+
+- The buyer's lock can be claimed only before the deadline and refunded only from it, by the time in the block.
+- The seller claims only a lock that is open both at the node's `finalized` block and at `latest`, with at least 2 hours left. A claim counts as final once the `finalized` block has it.
+- The daemon believes the node's latest block time only while it is within 10 minutes of the computer's clock. Otherwise it starts, locks and claims nothing. A refund goes by the block time alone.
+- A node with no `finalized` block, or one over an hour old, takes no new swaps. An open lock can still be refunded.
 
 ## Limits
 
@@ -52,11 +63,10 @@ The buyer joins with `initiate_swap` (role `alice`) or the swap screen in the TU
 - The fee amount is public, and it is 2% of the swap, so it shows the swap's size. Someone who reads the chain can look for fundings of that size shortly before it. Round amounts make the size common, not secret.
 - The fee transaction has no outputs, only the fee, so it is recognisable as a swap fee. The two fundings are sent one after the other.
 - Before the lock, the seller can have the notes back early only if the buyer gives the swap up (`refund`) and both daemons are online to co-sign. Otherwise the seller waits for the refund height. A refund made alone is visible on chain as a refund.
-- The counterparty lock may have at most 12 hours left to run when it is made, and the XFG refund height must come at least 120 Fuego blocks (about 16 hours) after its timeout. Both daemons check this when the swap starts, before the seller funds and before the buyer locks. The counterparty lock must also still have the pair's claim window plus its own confirmations left to run. The seller funds only if all of this would still hold 14 Fuego blocks later. A seller who names no counterparty timeout gets 10 hours. With the 210-block refund height (about 28 hours) the daemon sets by default, there is little to spare: if Fuego blocks arrive faster than usual, or counterparty blocks slower, before the seller has funded, the daemon does not fund and nothing is paid. Name a later refund height or an earlier counterparty timeout for more room.
-- Doma and Scroll cannot be swapped under these limits: their shortest lock can run for more than 12 hours at their slowest block time.
+- The counterparty lock may have at most 12 hours left to run when it is made, and the XFG refund height must come at least 120 Fuego blocks (about 16 hours) after its deadline. Both daemons check this when the swap starts, before the seller funds and before the buyer locks. The counterparty lock must also still have the pair's claim window plus its own confirmations left to run (on EVM chains: 4 hours in all). The seller funds only if all of this would still hold 14 Fuego blocks later. A seller who names no counterparty deadline gets 10 hours. With the 210-block refund height (about 28 hours) the daemon sets by default, there is little to spare: if Fuego blocks arrive faster than usual, or counterparty blocks slower (on chains counted in heights), before the seller has funded, the daemon does not fund and nothing is paid. Name a later refund height or an earlier counterparty deadline for more room.
 - The seller's daemon must see the buyer's claim window: it does not claim the counterparty lock with 120 Fuego blocks (about 16 hours) or less before the refund height.
-- If the seller's claim never confirms and the counterparty chain shows the lock went back to the buyer at the required depth, the seller's daemon takes the notes back from the refund height. BTC, LTC and EVM chains can show this. On other chains the notes stay where they are.
-- If a refund of your counterparty lock gets no answer, your daemon sends it again on the next check that can read the chain and finds the lock still open. A refund that was accepted but does not confirm is sent again after the pair's claim window. On Ethereum the new transaction replaces the stuck one, at the same nonce with a higher fee.
+- If the seller's claim never confirms and the counterparty chain shows the lock went back to the buyer at the required depth, the seller's daemon takes the notes back from the refund height. BTC, LTC and EVM chains can show this; on EVM chains the `finalized` block takes the place of the depth. On other chains the notes stay where they are.
+- If a refund of your counterparty lock gets no answer, your daemon sends it again on the next check that can read the chain and finds the lock still open. A refund that was accepted but does not confirm is sent again after the pair's claim window (2 hours on EVM chains); one that reverted is sent again at the next check. On Ethereum the new transaction replaces the stuck one, at the same nonce with a higher fee.
 - Keep both daemons running until the swap ends.
 
 ## Network upgrades
@@ -83,9 +93,9 @@ The daemon never repeats a payment it cannot account for. If it stopped between 
 
 For a counterparty lock:
 
-- If the lock was sent, run `xfg-swapd record-lock <swap_id> <reference>`. The daemon reads that chain and accepts the reference only for a lock with this swap's hash, amount, recipient and timeout.
+- If the lock was sent, run `xfg-swapd record-lock <swap_id> <reference>`. The daemon reads that chain and accepts the reference only for a lock with this swap's hash, amount, recipient and deadline.
 - `clear-payment-intent` searches the chain first, and refuses when it finds the lock or cannot tell. The chain adapters in this release cannot search, so they refuse. If nothing was sent, leave the swap: you have locked nothing, and it ends on its own.
-- `record-lock` works where the adapter can check a lock from its reference alone (EVM chains). Chains whose lock needs a saved redeem script cannot: refund such a lock by hand after its timeout.
+- `record-lock` works where the adapter can check a lock from its reference alone (EVM chains). Chains whose lock needs a saved redeem script cannot: refund such a lock by hand after its deadline.
 
 ## When a swap can end badly
 
@@ -97,13 +107,13 @@ The protocol cannot repair these. Keep your daemon running while a swap is open.
 
 - Before the buyer has locked: nothing to do. The daemons sign again.
 - A funding is dropped and not mined again: the seller refunds the rest. If the fee funding is the one missing, `xfg-swapd status <swap_id>` shows `escrow refunded, waiting for the fee funding to reappear`, and the swap stays open until it does.
-- After the buyer has locked, before the seller has claimed: the buyer's prepared claim may no longer fit the notes. Buyer: do not count on receiving XFG. Ask the seller not to claim, and refund your counterparty lock after its timeout. Seller: refund your XFG after the refund height.
+- After the buyer has locked, before the seller has claimed: the buyer's prepared claim may no longer fit the notes. Buyer: do not count on receiving XFG. Ask the seller not to claim, and refund your counterparty lock after its deadline. Seller: refund your XFG after the refund height.
 - After the seller has claimed: if a claim of the buyer's no longer fits its note, the daemon cannot make a new one and there is no command for it. That note stays in escrow. The same holds for the fee notes: the fee is then not paid, and the seller's daemon does not take those notes back while the counterparty leg stays claimed. The two of you have to settle it between yourselves.
 - After the buyer's claims were confirmed: check your wallet. If XFG is missing, send the saved claims again. Each is the `spendTxHex` field of a note in the swap record in the daemon's data directory; post each to fuegod's `/sendrawtransaction` before the seller refunds.
 
 **The counterparty chain reorganises deeper than the confirmations.**
 
-- Seller: if your claim disappears, the daemon does not send it again. Claim the lock yourself, before its timeout, with the secret in the swap record. After the timeout the buyer can take the lock back and still claim the XFG.
+- Seller: if your claim disappears, the daemon does not send it again. Claim the lock yourself, before its deadline, with the secret in the swap record. After the deadline the buyer can take the lock back and still claim the XFG.
 - Buyer: if your lock disappears after you received the XFG, you have both. The seller has no way to get either back.
 
 **You sell XFG, your claim never confirms, and the buyer takes the lock back.** Your daemon takes the notes back from the refund height, once the counterparty chain shows at the required depth that the lock went back to the buyer. The secret may have been seen, so the buyer's prepared claim and your refund then compete for the same notes, and the first one confirmed keeps them. Watch a claim until it confirms. Keep the daemon running, which raises a stalled fee on the chains that allow it.

@@ -16,8 +16,8 @@ All four gates must pass:
 2. **Swap records and the order book carry the id** (`isProtocolSwapPair`: everything but
    STAGED).
 3. **The chain client is ready**: a signer, an RPC whose chain id matches the catalog, and
-   a contract deployed on that chain — `HashedTimelock` for EVM (readiness probes its
-   on-chain code), the HTLC program for Solana.
+   a contract deployed on that chain — `PointTimelock` for EVM (readiness probes its
+   on-chain code, and needs a recent `finalized` block), the HTLC program for Solana.
 4. **A live price quote allows it** (`validateNewSwapRate`). A settlement asset with no
    verified feed id is `UNPRICED` and fails closed.
 
@@ -38,7 +38,7 @@ All four gates must pass:
 | Id | Symbol | Config key | Settles in | Family | Chain id | Support | Can start a swap |
 |---:|---|---|---|---|---:|---|---|
 | 0 | SOL | `sol` | SOL | SOLANA | — | GATED | No — transport awaits its end-to-end gate |
-| 1 | ETH | `eth` | ETH | EVM | 1 | ACTIVE | Yes — signer + HashedTimelock on this chain |
+| 1 | ETH | `eth` | ETH | EVM | 1 | ACTIVE | Yes — signer + PointTimelock on this chain |
 | 2 | XMR | `xmr` | XMR | CRYPTONOTE | — | GATED | No — transport awaits its end-to-end gate |
 | 3 | BCH | `bch` | BCH | UTXO | — | GATED | No — transport awaits its end-to-end gate |
 | 4 | ARB | `arb` | ETH | EVM | 42161 | GATED | No — transport awaits its end-to-end gate |
@@ -100,28 +100,25 @@ Robinhood Chain, which ship no public endpoint; `test_example_evm_chains_cover_e
 fails if that block drifts from the catalog. An entry needs `rpc_url`, a funded
 `private_key` with its `address`, and on mainnet a `chain_id` equal to the catalog value.
 
-Both timelock registries are pinned. `contracts/artifacts-build` compiles them with solc
-0.8.34 (optimizer, 200 runs, EVM `paris`); CI fails if the committed artifacts differ from
-a fresh build.
+EVM chains lock by point only, in one pinned contract. `contracts/artifacts-build` compiles
+it with solc 0.8.34 (optimizer, 200 runs, EVM `paris`); CI fails if the committed artifacts
+differ from a fresh build. Its deadline is a unix time in seconds.
 
 | Contract | Runtime code keccak-256 | Canonical address |
 |---|---|---|
-| `HashedTimelock` (hash locks) | `8dfdda4b…ecb68` | `0xcef71d1a85d98f0d9ce242b41bbd9fd5d99aefeb` |
-| `PointTimelock` (point locks, F33) | `aca04d42…b0ee1` | `0x5dfcff64d98e0e3b32960df72be6200856d37f6b` |
+| `PointTimelock` | `aca04d42…b0ee1` | `0x5dfcff64d98e0e3b32960df72be6200856d37f6b` |
 
-- Readiness requires the HTLC registry's runtime code to hash to the pinned value. Any other
-  contract at the address, including another build of the same source, reports not ready.
-- Point locks are offered on a chain only when the PointTimelock registry holds the pinned
-  code. With no code there, the chain keeps hash locks. Other code there, or an unreachable
-  RPC, blocks new swaps on the chain instead of falling back to a hash lock.
-- Without `htlc_registry` / `ptlc_registry`, the canonical addresses apply: the committed
-  artifacts deployed with a zero salt through the deterministic deployment proxy
-  `0x4e59b44847b379578588920ca78fbf26c0b4956c`. `xfg-swapd --print-htlc-deployment <.bin>`
-  prints the transaction (`to`, `data`) that deploys either contract. The proxy must exist
-  on the chain; check with `eth_getCode` first.
-- zkSync Era and Abstract (EraVM) derive CREATE2 addresses and compile bytecode
-  differently: they get no default and need `htlc_registry` plus `htlc_registry_code_hash`.
-  They have no point locks.
+- Readiness requires the runtime code at the registry to hash to the pinned value. No code,
+  any other contract there, another build of the same source or an unreachable RPC all block
+  new swaps on the chain. There is no hash-lock fallback.
+- Without `ptlc_registry`, the canonical address applies: the committed artifact deployed with
+  a zero salt through the deterministic deployment proxy
+  `0x4e59b44847b379578588920ca78fbf26c0b4956c`. `xfg-swapd --print-ptlc-deployment <.bin>`
+  prints the transaction (`to`, `data`) that deploys it. The proxy must exist on the chain;
+  check with `eth_getCode` first.
+- zkSync Era and Abstract (EraVM) compile bytecode differently, so the pinned code cannot
+  exist there. They cannot be opened with this contract.
+- A pair opens only after [the live gate](OPENING_AN_EVM_PAIR.md) passes on that chain.
 
 ## Price feeds
 
@@ -139,7 +136,7 @@ xfg-swapd's price worker reads that id from DeFiLlama (primary) and CoinGecko (s
 ## Not in the catalog: Tempo
 
 Tempo (chain id 4217) has no native coin; `eth_getBalance` returns a constant. With nothing
-native to escrow, `HashedTimelock` cannot lock value there. Supporting Tempo needs a
+native to escrow, `PointTimelock` cannot lock value there. Supporting Tempo needs a
 token-escrow HTLC contract, a token lock/claim/refund path in `EthRpcClient`, a chosen
 settlement token with a verified price feed, and a new catalog id. Fuego Valise lists Tempo
 in its ERC20 wallet layer only.

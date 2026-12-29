@@ -53,7 +53,7 @@ def start_verdict(pair, priced):
     if pair["family"] == "SOLANA":
         return "Yes — local RPC + deployed program"
     if pair["family"] == "EVM":
-        return "Yes — signer + HashedTimelock on this chain"
+        return "Yes — signer + PointTimelock on this chain"
     return "Yes — configured client"
 
 

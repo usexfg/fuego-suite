@@ -1201,6 +1201,13 @@ void testSwapPriceBand() {
 // which is how its blacklist drifted out of sync with isHeatwaveTag and admitted
 // the retired legacy AMM LP tags.
 namespace CryptoNote {
+class CoreInputCheckTestAccess {
+ public:
+  static bool mixinAccepted(core& node, const Transaction& tx, uint8_t blockMajorVersion, bool keptByBlock) {
+    return node.check_tx_mixin(tx, blockMajorVersion, keptByBlock);
+  }
+};
+
 class VaultCoreTestAccess {
 public:
   static bool prevalidateCoinbase(Blockchain& chain, const Block& b, uint32_t height) {
@@ -5508,6 +5515,32 @@ void testLegacyMultisigDepositsStayWithdrawable() {
   testLegacyMultisigWithdrawsAtV11AndV12(false, v12Spend, BLOCK_MAJOR_VERSION_12, "legacy_term0_v12");
 }
 
+void testSignatureSetsMustMatchInputs() {
+  const uint32_t spendHeight = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 2;
+  TestChain t("signature_sets_per_input");
+  TEST(t.ok);
+  const LegacyMultisigDeposit deposit = createLegacyDepositBeforeV11(t, 0, 15);
+  uint64_t fee = 0;
+  const Transaction matched = withdrawalPayingNotes(t.currency, deposit, fee);
+  TEST(mineUpTo(t, newMinerAddress(), spendHeight));
+
+  Transaction oneTooFew = matched;
+  oneTooFew.signatures.pop_back();
+  Transaction oneTooMany = matched;
+  oneTooMany.signatures.push_back(oneTooMany.signatures.back());
+
+  Logging::LoggerGroup logger;
+  CryptoNote::core node(t.currency, nullptr, logger, false, false);
+  for (bool keptByBlock : {false, true}) {
+    TEST(CoreInputCheckTestAccess::mixinAccepted(node, matched, BLOCK_MAJOR_VERSION_11, keptByBlock));
+    TEST(!CoreInputCheckTestAccess::mixinAccepted(node, oneTooFew, BLOCK_MAJOR_VERSION_11, keptByBlock));
+    TEST(!CoreInputCheckTestAccess::mixinAccepted(node, oneTooMany, BLOCK_MAJOR_VERSION_11, keptByBlock));
+  }
+  TEST(VaultCoreTestAccess::inputsValidAt(t.chain, matched, BLOCK_MAJOR_VERSION_11));
+  TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, oneTooFew, BLOCK_MAJOR_VERSION_11));
+  TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, oneTooMany, BLOCK_MAJOR_VERSION_11));
+}
+
 // Settlement refuses a user order whose id carries the pool prefix, so wallet
 // order ids never do. 20,000 draws would hit the prefix about 78 times if the
 // redraw were missing.
@@ -6031,7 +6064,7 @@ void testRejectedEpochBoundaryBlockLeavesNoSnapshot() {
 // A coinbase basket vote counts from the first v11 block. Testnet epochs are 10
 // blocks with a quorum of 4; v11 here starts at height 35, inside epoch [30,40).
 constexpr uint32_t FCI_TEST_FIRST_V11 = 35;
-// A price moves at most 10% per epoch, so doubling it takes eight voting epochs.
+// A price moves at most 5% per epoch, so doubling it takes fifteen voting epochs.
 
 const std::function<void(CurrencyBuilder&)> fciTestSchedule = [](CurrencyBuilder& builder) {
   builder.testnet(true);
@@ -6060,7 +6093,8 @@ bool sameFciState(const TestChain& a, const TestChain& b) {
   const auto x = VaultCoreTestAccess::fciState(a.chain);
   const auto y = VaultCoreTestAccess::fciState(b.chain);
   return x.medianPrices == y.medianPrices && x.lastQuorumEpochs == y.lastQuorumEpochs &&
-         x.indexCents == y.indexCents && x.hearthstoneCents == y.hearthstoneCents;
+         x.indexCents == y.indexCents && x.hearthstoneCents == y.hearthstoneCents &&
+         x.quarterPriceSums == y.quarterPriceSums && x.quarterEpochs == y.quarterEpochs;
 }
 
 void testFciVotesBeforeV11AreNotCounted() {
@@ -6074,7 +6108,7 @@ void testFciVotesBeforeV11AreNotCounted() {
   TEST(state.indexCents == parameters::FCI_INDEX_SCALE);
   TEST(state.medianPrices == untouched.medianPrices);
   TEST(t.chain.currentHearthState().fciIndexCents == parameters::FCI_INDEX_SCALE);
-  TEST(mineVotingUpTo(t, miner, 121, 2));
+  TEST(mineVotingUpTo(t, miner, 191, 2));
   TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
 }
 
@@ -6087,7 +6121,7 @@ void testFciReorgAcrossTheV11Switch() {
   TEST(mineVotingUpTo(t, miner, 52, 2));
   const auto before = VaultCoreTestAccess::fciState(t.chain);
   const HearthState hearthBefore = t.chain.currentHearthState();
-  TEST(before.indexCents == 110);
+  TEST(before.indexCents == 105);
 
   std::vector<Block> mined;
   for (uint32_t h = 1; h < 52; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
@@ -6114,10 +6148,80 @@ void testFciRollbackOfALegacyBlockLeavesTheVotes() {
   TEST(t.ok);
   const AccountPublicAddress miner = newMinerAddress();
   TEST(mineVotingUpTo(t, miner, 40, 0));
-  TEST(mineVotingUpTo(t, miner, 114, 2));
+  TEST(mineVotingUpTo(t, miner, 184, 2));
   VaultCoreTestAccess::rollbackTipVoteAs(t.chain, BLOCK_MAJOR_VERSION_10);
-  TEST(mineVotingUpTo(t, miner, 121, 0));
+  TEST(mineVotingUpTo(t, miner, 191, 0));
   TEST(VaultCoreTestAccess::fciState(t.chain).indexCents == 2 * parameters::FCI_INDEX_SCALE);
+}
+
+// Five of the 15 epochs from v11 count 105% of the starting prices, so the
+// average is 101.7% of 158 cents; the last epoch alone would give 165.
+void testFciTargetIsTheAverageAtV12() {
+  const std::function<void(CurrencyBuilder&)> averageSchedule = [](CurrencyBuilder& builder) {
+    fciTestSchedule(builder);
+    builder.upgradeHeightV12(169);
+  };
+  TestChain t("fci_average", averageSchedule);
+  TEST(t.ok);
+  const AccountPublicAddress miner = newMinerAddress();
+  TEST(mineVotingUpTo(t, miner, 130, 0));
+  TEST(mineVotingUpTo(t, miner, 140, 2));
+  TEST(mineVotingUpTo(t, miner, 181, 0));
+  TEST(VaultCoreTestAccess::fciState(t.chain).hearthstoneCents == 161);
+}
+
+// A testnet quarter is 180 blocks. The quarter's price sums are not stored, so
+// a pop across its end and a restart must both rebuild them from the blocks.
+void testFciQuarterSumsAcrossAReorgAndARestart() {
+  const AccountPublicAddress miner = newMinerAddress();
+  std::filesystem::path dir;
+  std::vector<Block> mined;
+  {
+    TestChain t("fci_quarter", fciTestSchedule);
+    TEST(t.ok);
+    TEST(mineVotingUpTo(t, miner, 205, 2));
+    const auto before = VaultCoreTestAccess::fciState(t.chain);
+    TEST(before.quarterEpochs == 2);
+    TEST(before.quarterPriceSums[0] == 2 * before.medianPrices[0]);
+    for (uint32_t h = 1; h < 205; ++h) mined.push_back(VaultCoreTestAccess::blockAt(t.chain, h));
+
+    for (const uint32_t height : {195u, 172u}) {
+      while (t.chain.getCurrentBlockchainHeight() > height) VaultCoreTestAccess::disconnectBlock(t.chain);
+      for (uint32_t h = height; h < 205; ++h) TEST(mineAndConnect(t, mined[h - 1]));
+      const auto replayed = VaultCoreTestAccess::fciState(t.chain);
+      TEST(replayed.quarterPriceSums == before.quarterPriceSums);
+      TEST(replayed.quarterEpochs == before.quarterEpochs);
+    }
+    t.keepDirectory = true;
+    dir = t.dir;
+    TEST(t.chain.deinit());
+  }
+  {
+    TestChain fresh("fci_quarter_fresh", fciTestSchedule);
+    TEST(fresh.ok);
+    for (const Block& b : mined) TEST(mineAndConnect(fresh, b));
+    struct Restarted {
+      Logging::LoggerGroup log;
+      Currency currency;
+      RealTimeProvider timeProvider;
+      tx_memory_pool pool;
+      Blockchain chain;
+      Restarted()
+          : currency(TestChain::configuredCurrency(log, fciTestSchedule)),
+            pool(currency, chain, timeProvider, log),
+            chain(currency, pool, log, false, false) {}
+    } restarted;
+    TEST(restarted.chain.init(dir.string(), true));
+    const auto state = VaultCoreTestAccess::fciState(restarted.chain);
+    const auto synced = VaultCoreTestAccess::fciState(fresh.chain);
+    TEST(restarted.chain.getCurrentBlockchainHeight() == 205);
+    TEST(state.quarterEpochs == 2);
+    TEST(state.quarterPriceSums == synced.quarterPriceSums);
+    TEST(state.medianPrices == synced.medianPrices);
+    TEST(state.indexCents == synced.indexCents);
+    restarted.chain.deinit();
+  }
+  std::filesystem::remove_all(dir);
 }
 
 int main() {
@@ -6155,6 +6259,7 @@ int main() {
   testNewMultisigOutputsRefusedFromV11();
   testPoolAndBlocksTakeNoNewMultisigOutputAtV11();
   testLegacyMultisigDepositsStayWithdrawable();
+  testSignatureSetsMustMatchInputs();
   testCoinbaseMintsOnlyKeyOutputsFromV11();
   testCoinbaseCommitmentIsNoRingMemberFromV11();
   testBankingIndexTallyAndReversal();
@@ -6249,6 +6354,8 @@ int main() {
   testFciVotesBeforeV11AreNotCounted();
   testFciReorgAcrossTheV11Switch();
   testFciRollbackOfALegacyBlockLeavesTheVotes();
+  testFciTargetIsTheAverageAtV12();
+  testFciQuarterSumsAcrossAReorgAndARestart();
   fprintf(stderr, "=== AuntPol/Core Tests ===\nPassed: %d / %d\n", tests_passed, tests_run);
   return tests_passed == tests_run ? 0 : 1;
 }

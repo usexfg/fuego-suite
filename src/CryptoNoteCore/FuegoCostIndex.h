@@ -18,6 +18,8 @@ class FuegoCostIndex {
 public:
   static constexpr size_t COMMODITY_COUNT = 7;
 
+  using PriceSums = std::array<uint64_t, COMMODITY_COUNT>;
+
   struct Snapshot {
     std::array<uint32_t, COMMODITY_COUNT> medianPrices;
     // Per-category last-quorum epochs travel with the snapshot so a reorg
@@ -27,6 +29,9 @@ public:
     std::array<uint64_t, COMMODITY_COUNT> lastQuorumEpochs;
     uint64_t indexCents;
     uint64_t hearthstoneCents;
+    // Accepted prices summed over the epochs closed so far in this quarter.
+    PriceSums quarterPriceSums;
+    uint32_t quarterEpochs;
   };
 
   struct EpochTally {
@@ -65,7 +70,8 @@ private:
     uint128_t numerator;
     uint128_t denominator;
   };
-  Fraction exactIndex() const;
+  static Fraction exactIndex(const PriceSums& prices);
+  PriceSums currentPrices() const;
   uint8_t freshMaskInQuarter(uint64_t completedEpochs) const;
   void clearEpochVotes();
 
@@ -76,6 +82,8 @@ private:
   std::array<uint64_t, COMMODITY_COUNT> m_lastQuorumEpochs;
   uint64_t m_indexCents;
   uint64_t m_hearthstoneCents;
+  PriceSums m_quarterPriceSums;
+  uint32_t m_quarterEpochs;
 };
 
 }

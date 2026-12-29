@@ -24,6 +24,25 @@ Open for the owner: on a pair without a point lock (ETH until `PointTimelock` is
 
 ---
 
+## Swap hardening
+
+**Started**: 2026-12-28
+**Agent**: Claude Sonnet 5.6
+**Status**: IN PROGRESS
+**Spec**: `docs/plans/2026-12-28-swap-hardening.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | A transaction without one signature set per input is refused (`checkTransactionInputs`, `check_tx_mixin`); test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 2 | `get_epoch_history` returns the newest closed epoch and starts each summary from zero; test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+
+| Gate | Result | Sign-off |
+|------|--------|----------|
+| Build compiles | `cmake --build build -j4`, exit 0 | Claude Sonnet 5.6, 2026-12-29 |
+| Tests pass | `build/src/test_daemons/core_tests` 2806 of 2806; with the `Core.cpp` check off 2802, with the `Blockchain.cpp` check off 2804. `network_summary_rpc_tests` 7 of 7; with the old loop 2 fail. The zeroing alone has no failing mutation: the test passed without it | Claude Sonnet 5.6, 2026-12-29 |
+
+---
+
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25
@@ -49,6 +68,9 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | L | A rejected date is written back as the fixed text "invalid", so its content cannot change the price file | Claude Opus 5.6 | 2026-12-25 | DONE |
 | M | Per-epoch price limit of 10% (consensus) | Claude Sonnet 5.6 (Thread FB) | 2026-12-26 | DONE |
 | N | Review of the price limit: the v11-switch reorg test catches wrong vote handling again; two document lines | Claude Opus 5.6 | 2026-12-26 | DONE |
+| O | HEAT target uses the quarter average index (consensus); FCI state still rebuilt from blocks | Claude Sonnet 5.6 (Thread FB) | 2026-12-28 | DONE |
+| P | Review of the quarter average: a chain test that reaches a v12 re-base, and corrected document wording | Claude Opus 5.6 | 2026-12-28 | DONE |
+| Q | Per-epoch price limit 10% to 5% (consensus, owner decision). Four false epochs across a quarter end move the target 7 cents at most (11 before); a doubling is accepted after 15 epochs (8 before); 115 of 144 honest price paths give the same target, the rest differ by 5 cents at most | Claude Opus 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|
@@ -56,6 +78,8 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | Tests pass | ctest 103/103 (three live-network or argument tests excluded), core_tests 2606/2606, fci-oracle go vet and go test | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 | All tasks done | A to H, independent review still to come | Claude Sonnet 5.6 (Thread FB), 2026-12-25 |
 | Build, tests and review, rows I to N | full build exit 0; ctest 103/103 (same three excluded); core_tests 2781/2781; independent review: SHIP; row J stays TODO | Claude Opus 5.6, 2026-12-26 |
+| Build, tests and review, rows O and P | full build exit 0; ctest 113/113 without the manual tests; core_tests 3413/3413; independent review: SHIP | Claude Opus 5.6, 2026-12-29 |
+| Build, tests and review, row Q | full build exit 0; core_tests 3553/3553; ctest 112/113 without the manual tests: `heat_e2e_tests` hung in a wallet listener that this change does not touch, and passed 36/36 on its own; independent review: no findings | Claude Opus 5.6, 2026-12-29 |
 
 
 ---
@@ -9461,3 +9485,18 @@ Start date: 2026-12-24
 | Build compiles | PASS | Claude Opus 5.6 2026-12-28 |
 | Tests pass | PASS, `test_eth_protocol` 43 of 43; anvil gate, 5 runs | Claude Opus 5.6 2026-12-28 |
 | All tasks done | PASS | Claude Opus 5.6 2026-12-28 |
+
+## Node stop signal
+
+**Started**: 2026-12-29
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `NodeServer::sendStopSignal` logs before it hands the signal to the node's thread, and uses nothing of the node afterwards. `heat_e2e_tests` failed once in CI on the old order | Claude Opus 5.6 | 2026-12-29 | DONE |
+| 2 | Proof: with a 500 ms delay after the signal and freed memory overwritten (`MALLOC_PERTURB_`), the old order failed 3 of 3 runs and the new order passed 3 of 3 | Claude Opus 5.6 | 2026-12-29 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS, full build | Claude Opus 5.6 2026-12-29 |
+| Tests pass | PASS, `heat_e2e_tests`, `core_tests`, `swap_note_kill_tests` | Claude Opus 5.6 2026-12-29 |
+| All tasks done | PASS | Claude Opus 5.6 2026-12-29 |

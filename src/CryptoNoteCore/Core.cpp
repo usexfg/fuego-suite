@@ -335,9 +335,12 @@ bool core::get_stat_info(core_stat_info& st_inf) {
 bool core::check_tx_mixin(const Transaction& tx, uint8_t blockMajorVersion, bool keeped_by_block) {
   // From v11 the lower bound depends on the chain: Blockchain::ringsMeetMinimum.
   const bool fixedMinimum = !keeped_by_block && blockMajorVersion < BLOCK_MAJOR_VERSION_11;
-  size_t inputIndex = 0;
+  if (tx.signatures.size() != tx.inputs.size()) {
+    logger(ERROR) << "Transaction " << getObjectHash(tx) << " has " << tx.signatures.size()
+                  << " signature sets for " << tx.inputs.size() << " inputs, rejected";
+    return false;
+  }
   for (const auto& txin : tx.inputs) {
-    assert(inputIndex < tx.signatures.size());
     if (txin.type() == typeid(KeyInput)) {
       uint64_t ringSize = boost::get<KeyInput>(txin).outputIndexes.size();
       if (!keeped_by_block && ringSize > m_currency.maxMixin() + 1) {
@@ -381,7 +384,6 @@ bool core::check_tx_mixin(const Transaction& tx, uint8_t blockMajorVersion, bool
         return false;
       }
     }
-    inputIndex++;
   }
   return true;
 }

@@ -4516,3 +4516,30 @@ TEST_F(SwapNoteScenario, ASavedSaleIsSplitForAndThenFunded) {
   ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.pendingBalance() == 0; }));
   expectBothFundingsAtOnce(sale);
 }
+
+// Anyone can send a seller an output that opens in years, by height or by time.
+TEST_F(SwapNoteScenario, AnOutputLockedFarAheadByItsSenderHoldsNothingUp) {
+  funderPieces = {100000000};
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  for (const uint64_t unlockTime : {uint64_t{400000000}, static_cast<uint64_t>(time(nullptr)) + 100000000}) {
+    Crypto::SecretKey secret;
+    std::vector<WalletLegacyTransfer> gift{{bob.wallet->wallet.getAddress(), 300000}};
+    const TransactionId id =
+        miner->wallet.sendTransaction(secret, gift, currency.minimumFee(), "", kRingMinimum, unlockTime);
+    WalletLegacyTransaction sent;
+    ASSERT_TRUE(waitFor([&] {
+      return miner->wallet.getTransaction(id, sent) && sent.state != WalletLegacyTransactionState::Sending;
+    }));
+    ASSERT_EQ(WalletLegacyTransactionState::Active, sent.state);
+    mine(8);
+  }
+  ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.pendingBalance() == 600000; }));
+
+  const auto state = bob.daemon->checkSwapFunding(kSwapAmount, "");
+  EXPECT_EQ(CryptoNote::SwapFundingStatus::NeedsSplit, state.report.status) << state.refusal;
+  EXPECT_EQ(0u, state.report.lockedAmount);
+  std::string txHash, error;
+  uint64_t fee = 0;
+  EXPECT_TRUE(bob.daemon->splitSwapOutputs(kSwapAmount, "", state.report.splitFee, txHash, fee, error)) << error;
+}

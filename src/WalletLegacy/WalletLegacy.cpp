@@ -571,24 +571,35 @@ SwapFundingOutputs WalletLegacy::swapFundingOutputs() {
     containers.push_back(sa.container);
   }
   const uint32_t age = static_cast<uint32_t>(parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE);
+  // Held back by its sender beyond the usual age: nothing a seller can wait for.
+  uint64_t heldBack = 0;
   for (ITransfersContainer* container : containers) {
     std::vector<TransactionOutputInformation> outputs;
     container->getOutputs(outputs, ITransfersContainer::IncludeKeyNotUnlocked);
     for (const auto& output : outputs) {
+      TransactionInformation info;
+      const bool known = container->getTransactionInformation(output.transactionHash, info);
+      const bool confirmed = known && info.blockHeight != WALLET_LEGACY_UNCONFIRMED_TRANSACTION_HEIGHT;
+      const uint64_t usual = uint64_t(confirmed ? info.blockHeight : height) + age;
+      const bool byHeight = known && info.unlockTime < parameters::CRYPTONOTE_MAX_BLOCK_NUMBER;
+      if (byHeight ? info.unlockTime > usual + 1
+                   : known && info.unlockTime > static_cast<uint64_t>(time(nullptr)) +
+                                                    (age + 1) * m_currency.difficultyTarget()) {
+        heldBack += output.amount;
+        continue;
+      }
       if (output.amount <= dust) continue;
       result.locked.push_back(output.amount);
-      TransactionInformation info;
       uint32_t wait = age + 1;
-      if (container->getTransactionInformation(output.transactionHash, info) &&
-          info.blockHeight != WALLET_LEGACY_UNCONFIRMED_TRANSACTION_HEIGHT) {
-        const uint64_t opens = std::max<uint64_t>(uint64_t(info.blockHeight) + age,
-                                                  info.unlockTime < parameters::CRYPTONOTE_MAX_BLOCK_NUMBER ? info.unlockTime : 0);
+      if (confirmed) {
+        const uint64_t opens = std::max<uint64_t>(usual, byHeight ? info.unlockTime : 0);
         wait = opens > height ? static_cast<uint32_t>(opens - height) : 1;
       }
       result.waitBlocks = std::max(result.waitBlocks, wait);
     }
   }
-  result.pendingTotal = calculatePendingBalance();
+  const uint64_t pending = calculatePendingBalance();
+  result.pendingTotal = pending > heldBack ? pending - heldBack : 0;
   result.unconfirmedChange = m_transactionsCache.unconfrimedOutsAmount() - m_transactionsCache.unconfirmedTransactionsAmount();
   if (result.unconfirmedChange != 0) {
     result.waitBlocks = std::max(result.waitBlocks, age + 1);

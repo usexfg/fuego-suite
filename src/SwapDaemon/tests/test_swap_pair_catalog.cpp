@@ -223,6 +223,17 @@ static void testAStoredDeadline() {
     refused = true;
   }
   expect(refused, "a record without ctrDeadline is refused");
+  const size_t format = renamed.find("\"escrowFormat\"");
+  expect(format != std::string::npos, "the record names its escrow format");
+  renamed.replace(renamed.find_first_of("0123456789", format), 1, "1");
+  std::string refusal;
+  try {
+    SwapStateMachine::deserialize(renamed);
+  } catch (const std::exception& error) {
+    refusal = error.what();
+  }
+  expect(refusal.find("retired direct XFG escrow") != std::string::npos,
+         "a retired escrow record keeps its own refusal: " + refusal);
 }
 
 int main() {

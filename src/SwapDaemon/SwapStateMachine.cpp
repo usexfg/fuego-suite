@@ -531,6 +531,22 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   std::memset(&params.preimage, 0, sizeof(params.preimage));
 
   params.swapId = root("swapId").getString();
+  // Older versions stored a block number under another name. Named before any
+  // other field is read; retired escrow formats are refused further down.
+  if (root.contains("ctrTimeoutBlock") && !root.contains("ctrDeadline")) {
+    const auto number = [&root](const char* key) {
+      return root.contains(key) && root(key).isInteger() ? root(key).getInteger() : -1;
+    };
+    const int64_t version = number("amountProtocolVersion");
+    const bool directEscrow =
+        number("escrowFormat") == static_cast<int64_t>(EscrowFormat::SWAP_ESCROW_OUTPUT) ||
+        (number("escrowFormat") < 0 && version > 0 &&
+         escrowFormatOfLegacyRecord(static_cast<uint8_t>(version)) == EscrowFormat::SWAP_ESCROW_OUTPUT);
+    if (directEscrow) throw RetiredEscrowRecord(params.swapId);
+    throw RetiredEscrowRecord(params.swapId,
+                              "was saved by an older version of this program, and this version will not act on it. "
+                              "Finish it or refund it with the version that started it");
+  }
   params.pair = static_cast<SwapPair>(static_cast<uint8_t>(root("pair").getInteger()));
   params.role = static_cast<SwapRole>(static_cast<uint8_t>(root("role").getInteger()));
   params.xfgAmount = static_cast<uint64_t>(root("xfgAmount").getInteger());

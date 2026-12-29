@@ -1469,8 +1469,22 @@ void SwapDaemon::checkStuckSwaps() {
   }
 }
 
+// Records this version refuses to load are repeated, since nothing else will
+// act on them.
+void SwapDaemon::listRefusedRecords() {
+  static constexpr time_t REPEAT_SECONDS = 3600;
+  const time_t now = std::time(nullptr);
+  if (m_refusalsListedAt != 0 && now - m_refusalsListedAt < REPEAT_SECONDS) return;
+  m_refusalsListedAt = now;
+  for (const auto& id : m_db.listSwaps()) {
+    const std::string refusal = m_db.loadRefusal(id);
+    if (!refusal.empty()) m_logger(Logging::ERROR) << refusal;
+  }
+}
+
 bool SwapDaemon::checkTimeouts() {
   std::lock_guard<std::recursive_mutex> lock(m_swapMutex);
+  listRefusedRecords();
   uint32_t currentHeight = 0;
   if (!m_rpc.getHeight(currentHeight)) {
     m_logger(Logging::ERROR) << "Cannot query fuegod height";

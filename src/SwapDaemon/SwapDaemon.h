@@ -504,6 +504,8 @@ public:
 
   // Swaps whose unfinished claim was reported as past the lock's deadline.
   std::set<std::string> m_claimsPastDeadline;
+  time_t m_refusalsListedAt = 0;
+  void listRefusedRecords();
 
   // Save with conflict-retry. saveSwap() now fails when the on-disk record
   // advanced concurrently (P2P writeback between our load and save). For

@@ -1374,9 +1374,74 @@ static bool test_ring_round1_carries_janus_filler() {
   return true;
 }
 
+namespace {
+class CapturingLogger : public Logging::ILogger {
+public:
+  std::string text;
+  void operator()(const std::string&, Logging::Level, boost::posix_time::ptime, const std::string& body) override {
+    text += body;
+  }
+};
+
+size_t occurrences(const std::string& text, const std::string& piece) {
+  size_t count = 0;
+  for (size_t at = text.find(piece); at != std::string::npos; at = text.find(piece, at + 1)) ++count;
+  return count;
+}
+} // namespace
+
+static bool test_a_record_of_an_older_version_is_named_and_listed() {
+  std::cout << "  test_a_record_of_an_older_version_is_named_and_listed... ";
+  namespace fs = std::filesystem;
+  bool ok = true;
+  const auto expect = [&ok](bool held, const char* what) {
+    if (!held) std::cout << " [" << what << "]";
+    ok = ok && held;
+  };
+  const std::string swapId = "old-record";
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-old-record-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  CapturingLogger logger;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("old-record-test-key");
+    daemon.database().saveSwap(bobAwaitingClaim(swapId, false));
+    fs::path file;
+    for (const auto& entry : fs::recursive_directory_iterator(dir))
+      if (entry.path().filename() == swapId + ".json") file = entry.path();
+    std::ifstream stored(file);
+    std::string old((std::istreambuf_iterator<char>(stored)), std::istreambuf_iterator<char>());
+    const auto rename = [&old](const std::string& from, const std::string& to) {
+      const size_t at = old.find('"' + from + '"');
+      if (at != std::string::npos) old.replace(at, from.size() + 2, '"' + to + '"');
+    };
+    rename("ctrDeadline", "ctrTimeoutBlock");
+    // A field this version reads is missing too: the older version must still be named.
+    rename("ctrLockTxId", "ctrLockOld");
+    std::ofstream(file, std::ios::trunc) << old;
+    std::string refusal;
+    try {
+      SwapStateMachine::deserialize(old);
+    } catch (const RetiredEscrowRecord& error) {
+      refusal = error.what();
+    } catch (const std::exception&) {
+    }
+    expect(refusal.find(swapId) != std::string::npos && refusal.find("older version") != std::string::npos &&
+               refusal.find("version that started it") != std::string::npos,
+           "no plain refusal");
+    daemon.checkTimeouts();
+    daemon.checkTimeouts();
+  }
+  expect(occurrences(logger.text, "older version") == 1, "not listed once by two checks in a row");
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 31;
+  int pass = 0, total = 32;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1408,6 +1473,7 @@ int main() {
   if (test_ring_janus_filler_survives_restart()) ++pass;
   if (test_pre_fix_ring_rounds_are_discarded()) ++pass;
   if (test_ring_round1_carries_janus_filler()) ++pass;
+  if (test_a_record_of_an_older_version_is_named_and_listed()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";
   return (pass == total) ? 0 : 1;

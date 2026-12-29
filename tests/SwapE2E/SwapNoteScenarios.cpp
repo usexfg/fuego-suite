@@ -1068,12 +1068,11 @@ TEST_F(SwapNoteScenario, NothingIsFundedOrLockedUntilEveryConditionHolds) {
             }));
   EXPECT_EQ(0u, chain.lockCalls);
 
-  const Crypto::Hash hashLock = record(alice, swapId).params().hashLock;
-  edit(alice, swapId, [](SwapParams& p) { p.hashLock = Crypto::Hash{}; });
+  edit(alice, swapId, [](SwapParams& p) { p.crossCurveProofVerified = false; });
   for (int i = 0; i < 3; ++i) tick(alice, swapId);
   EXPECT_FALSE(record(alice, swapId).params().noteEscrow.ctrLockIntended);
   EXPECT_EQ(0u, chain.lockCalls);
-  edit(alice, swapId, [&](SwapParams& p) { p.hashLock = hashLock; });
+  edit(alice, swapId, [](SwapParams& p) { p.crossCurveProofVerified = true; });
   tick(alice, swapId);
   EXPECT_EQ(1u, chain.lockCalls);
   EXPECT_EQ(SwapState::ADAPTOR_CTR_LOCKED, state(alice, swapId));
@@ -1110,7 +1109,7 @@ TEST_F(SwapNoteScenario, ASellerWhoNamesNoTimeoutsMakesAnOfferTheBuyerCanTake) {
   Crypto::generate_keys(offer.ourSwapPubKey, offer.ourSwapSecKey);
   ASSERT_TRUE(bob.daemon->initiate(offer));
   EXPECT_EQ(height() + 210, offer.xfgTimeoutHeight);
-  EXPECT_EQ(kCounterHeight + 30000, offer.ctrDeadline);
+  EXPECT_EQ(kCounterHeight + 36000, offer.ctrDeadline);
 
   SwapParams joined;
   joined.swapId = offer.swapId;
@@ -1201,13 +1200,13 @@ TEST(NoteTimelock, BothBoundsHoldAtTheirExactEdges) {
 
 TEST(NoteTimelock, WhatPassesAheadOfTimeStillPassesWhenTheTimeHasGone) {
   for (SwapPair pair : {SwapPair::BTC, SwapPair::LTC, SwapPair::ETH, SwapPair::ZKSYNC, SwapPair::ROOTSTOCK}) {
-    const uint64_t longest = NOTE_MAX_COUNTER_LOCK_MS / maxMsPerBlock(pair);
+    const uint64_t longest = NOTE_MAX_COUNTER_LOCK_MS / maxMsPerTick(pair);
     for (uint64_t counter = 1; counter <= longest; counter += 1 + longest / 97) {
       for (uint64_t refund = 61; refund <= 200; ++refund) {
         if (!noteTimelockRefusal(pair, 6, 1000, 1000 + refund, 1000000, 1000000 + counter, 14).empty()) continue;
         for (uint32_t passed = 0; passed <= 14; ++passed) {
-          for (uint64_t blockMs : {minMsPerBlock(pair), maxMsPerBlock(pair)}) {
-            const uint64_t gone = passed * 480000ULL / blockMs;
+          for (uint64_t tickMs : {minMsPerTick(pair), maxMsPerTick(pair)}) {
+            const uint64_t gone = passed * 480000ULL / tickMs;
             ASSERT_EQ("", noteTimelockRefusal(pair, 6, 1000 + passed, 1000 + refund, 1000000 + gone,
                                               1000000 + counter, 14 - passed))
                 << swapPairToString(pair) << " counter " << counter << " refund " << refund << " passed " << passed;
@@ -1223,7 +1222,7 @@ TEST(NoteTimelock, LongWindowsWithLittleToSpareAreRefused) {
   EXPECT_NE("", noteTimelockRefusal(SwapPair::BTC, 6, 1000, 1000 + 1290, 5000, 5000 + 1008)) << "a week plus 4 h";
 }
 
-TEST(NoteTimelock, OnlyPairsWhoseShortestWindowIsOverTwelveHoursAreRefused) {
+TEST(NoteTimelock, NoOpenablePairNeedsMoreThanTwelveHours) {
   std::set<std::string> refused;
   for (int id = 0; id <= 41; ++id) {
     const auto* descriptor = swapPairDescriptor(static_cast<SwapPair>(id));
@@ -1233,7 +1232,7 @@ TEST(NoteTimelock, OnlyPairsWhoseShortestWindowIsOverTwelveHoursAreRefused) {
       continue;
     if (!notePairRefusal(static_cast<SwapPair>(id), 6).empty()) refused.insert(descriptor->key);
   }
-  EXPECT_EQ((std::set<std::string>{"doma", "scroll"}), refused);
+  EXPECT_EQ(std::set<std::string>{}, refused);
 }
 
 class EarlyRefund : public SwapNoteScenario {
@@ -1264,7 +1263,7 @@ TEST_F(EarlyRefund, AskedBeforeTheFundingIsInABlockWithTheBuyerAwayItRunsAtTheRe
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, 'c');
-  const uint32_t refundHeight = height() + 160;
+  const uint32_t refundHeight = height() + 200;
   createSwap(swapId, kSwapAmount, refundHeight);
   const uint64_t before = balance(*bob.wallet);
   ASSERT_TRUE(untilFundingIsInThePool(swapId));
@@ -1292,7 +1291,7 @@ TEST_F(EarlyRefund, AskedBeforeTheFundingIsInABlockWithBothOnlineItWaitsAndThenR
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, 'd');
-  const uint32_t refundHeight = height() + 160;
+  const uint32_t refundHeight = height() + 200;
   createSwap(swapId, kSwapAmount, refundHeight);
   const uint64_t before = balance(*bob.wallet);
   ASSERT_TRUE(untilFundingIsInThePool(swapId));
@@ -1311,7 +1310,7 @@ TEST_F(EarlyRefund, ABuyerWhoGivesUpBeforeTheFundingIsInABlockStillSignsTheSelle
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, 'f');
-  const uint32_t refundHeight = height() + 160;
+  const uint32_t refundHeight = height() + 200;
   createSwap(swapId, kSwapAmount, refundHeight);
   const uint64_t before = balance(*bob.wallet);
   ASSERT_TRUE(untilFundingIsInThePool(swapId));
@@ -1391,7 +1390,7 @@ TEST_F(SavedRefund, AnUnsentCooperativeRefundGivesWayToTheTimeoutRefund) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, '7');
-  const uint32_t refundHeight = height() + 160;
+  const uint32_t refundHeight = height() + 200;
   createSwap(swapId, kSwapAmount, refundHeight);
   const uint64_t before = balance(*bob.wallet);
   ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
@@ -1410,7 +1409,7 @@ TEST_F(SavedRefund, ACooperativeRefundThatConfirmsAfterAllEndsTheSwap) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, '8');
-  const uint32_t refundHeight = height() + 160;
+  const uint32_t refundHeight = height() + 200;
   createSwap(swapId, kSwapAmount, refundHeight);
   const uint64_t before = balance(*bob.wallet);
   ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
@@ -1426,7 +1425,7 @@ TEST_F(SavedRefund, ACooperativeRefundWhoseNotesMovedIsBuiltAgain) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, '9');
-  const uint32_t refundHeight = height() + 160;
+  const uint32_t refundHeight = height() + 200;
   createSwap(swapId, kSwapAmount, refundHeight);
   const uint64_t before = balance(*bob.wallet);
   ASSERT_TRUE(untilTheCooperativeRefundIsSignedAndUnsent(swapId));
@@ -2453,7 +2452,7 @@ TEST_F(SwapNoteScenario, ASavedRefundThatWasNeverBroadcastIsBroadcastAsItStands)
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId = "dededededededededededededededededededededededededededededededede";
-  createSwap(swapId, kSwapAmount, height() + 160);
+  createSwap(swapId, kSwapAmount, height() + 200);
   ASSERT_TRUE(runUntil(swapId, [&] { return state(bob, swapId) == SwapState::ADAPTOR_PRESIGS_READY; }))
       << describe(swapId);
   alice.daemon.reset();
@@ -2892,9 +2891,11 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
   const Common::JsonValue unfair = call(0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount * 3) + "}");
   EXPECT_TRUE(unfair.contains("error")) << "a rate three times off the price was accepted: " << unfair.toString();
 
-  const Common::JsonValue tooLong = call(0, "initiate_swap",
-                                        "{\"pair\":\"doma\"," + terms("bob", 1, kSwapAmount).substr(13) + "}");
-  EXPECT_NE(std::string::npos, tooLong.toString().find("at most 12")) << tooLong.toString();
+  const Common::JsonValue tooLong = call(
+      0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount) + ",\"xfg_timeout_height\":" +
+                              std::to_string(height() + 260) + ",\"ctr_deadline\":" +
+                              std::to_string(kCounterHeight + 43201) + "}");
+  EXPECT_NE(std::string::npos, tooLong.toString().find("Failed to initiate swap")) << tooLong.toString();
 
   const Common::JsonValue overUpgrade =
       call(0, "initiate_swap", "{" + terms("bob", 1, kSwapAmount) + ",\"xfg_timeout_height\":1200}");
@@ -2904,7 +2905,7 @@ TEST_F(SwapNoteScenario, ASwapStartedThroughTheControlCommandsCompletes) {
   ASSERT_TRUE(started.contains("result")) << started.toString();
   const std::string swapId = started("result")("swap_id").getString();
   const std::string makerKey = started("result")("our_swap_pubkey").getString();
-  EXPECT_EQ(static_cast<int64_t>(kCounterHeight + 30000), started("result")("ctr_deadline").getInteger())
+  EXPECT_EQ(static_cast<int64_t>(kCounterHeight + 36000), started("result")("ctr_deadline").getInteger())
       << "the default counterparty window is not ten hours";
 
   const std::string join = "{" + terms("alice", 0, kSwapAmount) + ",\"swap_id\":\"" + swapId +
@@ -3100,7 +3101,7 @@ TEST_F(HostileFunder, ATimeLockedFundingIsNeverLockedAgainst) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
   const std::string swapId(64, 'c');
-  const uint32_t refundHeight = height() + 240;
+  const uint32_t refundHeight = height() + 300;
   createSwap(swapId, kSwapAmount, refundHeight);
   const Transaction funding = fundWith(swapId, refundHeight);
   ASSERT_FALSE(HasFailure());

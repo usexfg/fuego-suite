@@ -619,6 +619,31 @@ static void testPointLockIsTakenUpFromTheWalletsPayment() {
           "the lock is rebuilt from it although its output is already spent");
     check(std::count(node.calls.begin(), node.calls.end(), "sendtoaddress") == 0, "and nothing is paid again");
 
+    // A payment the wallet replaced, dropped or gave up is not the lock.
+    const std::string live(64, '5'), mined(64, '6');
+    const auto entry = [](const std::string& txid, const std::string& extra) {
+      return "{\"category\":\"send\",\"amount\":-0.01234567,\"txid\":\"" + txid + "\"" + extra + "}";
+    };
+    for (const std::string dead : {",\"abandoned\":true", ",\"confirmations\":-2", ",\"replaced_by_txid\":\"aa\""}) {
+      node.walletListJson = "[" + entry(LOCK_TXID, dead) + "]";
+      check(client.findLock(params, reference) == IChainClient::LockSearch::UNKNOWN, ("a dead payment: " + dead).c_str());
+      node.walletListJson = "[" + entry(live, ",\"confirmations\":0") + "," + entry(LOCK_TXID, dead) + "]";
+      check(client.findLock(params, reference) == IChainClient::LockSearch::FOUND && reference == live,
+            "the live one beside it");
+    }
+    node.walletListJson = "[" + entry(live, ",\"confirmations\":0") + "," + entry(mined, ",\"confirmations\":3") + "]";
+    check(client.findLock(params, reference) == IChainClient::LockSearch::FOUND && reference == mined,
+          "a mined payment is preferred");
+
+    node.walletListJson = "[" + entry(live, ",\"confirmations\":1") + "]";
+    node.walletTxJson = "{\"hex\":\"" + payment + "\",\"details\":[{\"abandoned\":true}]}";
+    const ChainClientResult refused = client.matchOwnLock(params);
+    check(!refused.success && refused.error.find("was replaced or given up") != std::string::npos,
+          "record-lock refuses a dead payment");
+    node.walletTxJson = "{\"hex\":\"" + payment + "\",\"confirmations\":-1}";
+    check(!client.matchOwnLock(params).success, "and a conflicted one");
+    node.walletTxJson = "{\"hex\":\"" + payment + "\"}";
+
     SwapParams other = params;
     other.ctrAmount = LOCK_VALUE + 1;
     check(!client.matchOwnLock(other).success, "a payment of another amount is not the lock");

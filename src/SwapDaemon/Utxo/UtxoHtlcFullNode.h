@@ -58,6 +58,7 @@ public:
   ChainClientResult recoverPointLock(const SwapParams& params);
 
 private:
+  bool walletPaymentIsDead(const std::string& txid);
   bool findPriorLockSend(const std::vector<uint8_t>& lockScriptPubKey, uint64_t amount, std::string& txid);
   bool lockedValue(const UtxoOutpoint& lock, uint64_t& value, std::string& error);
   ChainClientResult broadcastSpend(bool claimPath, const SwapParams& params);

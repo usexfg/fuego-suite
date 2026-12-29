@@ -116,6 +116,12 @@ ChainClientResult UtxoHtlcFullNode::recoverPointLock(const SwapParams& params) {
   const std::string& txid = params.ctrLockTxId;
   const uint64_t amount = params.ctrAmount64();
   uint32_t vout = 0;
+  if (isTxidHex(txid) && walletPaymentIsDead(txid)) {
+    std::string live;
+    return ChainClientResult::fail(failurePrefix() + "the wallet's payment " + txid + " was replaced or given up" +
+                                   (findPriorLockSend(lockScriptPubKey, amount, live) ? "; the live one is " + live
+                                                                                      : std::string()));
+  }
   if (!isTxidHex(txid) || !walletTransactionPays(m_rpc, txid, lockScriptPubKey, amount) ||
       !findWalletOutputIndex(m_rpc, txid, lockScriptPubKey, vout, error))
     return ChainClientResult::fail(failurePrefix() + "the wallet has no payment of the agreed amount to the lock in " +

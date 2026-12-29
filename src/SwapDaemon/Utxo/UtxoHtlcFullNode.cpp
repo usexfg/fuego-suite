@@ -63,6 +63,29 @@ bool UtxoHtlcFullNode::currentHeight(uint64_t& height) {
   return fetchChainTip(m_rpc, height, error);
 }
 
+// A send that was fee-bumped, lost to a mined conflict or was given up by its
+// wallet never confirms.
+static bool walletSendWasReplaced(const Common::JsonValue& entry) {
+  return entry.contains("replaced_by_txid") ||
+         (entry.contains("abandoned") && entry("abandoned").isBool() && entry("abandoned").getBool()) ||
+         (entry.contains("confirmations") && entry("confirmations").isInteger() &&
+          entry("confirmations").getInteger() < 0);
+}
+
+// gettransaction says "abandoned" per detail rather than for the whole.
+bool UtxoHtlcFullNode::walletPaymentIsDead(const std::string& txid) {
+  Common::JsonValue tx;
+  std::string error;
+  if (!m_rpc("gettransaction", "[\"" + txid + "\"]", tx, error) || !tx.isObject()) return false;
+  if (walletSendWasReplaced(tx)) return true;
+  if (!tx.contains("details") || !tx("details").isArray()) return false;
+  for (size_t i = 0; i < tx("details").size(); ++i) {
+    const Common::JsonValue& detail = tx("details")[i];
+    if (detail.isObject() && walletSendWasReplaced(detail)) return true;
+  }
+  return false;
+}
+
 bool UtxoHtlcFullNode::findPriorLockSend(const std::vector<uint8_t>& lockScriptPubKey, uint64_t amount,
                                          std::string& txid) {
   // A lost sendtoaddress response must not fund the same lock twice: look for
@@ -75,20 +98,26 @@ bool UtxoHtlcFullNode::findPriorLockSend(const std::vector<uint8_t>& lockScriptP
              "[\"*\"," + std::to_string(RECENT_WALLET_TRANSACTIONS) + ",0,true]", sends, error) ||
       !sends.isArray())
     return false;
+  std::string unconfirmed;
   for (size_t i = 0; i < sends.size(); ++i) {
     const Common::JsonValue& entry = sends[i];
     uint64_t sent = 0;
     if (!entry.isObject() || !entry.contains("category") || !entry("category").isString() ||
-        entry("category").getString() != "send" || !entry.contains("amount") ||
+        entry("category").getString() != "send" || walletSendWasReplaced(entry) || !entry.contains("amount") ||
         !parseWalletSendAmount(entry("amount"), sent) || sent != amount || !entry.contains("txid") ||
         !entry("txid").isString() || !isTxidHex(entry("txid").getString()))
       continue;
-    if (walletTransactionPays(m_rpc, entry("txid").getString(), lockScriptPubKey, amount)) {
+    if (!walletTransactionPays(m_rpc, entry("txid").getString(), lockScriptPubKey, amount)) continue;
+    if (entry.contains("confirmations") && entry("confirmations").isInteger() &&
+        entry("confirmations").getInteger() > 0) {
       txid = entry("txid").getString();
       return true;
     }
+    unconfirmed = entry("txid").getString();
   }
-  return false;
+  if (unconfirmed.empty()) return false;
+  txid = unconfirmed;
+  return true;
 }
 
 ChainClientResult UtxoHtlcFullNode::lock(const SwapParams& params) {

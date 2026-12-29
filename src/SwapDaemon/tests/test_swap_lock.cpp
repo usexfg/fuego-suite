@@ -5,6 +5,8 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <iostream>
 #include <string>
 #include <sys/stat.h>
@@ -127,6 +129,31 @@ static void testTheDatabaseWaitsForAnotherProcess() {
   check(database.saveSwap(sm), "and saved once it is free");
 }
 
+// A crash between writing the archive and removing the active file leaves both.
+static void testAnActiveRecordBesideAnArchivedOneIsNeverActedOn() {
+  const std::string dir = freshDirectory();
+  SwapDatabase database(dir);
+  SwapStateMachine stale = record("left");
+  check(database.saveSwap(stale), "a record is saved");
+  const std::string active = dir + "/swaps/left.json";
+  std::ostringstream left;
+  left << std::ifstream(active).rdbuf();
+  SwapStateMachine closed = stale;
+  check(closed.transition(SwapState::FAILED) && database.saveSwap(closed), "and closed");
+  std::ofstream(active) << left.str();
+
+  SwapStateMachine read;
+  check(!database.loadSwap("left", read), "it is not loaded");
+  check(database.listSwaps().empty(), "nor listed");
+  check(!database.updateSwap("left", [](SwapStateMachine&) { return true; }), "nor updated");
+  check(!database.saveSwap(stale), "nor saved as open");
+  SwapStateMachine other = stale;
+  check(other.transition(SwapState::FAILED) && !database.saveSwap(other), "nor closed over the archive");
+  check(database.loadRefusal("left").empty(), "nor named as refused");
+  database.migrateTerminalSwaps();
+  check(!std::ifstream(active).is_open(), "and the start-up pass removes it");
+}
+
 // Every save that reports success must be in the record's version.
 static void testTwoProcessesLoseNoSave() {
   const std::string dir = freshDirectory();
@@ -158,6 +185,7 @@ int main() {
   testTwoObjectsExcludeAndAKilledHolderLetsGo();
   testTheOrderIsKept();
   testTheDatabaseWaitsForAnotherProcess();
+  testAnActiveRecordBesideAnArchivedOneIsNeverActedOn();
   testTwoProcessesLoseNoSave();
   std::cout << checks << " checks, " << failures << " failures" << std::endl;
   return failures == 0 ? 0 : 1;

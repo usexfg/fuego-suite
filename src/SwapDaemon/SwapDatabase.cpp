@@ -131,20 +131,15 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
         SwapStateMachine disk = SwapStateMachine::deserialize(json);
         return disk.recordVersion() == sm.recordVersion();
       };
+      // The archive comes first: an active file beside it is left over.
       const std::string activePath = swapFilePath(sm.params().swapId);
       const std::string archivedPath = archiveFilePath(sm.params().swapId);
-      std::ifstream probe(activePath, std::ios::binary);
-      if (probe.is_open()) {
-        probe.close();
+      if (std::ifstream(archivedPath, std::ios::binary).is_open()) {
+        if (!currentOnDiskVersion(archivedPath)) return false;  // conflict
+      } else if (std::ifstream(activePath, std::ios::binary).is_open()) {
         if (!currentOnDiskVersion(activePath)) return false;  // conflict
-      } else {
-        std::ifstream probe2(archivedPath, std::ios::binary);
-        if (probe2.is_open()) {
-          probe2.close();
-          if (!currentOnDiskVersion(archivedPath)) return false;  // conflict
-        } else if (sm.recordVersion() != 0) {
-          return false;  // record vanished underneath us
-        }
+      } else if (sm.recordVersion() != 0) {
+        return false;  // record vanished underneath us
       }
     }
 
@@ -247,6 +242,7 @@ bool SwapDatabase::loadSwap(const std::string& swapId, SwapStateMachine& sm) {
 std::string SwapDatabase::loadRefusal(const std::string& swapId) {
   std::lock_guard<std::mutex> lock(m_mutex);
   if (!isValidSwapId(swapId)) return "";
+  if (std::ifstream(archiveFilePath(swapId), std::ios::binary).is_open()) return "";
   std::ifstream stored(swapFilePath(swapId), std::ios::binary);
   if (!stored.is_open()) return "";
   std::ostringstream json;

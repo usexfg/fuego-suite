@@ -1505,7 +1505,7 @@ namespace CryptoNote
     }
 
     uint64_t foundMoney = 0;
-    for (size_t index : selectInputsLeaving(amounts, neededMoney, reserve)) {
+    for (size_t index : selectInputsLeaving(amounts, neededMoney, reserve, maxXfgInputsPerTransaction(m_currency))) {
       selectedTransfers.push_back(outputs[index]);
       foundMoney += outputs[index].amount;
     }

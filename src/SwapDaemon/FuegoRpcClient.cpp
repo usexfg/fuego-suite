@@ -506,7 +506,8 @@ bool FuegoRpcClient::swapFundingCheck(uint64_t escrowTotal, uint64_t feeTotal, C
     const std::string status = res("status").getString();
     bool known = false;
     for (const auto candidate : {CryptoNote::SwapFundingStatus::Ready, CryptoNote::SwapFundingStatus::NeedsSplit,
-                                 CryptoNote::SwapFundingStatus::Locked, CryptoNote::SwapFundingStatus::Insufficient}) {
+                                 CryptoNote::SwapFundingStatus::Locked, CryptoNote::SwapFundingStatus::Insufficient,
+                                 CryptoNote::SwapFundingStatus::Fragmented}) {
       if (status == CryptoNote::swapFundingStatusName(candidate)) {
         report.status = candidate;
         known = true;

@@ -65,7 +65,7 @@ target_include_directories(swap_funding_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src
 )
 target_link_libraries(swap_funding_tests PRIVATE
-    CryptoNoteCore Logging Common Crypto
+    CryptoNoteCore Serialization Logging Common Crypto
     gtest
     gtest_main
 )

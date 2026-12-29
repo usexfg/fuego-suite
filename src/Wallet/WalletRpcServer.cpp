@@ -581,8 +581,10 @@ bool wallet_rpc_server::on_split_for_swap(const wallet_rpc::COMMAND_RPC_SPLIT_FO
   const CryptoNote::SwapFundingReport report =
       CryptoNote::assessSwapFunding(m_currency, m_wallet.swapFundingOutputs(), req.escrow_total, req.fee_total);
   if (report.status != CryptoNote::SwapFundingStatus::NeedsSplit) {
+    const char* none = report.status == CryptoNote::SwapFundingStatus::Fragmented ? "combine small notes first"
+                                                                                  : "no split needed";
     throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_NOTHING_SENT,
-                                std::string("no split needed: the wallet is ") + CryptoNote::swapFundingStatusName(report.status));
+                                std::string(none) + ": the wallet is " + CryptoNote::swapFundingStatusName(report.status));
   }
   const auto split = CryptoNote::planSwapSplit(m_currency, report.spendable, req.escrow_total, req.fee_total);
   if (!split || split->fee > req.max_fee) {

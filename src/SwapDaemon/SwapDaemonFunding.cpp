@@ -46,6 +46,9 @@ std::string describeRefusal(const CryptoNote::SwapFundingReport& report) {
       return "XFG is still confirming, about " + std::to_string(report.waitBlocks) + " blocks left";
     case CryptoNote::SwapFundingStatus::Insufficient:
       return "not enough XFG: " + std::to_string(report.missingAmount) + " atomic XFG more is needed";
+    case CryptoNote::SwapFundingStatus::Fragmented:
+      return "the XFG is in too many small pieces to send in one transaction; combine small notes first "
+             "(the wallet's optimize command), then try again";
     case CryptoNote::SwapFundingStatus::Ready:
       break;
   }

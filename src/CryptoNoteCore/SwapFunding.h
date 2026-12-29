@@ -28,15 +28,21 @@ class Currency;
 
 uint64_t swapFundingTarget(const Currency& currency, const std::vector<uint64_t>& noteAmounts);
 
+// The inputs that fit in one transaction at the ring size the sender asks for.
+size_t maxXfgInputsPerTransaction(const Currency& currency);
+
 // Indices of a set worth at least `feeTotal` that leaves at least `escrowTotal`
-// in the rest. The search is bounded, so an answer can be missed, never invented.
+// in the rest, neither part needing more than `maxInputs`. The search is
+// bounded, so an answer can be missed, never invented.
 std::optional<std::vector<size_t>> divideForSwap(const std::vector<uint64_t>& amounts, uint64_t escrowTotal,
-                                                 uint64_t feeTotal);
+                                                 uint64_t feeTotal, size_t maxInputs = SIZE_MAX);
 
 // Indices of the inputs for a payment of `needed`, from amounts already in
 // random order, leaving at least `reserve` unselected. Their sum is below
-// `needed` when no such set is found.
-std::vector<size_t> selectInputsLeaving(const std::vector<uint64_t>& amounts, uint64_t needed, uint64_t reserve);
+// `needed` when no such set is found. More than `maxInputs` are chosen only when
+// no smaller choice is found either.
+std::vector<size_t> selectInputsLeaving(const std::vector<uint64_t>& amounts, uint64_t needed, uint64_t reserve,
+                                        size_t maxInputs = SIZE_MAX);
 
 struct SwapFundingOutputs {
   std::vector<uint64_t> spendable;
@@ -47,7 +53,8 @@ struct SwapFundingOutputs {
   uint32_t waitBlocks = 0;
 };
 
-enum class SwapFundingStatus { Ready, NeedsSplit, Locked, Insufficient };
+// Fragmented: the XFG is there, in pieces too small for one transaction.
+enum class SwapFundingStatus { Ready, NeedsSplit, Locked, Insufficient, Fragmented };
 
 const char* swapFundingStatusName(SwapFundingStatus status);
 

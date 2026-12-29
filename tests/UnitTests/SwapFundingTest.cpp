@@ -17,6 +17,9 @@
 #include <set>
 
 #include "CryptoNoteConfig.h"
+#include "CryptoNoteCore/Account.h"
+#include "CryptoNoteCore/CryptoNoteFormatUtils.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/NoteDenominations.h"
 #include "CryptoNoteCore/SwapFunding.h"
@@ -229,4 +232,72 @@ TEST_F(SwapFundingRules, StatusFollowsWhatTheWalletHolds) {
   const SwapFundingReport insufficient = assessSwapFunding(currency, poor, ESCROW, FEE);
   EXPECT_EQ(SwapFundingStatus::Insufficient, insufficient.status);
   EXPECT_EQ(insufficient.splitFee, insufficient.missingAmount);
+}
+
+TEST_F(SwapFundingRules, PiecesTooSmallForOneTransactionAreNotReady) {
+  const size_t most = maxXfgInputsPerTransaction(currency);
+  ASSERT_GT(most, 100u);
+  ASSERT_LT(most, 400u);
+  SwapFundingOutputs crumbs;
+  crumbs.spendable.assign(800, 3000);
+  EXPECT_EQ(SwapFundingStatus::Fragmented, assessSwapFunding(currency, crumbs, 1500000, 70000).status);
+  // Either side alone too long: the escrow side, then the fee side.
+  EXPECT_FALSE(divideForSwap(crumbs.spendable, (most + 1) * 3000, 3000, most));
+  EXPECT_FALSE(divideForSwap(crumbs.spendable, 3000, (most + 1) * 3000, most));
+  EXPECT_TRUE(divideForSwap(crumbs.spendable, most * 3000, most * 3000, most));
+  // Money that no one transaction reaches is not missing, and no split is offered for it.
+  EXPECT_EQ(SwapFundingStatus::Fragmented, assessSwapFunding(currency, crumbs, 2000000, 70000).status);
+  // A large output beside them makes the division possible again.
+  crumbs.spendable.push_back(5000000);
+  const SwapFundingReport helped = assessSwapFunding(currency, crumbs, 1500000, 70000);
+  EXPECT_NE(SwapFundingStatus::Fragmented, helped.status);
+}
+
+TEST(SelectInputs, FewerThanTheLimitWhenSuchAChoiceExists) {
+  // One power of ten, taken from the end: the small pieces come first.
+  std::vector<uint64_t> amounts(40, 900000);
+  amounts.insert(amounts.end(), 300, 100000);
+  for (const uint64_t reserve : {uint64_t{0}, uint64_t{5000000}}) {
+    ASSERT_GT(selectInputsLeaving(amounts, 20000000, reserve).size(), 100u);
+    const std::vector<size_t> chosen = selectInputsLeaving(amounts, 20000000, reserve, 100);
+    uint64_t sum = 0;
+    for (size_t index : chosen) sum += amounts[index];
+    EXPECT_GE(sum, 20000000u) << reserve;
+    EXPECT_LE(chosen.size(), 100u) << reserve;
+  }
+}
+
+// The number is the sender's: that many inputs with full rings make a transaction that fits.
+TEST_F(SwapFundingRules, ThatManyInputsFitInOneTransaction) {
+  const size_t most = maxXfgInputsPerTransaction(currency);
+  AccountBase account;
+  account.generate();
+  const AccountKeys keys = account.getAccountKeys();
+  std::vector<TransactionSourceEntry> sources(most);
+  for (size_t i = 0; i < most; ++i) {
+    TransactionSourceEntry& source = sources[i];
+    const KeyPair txKey = generateKeyPair();
+    Crypto::KeyDerivation derivation;
+    Crypto::PublicKey real;
+    ASSERT_TRUE(Crypto::generate_key_derivation(keys.address.viewPublicKey, txKey.secretKey, derivation));
+    ASSERT_TRUE(Crypto::derive_public_key(derivation, 0, keys.address.spendPublicKey, real));
+    for (size_t member = 0; member <= currency.maxMixin(); ++member) {
+      source.outputs.emplace_back(static_cast<uint32_t>(1000000000 + member * 100000000),
+                                  member == 0 ? real : generateKeyPair().publicKey);
+    }
+    source.realOutput = 0;
+    source.realTransactionPublicKey = txKey.publicKey;
+    source.realOutputIndexInTransaction = 0;
+    source.amount = 100000000000;
+  }
+  std::vector<TransactionDestinationEntry> destinations(64);
+  for (auto& destination : destinations) {
+    destination.amount = 1000000000;
+    destination.addr = keys.address;
+    destination.isSubaddress = false;
+  }
+  Transaction tx;
+  Crypto::SecretKey secret;
+  ASSERT_TRUE(constructTransaction(keys, sources, destinations, {}, tx, 0, quiet, secret));
+  EXPECT_LT(getObjectBinarySize(tx), currency.transactionMaxSize()) << most << " inputs";
 }

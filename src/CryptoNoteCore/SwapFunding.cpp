@@ -32,6 +32,8 @@ namespace {
 constexpr size_t EXHAUSTIVE_OUTPUTS = 64;
 constexpr size_t SEARCH_STEPS = 200000;
 constexpr size_t MAX_SPLIT_NOTES = 32;
+// Room for the outputs of a funding or a split, its change included.
+constexpr size_t OUTPUTS_ALLOWED_FOR = 64;
 
 uint64_t saturatingAdd(uint64_t a, uint64_t b) {
   return b > std::numeric_limits<uint64_t>::max() - a ? std::numeric_limits<uint64_t>::max() : a + b;
@@ -45,13 +47,14 @@ struct Division {
   const std::vector<uint64_t>& amounts;
   const uint64_t escrowTotal;
   const uint64_t feeTotal;
+  const size_t maxInputs;
   std::vector<size_t> order;
   std::vector<uint64_t> remaining;
   std::vector<size_t> chosen;
   size_t steps = SEARCH_STEPS;
 
-  Division(const std::vector<uint64_t>& amounts, uint64_t escrowTotal, uint64_t feeTotal)
-      : amounts(amounts), escrowTotal(escrowTotal), feeTotal(feeTotal), order(amounts.size()),
+  Division(const std::vector<uint64_t>& amounts, uint64_t escrowTotal, uint64_t feeTotal, size_t maxInputs)
+      : amounts(amounts), escrowTotal(escrowTotal), feeTotal(feeTotal), maxInputs(maxInputs), order(amounts.size()),
         remaining(amounts.size() + 1, 0) {
     std::iota(order.begin(), order.end(), size_t{0});
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return amounts[a] > amounts[b]; });
@@ -70,15 +73,18 @@ struct Division {
       chosen.push_back(index);
     }
     uint64_t left = 0;
-    for (size_t i = 0; i < amounts.size(); ++i) {
-      if (!used[i]) left = saturatingAdd(left, amounts[i]);
+    size_t counted = 0;
+    for (size_t index : order) {
+      if (used[index] || counted == maxInputs) continue;
+      left = saturatingAdd(left, amounts[index]);
+      ++counted;
     }
-    return taken >= feeTotal && left >= escrowTotal;
+    return taken >= feeTotal && chosen.size() <= maxInputs && left >= escrowTotal;
   }
 
   bool search(size_t i, uint64_t taken, uint64_t left) {
     if (taken >= feeTotal) return saturatingAdd(left, remaining[i]) >= escrowTotal;
-    if (i == order.size() || steps == 0) return false;
+    if (i == order.size() || steps == 0 || chosen.size() >= maxInputs) return false;
     --steps;
     if (saturatingAdd(taken, remaining[i]) < feeTotal || saturatingAdd(left, remaining[i]) < escrowTotal) return false;
     const uint64_t amount = amounts[order[i]];
@@ -98,9 +104,14 @@ uint64_t swapFundingTarget(const Currency& currency, const std::vector<uint64_t>
                        xfgFeeToReserve(currency, noteAmounts.size(), currency.minimumFee(), BLOCK_MAJOR_VERSION_11));
 }
 
+size_t maxXfgInputsPerTransaction(const Currency& currency) {
+  return currency.getApproximateMaximumInputCount(currency.transactionMaxSize(), OUTPUTS_ALLOWED_FOR,
+                                                  currency.maxMixin());
+}
+
 std::optional<std::vector<size_t>> divideForSwap(const std::vector<uint64_t>& amounts, uint64_t escrowTotal,
-                                                 uint64_t feeTotal) {
-  Division division(amounts, escrowTotal, feeTotal);
+                                                 uint64_t feeTotal, size_t maxInputs) {
+  Division division(amounts, escrowTotal, feeTotal, maxInputs);
   std::vector<size_t> ascending(division.order.rbegin(), division.order.rend());
   if (division.accumulate(ascending) || division.accumulate(division.order)) return division.chosen;
   for (size_t index : ascending) {
@@ -111,7 +122,8 @@ std::optional<std::vector<size_t>> divideForSwap(const std::vector<uint64_t>& am
   return std::nullopt;
 }
 
-std::vector<size_t> selectInputsLeaving(const std::vector<uint64_t>& amounts, uint64_t needed, uint64_t reserve) {
+std::vector<size_t> selectInputsLeaving(const std::vector<uint64_t>& amounts, uint64_t needed, uint64_t reserve,
+                                        size_t maxInputs) {
   const uint64_t total = saturatingSum(amounts);
   // One output from each power of ten in turn, smallest first.
   std::unordered_map<uint64_t, std::vector<size_t>> buckets;
@@ -139,8 +151,22 @@ std::vector<size_t> selectInputsLeaving(const std::vector<uint64_t>& amounts, ui
       }
     }
   }
-  if (found < needed && reserve != 0) {
-    if (auto divided = divideForSwap(amounts, reserve, needed)) return *divided;
+  if (selected.size() > maxInputs && reserve == 0) {
+    // Largest first is the fewest inputs there can be.
+    std::vector<size_t> largest(amounts.size());
+    std::iota(largest.begin(), largest.end(), size_t{0});
+    std::stable_sort(largest.begin(), largest.end(), [&](size_t a, size_t b) { return amounts[a] > amounts[b]; });
+    std::vector<size_t> fewest;
+    uint64_t sum = 0;
+    for (size_t index : largest) {
+      if (sum >= needed) break;
+      sum = saturatingAdd(sum, amounts[index]);
+      fewest.push_back(index);
+    }
+    if (fewest.size() <= maxInputs) return fewest;
+  }
+  if ((found < needed || selected.size() > maxInputs) && reserve != 0) {
+    if (auto divided = divideForSwap(amounts, reserve, needed, maxInputs)) return *divided;
   }
   return selected;
 }
@@ -151,6 +177,7 @@ const char* swapFundingStatusName(SwapFundingStatus status) {
     case SwapFundingStatus::NeedsSplit: return "needs_split";
     case SwapFundingStatus::Locked: return "locked";
     case SwapFundingStatus::Insufficient: return "insufficient";
+    case SwapFundingStatus::Fragmented: return "fragmented";
   }
   return "insufficient";
 }
@@ -186,22 +213,34 @@ SwapFundingReport assessSwapFunding(const Currency& currency, const SwapFundingO
   report.spendable = saturatingSum(outputs.spendable);
   report.spendableOutputs = outputs.spendable.size();
   report.lockedAmount = outputs.pendingTotal;
-  if (divideForSwap(outputs.spendable, escrowTotal, feeTotal)) {
+  const size_t most = maxXfgInputsPerTransaction(currency);
+  if (divideForSwap(outputs.spendable, escrowTotal, feeTotal, most)) {
     report.status = SwapFundingStatus::Ready;
     return report;
   }
 
   const uint64_t needed = saturatingAdd(escrowTotal, feeTotal);
-  const std::optional<SwapSplit> split = planSwapSplit(currency, report.spendable, escrowTotal, feeTotal);
+  std::optional<SwapSplit> split = planSwapSplit(currency, report.spendable, escrowTotal, feeTotal);
+  // A split is a transaction too, and cannot spend more than one holds.
+  std::vector<uint64_t> largest = outputs.spendable;
+  std::sort(largest.rbegin(), largest.rend());
+  largest.resize(std::min(largest.size(), most));
+  const bool outOfReach = split && saturatingAdd(split->amount, split->fee) > saturatingSum(largest);
+  if (outOfReach) split.reset();
   if (outputs.pendingTotal != 0 && saturatingAdd(report.spendable, outputs.pendingTotal) >= needed) {
     std::vector<uint64_t> later = outputs.spendable;
     later.insert(later.end(), outputs.locked.begin(), outputs.locked.end());
     // While change is unconfirmed its pieces are unknown, and may be a split under way.
-    if (outputs.unconfirmedChange != 0 || !split || divideForSwap(later, escrowTotal, feeTotal)) {
+    if (outputs.unconfirmedChange != 0 || !split || divideForSwap(later, escrowTotal, feeTotal, most)) {
       report.status = SwapFundingStatus::Locked;
       report.waitBlocks = outputs.waitBlocks;
       return report;
     }
+  }
+  // A division that only the size limit rules out is not one a split is sure to mend.
+  if (outOfReach || divideForSwap(outputs.spendable, escrowTotal, feeTotal)) {
+    report.status = SwapFundingStatus::Fragmented;
+    return report;
   }
   if (split) {
     report.status = SwapFundingStatus::NeedsSplit;

@@ -9455,7 +9455,7 @@ Start date: 2026-12-24
 
 | Gate | Result | Sign-off |
 |---|---|---|
-| Build, tests and review | full build exit 0; ctest 114/114 without the manual tests; core_tests 3553/3553; the hanging test ran 135 times without a hang (about 1 in 25 before); independent review still to come | Claude Opus 5.6, 2026-12-29 |
+| Build, tests and review | full build exit 0; ctest 114/114 without the manual tests; core_tests 3553/3553; the hanging test ran 135 times without a hang (about 1 in 25 before); guardian review: SHIP, nothing above LOW, its two usage rules are written in the header | Claude Opus 5.6, 2026-12-29 |
 
 ---
 

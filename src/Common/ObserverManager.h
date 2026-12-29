@@ -26,6 +26,7 @@
 
 namespace Tools {
 
+// The manager must outlive every notify that is running.
 template<typename T>
 class ObserverManager {
 public:
@@ -53,7 +54,8 @@ public:
   }
 
   // Once this returns, the observer may be destroyed. The caller must not hold a
-  // lock that the observer's callbacks take.
+  // lock that the observer's callbacks take, and two observers must not remove
+  // each other from their own callbacks: both would wait forever.
   void removeAndWait(T* observer) {
     std::unique_lock<std::mutex> lock(m_observersMutex);
     m_observers.erase(std::remove(m_observers.begin(), m_observers.end(), observer), m_observers.end());

@@ -9441,6 +9441,24 @@ Start date: 2026-12-24
 | Tests pass | PASS, `test_eth_protocol` 43 of 43; anvil gate, 5 runs | Claude Opus 5.6 2026-12-28 |
 | All tasks done | PASS | Claude Opus 5.6 2026-12-28 |
 
+## Wallet listener removal
+
+**Started**: 2026-12-29
+**Agent**: Claude Opus 5.6
+
+`heat_e2e_tests` hung in `ReopenedWalletKeepsItsHeat`: the wallet's sync thread was still inside a listener that another thread had removed and destroyed. `fire_wallet` and the wallet RPC servers remove short-lived listeners the same way after every send.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `WalletLegacy::removeObserver` waits until a running call to that listener has ended; a listener removed during a round is not called in it; one `notify` for all compilers | Claude Opus 5.6 | 2026-12-29 | DONE |
+| 2 | `observer_manager_tests`: six tests, clean under the address, undefined behaviour and thread sanitizers; three broken versions are caught | Claude Opus 5.6 | 2026-12-29 | DONE |
+
+| Gate | Result | Sign-off |
+|---|---|---|
+| Build, tests and review | full build exit 0; ctest 114/114 without the manual tests; core_tests 3553/3553; the hanging test ran 135 times without a hang (about 1 in 25 before); independent review still to come | Claude Opus 5.6, 2026-12-29 |
+
+---
+
 ## Node stop signal
 
 **Started**: 2026-12-29

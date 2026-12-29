@@ -535,6 +535,17 @@ target_link_libraries(fuego_cost_index_tests PRIVATE
 )
 add_test(NAME fuego_cost_index_tests COMMAND fuego_cost_index_tests)
 
+add_executable(observer_manager_tests
+    UnitTests/ObserverManagerTest.cpp
+)
+target_include_directories(observer_manager_tests PRIVATE ${CMAKE_SOURCE_DIR}/external/gtest/include)
+target_link_libraries(observer_manager_tests PRIVATE
+    gtest
+    gtest_main
+)
+add_test(NAME observer_manager_tests COMMAND observer_manager_tests)
+set_tests_properties(observer_manager_tests PROPERTIES TIMEOUT 60)
+
 # The daemon side of the tools/fci-oracle contract. tryLoadOracleJson is a flat
 # scanner rather than a JSON parser, so its expectations and the oracle's output
 # shape are pinned together here.

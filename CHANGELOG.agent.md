@@ -167,7 +167,7 @@ Assumptions:
 | 2 | `UsableRingOutputs`: per ring index the height each output counts from, pushed and popped with its transaction, kept in the block cache (archive 32) | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 3 | The pool's fixed minimum ring size stops at v11 | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 4 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
-| 5 | Guardian review | open | | DONE |
+| 5 | Guardian review | open | | TODO |
 | 6 | Swap e2e fixture: every setup payment retries, because the wallet's single ring size makes a payment that picks a rare coinbase note fail at random | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 
 | Gate | Status | Signed |
@@ -192,7 +192,7 @@ Assumptions:
 |---|------|-------|------|--------|
 | 1 | `outputKeysAreValid` in `check_tx_outputs` and in the coinbase check, gated on the block's major version | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 2 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
-| 3 | Guardian review | open | | DONE |
+| 3 | Guardian review | open | | TODO |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -221,7 +221,7 @@ Assumptions:
 | 2 | Swap TUI: no CD market view, sell, buy or cancel; no CD offer fetch | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 3 | Docs, positions spec section 8, V12 launch list | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 | 4 | Tests and mutation proof | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
-| 5 | Guardian review | open | | DONE |
+| 5 | Guardian review | open | | TODO |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -276,7 +276,7 @@ Assumptions:
 | 1 | Unmodified copy of the SHAKE files of slhdsa-c at 4d41884a, always built from the tree, hash symbols prefixed | Claude Opus 5.6 | 2026-12-22 | DONE |
 | 2 | `PositionKeyPair` and `verifyPositionSignature`: keys from one position secret, separate domains for claim and order stop, hedged signing, signature checked after signing, secrets wiped | Claude Opus 5.6 | 2026-12-22 | DONE |
 | 3 | 66 NIST ACVP cases of SLH-DSA-SHAKE-128s; key derivation pinned to values computed with the independent Python package `slh-dsa` 0.2.5 | Claude Opus 5.6 | 2026-12-22 | DONE |
-| 4 | Guardian review, full build on all CI platforms | open | | DONE |
+| 4 | Guardian review, full build on all CI platforms | open | | TODO |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -852,8 +852,8 @@ Assumptions:
 | 6a | Guardian review of tasks 2-5 (report in session scratchpad, 9 findings). Fixed: F-1 fusion check built the note split of any claimed input total (GBs, before signatures) - now `isNoteSplitOf` walks the outputs and the input sum is overflow-checked; F-2 block templates ignored the v12 floor; F-3 the note-split fusion branch was not version-gated - `Currency::isFusionTransaction` takes the block version, digit split before v12, note split from v12, and the pool asks `ITransactionValidator::nextBlockMajorVersion`; F-4 a received block's transactions (keptByBlock) were judged by the next block's settlement and floor, so a branch forking below v12 could be refused - now settlement failure is `m_verification_impossible` and no next-block floor applies, pushBlock decides; F-5 a v12 coinbase could pay any note multiset - the miner part must be the greedy split of its total, largest first (`coinbasePaysMinerNoteSplit`), comment on the output budget corrected (28 + 12 = 40); F-6 block-level floor test with a real signed spend (`testV12BlockRefusesSpendBelowTheFloor`, mutation of `paysMinimumFee` fails it); F-7 the v12 note rule now lists every exempt target and refuses the rest (`followsNoteRule`). Open: F-8 tag 0x10 changes how a historical extra with that byte at a tag boundary parses - needs a mainnet extra scan before release (launch list); F-9 re-mint backlog limits and testnet reset are operational. Tests: `pool_next_block_rules_tests` (new, 4), `note_denomination_tests` (11), core tests 3306/3306 Re-review fixes: N-1 (keptByBlock relaxations only when the next block is v12), two tests made able to fail | Claude Code (Sonnet subagent) | 2026-12-08 | DONE |
 | 6b | Guardian wallet review fixes (S-1, D-1, P-1, P-2, T-1, W-1, W-2, L-1..L-3). SwapDaemon claim and refund spends pay note-shaped outputs above the v12 fee floor from one shared plan (`planEscrowSpendOutputs`), the claim protocol fee is 2 x floor(1%) on both sides, and the key exchange digest carries a marker so an old-builder peer fails before funding; `fundEscrow` refuses at v12. Wallets select the smallest note at v12, shuffle then sort equal-amount outputs, `walletRulesVersion` leads the fork by two pool lifetimes, both `rolloverDeposit` overloads declare and pay the CD creation fee, Green cancel records `settledFee + unpaidXfg`, legacy `makeSendRequest` maps `std::invalid_argument` to a wallet error, and the legacy withdraw reserves the note headroom once. Tests: core_tests 5422/5422, wallet_outputs_tests 13/13, test_swap_escrow_claim 72/0, heat_e2e_tests 31/31, ctest 83 of 86 (test_price_status, test_sol_e2e, test_xmr_live_e2e need network); mutations fail the core, D-1, P-1, T-1, W-1 and W-2 tests. Second guardian review: the v12 selection threshold is 999 so sub-note legacy outputs stay unselected (e2e with decoys), a persisted refund is rebuilt only on a definite node miss of an unspent escrow, new swaps and escrow funding refuse two pool lifetimes before v12, the escrow plan refuses amounts above the money supply, HEAT payment and change notes are shuffled together, and shuffles use Crypto::random_engine; test_swap_escrow_claim 99/0, wallet_outputs_tests 15/15, heat_e2e_tests 33/33, core_tests 5453/5453, ctest 83 of 86, and mutating the threshold, the rebuild decision and the funding margin fails their tests | Claude Code (Sonnet subagent) | 2026-12-09 | DONE |
 | 7 | Consensus: from v12 a ring index (key input, or commitment spend by asset class, per amount) refuses a spend that would put more key images in it than it holds ring-spendable outputs (`LegacySpendCap`: spent counts since genesis, commitment eligible counts kept on output push and pop, block cache v25; the pool counts the block template's earlier spends via `ITransactionValidator::legacySpendFitsBesides`). Eligibility follows the creating block's version: pool markers never count; coinbase-minted and DIGM commitments count only when made before v11 (a ring could spend them then); pre-v11 HEAT_TERM burns, immature CDs, LP and swap-receive count; multisig inputs are neither capped nor counted. Residual looseness: those pre-v11 outputs per index, to be counted by a mainnet scan with the check that no index has more historical spends than eligible outputs. Tests: `testLegacySpendCapRefusesExcessSpendAtV12`, `testBlockTemplateKeepsLegacySpendCap`, `testLegacySpendCapOffBeforeV12`, `testLegacySpendCapCountsOnlyRingSpendableCommitments`; the extra spend is injected through the test access class because a second key image cannot be signed; mutations (cap off, pool markers counted) fail them. Guardian review F-1/F-2 (2026-12-09): commitment transfer inputs now count in the capped commitment index exactly like commitment spends (`commitmentSpendIndex(amount, outputIndexes)` serves both in `tallyLegacySpends`), and `pushTransaction` raises the eligible counts only at commit beside the spend tally, so a push that fails after its outputs leaves the cap exact (the output-index leak of such a failed push, and its key-output counts, is unchanged); tests `testLegacySpendCapCountsCommitmentTransfers`, `testFailedPushLeavesLegacySpendCapUnchanged`, `testLegacySpendCapSurvivesBlockCacheRoundTrip`; dropping transfer counting or moving the eligible raise back before commit fails them | Claude Code (Sonnet subagent) | 2026-12-09 | DONE |
-| 8 | Wallets: versioned 26-word seed (256-bit seed, domain-separated key derivation); old restore unchanged; vectors | Claude Code | 2026-12-08 | DONE |
-| 9 | Docs (AGENTS.md, V12 launch list, V12 label), fuego-guardian review of each consensus task, CI | Claude Code | 2026-12-08 | DONE |
+| 8 | Wallets: versioned 26-word seed (256-bit seed, domain-separated key derivation); old restore unchanged; vectors | Claude Code | 2026-12-08 | TODO |
+| 9 | Docs (AGENTS.md, V12 launch list, V12 label), fuego-guardian review of each consensus task, CI | Claude Code | 2026-12-08 | TODO |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -951,7 +951,7 @@ Assumptions: pre-v12 wallet refusal covers v10 too, as the plan says (v10 mainne
 | 5a | Windows CI: every target linking `SwapDaemonLib` failed with unresolved `__imp_WaitOnAddress`, `__imp_WakeByAddressAll`, `__imp_WakeByAddressSingle` from the Rust `fuego_cross_curve_dleq.lib` (Rust std's futex mutex; Windows import library `Synchronization.lib`). Same failure on master `aa9f2eb0` and PR #83 `ce05c008`. `src/CMakeLists.txt` adds `synchronization` to the WIN32 link list | Claude Code | 2026-11-26 | DONE (CI to confirm) |
 | 5c | Guardian A4/CW-4: `Blockchain::aliasTagsCannotApply` (pool cleanup) also drops a v11 alias transaction that fails F9 `validateAliasOwners`, which the template already skips; F9 never relaxes at v11+, so such a transaction cannot confirm on this chain. Transactions returned by a popped block stay (caller's `keptByBlock` check). Test: `core_tests` `testPoolDropsRegistrationFailingTheOwnerRule` mines a testnet chain past v11; a standard-owner registration is dropped, the same registration owned by a funsa subaddress stays. Without the fix the first assertion fails (`aliasTagsApply` accepts a standard owner). Follow-up guardian pass on both fixes: no findings beyond the missing test, now added | Claude Code | 2026-11-26 | DONE |
 | 5d | `AGENTS.md`, `docs/V11_LAUNCH_TODO.md` 10.6: name the real functions (`aliasTagsApply`, `AliasIndex::registrationRejection`) | Claude Code | 2026-11-26 | DONE |
-| 6 | CI green on PR #83 | Claude Code | 2026-11-26 | DONE |
+| 6 | CI green on PR #83 | Claude Code | 2026-11-26 | TODO |
 | 7 | Alias owners at major 0 (owner decision 2026-11-26): `ALIAS_SUBADDRESS_MAJOR = 0`, so both wallets take the next unused (0, k) as the F9 plan and Valise do, and a restore scans it. `choosePaymentSubaddressIndex` no longer refuses the alias major. HEAT and XFG sends to a funsa subaddress do not read the major (the single-subaddress form takes the destination's keys), so they are unchanged | Claude Code | 2026-11-26 | DONE |
 | 8 | Port from `claude/brave-meitner-r8wmlt` (owner decision 2026-11-26), coinbase: from v11 `prevalidate_miner_transaction` refuses a coinbase with any non-key output (`paysOnlyKeyOutputs`); a commitment a coinbase created (transaction index 0) is unusable as a v11 ring member or decoy (`isUnspendableAfterHeatwave`). Without this a miner could pay a HEAT, CD or LP commitment from the block reward with nothing burned. Tests: `testCoinbaseMintsOnlyKeyOutputsFromV11`, `testCoinbaseCommitmentIsNoRingMemberFromV11` | Claude Code | 2026-11-26 | DONE (CI to confirm) |
 | 9 | Port, alt chain: `handle_alternative_block` re-finds `alt_chain` by block id after inserting into the flat hash map (an insert may rehash and move every element); `switch_to_alternative_blockchain` removes the switched-in blocks from the map before inserting the disconnected chain. No new test: brave-meitner covered it with its real-chain harness (`V11ChainHarness`), which is not ported | Claude Code | 2026-11-26 | DONE (no test) |
@@ -1697,8 +1697,8 @@ arithmetic for an unreachable branch adds split risk without benefit.
 | 1 | Price the epoch CD-yield conversion with `twapBefore(height)` instead of `ammGetSpotPrice`; drop the reserve guards that only served the spot call | Claude Opus 5 | 2026-11-05 | DONE |
 | 2 | Saturate `m_treasuryHeatReserve += premiumHeat` at connect | Claude Opus 5 | 2026-11-05 | DONE |
 | 3 | Zero `cdHearthFeeAccumulator` only when the CD-yield mint lands | Claude Opus 5 | 2026-11-05 | DONE |
-| 4 | Add a regression test: epoch CD mint unchanged by a spot-moving swap in the closing block | — | — | DONE |
-| 5 | `make -j$(nproc)` on a host with Boost 1.86+ | — | — | DONE |
+| 4 | Add a regression test: epoch CD mint unchanged by a spot-moving swap in the closing block | — | — | TODO |
+| 5 | `make -j$(nproc)` on a host with Boost 1.86+ | — | — | TODO |
 
 ### Sign-off
 
@@ -2022,8 +2022,8 @@ Not in this entry: `TX_EXTRA_DIGM_ALBUM` (`0x0A`) is still a macro only and is n
 | 5 | `Blockchain`/`Core` getters + `m_releaseRegistry` member | DeepSeek V4.1 Flash Free | 2026-10-31 | DONE |
 | 6 | RPC routes `/get_release_root`, `/get_release`, `/get_release_proof` + 3 `COMMAND_RPC_*` structs | DeepSeek V4.1 Flash Free | 2026-10-31 | DONE |
 | 7 | `docs/developer/release-registry-api.md` | DeepSeek V4.1 Flash Free | 2026-10-31 | DONE |
-| 8 | Tx-extra `0x0A` parser + variant arm | — | — | DONE |
-| 9 | `Blockchain` connect/pop calls `insert` / `eraseByHeight` | — | — | DONE |
+| 8 | Tx-extra `0x0A` parser + variant arm | — | — | TODO |
+| 9 | `Blockchain` connect/pop calls `insert` / `eraseByHeight` | — | — | TODO |
 | 10 | Enforce or document insert-order invariant (root determinism) | — | — | TODO |
 | 11 | Automated test for the three RPC routes | — | — | TODO |
 
@@ -3230,8 +3230,8 @@ A separate throwaway harness ran the worker on a live thread while a second thre
 | 5 | Repair documentation and preserve reconciled files | Codex | 2026-10-04 | IN PROGRESS |
 | 6 | Independent Guardian review and adversarial verification | Codex | 2026-10-04 | IN PROGRESS |
 | 7 | Build and run required regression checks | Codex | 2026-10-04 | IN PROGRESS |
-| 8 | Commit and merge reviewed keyderiv into local suite master | Codex | 2026-10-04 | DONE |
-| 9 | Correct and merge Valise's dependent work into local master | Codex | 2026-10-04 | DONE |
+| 8 | Commit and merge reviewed keyderiv into local suite master | Codex | 2026-10-04 | TODO |
+| 9 | Correct and merge Valise's dependent work into local master | Codex | 2026-10-04 | TODO |
 
 | Gate | Status | Agent | Date |
 |------|--------|-------|------|
@@ -4229,7 +4229,7 @@ of v12 — but it is not a security fix and must never be presented as one.
 | 4 | Revert; re-verify baseline | opencode | 2026-10-11 | **DONE — 202/202, tree clean** |
 | 5 | Resolve the v12 version-authority contradiction | — | — | **BLOCKING** |
 | 6 | Land `UpgradeDetectorV12` so v12 blocks are valid at all | — | — | **BLOCKING, prerequisite to #7** |
-| 7 | Re-apply key-image fix **after** #6, with `removeAboveIndex` fixed to recompute over survivors | — | — | DONE |
+| 7 | Re-apply key-image fix **after** #6, with `removeAboveIndex` fixed to recompute over survivors | — | — | TODO |
 | 8 | Decide B3 explicitly: max vs last-write-wins + rollout rule | — | — | **owner decision** |
 | 9 | Close R2-1 and arm `isPermitted` against constructible extras | — | — | TODO — the actual security work |
 
@@ -4683,10 +4683,10 @@ remain reachable, and the testnet integration gates below pass.
 |---|------|-------|------|--------|
 | 0 | Replace the 64-bit counterparty-amount ceiling with versioned uint256 atomics, string-safe APIs, full-width EVM ABI/RLP, and non-EVM overflow rejection | Codex | 2026-09-27 | OFFLINE VERIFIED IN INTEGRATION BRANCH; FUNDED TESTNET PENDING |
 | 1 | Add explicit mainnet/testnet/dev profiles, isolated ports/data, service-reported network identity, dashboard badge, and fail-closed write gating | Codex | 2026-09-24 | IN PROGRESS |
-| 2 | Remove Hearth mock/random fallbacks and expose honest live, stale, unavailable, and error states | Codex | 2026-09-24 | DONE |
-| 3 | Add quote-first Hearth execution, slippage/min-output protection, correct limit-order units/expiry, and order management | Codex | 2026-09-24 | DONE |
-| 4 | Complete SwapXFG signed order placement/cancel/my-orders and real soft-offer fill/status flows without weakening recovery | Codex | 2026-09-24 | DONE |
-| 5 | Add deterministic fixtures, unit/UI tests, testnet integrations, and mainnet read-only smoke checks | Codex | 2026-09-24 | DONE |
+| 2 | Remove Hearth mock/random fallbacks and expose honest live, stale, unavailable, and error states | Codex | 2026-09-24 | TODO |
+| 3 | Add quote-first Hearth execution, slippage/min-output protection, correct limit-order units/expiry, and order management | Codex | 2026-09-24 | TODO |
+| 4 | Complete SwapXFG signed order placement/cancel/my-orders and real soft-offer fill/status flows without weakening recovery | Codex | 2026-09-24 | TODO |
+| 5 | Add deterministic fixtures, unit/UI tests, testnet integrations, and mainnet read-only smoke checks | Codex | 2026-09-24 | TODO |
 | 6 | Remove the frozen TUI only after every dashboard acceptance gate passes | Codex | 2026-09-24 | BLOCKED ON GATES |
 
 ### Sign-Off
@@ -9009,7 +9009,7 @@ Owner decision: no consensus changes versus 1.10.11. 1.10.11 was built without `
 | 31 | Guardian F3/F4, owner decision: activation height. `V10_HEATWAVE_REFUSAL_HEIGHT` (mainnet 1,036,000; testnet 28) in `CryptoNoteConfig.h`, `Currency::v10HeatwaveRefusalHeight`, `CurrencyBuilder::v10HeatwaveRefusalHeight`. One helper, `Currency::heatwaveRefusalActive(height, majorVersion)`, gates the transaction refusal (block and pool), `coinbaseIsPlainBeforeV11`, the first-transaction balance check and the pool-load filter. Below the height the 1.10.12 behaviour is unchanged. Tests: the same refused coinbase, transactions and an unbalanced first transaction are accepted at height 27 (pool and block) and refused at 28; mainnet value and boundaries pinned. Mutations: no height gate fails 5 checks; gate shifted to `>` fails 10 or more; gate shifted to `+1` fails 5 | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
 | 32 | Guardian H1: mining could stall at the refusal height when the pool held a refused transaction (admitted just below the height, or returned by a reorg). `fill_block_template` skips pool transactions the active rule refuses, and `core::blockchainUpdated` (called after each main-chain block) calls `dropRefusedTransactionsFromPool` (renamed from `dropRefusedTransactionsFromLoadedPool`). Tests: a transaction admitted at height-1 is gone from the pool after the block and the next block mines; a refused transaction put in the pool by the reorg path at the height does not stop the next two blocks. Mutations: removing the template skip fails 5 checks; removing the drop fails 2 | Claude Sonnet 5.5 (Thread H) | 2026-12-16 | DONE |
 | 33 | Guardian passes on rows 27-32 (fuego-guardian, depth 2): first BLOCK (F1-F7), second BLOCK (H1-H4), third PUSH at ba2a07b9. Merge of `claude/release-1.10.13-v10-refusal` into the hotfix (14973abf): CHANGELOG rows renumbered 21-26 to 27-32, `tests/CMakeLists.txt` keeps both test blocks; `ninja -j2` clean, `ctest` 11 of 11 (`heatwave_refusal_tests` 291 checks) | Claude Opus 5.5 (orchestrator, guardian) | 2026-12-16 | DONE |
-| 9 | Pre-tag: start 1.10.13 on a copy of a synced 1.10.11 mainnet data dir and accept new tip blocks; one fresh mainnet sync from genesis | owner/operator | - | DONE |
+| 9 | Pre-tag: start 1.10.13 on a copy of a synced 1.10.11 mainnet data dir and accept new tip blocks; one fresh mainnet sync from genesis | owner/operator | - | TODO |
 
 | Gate | Status | Signed |
 |------|--------|--------|
@@ -9257,7 +9257,7 @@ Not proven: the wipes (no test inspects freed memory); `--restore-seed26` end to
 | 4 | Block cache archive version 30 to 31; legacy struct value-initialized; explorer type `TransactionOutputNoteDetails`; `OutputType::TermNote` | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
 | 5 | `TransactionInputSwapNoteRefund.refundScheme` ahead of `refundKey`; note-key tweak commits to it; `SwapNote`, `SwapNoteEscrow`, `NoteSwapSession`, `SwapNoteState` (JSON), `SwapPeerProtocol` (NOTE_TERMS) carry it; unknown schemes refused in parsing, `validateSwapNoteRefundInput`, `swapNoteOfferRefusal`, the state loader and the peer parser | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
 | 6 | Tests: `note_output_tests` (wire bytes, strict parsing, 1.10.13 output tags, pool/template/block gates in both directions, pop restores the indexes, outputs 0x5/0x6 and input 0x5 refused at v11), refund scheme tests, E2E poisoned-memory note tests through WalletLegacy and WalletGreen | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
-| 7 | Output 0x7 (swap escrow) is still accepted at v11 and input 0x6 (swap escrow) is still wired into input validation; the rule is left unchanged, owner decision needed | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | DONE |
+| 7 | Output 0x7 (swap escrow) is still accepted at v11 and input 0x6 (swap escrow) is still wired into input validation; the rule is left unchanged, owner decision needed | Claude Sonnet 5.5 (Thread OF) | 2026-12-22 | TODO |
 | 8 | Tests: v10 cases in `core_tests` build tag 0x4 outputs again; asset classification expectations corrected | Claude Sonnet 5.6 (Thread OF) | 2026-12-22 | DONE |
 
 | Gate | Status |

@@ -152,6 +152,13 @@ Plan: `docs/plans/2026-12-08-pq-public-amount-binned-notes.md` §9. Owner decisi
   40 GATED, 4 STAGED) with per-pair readiness guards; legacy 7-pair table is
   fallback when swapd is unreachable.
 - Gate A: local escrow funding sufficiency check (fails closed).
+- Before a sale starts, the daemon asks the wallet whether its outputs can fund
+  the fee and the escrow in two separate transactions. A wallet that holds the
+  XFG in one piece is asked whether to split it; nothing splits by itself.
+  New: wallet RPC `swap_funding_check` and `split_for_swap`, the `reserve`
+  field of `fund_swap_notes`, daemon RPC `split_swap_outputs`, and
+  `xfg-swapd --approve-split`. A swap daemon of this release needs a wallet
+  of this release.
 - Headless daemon mode (`--service`) + loopback JSON status endpoint.
 - Adaptor-secret at-rest encryption upgraded to ChaCha20-Poly1305.
 - Rust `AdaptorSecret` no longer derives `Debug`.

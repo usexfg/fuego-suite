@@ -131,6 +131,14 @@ sequenceDiagram
 4. The terminal engine automatically negotiates the cryptographic lock time boundaries and constructs the verification adapter script.
 5. Once both parties broadcast their respective initialization locks, monitor the auto-extracting progress bar inside the interface until final output settlement completes.
 
+#### Selling XFG: the outputs question
+
+A sale is funded by two transactions that share no input, one for the swap and one for the fee. Before anything is sent, the terminal checks that your wallet's outputs can do this. If they cannot, it asks:
+
+> Your XFG is in one piece. A swap needs two: one for the swap and one for the fee. Split it now? This sends XFG to yourself, costs `<fee>` XFG and takes about `<n>` minutes. Type YES to split:
+
+(With more than one output it opens with "Your XFG is not divided in a way that can fund this swap.") Only `YES` sends the payment; anything else cancels with nothing sent. The terminal then shows the transaction hash. Start the swap again when it has confirmed: it is not started for you, because the price may have moved. If it says your XFG is still confirming, wait the time it names. See [fees and timeouts](/features/atomic-swaps/fees-and-timeouts).
+
 ---
 
 ## Troubleshooting & Verification

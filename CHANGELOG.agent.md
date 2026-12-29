@@ -15,6 +15,7 @@
 | 7 | `xfg-swapd initiate`: asks before splitting on a terminal, refuses without one unless `--approve-split`; never starts the swap after a split | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
 | 6 | Terminal app: the question with fee and minutes, split only on YES, the confirming message; the refusal carries `xfg_amount` so it also works on accept | Claude Sonnet 5.6 (Thread OF) | 2026-12-28 | DONE |
 | T | Swap e2e: one-output seller refused, split on approval, locked, start, both fundings at once, completion; fee funding sends nothing when it would strand the escrow; accept, offer and silent wallet refused (8 of 8 daemon and wallet mutants caught) | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
+| 8 | Docs: fees-and-timeouts, swaps API, terminal tutorial, v11 release notes | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 
 ---
 

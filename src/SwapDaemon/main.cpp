@@ -406,8 +406,8 @@ void offerOutputSplit(XfgSwap::SwapDaemon& daemon, uint64_t xfgAmount,
   const auto minutes = [&daemon](uint64_t blocks) { return (blocks * daemon.blockSeconds() + 59) / 60; };
   if (!funding.answered) return;
   if (funding.report.status == CryptoNote::SwapFundingStatus::Locked) {
-    std::cerr << "Your XFG is still confirming, about " << minutes(funding.report.waitBlocks) << " minutes left."
-              << std::endl;
+    std::cerr << "Your XFG is still confirming, about " << minutes(funding.report.waitBlocks) << " minute"
+              << (minutes(funding.report.waitBlocks) == 1 ? "" : "s") << " left." << std::endl;
     return;
   }
   if (funding.report.status != CryptoNote::SwapFundingStatus::NeedsSplit) return;
@@ -423,10 +423,13 @@ void offerOutputSplit(XfgSwap::SwapDaemon& daemon, uint64_t xfgAmount,
                       : "Your XFG is not divided in a way that can fund this swap. ")
               << "A swap needs two: one for the swap and one for the fee. Split it now? This sends XFG to yourself, costs "
               << xfgText(funding.report.splitFee) << " XFG and takes about "
-              << minutes(CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE + 1)
-              << " minutes. Type YES to split: " << std::flush;
+              << minutes(CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE + 1) << " minute"
+              << (minutes(CryptoNote::parameters::CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE + 1) == 1 ? "" : "s")
+              << ". Type YES to split: " << std::flush;
     std::string answer;
-    if (!std::getline(std::cin, answer) || answer != "YES") {
+    // Input that ends before the line does is no answer.
+    if (!std::getline(std::cin, answer) || std::cin.eof() || answer != "YES") {
+      if (std::cin.eof()) std::cerr << std::endl;
       std::cerr << "Cancelled, nothing sent." << std::endl;
       return;
     }

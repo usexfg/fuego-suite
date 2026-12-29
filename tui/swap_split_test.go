@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func splitTestDaemon(t *testing.T, sent *[]map[string]any) *SwapDaemonClient {
@@ -65,8 +67,13 @@ func TestASplitIsSentOnlyAfterYES(t *testing.T) {
 			t.Fatalf("sent %v", sent)
 		}
 		// Nothing is started after a split.
-		if next != nil || !strings.Contains(done.(model).statusMsg, "cafe") {
-			t.Fatalf("command %v status %q", next != nil, done.(model).statusMsg)
+		if next != nil {
+			t.Fatal("a command followed the split")
+		}
+		for _, shown := range []string{"cafe", "Start the swap again when it has confirmed"} {
+			if !strings.Contains(done.(model).View(), shown) {
+				t.Fatalf("%q is not on the screen: %s", shown, done.(model).View())
+			}
 		}
 	}
 }
@@ -77,12 +84,19 @@ func TestOtherRefusalsAskNothing(t *testing.T) {
 	if prompt := asked.(model).inputPrompt; !strings.HasPrefix(prompt, "Your XFG is not divided in a way that can fund this swap.") {
 		t.Fatalf("prompt %q", prompt)
 	}
-	locked, _ := model{}.handleSwapMutation(refusal(t, `{"status":"locked","wait_blocks":3,"block_seconds":480}`))
-	if got := locked.(model); got.currentView != viewMenu || got.statusMsg != "Your XFG is still confirming, about 24 minutes left." {
-		t.Fatalf("view %v status %q", got.currentView, got.statusMsg)
-	}
-	short, _ := model{}.handleSwapMutation(refusal(t, `{"status":"insufficient"}`))
-	if got := short.(model); got.currentView != viewMenu || got.statusMsg != "initiate_swap failed" {
-		t.Fatalf("view %v status %q", got.currentView, got.statusMsg)
+	for data, shown := range map[string]string{
+		`{"status":"locked","wait_blocks":3,"block_seconds":480}`: "Your XFG is still confirming, about 24 minutes left.",
+		`{"status":"locked","wait_blocks":4,"block_seconds":15}`:  "about 1 minute left.",
+		`{"status":"insufficient"}`:                               "No swap was started.",
+	} {
+		next, command := model{}.handleSwapMutation(refusal(t, data))
+		got := next.(model)
+		if command != nil || got.currentView != viewCrossSwapNotice || !strings.Contains(got.View(), shown) {
+			t.Fatalf("%s: view %v screen %s", data, got.currentView, got.View())
+		}
+		back, _ := got.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+		if back.(model).currentView != viewMenu {
+			t.Fatalf("Enter did not return from the notice")
+		}
 	}
 }

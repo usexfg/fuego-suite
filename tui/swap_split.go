@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // The daemon's code for a sale whose wallet cannot fund both transactions.
@@ -28,14 +30,22 @@ func (d swapFundingData) minutes(blocks uint64) uint64 {
 	return (blocks*d.BlockSeconds + 59) / 60
 }
 
+func plural(word string, count uint64) string {
+	if count == 1 {
+		return word
+	}
+	return word + "s"
+}
+
 func (d swapFundingData) splitQuestion() string {
 	opening := "Your XFG is not divided in a way that can fund this swap."
 	if d.SpendableOutputs == 1 {
 		opening = "Your XFG is in one piece."
 	}
 	return fmt.Sprintf("%s A swap needs two: one for the swap and one for the fee. Split it now? "+
-		"This sends XFG to yourself, costs %s XFG and takes about %d minutes. Type YES to split:",
-		opening, formatAtomicAmount(strconv.FormatUint(d.SplitFee, 10), xfgDecimals), d.minutes(splitConfirmationBlocks))
+		"This sends XFG to yourself, costs %s XFG and takes about %d %s. Type YES to split:",
+		opening, formatAtomicAmount(strconv.FormatUint(d.SplitFee, 10), xfgDecimals), d.minutes(splitConfirmationBlocks),
+		plural("minute", d.minutes(splitConfirmationBlocks)))
 }
 
 type swapSplitMsg struct {
@@ -68,7 +78,25 @@ func splitSwapOutputsCmd(client *SwapDaemonClient, funding swapFundingData) tea.
 	}
 }
 
-// Turns a refusal for undivided or unconfirmed outputs into the question or the wait.
+// The main menu shows no messages, so these get a screen of their own.
+func (m model) showSwapNotice(lines ...string) model {
+	m.swapNotice = strings.Join(lines, "\n")
+	m.statusMsg = lines[0]
+	for _, line := range lines {
+		m.appendLog(line)
+	}
+	m.currentView = viewCrossSwapNotice
+	return m
+}
+
+func (m model) viewSwapNotice() string {
+	body := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accentDim).
+		Padding(1, 2).Width(76).Align(lipgloss.Center).Render(lipgloss.NewStyle().Foreground(fg).Render(m.swapNotice))
+	hint := lipgloss.NewStyle().Foreground(muted).Render("Esc/Enter/Q to return")
+	return lipgloss.NewStyle().MarginTop(3).Render(lipgloss.JoinVertical(lipgloss.Center, body, hint))
+}
+
+// Turns a funding refusal into the question, the wait or the reason.
 func (m model) handleSwapFundingRefusal(err error) (model, bool) {
 	var refusal *swapRPCError
 	if !errors.As(err, &refusal) || refusal.Code != swapFundingNotReady || refusal.Data == nil {
@@ -81,34 +109,35 @@ func (m model) handleSwapFundingRefusal(err error) (model, bool) {
 		m.inputPrompt = funding.splitQuestion()
 		m.currentView = viewCrossSwapSplitConfirm
 	case "locked":
-		m.statusMsg = fmt.Sprintf("Your XFG is still confirming, about %d minutes left.", funding.minutes(funding.WaitBlocks))
-		m.appendLog(m.statusMsg)
-		m.currentView = viewMenu
+		left := funding.minutes(funding.WaitBlocks)
+		m = m.showSwapNotice(fmt.Sprintf("Your XFG is still confirming, about %d %s left.", left, plural("minute", left)))
 	default:
-		return m, false
+		m = m.showSwapNotice("No swap was started.", refusal.Message)
 	}
 	return m, true
 }
 
 func (m model) handleSwapSplitAnswer(value string) (tea.Model, tea.Cmd) {
 	m.inputBuf = ""
-	m.currentView = viewMenu
 	if value != "YES" {
-		m.statusMsg = "Split cancelled, nothing sent"
-		return m, nil
+		return m.showSwapNotice("Split cancelled, nothing sent."), nil
 	}
-	m.statusMsg = "Splitting your XFG"
+	m = m.showSwapNotice("Splitting your XFG...")
 	return m, splitSwapOutputsCmd(m.swapClient, m.swapSplit)
 }
 
 func (m model) handleSwapSplit(msg swapSplitMsg) (tea.Model, tea.Cmd) {
+	lines := []string{"Split sent. Transaction:", msg.txHash,
+		"Start the swap again when it has confirmed. No swap was started."}
 	if msg.err != nil {
-		m.appendLog(msg.err.Error())
-		m.statusMsg = "Split failed"
+		lines = []string{"Split failed.", msg.err.Error()}
+	}
+	// Do not pull the user out of something else they have since opened.
+	if m.currentView != viewMenu && m.currentView != viewCrossSwapNotice {
+		for _, line := range lines {
+			m.appendLog(line)
+		}
 		return m, nil
 	}
-	m.appendLog("Split sent: " + msg.txHash)
-	m.appendLog("Start the swap again when it has confirmed. No swap was started.")
-	m.statusMsg = "Split sent: " + msg.txHash
-	return m, nil
+	return m.showSwapNotice(lines...), nil
 }

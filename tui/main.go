@@ -124,6 +124,7 @@ const (
 	viewCrossSwapSellerOffer
 	viewCrossSwapConfirm
 	viewCrossSwapSplitConfirm
+	viewCrossSwapNotice
 	viewCrossSwapActionID
 	viewCrossSwapActionConfirm
 	viewCrossSwapDetail
@@ -232,6 +233,7 @@ type model struct {
 	crossSwapKey    string
 	crossSwapOffer  SwapInitiateRequest
 	swapSplit       swapFundingData
+	swapNotice      string
 	crossSwapAction string
 	crossSwapID     string
 	crossSwapDetail map[string]interface{}
@@ -515,6 +517,11 @@ func (m model) handleSubViewKey(k string) (tea.Model, tea.Cmd) {
 		return m.handleCrossSwapInput(k)
 	case viewCrossSwapDetail:
 		return m.handleCrossSwapDetailKey(k)
+	case viewCrossSwapNotice:
+		if k == "esc" || k == "enter" || k == "q" {
+			m.currentView = viewMenu
+			return m, nil
+		}
 	case viewLogs:
 		if k == "esc" || k == "enter" || k == "q" {
 			m.currentView = viewMenu
@@ -1329,6 +1336,8 @@ func (m model) View() string {
 		return m.viewActiveSwaps()
 	case viewCrossSwapDetail:
 		return m.viewCrossSwapDetail()
+	case viewCrossSwapNotice:
+		return m.viewSwapNotice()
 	default:
 		return m.viewMenu()
 	}
@@ -1418,10 +1427,17 @@ func (m model) viewMenu() string {
 	return lipgloss.NewStyle().MarginTop(1).Render(content)
 }
 
+func (m model) inputTitle() string {
+	if m.currentView == viewCrossSwapSplitConfirm {
+		return "Split your XFG"
+	}
+	return m.inputPrompt[:min(len(m.inputPrompt), 40)]
+}
+
 func (m model) viewInput() string {
 	title := lipgloss.NewStyle().
 		Foreground(bg).Background(accent).Bold(true).Padding(0, 2).
-		Render(" " + m.inputPrompt[:min(len(m.inputPrompt), 40)] + " ")
+		Render(" " + m.inputTitle() + " ")
 
 	prompt := lipgloss.NewStyle().Foreground(muted).Render(m.inputPrompt)
 	cursor := lipgloss.NewStyle().Foreground(accent).Blink(true).Render("▌")

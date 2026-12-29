@@ -10,6 +10,8 @@ Task 5 of `docs/plans/2026-12-28-swap-hardening.md`: independent review of the n
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | A | `clear-payment-intent` searches the Fuego chain and the pool before it lets the seller fund again, and refuses while the node is behind | Claude Opus 5.6 | 2026-12-28 | DONE |
+| B | The buyer's daemon finds its own counterparty lock by the swap's terms when the answer to the send was lost (ETH, BTC, LTC), records it and goes on; an ETH lock that can no longer appear is told apart | Claude Opus 5.6 | 2026-12-28 | DONE |
+| C | The Bitcoin wallet search passes over a send that was fee-bumped or lost to a conflict | Claude Opus 5.6 | 2026-12-28 | DONE |
 
 Open for the owner: on a pair without a point lock (ETH until `PointTimelock` is deployed) the counterparty leg is a hash lock (F33 in `docs/dexfg/CROSS_CURVE_PLAN.md`).
 

@@ -49,6 +49,10 @@ ChainClientResult BtcChainClient::lock(const SwapParams& params) {
   return ChainClientResult::fail("BTC lock: no RPC or SPV client available");
 }
 
+IChainClient::LockSearch BtcChainClient::findLock(const SwapParams& params, ChainClientResult& lock) {
+  return m_fullNode && m_fullNode->findLock(params, lock) ? LockSearch::FOUND : LockSearch::UNKNOWN;
+}
+
 ChainClientResult BtcChainClient::verifyLock(const SwapParams& params) {
   if (m_spvHtlc) return m_spvHtlc->verifyLock(params);
   if (m_fullNode) return m_fullNode->verifyLock(params);

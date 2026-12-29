@@ -491,6 +491,7 @@ public:
   std::string noteTimingRefusal(const SwapParams& params, uint32_t leadBlocks);
   std::string noteFundedRefusal(const SwapParams& params, const SwapPayment& payment);
   std::string noteLockRefusal(SwapStateMachine& sm);
+  bool adoptSentLock(SwapStateMachine& sm);
   bool lockNoteCounterChain(SwapStateMachine& sm);
   bool claimNotes(SwapStateMachine& sm);
   bool resendNoteClaim(SwapStateMachine& sm, IChainClient* client);

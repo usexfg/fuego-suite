@@ -36,6 +36,7 @@ public:
 
   std::string getReceiveAddress() const override;
   ChainClientResult lock(const SwapParams& params) override;
+  LockSearch findLock(const SwapParams& params, ChainClientResult& lock) override;
   ChainClientResult verifyLock(const SwapParams& params) override;
   ChainClientResult claim(const SwapParams& params) override;
   ChainClientResult refund(const SwapParams& params) override;

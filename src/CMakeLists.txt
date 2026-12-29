@@ -615,6 +615,11 @@ add_executable(test_refund_after_lost_answer
 target_link_libraries(test_refund_after_lost_answer PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto secp256k1)
 
+add_executable(test_lost_lock_search
+    SwapDaemon/tests/test_lost_lock_search.cpp)
+target_link_libraries(test_lost_lock_search PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto secp256k1)
+
 add_executable(test_payment_search
     SwapDaemon/tests/test_payment_search.cpp)
 target_link_libraries(test_payment_search PRIVATE
@@ -1344,6 +1349,7 @@ set(_TEST_DAEMON_TARGETS
     test_afk_fill_result
     test_evm_claim_deadline
     test_refund_after_lost_answer
+    test_lost_lock_search
     test_payment_search
     test_cross_dleq
     test_cross_dleq_inhouse

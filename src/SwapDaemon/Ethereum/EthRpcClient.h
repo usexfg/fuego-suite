@@ -211,6 +211,11 @@ public:
   std::string getClaimedPointSecret(const std::string& contractIdHex,
                                     const std::string& block_tag = "latest");
 
+  // Reads what the registry holds for `contractId` at `block_tag`. The amount
+  // is zero when it holds no such lock; false only when it cannot be read.
+  bool readLock(const std::string& contractIdHex, bool pointLock, const std::string& block_tag,
+                AtomicAmount& amount, bool& refunded);
+
   // Reads whether the registry holds `contractId` as refunded at `block_tag`.
   // False when that cannot be read or the registry holds no such lock.
   bool getLockRefunded(const std::string& contractIdHex, bool pointLock, const std::string& block_tag,

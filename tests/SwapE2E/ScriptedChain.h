@@ -126,11 +126,11 @@ public:
       return ChainClientResult::fail("no matching lock");
     return ChainClientResult::ok(reference(params));
   }
-  LockSearch findLock(const SwapParams& params, std::string& found) override {
+  LockSearch findLock(const SwapParams& params, ChainClientResult& lock) override {
     ChainAccess access(m_chain);
     if (m_chain.unreadable) return LockSearch::UNKNOWN;
     if (!m_chain.locks.count(reference(params))) return LockSearch::ABSENT;
-    found = reference(params);
+    lock = ChainClientResult::ok(reference(params));
     return LockSearch::FOUND;
   }
   ChainClientResult matchOwnLock(const SwapParams& params) override {

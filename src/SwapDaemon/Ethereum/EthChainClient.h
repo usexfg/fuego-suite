@@ -45,6 +45,7 @@ public:
   ChainClientResult lockPtlc(const SwapParams& params) override { return lock(params); }
   ChainClientResult verifyLock(const SwapParams& params) override;
   ChainClientResult matchOwnLock(const SwapParams& params) override;
+  LockSearch findLock(const SwapParams& params, ChainClientResult& lock) override;
   ChainClientResult claim(const SwapParams& params) override;
   ChainClientResult refund(const SwapParams& params) override;
   ChainClientResult getTransactionDetails(const std::string& txId,
@@ -65,6 +66,8 @@ public:
 private:
   bool lockOpenUntil(const SwapParams& params, uint64_t minTimeoutBlock, std::string& error);
   bool timeoutFloor(uint64_t blocks, uint64_t& floor, std::string& error);
+  // The newest block with the confirmations this swap asks for, and its tag.
+  bool settledBlock(const SwapParams& params, uint64_t& block, std::string& tag);
 
   std::unique_ptr<EthRpcClient> m_rpc;
   std::string m_address;

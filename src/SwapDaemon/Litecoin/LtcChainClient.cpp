@@ -99,6 +99,10 @@ ChainClientResult LtcChainClient::lock(const SwapParams& params) {
   return ChainClientResult::fail("LTC lock: no RPC or SPV client available");
 }
 
+IChainClient::LockSearch LtcChainClient::findLock(const SwapParams& params, ChainClientResult& lock) {
+  return m_fullNode && m_fullNode->findLock(params, lock) ? LockSearch::FOUND : LockSearch::UNKNOWN;
+}
+
 ChainClientResult LtcChainClient::verifyLock(const SwapParams& params) {
   if (m_spvHtlc) return m_spvHtlc->verifyLock(params);
   if (m_fullNode) return m_fullNode->verifyLock(params);

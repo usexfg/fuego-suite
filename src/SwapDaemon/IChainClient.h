@@ -134,9 +134,10 @@ public:
   virtual bool getCurrentHeight(uint64_t& height) { (void)height; return false; }
 
   enum class LockSearch { FOUND, ABSENT, UNKNOWN };
-  virtual LockSearch findLock(const SwapParams& params, std::string& reference) {
+  // FOUND fills `lock` with what lock() would have returned for that lock.
+  virtual LockSearch findLock(const SwapParams& params, ChainClientResult& lock) {
     (void)params;
-    (void)reference;
+    (void)lock;
     return LockSearch::UNKNOWN;
   }
   virtual ChainClientResult matchOwnLock(const SwapParams& params) {

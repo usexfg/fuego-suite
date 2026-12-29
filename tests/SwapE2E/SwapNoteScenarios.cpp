@@ -2140,11 +2140,13 @@ TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) 
   createSwap(swapId);
   chain.loseLockAnswer = true;
   ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 120)) << describe(swapId);
+  chain.unreadable = true;
   restart(alice);
   for (int i = 0; i < 5; ++i) turn(swapId);
   EXPECT_EQ(1u, chain.lockCalls);
   ASSERT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
 
+  chain.unreadable = false;
   EXPECT_FALSE(alice.daemon->clearPaymentIntent(swapId)) << "cleared although the lock is on the chain";
   chain.unreadable = true;
   EXPECT_FALSE(alice.daemon->clearPaymentIntent(swapId)) << "cleared without reading the chain";
@@ -2166,6 +2168,26 @@ TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) 
   }, 120)) << describe(swapId);
   EXPECT_EQ(1u, chain.lockCalls);
   EXPECT_EQ(1u, chain.claimCalls);
+}
+
+TEST_F(SwapNoteScenario, ALockWhoseAnswerWasLostIsTakenUpWithoutAnOperator) {
+  for (const bool restarted : {false, true}) {
+    SCOPED_TRACE(restarted ? "the daemon restarted" : "the daemon kept running");
+    if (!alice.daemon) startParties();
+    ASSERT_FALSE(HasFatalFailure());
+    const std::string swapId(64, restarted ? '8' : '9');
+    createSwap(swapId);
+    const uint32_t locksBefore = chain.lockCalls;
+    chain.loseLockAnswer = true;
+    ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == locksBefore + 1; }, 120)) << describe(swapId);
+    EXPECT_EQ(SwapState::ADAPTOR_PRESIGS_READY, state(alice, swapId));
+    if (restarted) restart(alice);
+
+    ASSERT_TRUE(runUntil(swapId, [&] {
+      return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+    }, 120)) << describe(swapId);
+    EXPECT_EQ(locksBefore + 1, chain.lockCalls);
+  }
 }
 
 TEST_F(SwapNoteScenario, ACheapCopyOfALostPaymentIsNeverTakenForIt) {

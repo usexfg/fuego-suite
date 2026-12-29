@@ -81,11 +81,11 @@ A restart needs nothing from you. A claim that was noted and possibly not sent i
 
 The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. It searches the Fuego chain and the pool first, and refuses when it finds the funding or when your node is unreachable or still synchronizing. A payment your wallet holds but your node has never seen cannot be found this way, so check the wallet history: a second funding goes to the same note keys and one of the two can never be spent.
 
-For a counterparty lock:
+For a counterparty lock, the daemon looks for the lock itself on every pass, by the swap's own terms, and records it when that chain shows it. It never sends a second one.
 
-- If the lock was sent, run `xfg-swapd record-lock <swap_id> <reference>`. The daemon reads that chain and accepts the reference only for a lock with this swap's hash, amount, recipient and timeout.
-- `clear-payment-intent` searches the chain first, and refuses when it finds the lock or cannot tell. The chain adapters in this release cannot search, so they refuse. If nothing was sent, leave the swap: you have locked nothing, and it ends on its own.
-- `record-lock` works where the adapter can check a lock from its reference alone (EVM chains). Chains whose lock needs a saved redeem script cannot: refund such a lock by hand after its timeout.
+- On Ethereum it asks the lock contract. On Bitcoin and Litecoin it asks your node's wallet, among its last 1000 transactions.
+- `clear-payment-intent` refuses when it finds the lock or cannot tell. On Ethereum it clears once the lock's timeout has passed without a lock, because the contract then refuses it for good. On Bitcoin and Litecoin a wallet that shows no such payment is not taken as proof, so it refuses. If nothing was sent, leave the swap: you have locked nothing.
+- `xfg-swapd record-lock <swap_id> <reference>` records an Ethereum lock by hand, for a node that cannot answer the search. It accepts the reference only for a lock with this swap's hash, amount, recipient and timeout.
 
 ## When a swap can end badly
 

@@ -31,24 +31,40 @@ SwapParams withLock(const SwapParams& params, const std::string& txid, uint32_t 
 
 }  // namespace
 
+bool UtxoHtlcFullNode::draftPointLock(const SwapParams& params, PointLockDraft& draft, std::string& error) const {
+  const auto refused = [&error](const char* reason) {
+    error = reason;
+    return false;
+  };
+  if (!m_hasKey) return refused("no valid WIF key");
+  if (!supportsPointLocks()) return refused("no point lock on this chain");
+  if (!lockerTerms(params, m_pubKey, draft.state.terms, draft.bobKey, error)) return false;
+  if (!adaptorPointOf(params, draft.adaptorPoint)) return refused("no adaptor point T_secp");
+  if (!pointLockScriptPubKey(draft.state.terms, draft.scriptPubKey)) return refused("invalid point-lock terms");
+  return true;
+}
+
+bool UtxoHtlcFullNode::findLock(const SwapParams& params, ChainClientResult& lock) {
+  PointLockDraft draft;
+  std::string error;
+  std::string txid;
+  if (!isPointLockSwap(params) || usesBchPointLock() || !draftPointLock(params, draft, error) ||
+      !findPriorLockSend(draft.scriptPubKey, params.ctrAmount64(), txid))
+    return false;
+  lock = presignPointLock(params, draft, txid);
+  return lock.success;
+}
+
 ChainClientResult UtxoHtlcFullNode::lockPoint(const SwapParams& params) {
   if (usesBchPointLock()) return lockBchPoint(params);
-  if (!m_hasKey) return ChainClientResult::fail(failurePrefix() + "no valid WIF key");
-  if (!supportsPointLocks()) return ChainClientResult::fail(failurePrefix() + "no point lock on this chain");
-  PointLockState state;
-  std::vector<uint8_t> bobKey;
-  Bip340::Point adaptorPoint;
-  std::vector<uint8_t> lockScriptPubKey;
+  PointLockDraft draft;
   std::string error;
-  if (!lockerTerms(params, m_pubKey, state.terms, bobKey, error)) return ChainClientResult::fail(failurePrefix() + error);
-  if (!adaptorPointOf(params, adaptorPoint)) return ChainClientResult::fail(failurePrefix() + "no adaptor point T_secp");
-  if (!pointLockScriptPubKey(state.terms, lockScriptPubKey))
-    return ChainClientResult::fail(failurePrefix() + "invalid point-lock terms");
+  if (!draftPointLock(params, draft, error)) return ChainClientResult::fail(failurePrefix() + error);
 
   const uint64_t amount = params.ctrAmount64();
   std::string txid;
-  if (!findPriorLockSend(lockScriptPubKey, amount, txid)) {
-    const std::string address = pointLockAddress(state.terms, m_chain.network.bech32Hrp);
+  if (!findPriorLockSend(draft.scriptPubKey, amount, txid)) {
+    const std::string address = pointLockAddress(draft.state.terms, m_chain.network.bech32Hrp);
     Common::JsonValue result;
     if (address.empty() ||
         !m_rpc("sendtoaddress", "[" + quoted(address) + "," + formatCoinAmount(amount) + "]", result, error))
@@ -57,8 +73,16 @@ ChainClientResult UtxoHtlcFullNode::lockPoint(const SwapParams& params) {
       return ChainClientResult::fail(failurePrefix() + "sendtoaddress returned no txid");
     txid = result.getString();
   }
+  return presignPointLock(params, draft, txid);
+}
+
+ChainClientResult UtxoHtlcFullNode::presignPointLock(const SwapParams& params, PointLockDraft draft,
+                                                     const std::string& txid) {
+  PointLockState& state = draft.state;
+  const uint64_t amount = params.ctrAmount64();
+  std::string error;
   uint32_t vout = 0;
-  if (!findWalletOutputIndex(m_rpc, txid, lockScriptPubKey, vout, error))
+  if (!findWalletOutputIndex(m_rpc, txid, draft.scriptPubKey, vout, error))
     return ChainClientResult::fail(failurePrefix() + error);
 
   const SwapParams locked = withLock(params, txid, vout);
@@ -67,8 +91,8 @@ ChainClientResult UtxoHtlcFullNode::lockPoint(const SwapParams& params) {
     PointLockClaimOffer offer;
     offer.fee = fee;
     Bip340::Message sighash;
-    if (!pointLockClaimSighash(state.terms, pointClaimSpend(m_chain, locked, amount, fee, bobKey), sighash) ||
-        !Bip340::presign(m_key, sighash, adaptorPoint, offer.presig))
+    if (!pointLockClaimSighash(state.terms, pointClaimSpend(m_chain, locked, amount, fee, draft.bobKey), sighash) ||
+        !Bip340::presign(m_key, sighash, draft.adaptorPoint, offer.presig))
       return ChainClientResult::fail(failurePrefix() + "cannot pre-sign Bob's claim (lock " + txid + " is funded)");
     state.claimOffers.push_back(offer);
   }

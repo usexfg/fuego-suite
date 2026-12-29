@@ -41,6 +41,9 @@ public:
   bool currentHeight(uint64_t& height);
 
   ChainClientResult lock(const SwapParams& params);
+  // True when the wallet already sent this swap's Taproot point lock; `lock`
+  // is then what lock() would have returned for it.
+  bool findLock(const SwapParams& params, ChainClientResult& lock);
   ChainClientResult verifyLock(const SwapParams& params);
   ChainClientResult claim(const SwapParams& params);
   ChainClientResult refund(const SwapParams& params);
@@ -61,6 +64,14 @@ private:
   bool claimHintSpend(const SwapParams& params, UtxoSpend& spend);
 
   // Taproot point locks (UtxoPointLockFullNode.cpp).
+  struct PointLockDraft {
+    PointLockState state;
+    std::vector<uint8_t> bobKey;
+    Bip340::Point adaptorPoint;
+    std::vector<uint8_t> scriptPubKey;
+  };
+  bool draftPointLock(const SwapParams& params, PointLockDraft& draft, std::string& error) const;
+  ChainClientResult presignPointLock(const SwapParams& params, PointLockDraft draft, const std::string& txid);
   ChainClientResult lockPoint(const SwapParams& params);
   ChainClientResult verifyPointLock(const SwapParams& params);
   ChainClientResult claimPoint(const SwapParams& params);

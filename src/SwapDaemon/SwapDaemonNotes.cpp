@@ -871,12 +871,19 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   return "";
 }
 
+bool SwapDaemon::adoptSentLock(SwapStateMachine& sm) {
+  IChainClient* client = m_chainRegistry.getClient(sm.params().pair);
+  ChainClientResult lock;
+  return client && client->findLock(counterChainTerms(sm.params()), lock) == IChainClient::LockSearch::FOUND &&
+         saveCounterpartyLock(sm, lock);
+}
+
 bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
   if (record.ctrLockIntended) {
-    m_logger(ERROR) << "Swap " << params.swapId << ": a counterparty lock was being sent when the daemon stopped. "
-                    << "Check that chain; if nothing was sent, run clear-payment-intent";
+    m_logger(ERROR) << "Swap " << params.swapId << ": a counterparty lock was asked for and is not found yet. "
+                    << "It is recorded by itself once that chain shows it; nothing is sent again meanwhile";
     return false;
   }
   const std::string refusal = noteLockRefusal(sm);
@@ -1169,6 +1176,7 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     record.cooperativeRefundSettled = record.cooperativeRefundRequested;
     if (sm.transition(SwapState::ADAPTOR_REFUNDED, height)) return m_db.saveSwap(sm);
   }
+  if (!funder && record.ctrLockIntended && params.ctrLockTxId.empty() && adoptSentLock(sm)) return true;
   SwapPayment placed;
   if (!fundingRecorded(record)) trackNoteFunding(sm, placed);
   if (funder && !fundingRecorded(record) && record.refundHeight != 0 && height >= record.refundHeight)
@@ -1346,11 +1354,12 @@ bool SwapDaemon::clearPaymentIntent(const std::string& swapId) {
     record.fundingIntentHeight = 0;
   } else if (params.role == SwapRole::ALICE && record.ctrLockIntended && params.ctrLockTxId.empty()) {
     IChainClient* client = m_chainRegistry.getClient(params.pair);
-    std::string reference;
+    ChainClientResult lock;
     const IChainClient::LockSearch search =
-        client ? client->findLock(counterChainTerms(params), reference) : IChainClient::LockSearch::UNKNOWN;
+        client ? client->findLock(counterChainTerms(params), lock) : IChainClient::LockSearch::UNKNOWN;
     if (search == IChainClient::LockSearch::FOUND) {
-      m_logger(ERROR) << "Swap " << swapId << ": the lock was sent. Run record-lock " << swapId << " " << reference;
+      m_logger(ERROR) << "Swap " << swapId << ": the lock was sent, ref " << lock.txId
+                      << "; not clearing. The daemon records it by itself";
       return false;
     }
     if (search != IChainClient::LockSearch::ABSENT) {

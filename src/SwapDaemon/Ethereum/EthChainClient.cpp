@@ -228,6 +228,49 @@ bool EthChainClient::timeoutFloor(uint64_t blocks, uint64_t& floor, std::string&
   return true;
 }
 
+bool EthChainClient::settledBlock(const SwapParams& params, uint64_t& block, std::string& tag) {
+  const uint32_t required = params.requiredConfirmations ? params.requiredConfirmations : 6;
+  uint64_t tip = 0;
+  if (!m_rpc || !m_rpc->getBlockNumber(tip) || tip < required) return false;
+  block = tip - required + 1;
+  std::ostringstream hex;
+  hex << "0x" << std::hex << block;
+  tag = hex.str();
+  return true;
+}
+
+// A registry's contract id commits to the sender, the recipient, the amount, the
+// hash or point and the timeout, so the lock this side sent is found by its terms.
+IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, ChainClientResult& lock) {
+  const bool point = ptlcNegotiated(params);
+  std::string contractId;
+  if (point) {
+    Crypto::SecpPubKey secpPub;
+    if (!Crypto::hexToSecpPubKey(params.secpPubHex, secpPub)) return LockSearch::UNKNOWN;
+    contractId = EthRpcClient::computePointContractId(
+        m_address, params.ctrAddress, params.ctrAmount,
+        EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size()), params.ctrTimeoutBlock);
+  } else {
+    contractId = EthRpcClient::computeContractId(m_address, params.ctrAddress, params.ctrAmount,
+                                                 Common::podToHex(params.hashLock), params.ctrTimeoutBlock);
+  }
+  AtomicAmount amount;
+  bool refunded = false;
+  if (!m_rpc || contractId.empty() || !m_rpc->readLock(contractId, point, "latest", amount, refunded))
+    return LockSearch::UNKNOWN;
+  if (amount != 0) {
+    lock = ChainClientResult::ok(contractId);
+    return LockSearch::FOUND;
+  }
+  // Both registries refuse a lock whose timeout is not ahead, so one that a
+  // settled block at or past the timeout does not hold can never appear.
+  uint64_t settled = 0;
+  std::string settledTag;
+  const bool tooLateToAppear = settledBlock(params, settled, settledTag) && settled >= params.ctrTimeoutBlock &&
+                               m_rpc->readLock(contractId, point, settledTag, amount, refunded) && amount == 0;
+  return tooLateToAppear ? LockSearch::ABSENT : LockSearch::UNKNOWN;
+}
+
 ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {
   std::string error;
   if (!lockOpenUntil(params, params.ctrTimeoutBlock, error))
@@ -451,12 +494,9 @@ std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {
   // Read the registry at a block with the required depth. This proves the
   // claimed state even if Bob withholds his transaction ID, and prevents an
   // unrelated old transaction ID from certifying a shallow claim.
-  const uint32_t required = params.requiredConfirmations
-      ? params.requiredConfirmations : 6;
-  uint64_t tip = 0;
-  if (!m_rpc || !m_rpc->getBlockNumber(tip) || tip < required) return {};
-  std::ostringstream block_tag;
-  block_tag << "0x" << std::hex << (tip - required + 1);
+  uint64_t block = 0;
+  std::string block_tag;
+  if (!settledBlock(params, block, block_tag)) return {};
 
   // Pure PTLC: ctrLockTxId is the PointTimelock contractId; after claim the
   // canonical BIG-endian scalar t is stored on-chain. Reverse it back to the
@@ -464,22 +504,19 @@ std::string EthChainClient::tryExtractClaimedSecret(const SwapParams& params) {
   if (ptlcNegotiated(params)) {
     if (!supportsPurePtlc()) return {};
     return secretLeHexFromBe(
-        m_rpc->getClaimedPointSecret(params.ctrLockTxId, block_tag.str()));
+        m_rpc->getClaimedPointSecret(params.ctrLockTxId, block_tag));
   }
   // BRIDGE/HTLC: after claim, preimage is stored on-chain.
-  return m_rpc->getClaimedPreimage(params.ctrLockTxId, block_tag.str());
+  return m_rpc->getClaimedPreimage(params.ctrLockTxId, block_tag);
 }
 
 LockRefund EthChainClient::lockRefunded(const SwapParams& params) {
-  const uint32_t required = params.requiredConfirmations ? params.requiredConfirmations : 6;
   const bool point = ptlcNegotiated(params);
-  uint64_t tip = 0;
-  if (!m_rpc || (point && !supportsPurePtlc()) || !m_rpc->getBlockNumber(tip) || tip < required)
-    return LockRefund::UNKNOWN;
-  std::ostringstream block_tag;
-  block_tag << "0x" << std::hex << (tip - required + 1);
+  uint64_t block = 0;
+  std::string block_tag;
+  if ((point && !supportsPurePtlc()) || !settledBlock(params, block, block_tag)) return LockRefund::UNKNOWN;
   bool refunded = false;
-  if (!m_rpc->getLockRefunded(params.ctrLockTxId, point, block_tag.str(), refunded)) return LockRefund::UNKNOWN;
+  if (!m_rpc->getLockRefunded(params.ctrLockTxId, point, block_tag, refunded)) return LockRefund::UNKNOWN;
   return refunded ? LockRefund::REFUNDED : LockRefund::NOT_REFUNDED;
 }
 

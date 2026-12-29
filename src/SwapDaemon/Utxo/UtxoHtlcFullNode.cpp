@@ -63,6 +63,13 @@ bool UtxoHtlcFullNode::currentHeight(uint64_t& height) {
   return fetchChainTip(m_rpc, height, error);
 }
 
+// A send that was fee-bumped, or that lost to a mined conflict, never confirms.
+static bool walletSendWasReplaced(const Common::JsonValue& entry) {
+  return entry.contains("replaced_by_txid") ||
+         (entry.contains("confirmations") && entry("confirmations").isInteger() &&
+          entry("confirmations").getInteger() < 0);
+}
+
 bool UtxoHtlcFullNode::findPriorLockSend(const std::vector<uint8_t>& lockScriptPubKey, uint64_t amount,
                                          std::string& txid) {
   // A lost sendtoaddress response must not fund the same lock twice: look for
@@ -79,7 +86,7 @@ bool UtxoHtlcFullNode::findPriorLockSend(const std::vector<uint8_t>& lockScriptP
     const Common::JsonValue& entry = sends[i];
     uint64_t sent = 0;
     if (!entry.isObject() || !entry.contains("category") || !entry("category").isString() ||
-        entry("category").getString() != "send" || !entry.contains("amount") ||
+        entry("category").getString() != "send" || walletSendWasReplaced(entry) || !entry.contains("amount") ||
         !parseWalletSendAmount(entry("amount"), sent) || sent != amount || !entry.contains("txid") ||
         !entry("txid").isString() || !isTxidHex(entry("txid").getString()))
       continue;

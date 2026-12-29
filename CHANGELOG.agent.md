@@ -18,9 +18,10 @@ Open for the owner: on a pair without a point lock (ETH until `PointTimelock` is
 
 | Gate | Result | Sign-off |
 |---|---|---|
-| Build compiles | pending | |
-| Tests pass | pending | |
-| All tasks done | pending | |
+| Build compiles | `cmake --build build -j4`, exit 0, on the tree merged with the section below | Claude Opus 5.6, 2026-12-29 |
+| Tests pass | `ctest -LE manual` without `swap_note_e2e_tests`: 113 of 113. `swap_note_e2e_tests`: 102 of 102 scenarios. Mutations for A to D each fail a test. The second lock on a real bitcoind, litecoind and BCHN (`test_utxo_regtest`) runs in CI only | Claude Opus 5.6, 2026-12-29 |
+| Live run on the merged tree | `scripts/testnet-note-swap.sh`: running | |
+| All tasks done | A to D | Claude Opus 5.6, 2026-12-29 |
 
 ---
 

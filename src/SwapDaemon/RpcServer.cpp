@@ -35,6 +35,16 @@ namespace XfgSwap {
 
 namespace {
 
+// Refuses a second listener on the port that holds the control token, and lets a
+// restarted daemon take the port back.
+void setSingleListenerOptions(socket_t sock) {
+#ifdef _WIN32
+  httplib::set_socket_opt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
+#else
+  httplib::set_socket_opt(sock, SOL_SOCKET, SO_REUSEADDR, 1);
+#endif
+}
+
 bool parseUint64Param(const Common::JsonValue& value, uint64_t& out) {
   if (value.isInteger()) {
     const int64_t parsed = value.getInteger();
@@ -212,6 +222,8 @@ RpcServer::~RpcServer() {
 
 bool RpcServer::start(uint16_t port) {
   m_server = std::make_unique<httplib::Server>();
+  m_server->set_payload_max_length(MAX_REQUEST_BYTES);
+  m_server->set_socket_options(setSingleListenerOptions);
   registerRoutes();
 
   // Bind to loopback only

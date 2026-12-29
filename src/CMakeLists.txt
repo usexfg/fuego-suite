@@ -617,6 +617,12 @@ add_executable(test_refund_after_lost_answer
 target_link_libraries(test_refund_after_lost_answer PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto secp256k1)
 
+# The swap daemon's control server over a real socket.
+add_executable(test_rpc_server_http
+    SwapDaemon/tests/test_rpc_server_http.cpp)
+target_link_libraries(test_rpc_server_http PRIVATE
+    SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto ${Boost_LIBRARIES})
+
 add_executable(test_payment_search
     SwapDaemon/tests/test_payment_search.cpp)
 target_link_libraries(test_payment_search PRIVATE
@@ -1252,6 +1258,7 @@ if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux" OR APPLE AND NOT ANDROID)
   target_link_libraries(Optimizer PRIVATE -lresolv)
   target_link_libraries(SwapDaemon PRIVATE -lresolv)
   target_link_libraries(test_swap_state_machine_spv PRIVATE -lresolv)
+  target_link_libraries(test_rpc_server_http PRIVATE -lresolv)
   target_link_libraries(test_afk_fill_result PRIVATE -lresolv)
   # core_tests builds a real Blockchain (rebuildCache regression), which links
   # the DNS checkpoint lookup.
@@ -1346,6 +1353,7 @@ set(_TEST_DAEMON_TARGETS
     test_evm_claim_deadline
     test_refund_after_lost_answer
     test_payment_search
+    test_rpc_server_http
     test_cross_dleq
     test_cross_dleq_inhouse
     test_bip340_adaptor

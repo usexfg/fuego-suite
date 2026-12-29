@@ -9486,6 +9486,7 @@ Start date: 2026-12-24
 |---|------|-------|------|--------|
 | 0 | Baseline build and test counts at the base commit | Claude Sonnet 5.6 | 2026-12-29 | IN PROGRESS |
 | 1 | One copy of cpp-httplib, v0.73.0 (commit ed77289b, `httplib.h` sha256 e319edbd...), unmodified, in `src/HTTP/`; `external/httplib/` and its include paths removed; the unused local `Server::connections_count()` patch goes with the old copy; macOS links CFNetwork, CoreFoundation and Security | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 2 | Swap daemon server: 1 MiB request body limit (`RpcServer::MAX_REQUEST_BYTES`); one listener per port (`SO_EXCLUSIVEADDRUSE` on Windows, `SO_REUSEADDR` elsewhere); `test_rpc_server_http` over a real socket | Claude Sonnet 5.6 | 2026-12-29 | DONE |
 
 | Gate | Result | Sign-off |
 |---|---|---|

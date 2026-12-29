@@ -15,6 +15,7 @@
 #pragma once
 
 #include <string>
+#include <cstddef>
 #include <cstdint>
 #include <thread>
 #include <atomic>
@@ -49,6 +50,8 @@ struct SwapParams;
 class RpcServer {
   friend struct RpcServerTestAccess;
 public:
+  static constexpr size_t MAX_REQUEST_BYTES = 1024 * 1024;
+
   // Every JSON-RPC POST requires X-Swap-Token: <token> or Bearer <token>.
   RpcServer(SwapDaemon& daemon, Logging::ILogger& logger,
             const std::string& controlToken);

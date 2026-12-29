@@ -88,7 +88,7 @@ All four gates must pass:
 
 ACTIVE means a dedicated client class; ADAPTER means the generic `EthChainClient`
 registered from an `evm_chains` config entry. Both are executable. Every EVM pair settles
-in its chain's native coin: `HashedTimelock.lock()` is `payable` and takes no token, so
+in its chain's native coin: `PointTimelock.lock()` is `payable` and takes no token, so
 Rootstock settles in RBTC and Gnosis in xDAI.
 
 ## Configuring an EVM pair

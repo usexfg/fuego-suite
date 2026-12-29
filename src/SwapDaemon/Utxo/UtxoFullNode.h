@@ -33,6 +33,11 @@ using UtxoRpcCall = std::function<bool(const std::string& method,
                                        Common::JsonValue& result,
                                        std::string& error)>;
 
+// The message of a node's JSON-RPC error. A sendtoaddress error that can only
+// mean the wallet created no transaction is marked, for walletRefusedPayment.
+std::string utxoRpcError(const std::string& method, const Common::JsonValue& rpcError);
+bool walletRefusedPayment(const std::string& error);
+
 enum class UtxoNetwork { MAINNET, TESTNET, SIGNET, REGTEST };
 
 // How an unconfirmed spend gets a higher fee under the chain's default node policy.

@@ -350,6 +350,24 @@ bool findWalletOutputIndex(const UtxoRpcCall& rpc, const std::string& txid,
   return false;
 }
 
+static const std::string WALLET_REFUSED = "wallet refused: ";
+
+std::string utxoRpcError(const std::string& method, const Common::JsonValue& rpcError) {
+  const std::string message = rpcError.contains("message") && rpcError("message").isString()
+                                  ? rpcError("message").getString()
+                                  : "RPC error";
+  if (method != "sendtoaddress" || !rpcError.contains("code") || !rpcError("code").isInteger()) return message;
+  // Bad amount or address, not enough funds, bad parameter, locked wallet. Any
+  // other code, "transaction commit failed" among them, may leave a payment.
+  const int64_t code = rpcError("code").getInteger();
+  const bool refused = code == -3 || code == -5 || code == -6 || code == -8 || code == -13;
+  return refused ? WALLET_REFUSED + message : message;
+}
+
+bool walletRefusedPayment(const std::string& error) {
+  return error.compare(0, WALLET_REFUSED.size(), WALLET_REFUSED) == 0;
+}
+
 bool walletTransactionPays(const UtxoRpcCall& rpc, const std::string& txid,
                            const std::vector<uint8_t>& scriptPubKey, uint64_t value) {
   std::vector<UtxoTxOutput> outputs;

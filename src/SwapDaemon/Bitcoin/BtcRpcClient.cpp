@@ -12,6 +12,7 @@
 // You should have received a copy of the GNU General Public License
 // along with Fuego. If not, see <https://www.gnu.org/licenses/>.
 
+#include "../Utxo/UtxoFullNode.h"
 #include "BtcRpcClient.h"
 #include "BtcHtlcScript.h"
 #include "Crypto/Secp256k1Signer.h"
@@ -530,9 +531,7 @@ bool BtcRpcClient::callJson(const std::string& method, const std::string& params
     const Common::JsonValue reply = Common::JsonValue::fromString(rpcCall(method, params));
     if (reply.isObject() && reply.contains("error") && reply("error").isObject()) {
       const Common::JsonValue& rpcError = reply("error");
-      error = rpcError.contains("message") && rpcError("message").isString()
-                  ? rpcError("message").getString()
-                  : "RPC error";
+      error = utxoRpcError(method, rpcError);
       return false;
     }
     if (!reply.isObject() || !reply.contains("result")) {

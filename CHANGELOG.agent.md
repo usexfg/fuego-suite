@@ -9571,3 +9571,4 @@ Start date: 2026-12-24
 | 6 | A funding refusal that counts other saved sales names them; the check itself is unchanged and stays on the careful side | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 7 | An EVM claim with no saved slot and no id was never sent: the intent is withdrawn and the claim is judged as a first one | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 8 | BTC and LTC: a replaced, conflicted or abandoned wallet payment is never taken for the lock (walletSendWasReplaced); a confirmed one is preferred; record-lock refuses a dead one and names the live one | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 9 | BTC and LTC: a payment the wallet itself refused (bad amount or address, funds, parameter, locked) is nothing sent, so the intent is cleared and the lock tried again; any other or missing answer keeps it | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

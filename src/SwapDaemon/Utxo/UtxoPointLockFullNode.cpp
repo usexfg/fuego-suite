@@ -52,7 +52,8 @@ ChainClientResult UtxoHtlcFullNode::lockPoint(const SwapParams& params) {
     Common::JsonValue result;
     if (address.empty() ||
         !m_rpc("sendtoaddress", "[" + quoted(address) + "," + formatCoinAmount(amount) + "]", result, error))
-      return ChainClientResult::fail(failurePrefix() + "sendtoaddress failed: " + error);
+      return walletRefusedPayment(error) ? ChainClientResult::notSent(failurePrefix() + error)
+                                         : ChainClientResult::fail(failurePrefix() + "sendtoaddress failed: " + error);
     if (!result.isString() || !isTxidHex(result.getString()))
       return ChainClientResult::fail(failurePrefix() + "sendtoaddress returned no txid");
     txid = result.getString();

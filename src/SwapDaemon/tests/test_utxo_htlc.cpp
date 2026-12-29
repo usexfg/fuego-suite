@@ -361,6 +361,7 @@ struct FakeNode {
   bool privateKeys = true;
   std::string walletTxJson;
   std::string walletListJson = "[]";
+  int sendErrorCode = 0;
   std::vector<std::string> calls;
 
   static std::string blockHash(uint64_t height, char fork) {
@@ -416,6 +417,10 @@ struct FakeNode {
           return false;
         }
         json = std::string("{\"private_keys_enabled\":") + (privateKeys ? "true" : "false") + "}";
+      } else if (method == "sendtoaddress") {
+        error = utxoRpcError(method, Common::JsonValue::fromString("{\"code\":" + std::to_string(sendErrorCode) +
+                                                                   ",\"message\":\"m\"}"));
+        return false;
       } else if (method == "listtransactions") {
         json = walletListJson;
       } else if (method == "gettransaction") {
@@ -571,8 +576,10 @@ static void testPointLockIsTakenUpFromTheWalletsPayment() {
     Common::JsonValue result;
     std::string error;
     const bool ok = node.rpc()(call("method").getString(), call("params").toString(), result, error);
-    response.set_content(ok ? "{\"result\":" + result.toString() + "}"
-                            : "{\"error\":{\"message\":\"" + error + "\"}}", "application/json");
+    std::string body = ok ? "{\"result\":" + result.toString() + "}" : "{\"error\":{\"message\":\"" + error + "\"}}";
+    if (call("method").getString() == "sendtoaddress")
+      body = "{\"error\":{\"code\":" + std::to_string(node.sendErrorCode) + ",\"message\":\"m\"}}";
+    response.set_content(body, "application/json");
   });
   const int port = server.bind_to_any_port("127.0.0.1");
   std::thread serving([&server] { server.listen_after_bind(); });
@@ -643,6 +650,15 @@ static void testPointLockIsTakenUpFromTheWalletsPayment() {
     node.walletTxJson = "{\"hex\":\"" + payment + "\",\"confirmations\":-1}";
     check(!client.matchOwnLock(params).success, "and a conflicted one");
     node.walletTxJson = "{\"hex\":\"" + payment + "\"}";
+
+    // Only the wallet's own refusal clears the intent.
+    node.walletListJson = "[]";
+    for (const int code : {-6, -13, -4, 0}) {
+      node.sendErrorCode = code;
+      const ChainClientResult sent = client.lock(params);
+      check(!sent.success && sent.nothingSent == (code == -6 || code == -13),
+            ("sendtoaddress error " + std::to_string(code)).c_str());
+    }
 
     SwapParams other = params;
     other.ctrAmount = LOCK_VALUE + 1;

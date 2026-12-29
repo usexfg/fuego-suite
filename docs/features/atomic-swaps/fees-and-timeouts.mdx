@@ -53,7 +53,8 @@ On EVM chains:
 
 - The buyer's lock can be claimed only before the deadline and refunded only from it, by the time in the block.
 - The seller claims only a lock that is open both at the node's `finalized` block and at `latest`, with at least 2 hours left. A claim counts as final once the `finalized` block has it.
-- The daemon believes the node's latest block time only while it is within 10 minutes of the computer's clock. Otherwise it starts, locks and claims nothing. A refund goes by the block time alone.
+- The daemon believes the node's latest block time only while it is within 10 minutes of the computer's clock. Otherwise it starts, locks and claims nothing. A refund, and a claim whose secret is already public, go by the block time alone.
+- A computer and its own node that were both suspended can agree with each other while both are behind. Let both catch up before running swaps.
 - A node with no `finalized` block, or one over an hour old, takes no new swaps. An open lock can still be refunded.
 
 ## Limits

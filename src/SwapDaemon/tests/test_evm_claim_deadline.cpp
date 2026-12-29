@@ -494,6 +494,22 @@ static void testQueuedTransactions() {
         "no other transaction of this account goes out between the check and the claim");
 }
 
+static void testAPublicSecretGoesByTheChainsClock() {
+  ScriptedEvmNode node;
+  auto client = clientFor(node);
+  SwapParams params = lockedSwap();
+  params.claimSecretIsPublic = true;
+  for (const int64_t skew : {-660, 660, -36000}) {
+    openLock(node, clockNow() + 36000);
+    node.set([skew](Chain& chain) { chain.latestTime += skew; });
+    check(client->claim(params).success, "a public t is claimed whatever this computer's clock says");
+  }
+  openLock(node, clockNow() + 36000);
+  node.set([](Chain& chain) { chain.latestTime = chain.latest.deadline; });
+  const ChainClientResult late = client->claim(params);
+  check(!late.success && late.nothingSent, "but not once the block time reaches the deadline");
+}
+
 static void testLostLockAnswer() {
   ScriptedEvmNode node;
   auto alice = clientFor(node);
@@ -580,6 +596,7 @@ int main() {
   testClaimResend();
   testQueuedTransactions();
   testLostLockAnswer();
+  testAPublicSecretGoesByTheChainsClock();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

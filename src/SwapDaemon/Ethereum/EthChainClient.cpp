@@ -248,13 +248,20 @@ ChainClientResult EthChainClient::verifyLock(const SwapParams& params) {
 }
 
 // t is published only for a lock that is final and still open with the whole
-// runway left. Once t is public, any claim that can still land is worth sending.
+// runway left. Once t is public, any claim that can still land is worth sending,
+// and the contract's rule, the block time, alone says which can.
 std::string EthChainClient::claimDeadlineError(const SwapParams& params) {
   const uint64_t runway = params.claimSecretIsPublic ? 1 : claimRunwayTicks(params.pair);
   uint64_t minDeadline = 0;
   std::string error;
-  if (!deadlineFloor(runway, minDeadline, error))
+  if (params.claimSecretIsPublic) {
+    uint64_t blockTime = 0;
+    if (!getRefundClockNow(blockTime))
+      return m_chainName + " claim check: the node did not answer with a latest block time";
+    minDeadline = blockTime + 1;
+  } else if (!deadlineFloor(runway, minDeadline, error)) {
     return m_chainName + " claim check: " + error;
+  }
   if ((!params.claimSecretIsPublic && !lockOpenUntil(params, minDeadline, error, FINALIZED)) ||
       !lockOpenUntil(params, minDeadline, error, LATEST))
     return m_chainName + " claim check: the lock is not open with a deadline beyond the " +

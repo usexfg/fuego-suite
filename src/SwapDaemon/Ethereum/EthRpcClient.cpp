@@ -41,6 +41,8 @@ namespace XfgSwap {
 // Refuses an absurd gas estimate for a registry call. The calls use under 150k
 // on Ethereum; rollups add their L1 data cost to the estimate.
 static constexpr uint64_t CALL_GAS_CEILING = 5000000;
+// PointTimelock.claim needs about 127,000; a low estimate must not leave it short.
+static constexpr uint64_t CLAIM_GAS_FLOOR = 150000;
 
 static uint64_t hexToUint64(const std::string& hex) {
   std::string s = hex;
@@ -879,7 +881,8 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                 std::string* slot,
                                 const SlotSaver& save,
                                 bool* mayBeSent,
-                                uint64_t* waiting) {
+                                uint64_t* waiting,
+                                uint64_t gasFloor) {
   std::lock_guard<std::mutex> guard(m_sendMutex);
   bool unused = false;
   bool& sentToNode = mayBeSent ? *mayBeSent : unused;
@@ -903,13 +906,6 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
   }
 
   if (waiting && (!getWaitingTransactions(*waiting) || *waiting > 0)) return false;
-
-  // The buffered estimate is the transaction's gas limit; `gasCeiling` bounds
-  // what a misreporting RPC can make the signer commit to.
-  uint64_t gasLimit = 0;
-  const std::string toHexValue = to.empty() ? std::string() : bytesToHex(to);
-  if (!estimateGas(toHexValue, bytesToHex(data), valueWei, gasLimit) ||
-      gasLimit > gasCeiling) return false;
 
   SentSlot sent;
   bool replacing = false;
@@ -940,15 +936,24 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
     sent = SentSlot();
   }
 
-  // Balance includes both the native lock value and the maximum transaction
-  // fee. No transaction signature or broadcast is produced on an RPC failure,
-  // insufficient balance, or uint256 addition overflow.
+  // Everything that can still keep the calldata at home is checked before
+  // eth_estimateGas hands it to the node: a claim's calldata is t.
+  const uint64_t leastGas = std::max<uint64_t>(gasFloor, 1);
   AtomicAmount balanceWei = 0;
   if (!getBalance(m_signerAddress, balanceWei) ||
-      !transactionFundingSufficient(balanceWei, valueWei, gasLimit,
-                                    gasPriceWei, gasLimit)) return false;
+      !transactionFundingSufficient(balanceWei, valueWei, leastGas, gasPriceWei, leastGas)) return false;
 
-  // Fetch nonce only after funding preflight, then sign and broadcast.
+  // The buffered estimate, no lower than `gasFloor`, is the transaction's gas
+  // limit; `gasCeiling` bounds what a misreporting RPC can make the signer
+  // commit to.
+  uint64_t gasLimit = 0;
+  const std::string toHexValue = to.empty() ? std::string() : bytesToHex(to);
+  if (!estimateGas(toHexValue, bytesToHex(data), valueWei, gasLimit)) return false;
+  gasLimit = std::max(gasLimit, gasFloor);
+  if (gasLimit > gasCeiling ||
+      !transactionFundingSufficient(balanceWei, valueWei, gasLimit, gasPriceWei, gasLimit)) return false;
+
+  // Fetch the nonce after the funding checks, then sign and broadcast.
   uint64_t nonce = sent.nonce;
   if (!replacing && !getNonce(m_signerAddress, nonce)) return false;
 
@@ -1079,7 +1084,7 @@ bool EthRpcClient::sendClaim(const std::string& registry, const std::string& con
   std::copy(secretBytes.begin(), secretBytes.end(), reinterpret_cast<uint8_t*>(&secret));
   const std::string calldata = EthAbi::encodeClaim(contractIdHex, secret);
   return signAndSend(hexToBytes(registry), hexToBytes(calldata.substr(2)), /*valueWei=*/0, CALL_GAS_CEILING,
-                     claimTxHash, slot, save, mayBeSent, waiting);
+                     claimTxHash, slot, save, mayBeSent, waiting, CLAIM_GAS_FLOOR);
 }
 
 // PointTimelock.claim(bytes32,bytes32) takes the canonical big-endian scalar t.

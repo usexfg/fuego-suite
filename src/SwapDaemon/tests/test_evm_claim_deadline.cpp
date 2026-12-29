@@ -80,6 +80,8 @@ struct Chain {
   uint64_t sentNonce = 0;
   uint64_t sentFee = 0;
   uint64_t tip = 1000000000;
+  uint64_t balance = 1000000000000000000ULL;
+  unsigned estimates = 0;
   unsigned slowEstimates = 0;          // this many estimates take half a second
   std::vector<std::string> sentRaw;    // accepted or not, in order
   LockView latest;
@@ -100,6 +102,7 @@ public:
         guard.lock();
       }
       std::string error = "no answer";
+      if (method == "eth_estimateGas") ++chain.estimates;
       if (method == "eth_sendRawTransaction") {
         ++chain.sends;
         const std::string raw = call("params")[0].getString();
@@ -195,7 +198,7 @@ private:
     }
     if (method == "eth_maxPriorityFeePerGas") return quantity(chain.tip);
     if (method == "eth_estimateGas") return chain.estimateFails ? std::string() : quantity(chain.estimate);
-    if (method == "eth_getBalance") return quantity(1000000000000000000ULL);
+    if (method == "eth_getBalance") return quantity(chain.balance);
     if (method == "eth_getTransactionCount")
       return quantity(params[1].getString() == "latest" ? chain.latestNonce : chain.pendingNonce);
     if (method == "eth_getTransactionByHash") return chain.inPool ? "{}" : "null";
@@ -531,12 +534,32 @@ static void testLostLockAnswer() {
   check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "a finalized lock is never absent");
 }
 
+// eth_estimateGas hands t to the node, so it comes after every check that can
+// still keep the claim at home.
+static void testAnUnfundedClaimKeepsItsSecret() {
+  ScriptedEvmNode node;
+  auto client = clientFor(node);
+  const SwapParams params = lockedSwap();
+  openLock(node, clockNow() + 4 * 3600);
+  node.set([](Chain& chain) { chain.balance = 0; });
+  ChainClientResult result = client->claim(params);
+  check(!result.success && result.nothingSent && node.seen().estimates == 0,
+        "an empty account hands the node no calldata");
+  node.set([](Chain& chain) { chain.balance = 150000 * 1000000000ULL; });
+  result = client->claim(params);
+  check(!result.success && node.seen().estimates == 0, "nor one short of the gas floor at the highest fee");
+}
+
 static void testGas() {
   ScriptedEvmNode node;
   auto client = clientFor(node);
   const SwapParams params = lockedSwap();
   openLock(node, clockNow() + 4 * 3600);
-  check(client->claim(params).success && node.sentGasLimit() == 100000, "the gas limit is the estimate plus 25%");
+  check(client->claim(params).success && node.sentGasLimit() == 150000, "a claim is never sent with less than 150,000 gas");
+  node.set([](Chain& chain) { chain.estimate = 1; });
+  check(client->claim(params).success && node.sentGasLimit() == 150000, "whatever the node estimates");
+  node.set([](Chain& chain) { chain.estimate = 160000; });
+  check(client->claim(params).success && node.sentGasLimit() == 200000, "the gas limit is the estimate plus 25%");
   node.set([](Chain& chain) { chain.estimate = 2400000; });
   check(client->claim(params).success && node.sentGasLimit() == 3000000, "a rollup estimate is accepted");
   node.set([](Chain& chain) { chain.estimate = 4000000; });
@@ -549,6 +572,7 @@ static void testGas() {
 
 int main() {
   testGas();
+  testAnUnfundedClaimKeepsItsSecret();
   testClaimRunway();
   testFinality();
   testClockTrust();

@@ -247,7 +247,8 @@ private:
                    std::string* slot = nullptr,
                    const SlotSaver& save = SlotSaver(),
                    bool* mayBeSent = nullptr,
-                   uint64_t* waiting = nullptr);
+                   uint64_t* waiting = nullptr,
+                   uint64_t gasFloor = 0);
 
   struct SentSlot {
     uint64_t nonce = 0;

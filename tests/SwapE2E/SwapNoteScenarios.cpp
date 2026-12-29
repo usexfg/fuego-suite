@@ -4619,3 +4619,39 @@ TEST_F(SwapNoteScenario, OfTwoSalesStartedAtOnceTheSecondSeesTheFirst) {
   EXPECT_EQ(1, started.load());
   EXPECT_EQ(1u, SwapDaemonTestAccess::db(*bob.daemon).listSwaps().size());
 }
+
+// Only an answer that says so means that a split did not leave the wallet.
+TEST_F(SwapNoteScenario, ASplitWithoutAClearAnswerMayHaveBeenSent) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  httplib::Server wallet;
+  std::string reply;
+  std::mutex replyMutex;
+  wallet.Post(".*", [&](const httplib::Request&, httplib::Response& response) {
+    std::lock_guard<std::mutex> lock(replyMutex);
+    response.set_content(reply, "application/json");
+  });
+  const uint16_t port = static_cast<uint16_t>(kFirstPort + 33);
+  ASSERT_TRUE(wallet.bind_to_port("127.0.0.1", port));
+  std::thread serving([&] { wallet.listen_after_bind(); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  bob.daemon->setWalletRpc("127.0.0.1", port, kRpcUser, kRpcPassword);
+  const auto failure = [](int code) {
+    return "{\"jsonrpc\":\"2.0\",\"id\":\"0\",\"error\":{\"code\":" + std::to_string(code) + ",\"message\":\"no\"}}";
+  };
+  const std::pair<std::string, bool> cases[] = {
+      {failure(-6), false}, {failure(-32601), false}, {failure(-4), true}, {"", true}};
+  for (const auto& answer : cases) {
+    {
+      std::lock_guard<std::mutex> lock(replyMutex);
+      reply = answer.first;
+    }
+    std::string txHash, error;
+    uint64_t fee = 0;
+    bool unknown = !answer.second;
+    EXPECT_FALSE(bob.daemon->splitSwapOutputs(kSwapAmount, "", 1000000, txHash, fee, error, &unknown));
+    EXPECT_EQ(answer.second, unknown) << answer.first << " / " << error;
+  }
+  wallet.stop();
+  serving.join();
+}

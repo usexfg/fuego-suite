@@ -86,6 +86,7 @@ private:
 
   // Build a JSON-RPC error response.
   static constexpr int FUNDING_NOT_READY = -32010;
+  static constexpr int SPLIT_OUTCOME_UNKNOWN = -32011;
   static std::string rpcError(int code, const std::string& message, int id = 0);
   std::string fundingError(const SwapDaemon::SwapFundingState& funding);
   static std::string rpcSuccess(const std::string& result, int id = 0);

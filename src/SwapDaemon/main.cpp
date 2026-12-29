@@ -440,8 +440,12 @@ void offerOutputSplit(XfgSwap::SwapDaemon& daemon, const XfgSwap::SwapDaemon::Sw
   std::string txHash;
   std::string error;
   uint64_t fee = 0;
-  if (!daemon.splitSwapOutputs(funding.xfgAmount, funding.swapId, funding.report.splitFee, txHash, fee, error)) {
-    std::cerr << "Split failed: " << error << std::endl;
+  bool unknown = false;
+  if (!daemon.splitSwapOutputs(funding.xfgAmount, funding.swapId, funding.report.splitFee, txHash, fee, error,
+                               &unknown)) {
+    std::cerr << (unknown ? "The split may have been sent. Check the wallet before trying again. (" + error + ")"
+                          : "Split failed: " + error)
+              << std::endl;
     return;
   }
   std::cout << "split_tx_hash=" << txHash << std::endl;

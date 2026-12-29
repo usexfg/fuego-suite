@@ -14,6 +14,13 @@ import (
 // The daemon's code for a sale whose wallet cannot fund both transactions.
 const swapFundingNotReady = -32010
 
+// The daemon's code for a split whose answer never came.
+const swapSplitOutcomeUnknown = -32011
+
+type splitOutcomeUnknown struct{ cause error }
+
+func (e splitOutcomeUnknown) Error() string { return e.cause.Error() }
+
 // Blocks until the split's outputs can be spent: the block that takes it and three more.
 const splitConfirmationBlocks = 4
 
@@ -58,6 +65,9 @@ func (c *SwapDaemonClient) SplitSwapOutputs(ctx context.Context, funding swapFun
 	if err := c.verifyContext(ctx); err != nil {
 		return "", err
 	}
+	if err := c.requireControlToken(); err != nil {
+		return "", err
+	}
 	var response struct {
 		TxHash string `json:"tx_hash"`
 	}
@@ -70,6 +80,10 @@ func (c *SwapDaemonClient) SplitSwapOutputs(ctx context.Context, funding swapFun
 		params["swap_id"] = funding.SwapID
 	}
 	err := c.call(ctx, "split_swap_outputs", params, &response, true)
+	var refused *swapRPCError
+	if err != nil && (!errors.As(err, &refused) || refused.Code == swapSplitOutcomeUnknown) {
+		err = splitOutcomeUnknown{err}
+	}
 	return response.TxHash, err
 }
 
@@ -135,6 +149,10 @@ func (m model) handleSwapSplit(msg swapSplitMsg) (tea.Model, tea.Cmd) {
 		"Start the swap again when it has confirmed. No swap was started."}
 	if msg.err != nil {
 		lines = []string{"Split failed.", msg.err.Error()}
+		var unknown splitOutcomeUnknown
+		if errors.As(msg.err, &unknown) {
+			lines = []string{"The split may have been sent.", "Check the wallet before trying again.", msg.err.Error()}
+		}
 	}
 	// Do not pull the user out of something else they have since opened.
 	if m.currentView != viewMenu && m.currentView != viewCrossSwapNotice {

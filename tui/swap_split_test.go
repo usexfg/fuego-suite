@@ -120,3 +120,32 @@ func TestASplitNamesTheSavedSale(t *testing.T) {
 		}
 	}
 }
+
+func TestASplitWithoutAnAnswerIsNotReportedAsFailed(t *testing.T) {
+	for reply, unknown := range map[string]bool{
+		`{"id":1,"error":{"code":-32000,"message":"the split fee is above max_fee"}}`: false,
+		`{"id":1,"error":{"code":-32011,"message":"the wallet did not answer"}}`:      true,
+		``: true,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&request)
+			if request.Method == "status" {
+				_, _ = w.Write([]byte(`{"id":1,"result":{"network":"mainnet","profile":"mainnet"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(reply))
+		}))
+		client := NewSwapDaemonClient(18902, strings.Repeat("a", 64), "mainnet")
+		client.rpcURL = server.URL
+		message := splitSwapOutputsCmd(client, swapFundingData{XFGAmount: 1, SplitFee: 1})().(swapSplitMsg)
+		server.Close()
+		shown, _ := model{}.handleSwapSplit(message)
+		screen := shown.(model).View()
+		if strings.Contains(screen, "may have been sent") != unknown || strings.Contains(screen, "Split failed") == unknown {
+			t.Fatalf("reply %q: %s", reply, screen)
+		}
+	}
+}

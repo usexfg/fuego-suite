@@ -27,6 +27,7 @@
 | 17 | `ready` respects the transaction size limit (one shared function for the inputs that fit at the sender's ring size); a wallet in too many small pieces is `fragmented` and is told to combine first; input selection keeps within the limit when it can | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 18 | One lock from a sale's funding check to its save, so of two sales started at once the second sees the first | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 | 19 | A wallet RPC answer behind a password was cut off when its body arrived after its headers (found by the test for row 20; older than this work): it is now read to its full length | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
+| 20 | A split whose answer never came says it may have been sent (command line, terminal app, RPC code -32011) instead of that it failed | Claude Sonnet 5.6 (Thread OF) | 2026-12-29 | DONE |
 
 | Gate | Result |
 |------|--------|

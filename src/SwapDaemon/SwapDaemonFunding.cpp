@@ -148,13 +148,18 @@ void SwapDaemon::reportFundingStall(const SwapParams& params) {
 }
 
 bool SwapDaemon::splitSwapOutputs(uint64_t xfgAmount, const std::string& swapId, uint64_t maxFee,
-                                  std::string& txHash, uint64_t& fee, std::string& error) {
+                                  std::string& txHash, uint64_t& fee, std::string& error, bool* mayHaveBeenSent) {
+  if (mayHaveBeenSent) *mayHaveBeenSent = false;
   SwapFundingTotals totals;
   if (!swapFundingTotals(xfgAmount, swapId, totals)) {
     error = "the swap amount cannot be split into notes";
     return false;
   }
-  if (!m_rpc.splitForSwap(totals.escrow, totals.fee, maxFee, txHash, fee, error)) return false;
+  bool open = false;
+  if (!m_rpc.splitForSwap(totals.escrow, totals.fee, maxFee, txHash, fee, error, open)) {
+    if (mayHaveBeenSent) *mayHaveBeenSent = open;
+    return false;
+  }
   {
     std::lock_guard<std::mutex> lock(m_readinessMutex);
     m_offerFunding.clear();

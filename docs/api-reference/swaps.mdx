@@ -46,7 +46,7 @@ After the user has approved it, and only then:
 {"method": "split_swap_outputs", "params": {"xfg_amount": "15000000", "max_fee": "30000", "approved": true}}
 ```
 
-The result is `{"tx_hash": "...", "fee": 30000}`. It starts no swap. Add `swap_id` when the split is for a sale already saved (the refusal of an `accept` carries it), so that the sale is not counted twice.
+The result is `{"tx_hash": "...", "fee": 30000}`. It starts no swap. Error `-32011` means the wallet gave no clear answer: the split may have been sent, so check the wallet before trying again. Add `swap_id` when the split is for a sale already saved (the refusal of an `accept` carries it), so that the sale is not counted twice.
 
 The daemon uses three wallet RPC methods for this:
 

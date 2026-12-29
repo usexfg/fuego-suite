@@ -481,7 +481,8 @@ bool FuegoRpcClient::swapFundingCheck(uint64_t escrowTotal, uint64_t feeTotal, C
 }
 
 bool FuegoRpcClient::splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint64_t maxFee, std::string& txHash,
-                                  uint64_t& fee, std::string& error) {
+                                  uint64_t& fee, std::string& error, bool& mayHaveBeenSent) {
+  mayHaveBeenSent = true;
   try {
     const std::string params = "{\"escrow_total\":" + std::to_string(escrowTotal) +
                                ",\"fee_total\":" + std::to_string(feeTotal) +
@@ -491,12 +492,14 @@ bool FuegoRpcClient::splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint6
     if (!walletResultObject(response, res) || !res.contains("tx_hash")) {
       const Common::JsonValue json = Common::JsonValue::fromString(response);
       const bool failed = json.isObject() && json.contains("error") && json("error").isObject();
-      if (failed && json("error").contains("code") && json("error")("code").getInteger() == -32601) {
+      const bool noMethod = failed && json("error").contains("code") && json("error")("code").getInteger() == -32601;
+      mayHaveBeenSent = !noMethod && !walletSentNothing(response);
+      if (noMethod) {
         error = "the wallet RPC has no split_for_swap; update the wallet. Nothing was sent";
       } else {
         error = failed && json("error").contains("message")
                     ? json("error")("message").getString()
-                    : "the wallet did not confirm the split; check its history before trying again";
+                    : "the wallet did not confirm the split";
       }
       return false;
     }

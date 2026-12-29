@@ -80,10 +80,10 @@ void addRepeatedVotes(FuegoCostIndex& index, uint32_t count,
   addRepeatedVotes(index, count, ALL, prices);
 }
 
-// Seven epochs toward a price up to double or half the baseline, so that the
+// Fourteen epochs toward a price up to double or half the baseline, so that the
 // caller's next epoch lands on it. Epoch 0 leaves the quarter's freshness alone.
 void approach(FuegoCostIndex& index, uint8_t mask, const Basket& prices) {
-  for (int epoch = 0; epoch < 7; ++epoch) {
+  for (int epoch = 0; epoch < 14; ++epoch) {
     addRepeatedVotes(index, 4, mask, prices);
     index.closeEpoch(0, BLOCK_MAJOR_VERSION_11, 10);
   }
@@ -601,7 +601,7 @@ TEST(FuegoCostIndexTest, AnAbsurdEpochIsOneStepAndTheNextHonestOneUndoesIt) {
 TEST(FuegoCostIndexTest, OneAbsurdEpochHasABoundedEffectOnTheIndex) {
   using boost::multiprecision::cpp_rational;
   const struct { uint8_t mask; cpp_rational most; } cases[] = {
-      {bits({BEEF}), cpp_rational(1, 2)}, {bits({POWER}), 3}, {ALL, 10}};
+      {bits({BEEF}), cpp_rational(1, 4)}, {bits({POWER}), cpp_rational(3, 2)}, {ALL, 5}};
   for (const auto& c : cases) {
     FuegoCostIndex index;
     const cpp_rational rise =
@@ -611,9 +611,9 @@ TEST(FuegoCostIndexTest, OneAbsurdEpochHasABoundedEffectOnTheIndex) {
   }
 }
 
-TEST(FuegoCostIndexTest, ATrueDoublingIsReachedInEightEpochsAndStays) {
+TEST(FuegoCostIndexTest, ATrueDoublingIsReachedInFifteenEpochsAndStays) {
   FuegoCostIndex index;
-  for (int epoch = 1; epoch < 8; ++epoch) {
+  for (int epoch = 1; epoch < 15; ++epoch) {
     const Basket accepted = acceptedAfterVote(index, ALL, doubledPrices());
     for (size_t i = 0; i < accepted.size(); ++i)
       EXPECT_LT(accepted[i], doubledPrices()[i]) << epoch << " " << i;
@@ -720,7 +720,7 @@ TEST(FuegoCostIndexQuarterTest, OneFalseEpochMovesTheTargetByUnderOnePercent) {
       voteAndClose(index, epoch, epoch == falseEpoch ? allAt(UINT32_MAX) : baselinePrices(),
                    BLOCK_MAJOR_VERSION_12);
     }
-    EXPECT_EQ(159u, index.hearthstoneCents()) << falseEpoch;
+    EXPECT_EQ(158u, index.hearthstoneCents()) << falseEpoch;
   }
 }
 

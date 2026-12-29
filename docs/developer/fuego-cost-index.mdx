@@ -101,12 +101,12 @@ A price more than 20 times above or below the starting price is refused. This ca
 
 - Votes count from the first v11 block; a vote in an earlier block is ignored.
 - Per epoch (900 blocks mainnet, 10 testnet), each item gets a trimmed median (25% tail trimmed) if at least 351 of the 900 blocks priced it (39%). Otherwise it keeps its accepted price. Every item stays in the index at full weight.
-- That median is what the item moves toward: its accepted price changes by at most 10% per epoch (at least one unit). A majority of voters that keeps voting false prices can still move prices 10% every epoch; the limit slows that, it does not stop it.
+- That median is what the item moves toward: its accepted price changes by at most 5% per epoch (at least one unit). A majority of voters that keeps voting false prices can still move prices 5% every epoch; the limit slows that, it does not stop it.
 - An item is fresh for the quarter if it reached that quorum in at least one of the last 18 epochs.
 - From v12, every 18 epochs, the index re-bases the hearthstone only if power or gas is fresh and at least one of milk, bread, eggs, rice or beef is fresh. The move per quarter is capped at 5.04%. Under v11 the hearthstone stays at 158¢.
 - DIGM rewards to blocks that carry an FCI vote are reserved for v12; v11 pays none.
 - The index is stored in whole points (100 = par), rounded to nearest.
-- The target uses the quarter's average, not its last epoch: every epoch from v11 adds its accepted prices, whether or not an item was voted in it, and the average is over the epochs counted (the first quarter may be short). One false epoch, followed by honest votes that reach quorum, therefore moves the target by about 1¢. If no honest quorum follows, the false prices stay accepted and count in every later epoch of the quarter.
+- The target uses the quarter's average, not its last epoch: every epoch from v11 adds its accepted prices, whether or not an item was voted in it, and the average is over the epochs counted (the first quarter may be short). One false epoch, followed by honest votes that reach quorum, therefore moves the target by less than 1¢. If no honest quorum follows, the false prices stay accepted and count in every later epoch of the quarter.
 - False prices voted across the end of a quarter count in both quarters. The 5.04% cap holds for each.
 - Because it is an average, the target reflects prices from about six weeks before the re-base, half of an 18-epoch quarter, and then holds for the next quarter.
 - The hearthstone is anchored to the Day-0 basket, not compounded: the target is `158¢ × average basket value ÷ 100`, computed exactly and rounded to nearest once. Ties round up.

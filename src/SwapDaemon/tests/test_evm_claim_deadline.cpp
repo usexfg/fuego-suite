@@ -32,6 +32,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace XfgSwap;
 using ScriptedEvm::addressWord;
@@ -77,6 +78,8 @@ struct Chain {
   uint64_t sentNonce = 0;
   uint64_t sentFee = 0;
   uint64_t tip = 1000000000;
+  unsigned slowEstimates = 0;          // this many estimates take half a second
+  std::vector<std::string> sentRaw;    // accepted or not, in order
   LockView latest;
   LockView finalized;
 };
@@ -86,12 +89,19 @@ public:
   ScriptedEvmNode() {
     m_server.Post("/", [this](const httplib::Request& request, httplib::Response& response) {
       const Common::JsonValue call = Common::JsonValue::fromString(request.body);
-      std::lock_guard<std::mutex> guard(m_mutex);
+      std::unique_lock<std::mutex> guard(m_mutex);
       const std::string method = call("method").getString();
+      if (method == "eth_estimateGas" && chain.slowEstimates > 0) {
+        --chain.slowEstimates;
+        guard.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        guard.lock();
+      }
       std::string error = "no answer";
       if (method == "eth_sendRawTransaction") {
         ++chain.sends;
         const std::string raw = call("params")[0].getString();
+        chain.sentRaw.push_back(raw);
         chain.sentNonce = fieldOf(raw, 1);
         chain.sentFee = fieldOf(raw, 3);
         chain.sentGasLimit = fieldOf(raw, 4);
@@ -454,6 +464,31 @@ static void testClaimResend() {
   check(!client->bumpClaim(params).success && node.sends() == sent, "nothing is sent past the deadline");
 }
 
+static void testQueuedTransactions() {
+  ScriptedEvmNode node;
+  auto client = clientFor(node);
+  SwapParams params = lockedSwap();
+  openLock(node, clockNow() + 4 * 3600);
+  node.set([](Chain& chain) { chain.pendingNonce = 9; });
+  const ChainClientResult queued = client->claim(params);
+  check(!queued.success && queued.nothingSent && node.sends() == 0, "a new t is not sent behind waiting transactions");
+  check(queued.error.find("2 older transactions") != std::string::npos, "which are counted: " + queued.error);
+  SwapParams published = params;
+  published.claimSecretIsPublic = true;
+  check(client->claim(published).success && node.sends() == 1, "a public t is sent all the same");
+
+  openLock(node, clockNow() + 4 * 3600);
+  node.set([](Chain& chain) { chain.slowEstimates = 1; });
+  std::thread claiming([&] { client->claim(params); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  SwapParams other = params;
+  client->refund(other);
+  claiming.join();
+  const Chain seen = node.seen();
+  check(seen.sentRaw.size() == 2 && seen.sentRaw[0].find("5a5a5a5a5a5a5a5a") != std::string::npos,
+        "no other transaction of this account goes out between the check and the claim");
+}
+
 static void testGas() {
   ScriptedEvmNode node;
   auto client = clientFor(node);
@@ -477,6 +512,7 @@ int main() {
   testClockTrust();
   testSending();
   testClaimResend();
+  testQueuedTransactions();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

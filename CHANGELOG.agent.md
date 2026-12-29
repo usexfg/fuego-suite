@@ -69,6 +69,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
 | R1 | A claim that vanishes is sent again until the lock's deadline: saved claim slot, EthChainClient::bumpClaim, clock-based retry | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| R2 | A new t is not sent while older transactions of the signer are pending; one signer lock covers check, signing and sending | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 
 ## FCI guardian findings on the beef change
 

@@ -243,8 +243,14 @@ ChainClientResult EthChainClient::claim(const SwapParams& params) {
     if (!late.empty()) return ChainClientResult::notSent(late);
     bool mayBeSent = false;
     std::string slot = params.ctrClaimSlot;
+    uint64_t waiting = 0;
     const bool sent = m_rpc->claimPoint(m_address, params.ctrLockTxId, secretBeHex(params.adaptorSecret), claimTxHash,
-                                        &slot, params.saveClaimSlot, &mayBeSent);
+                                        &slot, params.saveClaimSlot, &mayBeSent,
+                                        params.claimSecretIsPublic ? nullptr : &waiting);
+    if (waiting > 0)
+      return ChainClientResult::notSent(m_chainName + " claim: " + std::to_string(waiting) + " older transactions of " +
+                                        m_address + " are waiting to be mined; a claim sent now would publish t " +
+                                        "and wait behind them");
     ChainClientResult result = sent        ? ChainClientResult::ok(claimTxHash)
                                : mayBeSent ? ChainClientResult::fail(m_chainName + " claimPoint failed")
                                            : ChainClientResult::notSent(m_chainName + " claimPoint was not sent");

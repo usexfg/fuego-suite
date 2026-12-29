@@ -15,6 +15,7 @@
 #pragma once
 
 #include <functional>
+#include <mutex>
 #include <string>
 #include <cstdint>
 #include <vector>
@@ -185,7 +186,8 @@ public:
                   std::string& claimTxHash,
                   std::string* slot = nullptr,
                   const std::function<bool(const std::string&)>& save = std::function<bool(const std::string&)>(),
-                  bool* mayBeSent = nullptr);
+                  bool* mayBeSent = nullptr,
+                  uint64_t* waiting = nullptr);
 
   using SlotSaver = std::function<bool(const std::string&)>;
 
@@ -207,7 +209,8 @@ public:
 
 private:
   bool sendClaim(const std::string& registry, const std::string& contractIdHex, const std::string& secretHex32,
-                 std::string& claimTxHash, std::string* slot, const SlotSaver& save, bool* mayBeSent);
+                 std::string& claimTxHash, std::string* slot, const SlotSaver& save, bool* mayBeSent,
+                 uint64_t* waiting);
   // Test access for offline transaction-envelope vectors. Production callers
   // use sendTransaction(), which estimates fees and broadcasts the result.
   friend struct EthRpcClientTestAccess;
@@ -225,6 +228,8 @@ private:
   // With a slot, a transaction still pending from an earlier call is replaced
   // at its nonce instead of being queued behind. The new slot is saved before
   // the transaction is sent; if it cannot be saved nothing is sent.
+  // With `waiting`, nothing is sent while earlier transactions of this account
+  // are pending, and their number is stored there.
   bool signAndSend(const std::vector<uint8_t>& to,
                    const std::vector<uint8_t>& data,
                    const AtomicAmount& valueWei,
@@ -232,7 +237,8 @@ private:
                    std::string& txHash,
                    std::string* slot = nullptr,
                    const SlotSaver& save = SlotSaver(),
-                   bool* mayBeSent = nullptr);
+                   bool* mayBeSent = nullptr,
+                   uint64_t* waiting = nullptr);
 
   struct SentSlot {
     uint64_t nonce = 0;
@@ -308,6 +314,8 @@ private:
   std::string              m_signerAddress;
   uint64_t                 m_chainId = 0;
   bool                     m_hasSigner = false;
+  // One transaction of this account is made and sent at a time.
+  std::mutex               m_sendMutex;
 
   // Pre-deployed PointTimelock registry address ("0x..." + 40 hex).
   // Empty => this chain cannot start a swap.

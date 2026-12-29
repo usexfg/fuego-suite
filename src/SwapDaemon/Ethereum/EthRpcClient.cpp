@@ -878,7 +878,9 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                 std::string& txHash,
                                 std::string* slot,
                                 const SlotSaver& save,
-                                bool* mayBeSent) {
+                                bool* mayBeSent,
+                                uint64_t* waiting) {
+  std::lock_guard<std::mutex> guard(m_sendMutex);
   bool unused = false;
   bool& sentToNode = mayBeSent ? *mayBeSent : unused;
   // An earlier transaction in this slot may still be waiting.
@@ -898,6 +900,16 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
     gasPriceWei = maxFeePerGas;
   } else {
     queryGasPrice(gasPriceWei); // use dynamic if available, fallback otherwise
+  }
+
+  if (waiting) {
+    uint64_t mined = 0;
+    uint64_t pending = 0;
+    if (!getTransactionCount(m_signerAddress, "latest", mined) || !getNonce(m_signerAddress, pending)) return false;
+    if (pending > mined) {
+      *waiting = pending - mined;
+      return false;
+    }
   }
 
   // The buffered estimate is the transaction's gas limit; `gasCeiling` bounds
@@ -1048,7 +1060,7 @@ bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, const std::
 
 bool EthRpcClient::sendClaim(const std::string& registry, const std::string& contractIdHex,
                              const std::string& secretHex32, std::string& claimTxHash, std::string* slot,
-                             const SlotSaver& save, bool* mayBeSent) {
+                             const SlotSaver& save, bool* mayBeSent, uint64_t* waiting) {
   if (registry.empty()) return false;
   const std::vector<uint8_t> secretBytes = hexToBytes(secretHex32);
   if (secretBytes.size() != 32) return false;
@@ -1056,15 +1068,15 @@ bool EthRpcClient::sendClaim(const std::string& registry, const std::string& con
   std::copy(secretBytes.begin(), secretBytes.end(), reinterpret_cast<uint8_t*>(&secret));
   const std::string calldata = EthAbi::encodeClaim(contractIdHex, secret);
   return signAndSend(hexToBytes(registry), hexToBytes(calldata.substr(2)), /*valueWei=*/0, CALL_GAS_CEILING,
-                     claimTxHash, slot, save, mayBeSent);
+                     claimTxHash, slot, save, mayBeSent, waiting);
 }
 
 // PointTimelock.claim(bytes32,bytes32) takes the canonical big-endian scalar t.
 bool EthRpcClient::claimPoint(const std::string& /*fromAddress*/, const std::string& contractIdHex,
                               const std::string& secretHex32, std::string& claimTxHash, std::string* slot,
-                              const SlotSaver& save, bool* mayBeSent) {
+                              const SlotSaver& save, bool* mayBeSent, uint64_t* waiting) {
   if (mayBeSent) *mayBeSent = slot && !slot->empty();
-  return sendClaim(m_ptlcRegistry, contractIdHex, secretHex32, claimTxHash, slot, save, mayBeSent);
+  return sendClaim(m_ptlcRegistry, contractIdHex, secretHex32, claimTxHash, slot, save, mayBeSent, waiting);
 }
 
 bool EthRpcClient::refundPoint(const std::string& fromAddress,

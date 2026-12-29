@@ -72,6 +72,7 @@ Consensus changes: seven basket items and new weights; the re-base gate; the bui
 | R2 | A new t is not sent while older transactions of the signer are pending; one signer lock covers check, signing and sending | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | R3 | A lost EVM lock answer keeps the contract id; findLock for EVM; the daemon records a mined lock itself | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | R4 | A record saved with ctrTimeoutBlock is refused in plain words, before other fields, and repeated by checkTimeouts | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| R5 | An attempted claim of unknown outcome counts as public; only the lock's own deadline stops its resend | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 
 ## FCI guardian findings on the beef change
 

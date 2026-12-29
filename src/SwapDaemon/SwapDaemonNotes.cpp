@@ -874,19 +874,16 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
 bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
   SwapParams& params = sm.params();
   SwapParams terms = claimTerms(sm);
-  terms.claimSecretIsPublic = !params.ctrClaimTxId.empty();
+  // Whether the earlier claim arrived is unknown, so t counts as public and only
+  // the counterparty lock's own deadline stops sending it again.
+  terms.claimSecretIsPublic = params.ctrClaimAttempted;
   if (client->hasConfirmedClaim(terms))
     return sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) && m_db.saveSwap(sm);
-  uint32_t height = 0;
-  if (!m_rpc.getHeight(height) || params.noteEscrow.refundHeight <= height ||
-      params.noteEscrow.refundHeight - height <= NOTE_LOCK_MARGIN_BLOCKS)
-    return false;
   const std::string late = client->claimDeadlineError(terms);
   if (!late.empty()) {
     m_logger(ERROR) << "Swap " << params.swapId << ": not claiming again: " << late;
     return false;
   }
-  if (!noteClaimBackedByTheChain(params)) return false;
   const ChainClientResult result = client->claim(terms);
   keepClaimSlot(sm, result);
   if (!result.success || result.txId.empty()) {

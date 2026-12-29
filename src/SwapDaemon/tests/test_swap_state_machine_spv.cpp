@@ -1375,6 +1375,54 @@ static bool test_ring_round1_carries_janus_filler() {
 }
 
 namespace {
+class LostClaimClient : public StalledClaimClient {
+public:
+  std::vector<bool> claimsPublic;
+  std::string deadlineError;
+  std::string claimDeadlineError(const SwapParams& params) override {
+    return params.claimSecretIsPublic ? deadlineError : "inside the claim runway";
+  }
+  ChainClientResult claim(const SwapParams& params) override {
+    claimsPublic.push_back(params.claimSecretIsPublic);
+    return ChainClientResult::ok(std::string(64, 'f'));
+  }
+};
+} // namespace
+
+// The daemon here has no XFG node: neither its height nor its chain may hold
+// back a claim whose t may already be public.
+static bool test_a_claim_of_unknown_outcome_is_sent_again_as_public() {
+  std::cout << "  test_a_claim_of_unknown_outcome_is_sent_again_as_public... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-lost-claim-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  SwapStateMachine sm = bobAwaitingClaim("lost-claim", false);
+  sm.params().pair = SwapPair::ETH;
+  sm.params().escrowFormat = EscrowFormat::NOTE_SPLIT;
+  sm.params().ctrClaimAttempted = true;
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    auto owned = std::make_unique<LostClaimClient>();
+    LostClaimClient* client = owned.get();
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::ETH, std::move(owned));
+    daemon.database().setEncryptionKey("lost-claim-test-key");
+    daemon.database().saveSwap(sm);
+    SwapStateMachine loaded;
+    daemon.database().loadSwap("lost-claim", loaded);
+    SwapDaemonTestAccess::handleCtrLocked(daemon, loaded);
+    ok = client->claimsPublic == std::vector<bool>{true};
+    daemon.database().loadSwap("lost-claim", loaded);
+    ok = ok && loaded.params().ctrClaimTxId == std::string(64, 'f');
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
+namespace {
 class CapturingLogger : public Logging::ILogger {
 public:
   std::string text;
@@ -1441,7 +1489,7 @@ static bool test_a_record_of_an_older_version_is_named_and_listed() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 32;
+  int pass = 0, total = 33;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1474,6 +1522,7 @@ int main() {
   if (test_pre_fix_ring_rounds_are_discarded()) ++pass;
   if (test_ring_round1_carries_janus_filler()) ++pass;
   if (test_a_record_of_an_older_version_is_named_and_listed()) ++pass;
+  if (test_a_claim_of_unknown_outcome_is_sent_again_as_public()) ++pass;
 
   std::cout << "\n=== " << pass << "/" << total << " tests passed ===\n";
   return (pass == total) ? 0 : 1;

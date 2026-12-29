@@ -9573,3 +9573,4 @@ Start date: 2026-12-24
 | 8 | BTC and LTC: a replaced, conflicted or abandoned wallet payment is never taken for the lock (walletSendWasReplaced); a confirmed one is preferred; record-lock refuses a dead one and names the live one | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 9 | BTC and LTC: a payment the wallet itself refused (bad amount or address, funds, parameter, locked) is nothing sent, so the intent is cleared and the lock tried again; any other or missing answer keeps it | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 10 | The unrecorded-lock message is said at first, on a change and hourly | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 11 | test_swap_lock is listed with the test daemons only where it is built; configure failed on Windows (checked by forcing the condition off) | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

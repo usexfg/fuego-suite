@@ -1358,7 +1358,6 @@ set(_TEST_DAEMON_TARGETS
     test_evm_claim_deadline
     test_refund_after_lost_answer
     test_payment_search
-    test_swap_lock
     test_cross_dleq
     test_cross_dleq_inhouse
     test_bip340_adaptor
@@ -1391,6 +1390,9 @@ set(_TEST_DAEMON_TARGETS
     test_orderbook_phase5
     test_p2p_orderbook
 )
+if(TARGET test_swap_lock)
+  list(APPEND _TEST_DAEMON_TARGETS test_swap_lock)
+endif()
 foreach(_tgt IN LISTS _TEST_DAEMON_TARGETS)
   set_target_properties(${_tgt} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src/test_daemons")

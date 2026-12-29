@@ -431,6 +431,8 @@ std::string SwapStateMachine::serialize() const {
   root.insert("ctrRefundOnChain", static_cast<int64_t>(m_params.ctrRefundOnChain ? 1 : 0));
   root.insert("ctrRefundAttemptedAt", static_cast<int64_t>(m_params.ctrRefundAttemptedAt));
   root.insert("ctrRefundSlot", m_params.ctrRefundSlot);
+  root.insert("ctrClaimSlot", m_params.ctrClaimSlot);
+  root.insert("ctrClaimSentAt", static_cast<int64_t>(m_params.ctrClaimSentAt));
   root.insert("escrowRefundBroadcast", static_cast<int64_t>(m_params.escrowRefundBroadcast ? 1 : 0));
   root.insert("escrowRefundTxHex", m_params.escrowRefundTxHex);
   root.insert("escrowRefundTxId", m_params.escrowRefundTxId);
@@ -677,6 +679,8 @@ SwapStateMachine SwapStateMachine::deserialize(const std::string& json) {
   if (root.contains("ctrRefundOnChain"))
     params.ctrRefundOnChain = root("ctrRefundOnChain").getInteger() != 0;
   if (root.contains("ctrRefundSlot")) params.ctrRefundSlot = root("ctrRefundSlot").getString();
+  if (root.contains("ctrClaimSlot")) params.ctrClaimSlot = root("ctrClaimSlot").getString();
+  if (root.contains("ctrClaimSentAt")) params.ctrClaimSentAt = static_cast<uint64_t>(root("ctrClaimSentAt").getInteger());
   if (root.contains("ctrRefundAttemptedAt"))
     params.ctrRefundAttemptedAt = static_cast<uint64_t>(root("ctrRefundAttemptedAt").getInteger());
   if (root.contains("escrowRefundBroadcast"))

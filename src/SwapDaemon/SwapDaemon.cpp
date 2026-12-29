@@ -1970,7 +1970,8 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
       m_logger(Logging::ERROR) << "  Cannot persist CTR claim intent";
       return false;
     }
-    auto result = client->claim(counterChainTerms(params));
+    auto result = client->claim(claimTerms(sm));
+    keepClaimSlot(sm, result);
     if (result.success && !result.txId.empty()) {
       m_logger(Logging::INFO) << "  " << client->chainName()
         << " claimed, txid: " << result.txId;
@@ -2205,7 +2206,9 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
   static constexpr uint64_t CLAIM_REPLACEMENT_INTERVAL_BLOCKS = 3;
   const SwapParams& params = sm.params();
   uint64_t tip = 0;
-  if (params.lockType != SwapLockType::PTLC || params.ctrClaimTxId.empty() || !client->getCurrentHeight(tip)) return;
+  if (params.lockType != SwapLockType::PTLC || params.ctrClaimTxId.empty()) return;
+  if (isEvmPair(params.pair)) return keepClaimAlive(sm, client);
+  if (!client->getCurrentHeight(tip)) return;
   if (params.ctrClaimSubmittedHeight == 0) {
     saveSwapMerged(sm, [tip](SwapStateMachine& latest) { latest.params().ctrClaimSubmittedHeight = tip; });
     return;
@@ -2228,11 +2231,58 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
     m_logger(Logging::INFO) << "  Stalled claim fee raised by " << describeClaimFeeBump(replaced);
 }
 
+SwapParams SwapDaemon::claimTerms(SwapStateMachine& sm) {
+  SwapParams terms = counterChainTerms(sm.params());
+  terms.saveClaimSlot = [this, &sm](const std::string& slot) {
+    return saveSwapMerged(sm, [slot](SwapStateMachine& latest) { latest.params().ctrClaimSlot = slot; });
+  };
+  return terms;
+}
+
+// What the call knows of the pending transaction, such as that the node took it.
+void SwapDaemon::keepClaimSlot(SwapStateMachine& sm, const ChainClientResult& result) {
+  if (!isEvmPair(sm.params().pair) || result.chainState.empty()) return;
+  const std::string slot = result.chainState;
+  if (!saveSwapMerged(sm, [slot](SwapStateMachine& latest) { latest.params().ctrClaimSlot = slot; }))
+    m_logger(Logging::ERROR) << "  Cannot save the pending claim's nonce and fee";
+}
+
+// An EVM claim can leave the pool or a reorganised block. Until it is final or
+// the lock's deadline passes it is sent again, by the clock and not by blocks.
+void SwapDaemon::keepClaimAlive(SwapStateMachine& sm, IChainClient* client) {
+  static constexpr uint64_t CLAIM_RESEND_SECONDS = 180;
+  const std::string swapId = sm.params().swapId;
+  // Mined and waiting to be final.
+  if (!client->tryExtractClaimedSecret(counterChainTerms(sm.params())).empty()) return;
+  uint64_t chainTime = 0;
+  if (client->getRefundClockNow(chainTime) && chainTime >= sm.params().ctrDeadline) {
+    if (m_claimsPastDeadline.insert(swapId).second)
+      m_logger(Logging::ERROR) << "  Swap " << swapId << ": the claim did not reach the chain before the lock's "
+                               << "deadline; the buyer can take the lock back and no more claims are sent";
+    return;
+  }
+  const uint64_t now = static_cast<uint64_t>(std::time(nullptr));
+  const uint64_t sentAt = sm.params().ctrClaimSentAt;
+  if (sentAt != 0 && now >= sentAt && now - sentAt < CLAIM_RESEND_SECONDS) return;
+  if (!saveSwapMerged(sm, [now](SwapStateMachine& latest) { latest.params().ctrClaimSentAt = now; })) return;
+  if (sentAt == 0) return;
+  const ChainClientResult result = client->bumpClaim(claimTerms(sm));
+  keepClaimSlot(sm, result);
+  if (!result.success || result.txId.empty()) {
+    m_logger(Logging::WARNING) << "  Swap " << swapId << ": the claim is still pending: " << result.error;
+    return;
+  }
+  const std::string claimTxId = result.txId;
+  if (!saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) { latest.params().ctrClaimTxId = claimTxId; }))
+    m_logger(Logging::ERROR) << "  Claim sent again but persistence failed";
+}
+
 // A mined claim that reverted claimed nothing, and it published t.
 void SwapDaemon::resendRevertedClaim(SwapStateMachine& sm, IChainClient* client) {
-  SwapParams terms = counterChainTerms(sm.params());
+  SwapParams terms = claimTerms(sm);
   terms.claimSecretIsPublic = true;
   const ChainClientResult result = client->claim(terms);
+  keepClaimSlot(sm, result);
   if (!result.success || result.txId.empty()) {
     m_logger(Logging::ERROR) << "  The claim reverted and was not sent again: " << result.error;
     return;
@@ -2285,7 +2335,8 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
       // prove the claim failed and must not authorize an XFG refund later.
       params.ctrClaimAttempted = true;
       if (!m_db.saveSwap(sm)) return false;
-      auto claimResult = client->claim(counterChainTerms(params));
+      auto claimResult = client->claim(claimTerms(sm));
+      keepClaimSlot(sm, claimResult);
       if (!claimResult.success && claimResult.nothingSent)
         return withdrawUnsentClaimIntent(sm, client->chainName(), claimResult.error);
       if (!claimResult.success || claimResult.txId.empty()) {
@@ -2343,6 +2394,12 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
     params.adaptorSecret = sec;
     params.adaptorSecretReceived = true;
   }
+
+  // An EVM lock is named by its contract id, which the depth lookup below cannot
+  // find, so the pending claim is looked after first.
+  if (isEvmPair(params.pair) && params.role == SwapRole::BOB && !params.ctrClaimTxId.empty() &&
+      !hasConfirmedCounterpartyClaim(params, client))
+    replaceStalledClaim(sm, client);
 
   // Prefer verifying the *lock* has enough depth before advancing.
   ChainClientResult spvResult;

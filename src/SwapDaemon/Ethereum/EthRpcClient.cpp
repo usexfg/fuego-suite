@@ -863,6 +863,14 @@ bool EthRpcClient::transactionFundingSufficient(const AtomicAmount& balanceWei,
 
 static constexpr size_t MAX_SLOT_HASHES = 4;
 
+// The least a node accepts in place of a pending transaction is a tenth more.
+static uint64_t raisedFee(uint64_t previous) { return previous + previous / 8 + 1; }
+
+bool EthRpcClient::slotAtFeeCap(const std::string& slot) {
+  SentSlot sent;
+  return decodeSlot(slot, sent) && raisedFee(sent.maxFee) > MAX_FEE_PER_GAS_WEI;
+}
+
 bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
                                 const std::vector<uint8_t>& data,
                                 const AtomicAmount& valueWei,
@@ -920,11 +928,10 @@ bool EthRpcClient::signAndSend(const std::vector<uint8_t>& to,
     }
   }
   if (replacing) {
-    const auto raised = [](uint64_t previous) { return previous + previous / 8 + 1; };
-    if (raised(sent.maxFee) > MAX_FEE_PER_GAS_WEI) return false;
-    gasPriceWei = std::max(gasPriceWei, raised(sent.maxFee));
+    if (raisedFee(sent.maxFee) > MAX_FEE_PER_GAS_WEI) return false;
+    gasPriceWei = std::max(gasPriceWei, raisedFee(sent.maxFee));
     maxFeePerGas = gasPriceWei;
-    maxPriorityFeePerGas = std::min(std::max(maxPriorityFeePerGas, raised(sent.priorityFee)), maxFeePerGas);
+    maxPriorityFeePerGas = std::min(std::max(maxPriorityFeePerGas, raisedFee(sent.priorityFee)), maxFeePerGas);
   } else {
     sent = SentSlot();
   }
@@ -1040,7 +1047,8 @@ bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, const std::
 }
 
 bool EthRpcClient::sendClaim(const std::string& registry, const std::string& contractIdHex,
-                             const std::string& secretHex32, std::string& claimTxHash, bool* mayBeSent) {
+                             const std::string& secretHex32, std::string& claimTxHash, std::string* slot,
+                             const SlotSaver& save, bool* mayBeSent) {
   if (registry.empty()) return false;
   const std::vector<uint8_t> secretBytes = hexToBytes(secretHex32);
   if (secretBytes.size() != 32) return false;
@@ -1048,14 +1056,15 @@ bool EthRpcClient::sendClaim(const std::string& registry, const std::string& con
   std::copy(secretBytes.begin(), secretBytes.end(), reinterpret_cast<uint8_t*>(&secret));
   const std::string calldata = EthAbi::encodeClaim(contractIdHex, secret);
   return signAndSend(hexToBytes(registry), hexToBytes(calldata.substr(2)), /*valueWei=*/0, CALL_GAS_CEILING,
-                     claimTxHash, nullptr, {}, mayBeSent);
+                     claimTxHash, slot, save, mayBeSent);
 }
 
 // PointTimelock.claim(bytes32,bytes32) takes the canonical big-endian scalar t.
 bool EthRpcClient::claimPoint(const std::string& /*fromAddress*/, const std::string& contractIdHex,
-                              const std::string& secretHex32, std::string& claimTxHash, bool* mayBeSent) {
-  if (mayBeSent) *mayBeSent = false;
-  return sendClaim(m_ptlcRegistry, contractIdHex, secretHex32, claimTxHash, mayBeSent);
+                              const std::string& secretHex32, std::string& claimTxHash, std::string* slot,
+                              const SlotSaver& save, bool* mayBeSent) {
+  if (mayBeSent) *mayBeSent = slot && !slot->empty();
+  return sendClaim(m_ptlcRegistry, contractIdHex, secretHex32, claimTxHash, slot, save, mayBeSent);
 }
 
 bool EthRpcClient::refundPoint(const std::string& fromAddress,

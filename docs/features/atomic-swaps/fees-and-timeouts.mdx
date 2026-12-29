@@ -113,7 +113,8 @@ The protocol cannot repair these. Keep your daemon running while a swap is open.
 
 **The counterparty chain reorganises deeper than the confirmations.**
 
-- Seller: if your claim disappears, the daemon does not send it again. Claim the lock yourself, before its deadline, with the secret in the swap record. After the deadline the buyer can take the lock back and still claim the XFG.
+- Seller on an EVM chain: if your claim disappears or a reorganisation removes it, the daemon sends it again about every three minutes, raising the fee while it waits, until the claim is final or the lock's deadline passes. At 500 gwei it keeps the claim and stops raising. Keep the daemon running until then.
+- Seller on BTC or LTC: the daemon does not send a vanished claim again. Claim the lock yourself, before its deadline, with the secret in the swap record. After the deadline the buyer can take the lock back and still claim the XFG.
 - Buyer: if your lock disappears after you received the XFG, you have both. The seller has no way to get either back.
 
 **You sell XFG, your claim never confirms, and the buyer takes the lock back.** Your daemon takes the notes back from the refund height, once the counterparty chain shows at the required depth that the lock went back to the buyer. The secret may have been seen, so the buyer's prepared claim and your refund then compete for the same notes, and the first one confirmed keeps them. Watch a claim until it confirms. Keep the daemon running, which raises a stalled fee on the chains that allow it.

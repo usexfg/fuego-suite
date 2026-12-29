@@ -242,16 +242,34 @@ ChainClientResult EthChainClient::claim(const SwapParams& params) {
     const std::string late = claimDeadlineError(params);
     if (!late.empty()) return ChainClientResult::notSent(late);
     bool mayBeSent = false;
-    if (!m_rpc->claimPoint(m_address, params.ctrLockTxId, secretBeHex(params.adaptorSecret), claimTxHash,
-                           &mayBeSent))
-      return mayBeSent ? ChainClientResult::fail(m_chainName + " claimPoint failed")
-                       : ChainClientResult::notSent(m_chainName + " claimPoint was not sent");
-    return ChainClientResult::ok(claimTxHash);
+    std::string slot = params.ctrClaimSlot;
+    const bool sent = m_rpc->claimPoint(m_address, params.ctrLockTxId, secretBeHex(params.adaptorSecret), claimTxHash,
+                                        &slot, params.saveClaimSlot, &mayBeSent);
+    ChainClientResult result = sent        ? ChainClientResult::ok(claimTxHash)
+                               : mayBeSent ? ChainClientResult::fail(m_chainName + " claimPoint failed")
+                                           : ChainClientResult::notSent(m_chainName + " claimPoint was not sent");
+    result.chainState = slot;
+    return result;
   } catch (const std::runtime_error& e) {
     auto r = ChainClientResult::fail(m_chainName + " claim error: " + e.what());
     r.fatal = true;
     return r;
   }
+}
+
+ChainClientResult EthChainClient::bumpClaim(const SwapParams& params) {
+  if (!ptlcNegotiated(params)) return ChainClientResult::notSent(m_chainName + HASH_LOCK_REFUSAL);
+  SwapParams terms = params;
+  terms.claimSecretIsPublic = true;
+  std::string slot = params.ctrClaimSlot;
+  terms.saveClaimSlot = [&slot, &params](const std::string& next) {
+    slot = next;
+    return !params.saveClaimSlot || params.saveClaimSlot(next);
+  };
+  ChainClientResult result = claim(terms);
+  if (!result.success && EthRpcClient::slotAtFeeCap(slot))
+    result.error += "; its fee is at the 500 gwei ceiling and is not raised further";
+  return result;
 }
 
 ChainClientResult EthChainClient::refund(const SwapParams& params) {

@@ -864,7 +864,7 @@ bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
 
 bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
   SwapParams& params = sm.params();
-  SwapParams terms = counterChainTerms(params);
+  SwapParams terms = claimTerms(sm);
   terms.claimSecretIsPublic = !params.ctrClaimTxId.empty();
   if (client->hasConfirmedClaim(terms))
     return sm.transition(SwapState::ADAPTOR_SECRET_REVEALED) && m_db.saveSwap(sm);
@@ -879,6 +879,7 @@ bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
   }
   if (!noteClaimBackedByTheChain(params)) return false;
   const ChainClientResult result = client->claim(terms);
+  keepClaimSlot(sm, result);
   if (!result.success || result.txId.empty()) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the claim is still unconfirmed: " << result.error;
     return false;

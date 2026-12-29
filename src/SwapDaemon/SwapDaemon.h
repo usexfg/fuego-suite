@@ -41,6 +41,7 @@ namespace CryptoNote {
 #include "NoteSwapSession.h"
 #include "SwapFee.h"
 
+#include <set>
 #include <string>
 #include <memory>
 #include <thread>
@@ -405,6 +406,10 @@ public:
   bool handleEscrowFunded(SwapStateMachine& sm, uint32_t currentHeight);
   bool handleWaitingSpv(SwapStateMachine& sm);
   void replaceStalledClaim(SwapStateMachine& sm, IChainClient* client);
+  // The counterparty terms for a claim, with the slot saved as it changes.
+  SwapParams claimTerms(SwapStateMachine& sm);
+  void keepClaimSlot(SwapStateMachine& sm, const ChainClientResult& result);
+  void keepClaimAlive(SwapStateMachine& sm, IChainClient* client);
   bool withdrawUnsentClaimIntent(SwapStateMachine& sm, const std::string& chainName,
                                  const std::string& reason);
   IChainClient::PointLockSupport pointLockSupport(SwapPair pair) const;
@@ -494,6 +499,9 @@ public:
   bool advanceCooperativeNoteRefund(SwapStateMachine& sm);
   bool processNoteSwap(SwapStateMachine& sm, uint32_t height);
   bool handleNoteMessage(SwapStateMachine& sm, const PeerMessage& msg);
+
+  // Swaps whose unfinished claim was reported as past the lock's deadline.
+  std::set<std::string> m_claimsPastDeadline;
 
   // Save with conflict-retry. saveSwap() now fails when the on-disk record
   // advanced concurrently (P2P writeback between our load and save). For

@@ -71,6 +71,12 @@ struct Chain {
   uint64_t estimate = 80000;
   uint64_t sentGasLimit = 0;
   std::string receiptStatus;  // empty: not mined
+  uint64_t latestNonce = 7;
+  uint64_t pendingNonce = 7;
+  bool inPool = false;  // the node knows any hash it is asked for
+  uint64_t sentNonce = 0;
+  uint64_t sentFee = 0;
+  uint64_t tip = 1000000000;
   LockView latest;
   LockView finalized;
 };
@@ -85,7 +91,10 @@ public:
       std::string error = "no answer";
       if (method == "eth_sendRawTransaction") {
         ++chain.sends;
-        chain.sentGasLimit = gasLimitOf(call("params")[0].getString());
+        const std::string raw = call("params")[0].getString();
+        chain.sentNonce = fieldOf(raw, 1);
+        chain.sentFee = fieldOf(raw, 3);
+        chain.sentGasLimit = fieldOf(raw, 4);
         if (!chain.sendError.empty()) error = chain.sendError;
       }
       const std::string result = chain.silent ? "" : answer(method, call("params"));
@@ -113,20 +122,25 @@ public:
     return chain.sentGasLimit;
   }
 
+  Chain seen() {
+    std::lock_guard<std::mutex> guard(m_mutex);
+    return chain;
+  }
+
   void set(const std::function<void(Chain&)>& change) {
     std::lock_guard<std::mutex> guard(m_mutex);
     change(chain);
   }
 
 private:
-  // The fifth field of a type-2 transaction: chain, nonce, tip, fee, gas limit.
-  static uint64_t gasLimitOf(const std::string& hex) {
+  // A field of a type-2 transaction: chain, nonce, tip, fee, gas limit.
+  static uint64_t fieldOf(const std::string& hex, int index) {
     const auto byteAt = [&hex](size_t index) {
       return static_cast<uint8_t>(std::stoul(hex.substr(4 + 2 * index, 2), nullptr, 16));
     };
     size_t at = byteAt(0) >= 0xf8 ? 1 + byteAt(0) - 0xf7 : 1;
     uint64_t field = 0;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i <= index; ++i) {
       const uint8_t head = byteAt(at++);
       if (head < 0x80) {
         field = head;
@@ -167,11 +181,12 @@ private:
       if (tag == "finalized") return chain.hasFinalized ? contract(chain.finalized) : std::string();
       return contract(chain.latest);
     }
-    if (method == "eth_maxPriorityFeePerGas") return quantity(1000000000);
+    if (method == "eth_maxPriorityFeePerGas") return quantity(chain.tip);
     if (method == "eth_estimateGas") return chain.estimateFails ? std::string() : quantity(chain.estimate);
     if (method == "eth_getBalance") return quantity(1000000000000000000ULL);
-    if (method == "eth_getTransactionCount") return quantity(7);
-    if (method == "eth_getTransactionByHash") return "null";
+    if (method == "eth_getTransactionCount")
+      return quantity(params[1].getString() == "latest" ? chain.latestNonce : chain.pendingNonce);
+    if (method == "eth_getTransactionByHash") return chain.inPool ? "{}" : "null";
     if (method == "eth_sendRawTransaction")
       return chain.sendError.empty() ? "\"0x" + std::string(64, 'f') + "\"" : std::string();
     if (method == "eth_getTransactionReceipt") {
@@ -384,6 +399,61 @@ static void testSending() {
   check(!client->hasConfirmedClaim(params), "and records no claim");
 }
 
+static void testClaimResend() {
+  ScriptedEvmNode node;
+  auto client = clientFor(node);
+  SwapParams params = lockedSwap();
+  openLock(node, clockNow() + 4 * 3600);
+  std::string slot;
+  unsigned sentWhenSaved = 99;
+  params.saveClaimSlot = [&](const std::string& next) {
+    if (slot.empty()) sentWhenSaved = node.sends();
+    slot = next;
+    params.ctrClaimSlot = next;
+    return true;
+  };
+  const auto kept = [&params](const ChainClientResult& result) {
+    params.ctrClaimSlot = result.chainState;
+    return result;
+  };
+  check(kept(client->claim(params)).success && sentWhenSaved == 0 && !slot.empty(), "the claim's slot is saved first");
+  const Chain first = node.seen();
+
+  node.set([](Chain& chain) { chain.inPool = true; });
+  check(kept(client->bumpClaim(params)).success, "a pending claim is sent again");
+  Chain next = node.seen();
+  check(next.sends == 2 && next.sentNonce == first.sentNonce && next.sentFee > first.sentFee,
+        "in its place, at a higher fee");
+
+  node.set([](Chain& chain) {
+    chain.inPool = false;
+    chain.pendingNonce = chain.latestNonce = 9;
+  });
+  check(kept(client->bumpClaim(params)).success, "a claim that is gone is sent again");
+  next = node.seen();
+  check(next.sends == 3 && next.sentNonce == 9, "as a new transaction");
+
+  node.set([](Chain& chain) {
+    chain.inPool = true;
+    chain.tip = 249000000000ULL;
+    chain.latestNonce = chain.pendingNonce = 7;
+  });
+  slot.clear();
+  params.ctrClaimSlot.clear();
+  node.set([](Chain& chain) { chain.inPool = false; });
+  kept(client->claim(params));
+  node.set([](Chain& chain) { chain.inPool = true; });
+  ChainClientResult result;
+  unsigned raises = 0;
+  while (raises < 40 && (result = kept(client->bumpClaim(params))).success) ++raises;
+  check(raises < 40 && result.error.find("ceiling") != std::string::npos, "at the fee ceiling the claim is kept");
+  check(!params.ctrClaimSlot.empty(), "with its slot");
+
+  openLock(node, clockNow() - 1);
+  const unsigned sent = node.sends();
+  check(!client->bumpClaim(params).success && node.sends() == sent, "nothing is sent past the deadline");
+}
+
 static void testGas() {
   ScriptedEvmNode node;
   auto client = clientFor(node);
@@ -406,6 +476,7 @@ int main() {
   testFinality();
   testClockTrust();
   testSending();
+  testClaimResend();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

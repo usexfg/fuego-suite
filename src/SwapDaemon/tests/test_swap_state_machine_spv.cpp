@@ -1173,6 +1173,75 @@ public:
 };
 } // namespace
 
+namespace {
+class VanishedEvmClaimClient : public StalledClaimClient {
+public:
+  uint64_t chainTime = 0;
+  std::string claimedSecret;
+  std::string chainName() const override { return "ETH"; }
+  bool getRefundClockNow(uint64_t& now) override {
+    now = chainTime;
+    return true;
+  }
+  std::string tryExtractClaimedSecret(const SwapParams&) override { return claimedSecret; }
+};
+} // namespace
+
+// The tip never moves here: an EVM claim is sent again by the clock.
+static bool test_evm_claim_sent_again_until_the_deadline() {
+  std::cout << "  test_evm_claim_sent_again_until_the_deadline... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-evm-claim-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  SwapStateMachine sm = bobAwaitingClaim("evm-claim", false);
+  sm.params().pair = SwapPair::ETH;
+  sm.params().lockType = SwapLockType::PTLC;
+  sm.params().ctrClaimAttempted = true;
+  sm.params().ctrClaimTxId = std::string(64, 'a');
+  const uint64_t start = static_cast<uint64_t>(std::time(nullptr));
+  sm.params().ctrDeadline = start + 36000;
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    auto owned = std::make_unique<VanishedEvmClaimClient>();
+    VanishedEvmClaimClient* client = owned.get();
+    client->chainTime = start;
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::ETH, std::move(owned));
+    daemon.database().setEncryptionKey("evm-claim-test-key");
+    daemon.database().saveSwap(sm);
+    auto tick = [&](uint64_t secondsAgo) {
+      SwapStateMachine loaded;
+      daemon.database().loadSwap("evm-claim", loaded);
+      if (secondsAgo) {
+        loaded.params().ctrClaimSentAt -= secondsAgo;
+        daemon.database().saveSwap(loaded);
+        daemon.database().loadSwap("evm-claim", loaded);
+      }
+      SwapDaemonTestAccess::handleCtrLocked(daemon, loaded);
+      return client->replacements;
+    };
+    const auto expect = [&ok](bool held, const char* what) {
+      if (!held) std::cout << " [" << what << "]";
+      ok = ok && held;
+    };
+    expect(tick(0) == 0 && tick(0) == 0, "sent again at once");
+    expect(tick(181) == 1, "not sent again after three minutes without a new block");
+    expect(tick(0) == 1, "sent again twice within the interval");
+    expect(tick(181) == 2, "not sent again a second time");
+    client->claimedSecret = std::string(64, '1');
+    expect(tick(181) == 2, "a mined claim was sent again");
+    client->claimedSecret.clear();
+    expect(tick(181) == 3, "a claim a reorganisation removed was not sent again");
+    client->chainTime = start + 36000;
+    expect(tick(181) == 3, "sent past the lock's deadline");
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 static bool test_stalled_point_claim_fee_raised(bool paysByChild) {
   std::cout << (paysByChild ? "  test_stalled_point_claim_is_paid_for_by_a_child... "
                              : "  test_stalled_point_claim_is_replaced... ");
@@ -1307,7 +1376,7 @@ static bool test_ring_round1_carries_janus_filler() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 30;
+  int pass = 0, total = 31;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1335,6 +1404,7 @@ int main() {
   if (test_point_lock_notice_keeps_the_whole_state("ptlc:", SwapPair::SOL)) ++pass;
   if (test_stalled_point_claim_fee_raised(false)) ++pass;
   if (test_stalled_point_claim_fee_raised(true)) ++pass;
+  if (test_evm_claim_sent_again_until_the_deadline()) ++pass;
   if (test_ring_janus_filler_survives_restart()) ++pass;
   if (test_pre_fix_ring_rounds_are_discarded()) ++pass;
   if (test_ring_round1_carries_janus_filler()) ++pass;

@@ -279,6 +279,12 @@ struct SwapParams {
   // Counterparty-chain height when the current claim was first seen pending;
   // a point-lock claim still pending a few blocks later is replaced.
   uint64_t ctrClaimSubmittedHeight = 0;
+  // EVM: when the pending claim was last looked after, unix seconds.
+  uint64_t ctrClaimSentAt = 0;
+  // EVM: nonce, fees and hashes of the claim, so that a resend replaces it.
+  std::string ctrClaimSlot;
+  // Not stored. Saves the slot before the claim it names is sent.
+  std::function<bool(const std::string&)> saveClaimSlot;
   // Written before Alice calls refund(). A lost RPC response leaves the
   // outcome unknown and must not generate a different refund transaction.
   bool ctrRefundAttempted = false;

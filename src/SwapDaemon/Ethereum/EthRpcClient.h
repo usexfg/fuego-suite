@@ -183,9 +183,14 @@ public:
                   const std::string& contractIdHex,
                   const std::string& secretHex32,
                   std::string& claimTxHash,
-                   bool* mayBeSent = nullptr);
+                  std::string* slot = nullptr,
+                  const std::function<bool(const std::string&)>& save = std::function<bool(const std::string&)>(),
+                  bool* mayBeSent = nullptr);
 
   using SlotSaver = std::function<bool(const std::string&)>;
+
+  // True when the transaction in `slot` already pays the most a fee may be raised to.
+  static bool slotAtFeeCap(const std::string& slot);
 
   // Refund ETH after timeout via PointTimelock: refund(contractId) on the
   // PointTimelock registry.
@@ -202,7 +207,7 @@ public:
 
 private:
   bool sendClaim(const std::string& registry, const std::string& contractIdHex, const std::string& secretHex32,
-                 std::string& claimTxHash, bool* mayBeSent = nullptr);
+                 std::string& claimTxHash, std::string* slot, const SlotSaver& save, bool* mayBeSent);
   // Test access for offline transaction-envelope vectors. Production callers
   // use sendTransaction(), which estimates fees and broadcasts the result.
   friend struct EthRpcClientTestAccess;

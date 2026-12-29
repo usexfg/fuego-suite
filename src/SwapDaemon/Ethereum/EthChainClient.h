@@ -41,6 +41,8 @@ public:
   ChainClientResult verifyLock(const SwapParams& params) override;
   ChainClientResult matchOwnLock(const SwapParams& params) override;
   ChainClientResult claim(const SwapParams& params) override;
+  // Sends the claim again: in place of the pending one, or anew if it is gone.
+  ChainClientResult bumpClaim(const SwapParams& params) override;
   ChainClientResult refund(const SwapParams& params) override;
   ChainClientResult getTransactionDetails(const std::string& txId,
                                           ChainClientResult& result) override;

@@ -9438,3 +9438,18 @@ Start date: 2026-12-24
 | Build compiles | PASS | Claude Opus 5.6 2026-12-28 |
 | Tests pass | PASS, `test_eth_protocol` 43 of 43; anvil gate, 5 runs | Claude Opus 5.6 2026-12-28 |
 | All tasks done | PASS | Claude Opus 5.6 2026-12-28 |
+
+## Node stop signal
+
+**Started**: 2026-12-29
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `NodeServer::sendStopSignal` logs before it hands the signal to the node's thread, and uses nothing of the node afterwards. `heat_e2e_tests` failed once in CI on the old order | Claude Opus 5.6 | 2026-12-29 | DONE |
+| 2 | Proof: with a 500 ms delay after the signal and freed memory overwritten (`MALLOC_PERTURB_`), the old order failed 3 of 3 runs and the new order passed 3 of 3 | Claude Opus 5.6 | 2026-12-29 | DONE |
+
+| Gate | Status | Signed |
+|------|--------|--------|
+| Build compiles | PASS, full build | Claude Opus 5.6 2026-12-29 |
+| Tests pass | PASS, `heat_e2e_tests`, `core_tests`, `swap_note_kill_tests` | Claude Opus 5.6 2026-12-29 |
+| All tasks done | PASS | Claude Opus 5.6 2026-12-29 |

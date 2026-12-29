@@ -985,13 +985,13 @@ namespace CryptoNote
 
   bool NodeServer::sendStopSignal()  {
     m_stop = true;
+    logger(INFO, BRIGHT_YELLOW) << "Sending stop signal";
 
+    // The node may be destroyed as soon as its own thread sees the signal.
     m_dispatcher.remoteSpawn([this] {
       m_stopEvent.set();
       m_payload_handler.stop();
     });
-
-    logger(INFO, BRIGHT_YELLOW) << "Stop signal sent";
     return true;
   }
 

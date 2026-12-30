@@ -1740,6 +1740,39 @@ static bool test_a_claim_without_a_slot_was_never_sent() {
   return ok;
 }
 
+// From the first claim on, an empty slot proves again that nothing was sent.
+static bool test_a_first_claim_drops_the_unknown_slot_mark() {
+  std::cout << "  test_a_first_claim_drops_the_unknown_slot_mark... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-slot-mark-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("slot-mark-test-key");
+    auto script = std::make_shared<ScriptedClaim>();
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::BTC, std::make_unique<ScriptedClaimClient>(script));
+    for (const bool spv : {false, true}) {
+      const std::string id = spv ? "mark-spv" : "mark";
+      SwapStateMachine sm = bobAwaitingClaim(id, spv);
+      sm.params().ctrClaimSlotUnknown = true;
+      ok = ok && daemon.database().saveSwap(sm);
+      if (spv)
+        SwapDaemonTestAccess::handleWaitingSpv(daemon, sm);
+      else
+        SwapDaemonTestAccess::handleCtrLocked(daemon, sm);
+      SwapStateMachine stored;
+      ok = ok && daemon.database().loadSwap(id, stored) && !stored.params().ctrClaimSlotUnknown;
+    }
+    ok = ok && script->claimCalls == 2;
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 static bool test_a_held_guard_does_not_end_the_service_at_start() {
   std::cout << "  test_a_held_guard_does_not_end_the_service_at_start... ";
   namespace fs = std::filesystem;
@@ -1916,7 +1949,7 @@ static bool test_an_unsaved_claim_is_kept_until_it_is_saved() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 40;
+  int pass = 0, total = 41;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1954,6 +1987,7 @@ int main() {
   if (test_a_command_gives_up_on_a_held_guard()) ++pass;
   if (test_nothing_is_sent_for_a_record_closed_meanwhile()) ++pass;
   if (test_a_claim_without_a_slot_was_never_sent()) ++pass;
+  if (test_a_first_claim_drops_the_unknown_slot_mark()) ++pass;
   if (test_an_unsaved_claim_is_kept_until_it_is_saved()) ++pass;
   if (test_a_held_guard_does_not_end_the_service_at_start()) ++pass;
   if (test_a_public_claim_goes_out_when_the_record_cannot_be_saved()) ++pass;

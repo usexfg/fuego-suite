@@ -2031,6 +2031,7 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     }
     if (!noteClaimBackedByTheChain(params)) return false;
     params.ctrClaimAttempted = true;
+    params.ctrClaimSlotUnknown = false;
     if (!saveIntent(sm)) {
       m_logger(Logging::ERROR) << "  Cannot persist CTR claim intent";
       return false;
@@ -2515,6 +2516,7 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
       // Save the intent before the external call: a lost RPC response does not
       // prove the claim failed and must not authorize an XFG refund later.
       params.ctrClaimAttempted = true;
+      params.ctrClaimSlotUnknown = false;
       if (!saveIntent(sm)) return false;
       auto claimResult = client->claim(claimTerms(sm));
       keepClaimSlot(sm, claimResult);

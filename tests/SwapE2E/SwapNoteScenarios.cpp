@@ -2358,21 +2358,6 @@ TEST_F(SwapNoteScenario, ASwapThatCouldMeetAnUpgradeIsNeitherAcceptedNorFunded) 
       << describe(early);
 }
 
-TEST_F(SwapNoteScenario, ALockWhoseAnswerWasLostIsTakenUpByItsIdAndSentOnce) {
-  startParties();
-  ASSERT_FALSE(HasFatalFailure());
-  const std::string swapId(64, '8');
-  createSwap(swapId);
-  chain.loseLockAnswer = true;
-  ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 120)) << describe(swapId);
-  ASSERT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
-  restart(alice);
-  ASSERT_TRUE(runUntil(swapId, [&] { return !record(alice, swapId).params().ctrLockTxId.empty(); }, 20))
-      << describe(swapId);
-  EXPECT_EQ(ScriptedClient::reference(record(alice, swapId).params()), record(alice, swapId).params().ctrLockTxId);
-  EXPECT_EQ(1u, chain.lockCalls);
-}
-
 TEST_F(SwapNoteScenario, ARefundCommandWaitsForAFundingUnderWayAndNoCoinIsLost) {
   funderPieces = {10000000, 3000000};
   startParties();
@@ -2550,6 +2535,7 @@ TEST_F(SwapNoteScenario, ALockWhoseAnswerWasLostIsTakenUpWithoutAnOperator) {
       return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
     }, 120)) << describe(swapId);
     EXPECT_EQ(locksBefore + 1, chain.lockCalls);
+    EXPECT_EQ(ScriptedClient::reference(record(alice, swapId).params()), record(alice, swapId).params().ctrLockTxId);
   }
 }
 

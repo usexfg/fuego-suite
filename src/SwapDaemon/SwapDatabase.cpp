@@ -373,12 +373,8 @@ std::vector<std::string> SwapDatabase::migrateTerminalSwaps() {
     }
     SwapStateMachine sm;
     if (loadSwapLocked(swapId, sm) && sm.isTerminal()) {
-      std::string src = swapFilePath(swapId);
-      std::string dst = archiveFilePath(swapId);
-      if (std::rename(src.c_str(), dst.c_str()) != 0) {
-        // Fallback: delete from active dir
-        std::remove(src.c_str());
-      }
+      // A failed move is tried again at the next start.
+      std::rename(swapFilePath(swapId).c_str(), archiveFilePath(swapId).c_str());
     }
   }
 #else
@@ -397,11 +393,8 @@ std::vector<std::string> SwapDatabase::migrateTerminalSwaps() {
     }
     SwapStateMachine sm;
     if (loadSwapLocked(swapId, sm) && sm.isTerminal()) {
-      std::string src = swapFilePath(swapId);
-      std::string dst = archiveFilePath(swapId);
-      if (std::rename(src.c_str(), dst.c_str()) != 0) {
-        std::remove(src.c_str());
-      }
+      // A failed move is tried again at the next start.
+      std::rename(swapFilePath(swapId).c_str(), archiveFilePath(swapId).c_str());
     }
   }
   closedir(dir);

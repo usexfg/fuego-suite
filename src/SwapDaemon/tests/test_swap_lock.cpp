@@ -185,18 +185,34 @@ static void testAnActiveRecordBesideAnArchivedOneIsNeverActedOn() {
     std::ofstream(active) << left.str();
   }
 
-  // What cannot be moved stays, is not acted on and is named again.
-  // The archive on another file system: the rename is refused.
-  char elsewhere[] = "/dev/shm/xfg-swap-archive-XXXXXX";
-  if (!::mkdtemp(elsewhere)) std::exit(2);
-  const std::string archive = dir + "/archive";
-  std::filesystem::copy_file(archive + "/left.json", std::string(elsewhere) + "/left.json");
-  std::filesystem::remove_all(archive);
-  std::filesystem::create_directory_symlink(elsewhere, archive);
-  check(database.migrateTerminalSwaps() == std::vector<std::string>{active} && database.listSwaps().empty() &&
-            database.migrateTerminalSwaps().size() == 1,
+  std::remove(active.c_str());
+
+  // What cannot be moved stays, is not acted on and is named again: this name
+  // fits a file system, and is too long once ".leftover-1" follows it.
+  const std::string longName = std::string(240, 'x') + ".json";
+  const std::string stuck = dir + "/swaps/" + longName;
+  std::ofstream(stuck) << left.str();
+  std::ofstream(dir + "/archive/" + longName) << left.str();
+  check(database.migrateTerminalSwaps() == std::vector<std::string>{stuck} && database.listSwaps().empty() &&
+            database.migrateTerminalSwaps().size() == 1 && std::ifstream(stuck).is_open(),
         "a move that fails leaves it, named each time");
-  std::filesystem::remove_all(elsewhere);
+}
+
+// A closed record of an old build waits in place until the archive takes it.
+static void testAClosedRecordThatCannotBeArchivedIsKept() {
+  const std::string dir = freshDirectory();
+  SwapDatabase database(dir);
+  SwapStateMachine sm = record("old");
+  check(database.saveSwap(sm) && sm.transition(SwapState::FAILED) && database.saveSwap(sm), "a swap is closed");
+  const std::string active = dir + "/swaps/old.json";
+  const std::string archive = dir + "/archive";
+  std::filesystem::rename(archive + "/old.json", active);
+  std::filesystem::remove(archive);
+  check(database.migrateTerminalSwaps().empty() && std::ifstream(active).is_open(), "it stays without an archive");
+  std::filesystem::create_directory(archive);
+  check(database.migrateTerminalSwaps().empty() && !std::ifstream(active).is_open() &&
+            std::ifstream(archive + "/old.json").is_open(),
+        "and is archived by the next start");
 }
 
 // Every save that reports success must be in the record's version.
@@ -232,6 +248,7 @@ int main() {
   testTheOrderIsKept();
   testTheDatabaseWaitsForAnotherProcess();
   testAnActiveRecordBesideAnArchivedOneIsNeverActedOn();
+  testAClosedRecordThatCannotBeArchivedIsKept();
   testTwoProcessesLoseNoSave();
   std::cout << checks << " checks, " << failures << " failures" << std::endl;
   return failures == 0 ? 0 : 1;

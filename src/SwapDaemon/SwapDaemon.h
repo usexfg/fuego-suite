@@ -440,7 +440,6 @@ public:
   bool handleWaitingSpv(SwapStateMachine& sm);
   void replaceStalledClaim(SwapStateMachine& sm, IChainClient* client);
   void withdrawClaimThatNeverLeft(SwapStateMachine& sm);
-  // The counterparty terms for a claim, with the slot saved as it changes.
   // What a sent claim changed in its record.
   struct SentClaim {
     std::set<std::string> replaces;  // claim ids the record may hold for this one to apply
@@ -461,6 +460,7 @@ public:
   bool saveSentClaim(SwapStateMachine& sm, const SentClaim& sent);
   void applyUnsavedClaim(SwapStateMachine& sm);
   std::map<std::string, SentClaim> m_unsavedClaims;
+  // The counterparty terms for a claim, with the slot saved as it changes.
   SwapParams claimTerms(SwapStateMachine& sm, bool secretIsPublic = false);
   // Records `reference` as this swap's own lock once the chain matches it.
   std::string takeOwnLock(SwapStateMachine& sm, IChainClient& client, const std::string& reference);

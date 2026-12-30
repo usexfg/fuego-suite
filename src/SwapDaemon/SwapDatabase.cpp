@@ -144,12 +144,18 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
     }
 
     auto& mutableSm = const_cast<SwapStateMachine&>(sm);
+    // A save that wrote nothing leaves the version what the disk holds.
+    const uint64_t before = sm.recordVersion();
+    const auto notWritten = [&] {
+      mutableSm.setRecordVersion(before);
+      return false;
+    };
     mutableSm.bumpRecordVersion();
     if (!m_encKey.empty()) mutableSm.setEncryptionKey(m_encKey);
     std::string json = mutableSm.serialize();
     // Refuse empty serialize (encryption key missing with live secrets, etc.)
     if (json.empty()) {
-      return false;
+      return notWritten();
     }
     // Archive terminal swaps so the tick loop never loads them again.
     std::string path = sm.isTerminal()
@@ -160,13 +166,13 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
     std::string tmpPath = path + ".tmp";
     std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
-      return false;
+      return notWritten();
     }
     ofs << json;
     ofs.close();
 
     if (ofs.fail() || !flushToDisk(tmpPath)) {
-      return false;
+      return notWritten();
     }
 
 #ifndef _WIN32
@@ -177,7 +183,7 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
     if (!replaceFile(tmpPath, path)) {
       // Fallback: try to remove tmp file
       std::remove(tmpPath.c_str());
-      return false;
+      return notWritten();
     }
 
     if (!flushDirectory(sm.isTerminal() ? m_archiveDir : m_swapsDir)) return false;

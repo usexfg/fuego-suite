@@ -908,8 +908,9 @@ bool SwapDaemon::resendNoteClaim(SwapStateMachine& sm, IChainClient* client) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the claim is still unconfirmed: " << result.error;
     return false;
   }
-  const std::string claimTxId = result.txId;
-  return saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) { latest.params().ctrClaimTxId = claimTxId; });
+  SentClaim sent = sentFrom(sm);
+  sent.txId = result.txId;
+  return saveSentClaim(sm, sent);
 }
 
 // The fee transaction goes out at its own height, and counts once it is deep.

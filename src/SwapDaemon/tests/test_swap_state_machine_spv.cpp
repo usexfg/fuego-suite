@@ -47,6 +47,11 @@ struct SwapDaemonTestAccess {
   static void ageUnsavedClaim(SwapDaemon& daemon, const std::string& swapId) {
     daemon.m_unsavedClaimSentAt.at(swapId) -= std::chrono::seconds(181);
   }
+  static void applyUnsavedClaim(SwapDaemon& daemon, SwapStateMachine& sm) { daemon.applyUnsavedClaim(sm); }
+  static bool allowUnsavedClaim(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.allowUnsavedClaim(sm); }
+  static void keepClaimAlive(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
+    daemon.keepClaimAlive(sm, client);
+  }
   static void replaceStalledClaim(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
     daemon.replaceStalledClaim(sm, client);
   }
@@ -1768,9 +1773,147 @@ static bool test_a_held_guard_does_not_end_the_service_at_start() {
   return ok;
 }
 
+namespace {
+// One claim waits in the mempool; only the claim that is there can be raised.
+class MempoolClaimClient : public StalledClaimClient {
+public:
+  std::string waiting = std::string(64, 'a');
+  bool deep = false;
+  ChainClientResult bumpClaim(const SwapParams& params) override {
+    if (params.ctrClaimTxId != waiting) return ChainClientResult::notSent("our claim is not known to the node");
+    waiting = std::string(63, 'b') + std::to_string(++replacements);
+    return ChainClientResult::ok(waiting);
+  }
+  ChainClientResult getTransactionDetails(const std::string& txId, ChainClientResult& result) override {
+    result = ChainClientResult::ok(txId);
+    result.confirmed = deep && txId == waiting;
+    result.confirmations = result.confirmed ? 6 : 0;
+    return result;
+  }
+};
+
+// The EVM client as far as the nonce goes: a saved slot is replaced, none takes the next.
+class NonceClaimClient : public StalledClaimClient {
+public:
+  int nextNonce = 7;
+  std::vector<std::string> sent;
+  ChainClientResult bumpClaim(const SwapParams& params) override {
+    const std::string slot = params.ctrClaimSlot.empty() ? "nonce " + std::to_string(nextNonce++) : params.ctrClaimSlot;
+    if (!params.saveClaimSlot(slot)) return ChainClientResult::notSent("slot not saved");
+    sent.push_back(slot);
+    ChainClientResult result = ChainClientResult::ok(std::string(63, 'e') + std::to_string(sent.size()));
+    result.chainState = slot;
+    return result;
+  }
+};
+
+SwapStateMachine storedClaim(SwapDaemon& daemon, const std::string& swapId) {
+  SwapStateMachine sm;
+  daemon.database().loadSwap(swapId, sm);
+  return sm;
+}
+} // namespace
+
+// A claim sent while the record could not be written is not forgotten.
+static bool test_an_unsaved_claim_is_kept_until_it_is_saved() {
+  std::cout << "  test_an_unsaved_claim_is_kept_until_it_is_saved... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-kept-claim-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  CapturingLogger logger;
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("kept-claim-test-key");
+    MempoolClaimClient node;
+    SwapStateMachine sm = bobAwaitingClaim("kept", false);
+    sm.params().lockType = SwapLockType::PTLC;
+    sm.params().ctrClaimAttempted = true;
+    sm.params().ctrClaimTxId = node.waiting;
+    sm.params().ctrClaimSubmittedHeight = 990;
+    ok = daemon.database().saveSwap(sm);
+
+    // A directory where the temporary file goes: every write fails.
+    const fs::path blocked = dir / "swaps" / "kept.json.tmp";
+    fs::create_directory(blocked);
+    sm = storedClaim(daemon, "kept");
+    SwapDaemonTestAccess::replaceStalledClaim(daemon, sm, &node);
+    const std::string first = node.waiting;
+    ok = ok && node.replacements == 1 && occurrences(logger.text, first + " cannot be saved") == 1;
+
+    sm = storedClaim(daemon, "kept");
+    SwapDaemonTestAccess::applyUnsavedClaim(daemon, sm);
+    ok = ok && sm.params().ctrClaimTxId == first;
+    node.tip += 3;
+    SwapDaemonTestAccess::ageUnsavedClaim(daemon, "kept");
+    SwapDaemonTestAccess::replaceStalledClaim(daemon, sm, &node);
+    ok = ok && node.replacements == 2;
+
+    fs::remove(blocked);
+    daemon.processSwap("kept");
+    sm = storedClaim(daemon, "kept");
+    ok = ok && sm.params().ctrClaimTxId == node.waiting && sm.params().ctrClaimSubmittedHeight == node.tip;
+    node.tip += 3;
+    SwapDaemonTestAccess::replaceStalledClaim(daemon, sm, &node);
+    ok = ok && node.replacements == 3;
+    node.deep = true;
+    auto owned = std::make_unique<MempoolClaimClient>(node);
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::BTC, std::move(owned));
+    sm = storedClaim(daemon, "kept");
+    SwapDaemonTestAccess::handleCtrLocked(daemon, sm);
+    ok = ok && storedClaim(daemon, "kept").currentState() == SwapState::ADAPTOR_SECRET_REVEALED;
+
+    // A claim the record names instead wins over the one in memory.
+    SwapStateMachine other = bobAwaitingClaim("other", false);
+    other.params().lockType = SwapLockType::PTLC;
+    other.params().ctrClaimTxId = node.waiting;
+    other.params().ctrClaimSubmittedHeight = 1;
+    ok = ok && daemon.database().saveSwap(other);
+    fs::create_directory(dir / "swaps" / "other.json.tmp");
+    other = storedClaim(daemon, "other");
+    SwapDaemonTestAccess::replaceStalledClaim(daemon, other, &node);
+    fs::remove(dir / "swaps" / "other.json.tmp");
+    const std::string newer(64, '9');
+    ok = ok && daemon.database().updateSwap("other", [&](SwapStateMachine& latest) {
+      latest.params().ctrClaimTxId = newer;
+      return true;
+    });
+    other = storedClaim(daemon, "other");
+    SwapDaemonTestAccess::applyUnsavedClaim(daemon, other);
+    ok = ok && storedClaim(daemon, "other").params().ctrClaimTxId == newer &&
+         occurrences(logger.text, "is dropped") == 1;
+
+    NonceClaimClient evm;
+    SwapStateMachine eth = bobAwaitingClaim("nonce", false);
+    eth.params().pair = SwapPair::ETH;
+    eth.params().lockType = SwapLockType::PTLC;
+    eth.params().ctrClaimAttempted = true;
+    eth.params().ctrClaimTxId = std::string(64, 'd');
+    eth.params().ctrDeadline = 4000000000u;
+    ok = ok && daemon.database().saveSwap(eth);
+    fs::create_directory(dir / "swaps" / "nonce.json.tmp");
+    eth = storedClaim(daemon, "nonce");
+    SwapDaemonTestAccess::keepClaimAlive(daemon, eth, &evm);
+    fs::remove(dir / "swaps" / "nonce.json.tmp");
+    eth = storedClaim(daemon, "nonce");
+    SwapDaemonTestAccess::applyUnsavedClaim(daemon, eth);
+    ok = ok && daemon.database().updateSwap("nonce", [](SwapStateMachine& latest) {
+      latest.params().ctrClaimSentAt = 1;
+      return true;
+    });
+    eth = storedClaim(daemon, "nonce");
+    SwapDaemonTestAccess::keepClaimAlive(daemon, eth, &evm);
+    ok = ok && evm.sent == std::vector<std::string>{"nonce 7", "nonce 7"};
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 39;
+  int pass = 0, total = 40;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1808,6 +1951,7 @@ int main() {
   if (test_a_command_gives_up_on_a_held_guard()) ++pass;
   if (test_nothing_is_sent_for_a_record_closed_meanwhile()) ++pass;
   if (test_a_claim_without_a_slot_was_never_sent()) ++pass;
+  if (test_an_unsaved_claim_is_kept_until_it_is_saved()) ++pass;
   if (test_a_held_guard_does_not_end_the_service_at_start()) ++pass;
   if (test_a_public_claim_goes_out_when_the_record_cannot_be_saved()) ++pass;
 

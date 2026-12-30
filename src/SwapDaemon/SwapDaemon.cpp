@@ -1547,6 +1547,7 @@ bool SwapDaemon::checkTimeouts() {
     SwapStateMachine sm;
     if (!m_db.loadSwap(swapId, sm)) continue;
     if (!keepUnsavedLock(sm)) continue;
+    applyUnsavedClaim(sm);
     if (sm.isTerminal()) continue;
 
     const auto& params = sm.params();
@@ -2039,22 +2040,16 @@ bool SwapDaemon::handleCtrLocked(SwapStateMachine& sm) {
     if (result.success && !result.txId.empty()) {
       m_logger(Logging::INFO) << "  " << client->chainName()
         << " claimed, txid: " << result.txId;
+      SentClaim sent = sentFrom(sm);
+      sent.txId = result.txId;
       params.ctrClaimTxId = result.txId;
       // Append claim txid to chainState so peers that share state can extract.
       if (!params.chainState.empty() && params.chainState.find(':') == std::string::npos
           && !result.txId.empty()) {
         params.chainState = params.chainState + ":" + result.txId;
       }
-      const std::string claimTxId = result.txId;
-      const std::string chainState = params.chainState;
-      if (!saveSwapMerged(sm, [claimTxId, chainState](SwapStateMachine& latest) {
-            latest.params().ctrClaimAttempted = true;
-            latest.params().ctrClaimTxId = claimTxId;
-            latest.params().chainState = chainState;
-          })) {
-        m_logger(Logging::ERROR) << "  CTR claim submitted but persistence failed";
-        return false;
-      }
+      sent.chainState = params.chainState;
+      if (!saveSentClaim(sm, sent)) return false;
       m_logger(Logging::INFO) << "  CTR claim submitted; waiting before revealing secret or paying XFG";
       return true;
     }
@@ -2285,14 +2280,10 @@ void SwapDaemon::replaceStalledClaim(SwapStateMachine& sm, IChainClient* client)
       m_logger(Logging::WARNING) << "  Raising the claim fee may have reached the network: " << replaced.error;
     return;
   }
-  const std::string claimTxId = replaced.txId;
-  if (!saveSwapMerged(sm, [claimTxId, tip](SwapStateMachine& latest) {
-        latest.params().ctrClaimTxId = claimTxId;
-        latest.params().ctrClaimSubmittedHeight = tip;
-      }))
-    m_logger(Logging::ERROR) << "  Claim fee raised by " << describeClaimFeeBump(replaced)
-                             << " but persistence failed";
-  else
+  SentClaim sent = sentFrom(sm);
+  sent.txId = replaced.txId;
+  sent.submittedHeight = tip;
+  if (saveSentClaim(sm, sent))
     m_logger(Logging::INFO) << "  Stalled claim fee raised by " << describeClaimFeeBump(replaced);
 }
 
@@ -2332,12 +2323,93 @@ bool SwapDaemon::allowUnsavedClaim(SwapStateMachine& sm) {
   return true;
 }
 
+bool SwapDaemon::SentClaim::fits(const SwapParams& record) const {
+  return replaces.count(record.ctrClaimTxId) != 0 || (!txId.empty() && record.ctrClaimTxId == txId);
+}
+
+void SwapDaemon::SentClaim::applyTo(SwapParams& record) const {
+  // A claim the record names and this one did not replace is the newer one.
+  if (!fits(record)) return;
+  if (!txId.empty()) {
+    record.ctrClaimAttempted = true;
+    record.ctrClaimTxId = txId;
+  }
+  if (hasSlot) record.ctrClaimSlot = slot;
+  if (submittedHeight != 0) record.ctrClaimSubmittedHeight = submittedHeight;
+  if (sentAt != 0) record.ctrClaimSentAt = sentAt;
+  if (!chainState.empty()) record.chainState = chainState;
+  if (revealedToPeer) record.adaptorSecretRevealedToPeer = true;
+}
+
+SwapDaemon::SentClaim SwapDaemon::SentClaim::then(const SentClaim& later) const {
+  SentClaim both = *this;
+  both.replaces.insert(later.replaces.begin(), later.replaces.end());
+  if (!later.txId.empty()) {
+    both.txId = later.txId;
+  }
+  if (later.hasSlot) {
+    both.slot = later.slot;
+    both.hasSlot = true;
+  }
+  if (later.submittedHeight != 0) both.submittedHeight = later.submittedHeight;
+  if (later.sentAt != 0) both.sentAt = later.sentAt;
+  if (!later.chainState.empty()) both.chainState = later.chainState;
+  both.revealedToPeer = both.revealedToPeer || later.revealedToPeer;
+  return both;
+}
+
+SwapDaemon::SentClaim SwapDaemon::sentFrom(const SwapStateMachine& sm) {
+  SentClaim sent;
+  sent.replaces.insert(sm.params().ctrClaimTxId);
+  return sent;
+}
+
+bool SwapDaemon::saveSentClaim(SwapStateMachine& sm, const SentClaim& sent) {
+  std::lock_guard<SwapLock> guard(m_swapMutex);
+  const std::string swapId = sm.params().swapId;
+  const auto kept = m_unsavedClaims.find(swapId);
+  const SentClaim claim = kept == m_unsavedClaims.end() ? sent : kept->second.then(sent);
+  if (saveSwapMerged(sm, [claim](SwapStateMachine& latest) { claim.applyTo(latest.params()); })) {
+    m_unsavedClaims.erase(swapId);
+    return true;
+  }
+  m_unsavedClaims[swapId] = claim;
+  const std::string message = "Swap " + swapId + ": the claim " + (claim.txId.empty() ? "slot" : claim.txId) +
+                              " cannot be saved; it is kept in memory until it can, and a restart loses it";
+  if (sayNow("claim " + swapId, message)) m_logger(Logging::ERROR) << message;
+  return false;
+}
+
+// Never stops a pass: what cannot be saved is in `sm` all the same.
+void SwapDaemon::applyUnsavedClaim(SwapStateMachine& sm) {
+  std::lock_guard<SwapLock> guard(m_swapMutex);
+  const auto found = m_unsavedClaims.find(sm.params().swapId);
+  if (found == m_unsavedClaims.end()) return;
+  if (sm.isTerminal()) {
+    m_unsavedClaims.erase(found);
+    return;
+  }
+  if (!found->second.fits(sm.params())) {
+    m_logger(Logging::WARNING) << "Swap " << sm.params().swapId << ": the record names the claim "
+                               << sm.params().ctrClaimTxId << "; the unsaved " << found->second.txId << " is dropped";
+    m_unsavedClaims.erase(found);
+    return;
+  }
+  saveSentClaim(sm, SentClaim());
+}
+
 SwapParams SwapDaemon::claimTerms(SwapStateMachine& sm, bool secretIsPublic) {
   SwapParams terms = counterChainTerms(sm.params());
   terms.claimSecretIsPublic = secretIsPublic;
   terms.saveClaimSlot = [this, &sm, secretIsPublic](const std::string& slot) {
-    const bool saved = saveSwapMerged(sm, [slot](SwapStateMachine& latest) { latest.params().ctrClaimSlot = slot; });
-    return saved || secretIsPublic;
+    // A first claim leaves only once its slot is on disk.
+    if (!secretIsPublic)
+      return saveSwapMerged(sm, [slot](SwapStateMachine& latest) { latest.params().ctrClaimSlot = slot; });
+    SentClaim sent = sentFrom(sm);
+    sent.slot = slot;
+    sent.hasSlot = true;
+    saveSentClaim(sm, sent);
+    return true;
   };
   return terms;
 }
@@ -2345,9 +2417,10 @@ SwapParams SwapDaemon::claimTerms(SwapStateMachine& sm, bool secretIsPublic) {
 // What the call knows of the pending transaction, such as that the node took it.
 void SwapDaemon::keepClaimSlot(SwapStateMachine& sm, const ChainClientResult& result) {
   if (!isEvmPair(sm.params().pair) || result.chainState.empty()) return;
-  const std::string slot = result.chainState;
-  if (!saveSwapMerged(sm, [slot](SwapStateMachine& latest) { latest.params().ctrClaimSlot = slot; }))
-    m_logger(Logging::ERROR) << "  Cannot save the pending claim's nonce and fee";
+  SentClaim sent = sentFrom(sm);
+  sent.slot = result.chainState;
+  sent.hasSlot = true;
+  saveSentClaim(sm, sent);
 }
 
 // An EVM claim can leave the pool or a reorganised block. Until it is final or
@@ -2367,7 +2440,9 @@ void SwapDaemon::keepClaimAlive(SwapStateMachine& sm, IChainClient* client) {
   const uint64_t now = static_cast<uint64_t>(std::time(nullptr));
   const uint64_t sentAt = sm.params().ctrClaimSentAt;
   if (sentAt != 0 && now >= sentAt && now - sentAt < CLAIM_RESEND_SECONDS) return;
-  const bool saved = saveSwapMerged(sm, [now](SwapStateMachine& latest) { latest.params().ctrClaimSentAt = now; });
+  SentClaim when = sentFrom(sm);
+  when.sentAt = now;
+  const bool saved = saveSentClaim(sm, when);
   if (saved ? sentAt == 0 : !allowUnsavedClaim(sm)) return;
   const ChainClientResult result = client->bumpClaim(claimTerms(sm, true));
   keepClaimSlot(sm, result);
@@ -2375,9 +2450,9 @@ void SwapDaemon::keepClaimAlive(SwapStateMachine& sm, IChainClient* client) {
     m_logger(Logging::WARNING) << "  Swap " << swapId << ": the claim is still pending: " << result.error;
     return;
   }
-  const std::string claimTxId = result.txId;
-  if (!saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) { latest.params().ctrClaimTxId = claimTxId; }))
-    m_logger(Logging::ERROR) << "  Claim sent again but persistence failed";
+  SentClaim sent = sentFrom(sm);
+  sent.txId = result.txId;
+  saveSentClaim(sm, sent);
 }
 
 // A mined claim that reverted claimed nothing, and it published t.
@@ -2390,9 +2465,9 @@ void SwapDaemon::resendRevertedClaim(SwapStateMachine& sm, IChainClient* client)
     m_logger(Logging::ERROR) << "  The claim reverted and was not sent again: " << result.error;
     return;
   }
-  const std::string claimTxId = result.txId;
-  if (!saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) { latest.params().ctrClaimTxId = claimTxId; }))
-    m_logger(Logging::ERROR) << "  Claim sent again but persistence failed";
+  SentClaim sent = sentFrom(sm);
+  sent.txId = result.txId;
+  saveSentClaim(sm, sent);
 }
 
 bool SwapDaemon::withdrawUnsentClaimIntent(SwapStateMachine& sm, const std::string& chainName,
@@ -2447,18 +2522,13 @@ bool SwapDaemon::handleWaitingSpv(SwapStateMachine& sm) {
           << claimResult.error << "; inspect CTR chain before refunding XFG";
         return false;
       }
-      const std::string claimTxId = claimResult.txId;
-      params.ctrClaimTxId = claimTxId;
+      SentClaim sent = sentFrom(sm);
+      sent.txId = claimResult.txId;
+      sent.revealedToPeer = true;
+      params.ctrClaimTxId = claimResult.txId;
       params.adaptorSecretRevealedToPeer = true;
-      if (!saveSwapMerged(sm, [claimTxId](SwapStateMachine& latest) {
-            latest.params().ctrClaimAttempted = true;
-            latest.params().ctrClaimTxId = claimTxId;
-            latest.params().adaptorSecretRevealedToPeer = true;
-          })) {
-        m_logger(Logging::ERROR) << "  SPV claim broadcast but persistence failed";
-        return false;
-      }
-      m_logger(Logging::INFO) << "  SPV path: Bob CTR claim submitted " << claimTxId;
+      if (!saveSentClaim(sm, sent)) return false;
+      m_logger(Logging::INFO) << "  SPV path: Bob CTR claim submitted " << claimResult.txId;
       return true;  // reload the persisted claim before verifying either leg
     } else if (params.ctrClaimTxId.empty()) {
       if (params.escrowFormat == EscrowFormat::NOTE_SPLIT) return resendNoteClaim(sm, client);
@@ -2749,6 +2819,7 @@ void SwapDaemon::withdrawClaimThatNeverLeft(SwapStateMachine& sm) {
 
 bool SwapDaemon::processSwap(SwapStateMachine& sm) {
   if (!keepUnsavedLock(sm)) return false;
+  applyUnsavedClaim(sm);
   withdrawClaimThatNeverLeft(sm);
   const std::string swapId = sm.params().swapId;
 
@@ -3019,6 +3090,7 @@ bool SwapDaemon::refund(const std::string& swapId) {
   }
 
   if (!keepUnsavedLock(sm)) return false;
+  applyUnsavedClaim(sm);
   withdrawClaimThatNeverLeft(sm);
 
   uint32_t currentHeight = 0;

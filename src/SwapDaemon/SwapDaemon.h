@@ -441,6 +441,26 @@ public:
   void replaceStalledClaim(SwapStateMachine& sm, IChainClient* client);
   void withdrawClaimThatNeverLeft(SwapStateMachine& sm);
   // The counterparty terms for a claim, with the slot saved as it changes.
+  // What a sent claim changed in its record.
+  struct SentClaim {
+    std::set<std::string> replaces;  // claim ids the record may hold for this one to apply
+    std::string txId;
+    std::string slot;
+    bool hasSlot = false;
+    uint64_t submittedHeight = 0;
+    uint64_t sentAt = 0;
+    std::string chainState;
+    bool revealedToPeer = false;
+
+    bool fits(const SwapParams& record) const;
+    void applyTo(SwapParams& record) const;
+    SentClaim then(const SentClaim& later) const;
+  };
+  static SentClaim sentFrom(const SwapStateMachine& sm);
+  // Saves it, or keeps it in memory until a later pass can.
+  bool saveSentClaim(SwapStateMachine& sm, const SentClaim& sent);
+  void applyUnsavedClaim(SwapStateMachine& sm);
+  std::map<std::string, SentClaim> m_unsavedClaims;
   SwapParams claimTerms(SwapStateMachine& sm, bool secretIsPublic = false);
   // Records `reference` as this swap's own lock once the chain matches it.
   std::string takeOwnLock(SwapStateMachine& sm, IChainClient& client, const std::string& reference);

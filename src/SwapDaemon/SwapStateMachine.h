@@ -71,6 +71,7 @@ public:
   // between the tick thread and the peer-message thread.
   uint64_t recordVersion() const { return m_recordVersion; }
   void bumpRecordVersion() { ++m_recordVersion; }
+  void setRecordVersion(uint64_t version) { m_recordVersion = version; }
 
 private:
   // Validate that a transition from current state to newState is legal

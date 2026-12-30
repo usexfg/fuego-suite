@@ -257,7 +257,12 @@ bool FuegoRpcClient::getHeight(uint32_t& height) {
 bool FuegoRpcClient::nodeHasCaughtUpPast(uint32_t height) {
   try {
     const Common::JsonValue json = Common::JsonValue::fromString(daemonPost("/getinfo", "{}"));
-    if (!json.isObject() || !json.contains("height") || !json.contains("last_known_block_index")) return false;
+    if (!json.isObject() || !json.contains("height") || !json.contains("last_known_block_index") ||
+        !json.contains("outgoing_connections_count") || !json.contains("incoming_connections_count"))
+      return false;
+    // Without a peer it has nobody to be behind of.
+    if (json("outgoing_connections_count").getInteger() + json("incoming_connections_count").getInteger() <= 0)
+      return false;
     const int64_t blocks = json("height").getInteger();
     return blocks > json("last_known_block_index").getInteger() && blocks > static_cast<int64_t>(height);
   } catch (const std::exception&) {

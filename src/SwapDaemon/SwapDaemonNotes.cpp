@@ -599,7 +599,7 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
 }
 
 bool SwapDaemon::findRequestedFunding(const NoteEscrowRecord& record, bool feeNotes,
-                                      std::optional<Crypto::Hash>& funding) {
+                                      std::optional<Crypto::Hash>& funding, std::optional<Crypto::Hash>* paying) {
   std::vector<std::string> keys;
   for (const NoteEscrowNote& entry : record.notes) {
     if (entry.fee == feeNotes) keys.push_back(Common::podToHex(entry.note.key));
@@ -611,6 +611,7 @@ bool SwapDaemon::findRequestedFunding(const NoteEscrowRecord& record, bool feeNo
   funding.reset();
   for (const SwapPayment& payment : found) {
     if (!funding && paysNotes(record, feeNotes, payment)) funding = payment.txHash;
+    if (paying && !*paying) *paying = payment.txHash;
   }
   return true;
 }
@@ -619,14 +620,21 @@ bool SwapDaemon::requestedFundingWasNeverSent(const SwapParams& params, bool fee
   const NoteEscrowRecord& record = params.noteEscrow;
   const uint32_t intent = feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight;
   std::optional<Crypto::Hash> funding;
-  if (!m_rpc.nodeHasCaughtUpPast(intent) || !findRequestedFunding(record, feeNotes, funding)) {
+  std::optional<Crypto::Hash> paying;
+  if (!m_rpc.nodeHasCaughtUpPast(intent) || !findRequestedFunding(record, feeNotes, funding, &paying)) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the node cannot show that no funding was sent; not clearing. "
-                    << "Try again once it is reachable and synchronized";
+                    << "Try again once it is reachable, connected to peers and synchronized. A peer that claims a "
+                    << "greater height keeps it refused";
     return false;
   }
   if (funding) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the funding was sent in " << Common::podToHex(*funding)
                     << "; not clearing. The daemon records it by itself";
+    return false;
+  }
+  if (paying) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": transaction " << Common::podToHex(*paying)
+                    << " pays some of the notes; not clearing";
     return false;
   }
   if (!m_rpc.nodeHasCaughtUpPast(intent + CLEAR_FUNDING_MIN_DEPTH)) {

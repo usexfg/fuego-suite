@@ -1240,6 +1240,35 @@ TEST_F(SwapNoteScenario, AFundingIsClearedOnlyWhenTheWalletSaysItHoldsNone) {
   EXPECT_TRUE(bob.daemon->clearPaymentIntent(swapId));
 }
 
+TEST_F(SwapNoteScenario, AFundingThatPaidOnlySomeOfTheNotesCountsAsSent) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  tick(alice, swapId);
+  tick(bob, swapId);
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.fundingIntentHeight = height() - 1; });
+  mine(kClearAfterBlocks);
+  std::vector<std::pair<std::string, uint64_t>> one;
+  for (const auto& entry : record(bob, swapId).params().noteEscrow.notes) {
+    if (!entry.fee && one.empty()) one.emplace_back(Common::podToHex(entry.note.key), entry.note.terms.amount);
+  }
+  ASSERT_EQ(1u, one.size());
+  TransferResult sent;
+  ASSERT_EQ(PaymentResult::SENT,
+            SwapDaemonTestAccess::rpc(*bob.daemon).fundSwapNotes(one, kRingMinimum, sent, 0));
+
+  // Only the node's answer is left to stop the clear.
+  WalletProxy proxy(bob.walletPort, [](const std::string& body, httplib::Response& response) {
+    if (body.find("\"swap_note_sends\"") == std::string::npos) return false;
+    response.set_content(R"({"jsonrpc":"2.0","id":"0","result":{"status":"OK"}})", "application/json");
+    return true;
+  });
+  bob.daemon->setWalletRpc("127.0.0.1", proxy.port(), kRpcUser, kRpcPassword);
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId));
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.fundingIntentHeight);
+}
+
 // The wallet gets the request only after the daemon stopped waiting for it.
 TEST_F(SwapNoteScenario, AFundingTheWalletHasNotYetReceivedIsNotClearedAndPaidTwice) {
   startParties();
@@ -1307,6 +1336,9 @@ TEST_F(SwapNoteScenario, AFundingIsNotClearedWhileTheNodeIsBehindTheNetwork) {
   networkHeight = height() + 5;
   EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the network is ahead of the node";
   networkHeight = 0;
+  networkPeers = 0;
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the node has no peer to be behind of";
+  networkPeers = 1;
   edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() + 20; });
   EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the node has not reached the height of the request";
   EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);

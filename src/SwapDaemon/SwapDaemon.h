@@ -519,7 +519,9 @@ public:
   void recordPartialFunding(SwapStateMachine& sm);
   bool fundNotes(SwapStateMachine& sm, bool feeNotes);
   void reportFundingStall(const SwapParams& params);
-  bool findRequestedFunding(const NoteEscrowRecord& record, bool feeNotes, std::optional<Crypto::Hash>& funding);
+  // `funding` pays every note as agreed; `paying` pays any of them.
+  bool findRequestedFunding(const NoteEscrowRecord& record, bool feeNotes, std::optional<Crypto::Hash>& funding,
+                            std::optional<Crypto::Hash>* paying = nullptr);
   bool requestedFundingWasNeverSent(const SwapParams& params, bool feeNotes);
   bool completeNoteSpends(SwapStateMachine& sm, uint32_t height);
   bool sendNoteFee(const SwapParams& params, uint32_t height);

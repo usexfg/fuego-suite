@@ -15,6 +15,7 @@
 
 #include "Common/JsonValue.h"
 #include "Common/StringTools.h"
+#include "ScriptedPointTimelock.h"
 #include "SwapDaemon/Bitcoin/BtcChainClient.h"
 #include "SwapDaemon/Ethereum/EthChainClient.h"
 #include "SwapDaemon/Litecoin/LtcChainClient.h"
@@ -219,6 +220,10 @@ void testEvmLock() {
   // The Ethereum address of secret key 1 is a published constant.
   const std::string pointAddress = "7e5f4552091a69125d5dfcb7b8c2659029395bdf";
   ScriptedNode node([&](const std::string& method, const Common::JsonValue& args, std::string& result) {
+    if (method == "eth_getCode") {
+      result = "\"" + ScriptedEvm::pinnedRuntimeCode() + "\"";
+      return true;
+    }
     if (readable && method == "eth_getBlockByNumber") {
       std::ostringstream block;
       block << "{\"number\":\"0x1\",\"timestamp\":\"0x" << std::hex << finalizedTime << "\"}";
@@ -284,13 +289,13 @@ int main() {
     switch (descriptor.pair) {
       case SwapPair::BTC: testUtxoLock(descriptor.pair, "KwntMbt59tTsj8xqpqYqRRWufyjGunvhSyeMo3NTYpFYzZbXJ5Hp"); break;
       case SwapPair::LTC: testUtxoLock(descriptor.pair, "T3d9oMBFZGSUVybiNUVhdn4HcqNayswbGBYcer117nRiWT8Gph6i"); break;
-      case SwapPair::ETH:
-        testEvmLock();
-        break;
+      case SwapPair::ETH: break;
       default: check(false, std::string(descriptor.symbol) + " is open but its lock search is not exercised here");
     }
   }
   check(open > 0, "no pair is open");
+  // Ethereum is closed to new swaps; a swap already recorded still needs its lock found.
+  testEvmLock();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -10,6 +10,7 @@
 | 27 | EVM search: id from the terms with the unix-second deadline, what is held checked against the terms, absent only when the finalized block has none and nothing waits or that block is past the deadline; the hash-lock half of the other side's test now asserts that no hash lock is searched for | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
 | 28 | A save that throws between the version bump and the rename leaves the in-memory version what the disk holds; test and mutation | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
 | 29 | One e2e test where both sides had one: the stricter `ALockWhoseAnswerWasLostIsTakenUpWithoutAnOperator` stays and gains the recorded-id check; `ALockWhoseAnswerWasLostIsTakenUpByItsIdAndSentOnce` goes | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 30 | `test_lost_lock_search` searched no Ethereum lock once that pair was closed to new swaps; it now always does, against the pinned registry code, since a recorded swap still needs its lock found | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
 
 ---
 

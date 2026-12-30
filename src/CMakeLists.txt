@@ -630,6 +630,8 @@ endif()
 
 add_executable(test_lost_lock_search
     SwapDaemon/tests/test_lost_lock_search.cpp)
+target_compile_definitions(test_lost_lock_search PRIVATE
+    FUEGO_EVM_ARTIFACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/SwapDaemon/Ethereum")
 target_link_libraries(test_lost_lock_search PRIVATE
     SwapDaemonLib Common Crypto OpenSSL::SSL OpenSSL::Crypto secp256k1)
 

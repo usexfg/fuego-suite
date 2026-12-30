@@ -8147,3 +8147,22 @@ Reason: an independent audit of the ring signatures stored in a data directory.
 | Tests pass | `chain_scan_findings_tests` 62 of 62 (32 earlier, 30 new); `ctest -R chain_scan` passed |
 | All tasks done | rows 1-5 and 7-14 DONE; row 6 TODO for the owner |
 | Signed | Claude Sonnet 5.5 and Claude Sonnet 5.6 (Thread CZ), 2026-12-22 |
+
+## fuego-chainscan note census
+
+**Started**: 2026-12-30
+
+Assumptions: "mature" is measured for the block after the scanned tip; the exclusions are those of the v11 ring minimum as they apply to key outputs; the note amounts are read from `XFG_NOTE_DENOMINATIONS`, which this branch already holds.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `--census` on a data directory, in the plain scan and in `--verify-ring-signatures`: per XFG note amount the total and mature key outputs, each exclusion counted, a shortfall line under 64 | Claude Sonnet 5.6 (Thread OF) | 2026-12-30 | DONE |
+| 2 | Tests on generated chains; the ring verification test builder now sets the coinbase unlock time, which it had left unset | Claude Sonnet 5.6 (Thread OF) | 2026-12-30 | DONE |
+| 3 | Command and field meanings in `docs/plans/v10-refusal-set.md` | Claude Sonnet 5.6 (Thread OF) | 2026-12-30 | DONE |
+
+| Gate | Status |
+|------|--------|
+| Build compiles | `ninja chain_scan_findings_tests ChainScan` |
+| Tests pass | `chain_scan_findings_tests` 71 of 71. Mutations fail the census tests: each of the four exclusions removed, the depth and the lock bound off by one, a non-note amount counted |
+| All tasks done | rows 1-3 |
+| Not checked | No run on a mainnet data directory |

@@ -9,6 +9,7 @@
 // checked and nothing failed, 1 a ring failure, 2 the verification could not complete, 3 nothing failed
 // in a run that checked only part of the chain.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -45,12 +46,14 @@ struct ScanOptions {
   uint32_t toHeight = UINT32_MAX;
   bool verifyRingSignatures = false;
   unsigned threads = 0;
+  bool census = false;
 };
 
 
 void printUsage() {
   std::cerr << "usage: fuego-chainscan (--data-dir PATH | [--daemon-address HOST:PORT]) [--testnet] [--from HEIGHT] [--to HEIGHT]\n"
-            << "       fuego-chainscan --data-dir PATH --verify-ring-signatures [--threads N] [--testnet] [--from HEIGHT] [--to HEIGHT]\n";
+            << "       fuego-chainscan --data-dir PATH --verify-ring-signatures [--threads N] [--testnet] [--from HEIGHT] [--to HEIGHT]\n"
+            << "       --census (with --data-dir, without --from) also counts the XFG note outputs, in either mode\n";
 }
 
 uint32_t parseHeight(const std::string& text) {
@@ -94,6 +97,8 @@ ScanOptions parseOptions(int argc, char** argv) {
       options.toHeight = parseHeight(argv[++i]);
     } else if (arg == "--verify-ring-signatures") {
       options.verifyRingSignatures = true;
+    } else if (arg == "--census") {
+      options.census = true;
     } else if (arg == "--threads" && hasValue) {
       options.threads = parseHeight(argv[++i]);
     } else {
@@ -108,6 +113,9 @@ ScanOptions parseOptions(int argc, char** argv) {
   }
   if (options.threads != 0 && !options.verifyRingSignatures) {
     throw std::invalid_argument("--threads applies to --verify-ring-signatures");
+  }
+  if (options.census && (options.dataDir.empty() || options.fromHeight != 0)) {
+    throw std::invalid_argument("--census counts the whole chain of a data directory: give --data-dir and no --from");
   }
   if (options.testnet && !addressGiven) {
     options.port = static_cast<uint16_t>(RPC_DEFAULT_PORT_TESTNET);
@@ -183,9 +191,9 @@ int main(int argc, char** argv) {
     Logging::ConsoleLogger logger(Logging::ERROR);
     const Currency currency = CurrencyBuilder(logger).testnet(options.testnet).currency();
     if (options.verifyRingSignatures) {
-      return runRingSignatureVerification(options.dataDir, currency,
-                                          VerifyOptions{options.fromHeight, options.toHeight, options.threads}, std::cout,
-                                          std::cerr);
+      VerifyOptions verify{options.fromHeight, options.toHeight, options.threads};
+      verify.census = options.census;
+      return runRingSignatureVerification(options.dataDir, currency, verify, std::cout, std::cerr);
     }
     System::Dispatcher dispatcher;
     HttpClient client(dispatcher, options.host, options.port);
@@ -195,8 +203,13 @@ int main(int argc, char** argv) {
       localSource.reset(new LocalBlockSource(options.dataDir, currency));
     }
     IBlockSource& source = localSource ? static_cast<IBlockSource&>(*localSource) : rpcSource;
+    std::unique_ptr<OutputCensus> census;
+    if (options.census) {
+      const uint64_t tipHeight = std::min<uint64_t>(options.toHeight, localSource->blockCount() - 1);
+      census.reset(new OutputCensus(currency, static_cast<uint32_t>(tipHeight)));
+    }
     const ScanTotals totals = scanChain(source, currency, ScanRange{options.fromHeight, options.toHeight},
-                                        printFinding, printProgress);
+                                        printFinding, printProgress, census.get());
 
     uint64_t findings = 0;
     std::cout << "blocks=" << totals.blocks << " transactions=" << totals.transactions;
@@ -205,6 +218,9 @@ int main(int argc, char** argv) {
       findings += entry.second;
     }
     std::cout << "\n";
+    if (census) {
+      census->print(std::cout);
+    }
     return findings == 0 ? 0 : 1;
   } catch (const std::exception& e) {
     std::cerr << "scan failed: " << e.what() << "\n";

@@ -174,6 +174,7 @@ private:
     EXPECT_TRUE(Crypto::generate_key_derivation(m_owner.getAccountKeys().address.viewPublicKey, transactionSecret, derivation));
     EXPECT_TRUE(Crypto::derive_public_key(derivation, 0, m_owner.getAccountKeys().address.spendPublicKey, coinbase.outputKey));
     coinbase.tx.version = TRANSACTION_VERSION_1;
+    coinbase.tx.unlockTime = 0;
     coinbase.tx.inputs.push_back(BaseInput{height});
     TransactionOutput output;
     output.amount = RING_AMOUNT;
@@ -271,6 +272,18 @@ TEST_F(RingSignatureVerifierTest, HonestChainHasNoFailures) {
     EXPECT_EQ(totals.blocks, CHAIN_BLOCKS);
     EXPECT_EQ(totals.failureCount(), 0u);
   }
+}
+
+TEST_F(RingSignatureVerifierTest, TheCensusCountsInTheSameRun) {
+  freshDirectory();
+  chain.write(directory);
+  VerifyOptions options{0, UINT32_MAX, 2};
+  EXPECT_EQ(std::string::npos, scanWrittenDirectory(options).out.find("census"));
+  options.census = true;
+  const CliRun run = scanWrittenDirectory(options);
+  EXPECT_EQ(EXIT_CLEAN, run.status);
+  EXPECT_NE(std::string::npos, run.out.find("census amount=1000 total=15 mature=15 "));
+  EXPECT_NE(std::string::npos, run.out.find("census-short amount=1000 mature=15 shortfall=49\n"));
 }
 
 TEST_F(RingSignatureVerifierTest, SpendWithoutSignaturesIsReportedWithItsLocation) {

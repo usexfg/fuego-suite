@@ -14,6 +14,7 @@
 #include "CryptoNoteProtocol/CryptoNoteProtocolDefinitions.h"
 
 #include "ChainScanFindings.h"
+#include "OutputCensus.h"
 
 namespace CryptoNote {
 
@@ -47,6 +48,7 @@ using FindingReporter = std::function<void(uint32_t height, const Crypto::Hash& 
 using ProgressReporter = std::function<void(const std::string& message)>;
 
 ScanTotals scanChain(IBlockSource& source, const Currency& currency, const ScanRange& range,
-                     const FindingReporter& reportFinding, const ProgressReporter& reportProgress);
+                     const FindingReporter& reportFinding, const ProgressReporter& reportProgress,
+                     OutputCensus* census = nullptr);
 
 } // namespace CryptoNote

@@ -8,6 +8,7 @@
 #include <functional>
 #include <iosfwd>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,7 @@ struct VerifyOptions {
   uint32_t toHeight = UINT32_MAX;
   unsigned threads = 0;
   std::vector<ExpectedBlockHash> checkpoints;
+  bool census = false;
 };
 
 struct VerifyTotals {
@@ -60,6 +62,7 @@ struct VerifyTotals {
   uint64_t unindexedBytes = 0;
   bool unindexedBlockExtendsTip = false;
   std::map<RingFailureKind, uint64_t> failures;
+  std::shared_ptr<OutputCensus> census;
 
   uint64_t failureCount() const;
   bool isPartial() const;

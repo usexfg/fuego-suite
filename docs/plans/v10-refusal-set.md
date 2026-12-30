@@ -180,3 +180,30 @@ Bytes in `blocks.dat` after the last listed block are not read. The run prints a
 The scan has two passes. The first reads the chain from height 0 up to `--to` on one thread, checks the linkage and builds the per-amount output table and the key-image table, because a ring member and a key-image reuse depend on every earlier block. The second verifies heights `--from` to `--to` on `--threads` threads (default: the number of cores) in chunks of 128 blocks. Progress goes to stderr about every two seconds and names the lowest height below which every block is done (`resume with --from H`). After an interruption, run again with that `--from`: the resumed run does not check the ring signatures of the earlier blocks, says so, and exits 3 at best. The first pass is repeated on every run. Memory holds one entry per key output (36 bytes) and one per key image.
 
 Not checked: the time-lock of the outputs a ring uses, input types other than `KeyInput` (multisignature, commitment and escrow inputs are not signature-checked; their key images do count toward reuse), and the per-amount output model of chains that carry hidden-amount outputs (v12). The fields `blocks.dat` keeps beside each block (height, sizes, difficulty, coins, output indexes) are not verified. No later block links to the tip and testnet has no checkpoints, so a change to the tip's header shows only in `tip_hash`.
+
+## Counting the note outputs (census)
+
+`--census` adds a count of the XFG note outputs to a run over a data directory. It only reads, and uses the same pass over the chain as the run it is added to. The run to use is one command on a stopped mainnet node:
+
+```
+fuego-chainscan --data-dir ~/.fuego --verify-ring-signatures --census
+```
+
+Without `--verify-ring-signatures` the census joins the plain scan: `fuego-chainscan --data-dir ~/.fuego --census`. `--census` needs `--data-dir` and refuses `--from`, because it counts from block 0; `--to HEIGHT` counts the chain as it stood at that height. The exit status is that of the run; the census does not change it.
+
+It prints, after the totals line:
+
+- `census tip_height=T not_a_note=N`: `N` key outputs whose amount is none of the note amounts.
+- One `census amount=A ...` line for each of the 15 XFG note amounts of the v11 table (atomic units, ascending).
+- One `census-short amount=A mature=M shortfall=S` line for each amount with fewer than 64 mature outputs.
+
+`total` counts every key output of the amount, coinbase included. `mature` counts those a ring in block `T + 1` could use under the exclusions of the v11 ring minimum. The others are counted once, under the first of these that applies:
+
+| Field | Excluded because |
+|-------|------------------|
+| `off_curve` | The output key is not a curve point |
+| `time_locked` | The transaction's unlock time is a timestamp |
+| `height_locked` | A height unlock that is later than the 60-block depth and not reached at `T + 1` |
+| `immature` | Fewer than 60 blocks deep at `T + 1` (a coinbase reaches its unlock height at the same time) |
+
+Commitment, multisignature and escrow outputs are not key outputs and are not counted. This build has no JSON output.

@@ -168,7 +168,7 @@ void checkBlockLinkage(ChainChecks& checks, const StoredBlockContents& contents,
 }
 
 ChainIndex buildChainIndex(LocalBlockSource& source, uint32_t lastHeight, ChainChecks& checks,
-                           const ProgressReporter& reportProgress) {
+                           const ProgressReporter& reportProgress, OutputCensus* census) {
   ChainIndex index;
   Crypto::Hash previousHash = Crypto::Hash();
   for (uint64_t height = 0; height <= lastHeight; ++height) {
@@ -177,6 +177,9 @@ ChainIndex buildChainIndex(LocalBlockSource& source, uint32_t lastHeight, ChainC
     for (size_t position = 0; position < contents.transactions.size(); ++position) {
       indexTransaction(index, contents.transactions[position], contents.transactionHashes[position], contents.hash,
                        static_cast<uint32_t>(height));
+      if (census != nullptr) {
+        census->add(contents.transactions[position], static_cast<uint32_t>(height));
+      }
     }
     previousHash = contents.hash;
     if ((height + 1) % BLOCKS_PER_INDEX_REPORT == 0) {
@@ -423,7 +426,10 @@ VerifyTotals verifyRingSignatures(LocalBlockSource& source, const Currency& curr
                    " are linked and indexed for reference, but their ring signatures are not checked in this run");
   }
   reportProgress("indexing outputs and key images from height 0 to " + std::to_string(lastHeight));
-  ChainIndex index = buildChainIndex(source, lastHeight, checks, reportProgress);
+  if (options.census) {
+    totals.census = std::make_shared<OutputCensus>(currency, lastHeight);
+  }
+  ChainIndex index = buildChainIndex(source, lastHeight, checks, reportProgress, totals.census.get());
   totals.checkpointsChecked = checks.checkpointsChecked;
 
   VerificationRun run(source, index, options, lastHeight, reportFailure);
@@ -490,6 +496,9 @@ int runRingSignatureVerification(const std::string& dataDir, const Currency& cur
       out << " partial range_checked=" << totals.firstHeight << "-" << totals.lastHeight << " stored_range=0-" << totals.tipHeight;
     }
     out << "\n";
+    if (totals.census) {
+      totals.census->print(out);
+    }
     if (totals.failureCount() != 0) {
       return EXIT_FAILURES;
     }

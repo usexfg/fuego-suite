@@ -17,8 +17,9 @@ namespace {
 
 class BlockInspector {
 public:
-  BlockInspector(const Currency& currency, const FindingReporter& reportFinding, ScanTotals& totals)
-      : m_currency(currency), m_reportFinding(reportFinding), m_totals(totals) {}
+  BlockInspector(const Currency& currency, const FindingReporter& reportFinding, ScanTotals& totals,
+                 OutputCensus* census)
+      : m_currency(currency), m_reportFinding(reportFinding), m_totals(totals), m_census(census) {}
 
   // Returns the block's hash, the next request's starting point.
   Crypto::Hash inspect(const block_complete_entry& entry, uint32_t height) {
@@ -62,20 +63,24 @@ private:
   void inspectTransaction(const Transaction& tx, uint32_t height, uint8_t majorVersion, bool janusBaseRequired,
                           bool isCoinbase) {
     ++m_totals.transactions;
+    if (m_census != nullptr) {
+      m_census->add(tx, height);
+    }
     report(height, tx, CryptoNote::inspectTransaction(tx, majorVersion, janusBaseRequired, isCoinbase));
   }
 
   const Currency& m_currency;
   const FindingReporter& m_reportFinding;
   ScanTotals& m_totals;
+  OutputCensus* m_census;
 };
 
 } // namespace
 
 ScanTotals scanChain(IBlockSource& source, const Currency& currency, const ScanRange& range,
-                     const FindingReporter& reportFinding, const ProgressReporter& reportProgress) {
+                     const FindingReporter& reportFinding, const ProgressReporter& reportProgress, OutputCensus* census) {
   ScanTotals totals;
-  BlockInspector inspector(currency, reportFinding, totals);
+  BlockInspector inspector(currency, reportFinding, totals, census);
   uint32_t nextHeight = range.fromHeight;
   Crypto::Hash knownHash = range.fromHeight == 0 ? currency.genesisBlockHash() : source.hashAt(range.fromHeight);
 

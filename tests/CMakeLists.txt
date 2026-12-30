@@ -390,6 +390,7 @@ add_executable(chain_scan_findings_tests
     UnitTests/ReleasedHeatwaveRefusal.cpp
     UnitTests/LocalBlockSourceTest.cpp
     UnitTests/RingSignatureVerifierTest.cpp
+    UnitTests/ChainScanCensusTest.cpp
 )
 target_include_directories(chain_scan_findings_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/external/gtest/include

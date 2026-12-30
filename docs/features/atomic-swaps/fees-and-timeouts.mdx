@@ -109,7 +109,7 @@ A swap record saved by an earlier build that claims all notes in one transaction
 
 A restart needs nothing from you. A claim that was noted and possibly not sent is sent again while there is time left before the refund height, and a saved transaction is broadcast as it stands. If your wallet answers that it sent nothing (not enough funds, for example), the daemon tries again by itself. It asks you only when it cannot tell whether a payment left.
 
-A command such as `refund`, `accept` or `record-lock` run beside the daemon waits for the daemon to finish what it is doing, a payment under way included, and after two minutes gives up with nothing changed. `status` and `list` never wait.
+A command such as `refund`, `accept` or `record-lock` run beside the daemon waits for the daemon to finish what it is doing, a payment under way included, and after two minutes gives up with nothing changed. `status` and `list` never wait. Do not delete `db.lock`, `swap.guard` or `sale.guard` in the data directory while `xfg-swapd` runs: a second process would no longer be kept out.
 
 The daemon never repeats a payment it cannot account for. If it stopped between asking for a payment and learning the result, and finds nothing on the chain or in the pool, it logs an error. Check the wallet history (or the counterparty chain). Only if nothing was sent, run `xfg-swapd clear-payment-intent <swap_id>`. Running it when a payment was sent makes the daemon pay twice.
 

@@ -17,7 +17,8 @@ struct SwapLockError : std::runtime_error {
 };
 
 // An exclusive lock that the system releases when its holder dies. It excludes
-// other processes and other FileLock objects alike.
+// other processes and other FileLock objects alike. Its file must not be deleted
+// while in use: a newcomer would lock a new one.
 class FileLock {
 public:
   explicit FileLock(std::string path) : m_path(std::move(path)) {}

@@ -2,7 +2,7 @@
 
 **Started**: 2026-12-30
 **Agent**: Claude Sonnet 5.6 (Thread EV)
-**Status**: IN PROGRESS (local commits, not pushed)
+**Status**: DONE (local commits, not pushed)
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
@@ -11,6 +11,13 @@
 | 28 | A save that throws between the version bump and the rename leaves the in-memory version what the disk holds; test and mutation | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
 | 29 | One e2e test where both sides had one: the stricter `ALockWhoseAnswerWasLostIsTakenUpWithoutAnOperator` stays and gains the recorded-id check; `ALockWhoseAnswerWasLostIsTakenUpByItsIdAndSentOnce` goes | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
 | 30 | `test_lost_lock_search` searched no Ethereum lock once that pair was closed to new swaps; it now always does, against the pinned registry code, since a recorded swap still needs its lock found | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+
+| Gate | Result | Sign-off |
+|------|--------|----------|
+| Build compiles | `ninja -C build -j3`, exit 0; Windows not compiled here | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
+| Tests pass | On c6ee823c: `ctest -LE manual` 117 of 117; swap e2e three shards one after the other 42, 41, 41 and M3 alone; `test_evm_anvil_gate` on anvil 31 checks, 0 failures; forge 58 of 58; `go test` in `tui` and `swapxfg`; `scripts/testnet-note-swap.sh` PASS | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
+| Mutations | A found lock not recorded, a held lock not checked against its terms, each EVM absence rule, the BTC search, dead wallet sends, a found or unreadable funding cleared, the version after a throwing save: each made a test fail | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
+| All tasks done | 26 to 30 | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
 
 ---
 

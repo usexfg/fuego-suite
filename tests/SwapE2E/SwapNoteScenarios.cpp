@@ -1265,6 +1265,32 @@ TEST_F(SwapNoteScenario, AFundingTheWalletHasNotYetReceivedIsNotClearedAndPaidTw
   EXPECT_EQ(1u, escrowPayments(swapId));
 }
 
+TEST_F(SwapNoteScenario, AFundingReorganisedBelowItsRequestHeightIsStillFound) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  mine(6);
+  ASSERT_TRUE(runUntil(swapId, [&] { return !(record(bob, swapId).params().escrowTxHash == Crypto::Hash{}); }))
+      << describe(swapId);
+  const Crypto::Hash funding = record(bob, swapId).params().escrowTxHash;
+  const uint32_t intent = record(bob, swapId).params().noteEscrow.fundingIntentHeight;
+  Crypto::Hash blockId;
+  uint32_t minedAt = 0;
+  for (int i = 0; i < 5 && !core_().getBlockContainingTx(funding, blockId, minedAt); ++i) mine(1);
+  edit(bob, swapId, [](SwapParams& params) { params.escrowTxHash = Crypto::Hash{}; });
+  ASSERT_TRUE(core_().rollback_chain_to(intent - 4));
+  mine(12);
+  ASSERT_TRUE(core_().getBlockContainingTx(funding, blockId, minedAt));
+  ASSERT_LT(minedAt, intent);
+  mine(kClearAfterBlocks);
+
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId));
+  tick(bob, swapId);
+  EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == funding);
+  EXPECT_EQ(1u, escrowPayments(swapId));
+}
+
 TEST_F(SwapNoteScenario, AFundingIsNotClearedWhileTheNodeIsBehindTheNetwork) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());

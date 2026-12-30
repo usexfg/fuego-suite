@@ -66,6 +66,10 @@ bool isZeroBytes(const void* data, size_t size) {
 template <typename T>
 bool isZero(const T& value) { return isZeroBytes(&value, sizeof(value)); }
 
+uint32_t fundingSearchStart(uint32_t intent) {
+  return intent > FUNDING_SEARCH_REORG_MARGIN ? intent - FUNDING_SEARCH_REORG_MARGIN : 1;
+}
+
 bool fundingRecorded(const NoteEscrowRecord& record) { return !record.fundingBlockHash.empty(); }
 
 // Whether the wallet was ever asked to send the funding of this group.
@@ -273,7 +277,8 @@ void SwapDaemon::sendNoteMessage(const SwapParams& params, PeerMessage& message)
 bool SwapDaemon::findNotePayment(const SwapParams& params, bool feeNotes, SwapPayment& payment) {
   std::vector<SwapPayment> found;
   const Crypto::Hash& hash = feeNotes ? params.noteEscrow.feeFundingTxHash : params.escrowTxHash;
-  const uint32_t from = feeNotes ? params.noteEscrow.feeFundingIntentHeight : params.noteEscrow.fundingIntentHeight;
+  const uint32_t from = fundingSearchStart(feeNotes ? params.noteEscrow.feeFundingIntentHeight
+                                                    : params.noteEscrow.fundingIntentHeight);
   if (isZero(hash) || !m_rpc.findSwapPayments(Common::podToHex(hash), {}, from, found) || found.empty())
     return false;
   payment = found.front();
@@ -435,7 +440,7 @@ bool SwapDaemon::waitingForFeeFunding(const SwapParams& params) {
   // A search that fails says nothing about where the funding is.
   std::vector<SwapPayment> found;
   if (!m_rpc.findSwapPayments(Common::podToHex(params.noteEscrow.feeFundingTxHash), {},
-                              params.noteEscrow.feeFundingIntentHeight, found) ||
+                              fundingSearchStart(params.noteEscrow.feeFundingIntentHeight), found) ||
       (!found.empty() && !found.front().inPool))
     return false;
   bool escrowRefunded = false;
@@ -600,7 +605,8 @@ bool SwapDaemon::findRequestedFunding(const NoteEscrowRecord& record, bool feeNo
     if (entry.fee == feeNotes) keys.push_back(Common::podToHex(entry.note.key));
   }
   std::vector<SwapPayment> found;
-  if (!m_rpc.findSwapPayments("", keys, feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight, found))
+  if (!m_rpc.findSwapPayments(
+          "", keys, fundingSearchStart(feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight), found))
     return false;
   funding.reset();
   for (const SwapPayment& payment : found) {

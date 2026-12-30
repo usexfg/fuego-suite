@@ -9600,3 +9600,4 @@ Start date: 2026-12-24
 | 16 | At start-up an active record left beside its archive is removed only when it names no payment, funding, lock or intent the archived one lacks; otherwise it is kept as archive/<id>.json.leftover-<n> and named in an ERROR once | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 17 | Comment only: what an empty claim slot does and does not prove about t | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 18 | A claim sent while the record cannot be written is kept in memory and saved by a later pass; a newer claim on disk wins; a failed write leaves the record version as on disk; the ERROR names the claim id | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 19 | No claim is sent on a record that can be read and has moved on | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

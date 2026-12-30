@@ -2314,6 +2314,9 @@ bool SwapDaemon::allowUnsavedClaim(SwapStateMachine& sm) {
   static constexpr std::chrono::seconds INTERVAL{180};
   const std::string swapId = sm.params().swapId;
   if (sm.isTerminal() || m_db.isClosed(swapId)) return false;
+  // A newer record that can be read is left to the next pass.
+  SwapStateMachine stored;
+  if (m_db.loadSwap(swapId, stored) && stored.recordVersion() != sm.recordVersion()) return false;
   const auto now = std::chrono::steady_clock::now();
   const auto last = m_unsavedClaimSentAt.find(swapId);
   if (last != m_unsavedClaimSentAt.end() && now - last->second < INTERVAL) return false;

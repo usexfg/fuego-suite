@@ -1878,6 +1878,9 @@ static bool test_an_unsaved_claim_is_kept_until_it_is_saved() {
       latest.params().ctrClaimTxId = newer;
       return true;
     });
+    // Nothing is sent on a record that was read and has moved on.
+    SwapDaemonTestAccess::ageUnsavedClaim(daemon, "other");
+    ok = ok && !SwapDaemonTestAccess::allowUnsavedClaim(daemon, other);
     other = storedClaim(daemon, "other");
     SwapDaemonTestAccess::applyUnsavedClaim(daemon, other);
     ok = ok && storedClaim(daemon, "other").params().ctrClaimTxId == newer &&

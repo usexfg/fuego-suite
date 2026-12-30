@@ -11,11 +11,9 @@ fees, fork heights, activation gates or the swap protocol.
 
 ## 1. A transaction without one signature set per input is refused
 
-- Where: `Blockchain::checkTransactionInputs(tx, hash, ...)` and `core::check_tx_mixin`. Both `assert` that a
-  signature set exists. A release build drops the assert and reads past the end of `tx.signatures`.
-- Reach: the parser sizes `signatures` to `inputs` (CryptoNoteSerialization.cpp, `serialize(Transaction&)`), so no
-  transaction from the network or a block file gets here. Only code that builds a transaction in memory does.
-- Change: return false with a log line when `tx.signatures.size() != tx.inputs.size()`, before the loop, and remove
+- Where: `Blockchain::checkTransactionInputs(tx, hash, ...)` and `core::check_tx_mixin`.
+- Reach: the parser sizes the signature sets to `inputs` (CryptoNoteSerialization.cpp, `serialize(Transaction&)`).
+- Change: return false with a log line when `tx.signatures.size() != tx.inputs.size()`, before the loop, in place of
   the assert. A test that builds a transaction without signatures and expects it to pass is corrected to size them.
 - Test: a transaction with one set too few and one with one too many are refused by both functions; the same
   transaction with matching sets is judged as before.

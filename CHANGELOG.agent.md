@@ -1,3 +1,27 @@
+## Findings on the swap join
+
+**Started**: 2026-12-30
+**Agent**: Claude Sonnet 5.6 (Thread EV)
+**Status**: DONE (local commits, not pushed)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 31 | Plan section 1 says what the signature-set check changes | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 32 | A requested funding is cleared only 100 blocks after the request and once the wallet, asked through the read-only `swap_note_sends`, holds no transaction paying the notes | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 33 | Searches for a requested funding start 10 blocks below the request | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 34 | A payment to only some notes stops the clear; the node needs a connected peer to count as caught up | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 35 | EVM `findLock` shows a lock absent only at one finalized block, by deadline or by the saved sender's nonce; `ctrLockSlot` is saved before the lock is sent | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 36 | Point locks are recorded as `tr2:` and `bs2:`; `tr1:` and `bs1:` records keep building their own output; a new description in the earlier form is not taken | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+
+| Gate | Result | Sign-off |
+|------|--------|----------|
+| Build compiles | `ninja -C build -j3`, exit 0; Windows not compiled here | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
+| Tests pass | On f6770611: `ctest -LE manual` 117 of 117; swap e2e three shards one after the other 44, 43, 43 and M3 alone; `test_evm_anvil_gate` on anvil 31 checks, 0 failures; forge 58 of 58; `go test` in `tui` and `swapxfg` | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
+| Mutations | Depth, unanswered and holding wallet, unconfirmed and this-run sends, search margin, partial payment, no peer, deadline, nonce, saved slot and sender, pinned block, `tr1:`, `bs1:` and the earlier-form notice: each removed, a test failed. The two hash searches take the margin from the same function as the key search; the node ignores a start height for them, so no test tells them apart | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
+| All tasks done | 31 to 36 | Claude Sonnet 5.6 (Thread EV), 2026-12-30 |
+
+---
+
 ## Join of claude/v11-swap-hardening
 
 **Started**: 2026-12-30

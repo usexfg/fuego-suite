@@ -491,6 +491,27 @@ bool FuegoRpcClient::swapFundingCheck(uint64_t escrowTotal, uint64_t feeTotal, C
   }
 }
 
+bool FuegoRpcClient::walletSendsPaying(const std::vector<std::string>& keys, std::vector<std::string>& txHashes) {
+  try {
+    Common::JsonValue list(Common::JsonValue::ARRAY);
+    for (const std::string& key : keys) list.pushBack(Common::JsonValue(key));
+    Common::JsonValue params(Common::JsonValue::OBJECT);
+    params.insert("keys", list);
+    Common::JsonValue res;
+    if (!walletResultObject(walletJsonRpc("swap_note_sends", params.toString()), res) || !res.contains("status") ||
+        res("status").getString() != "OK")
+      return false;
+    txHashes.clear();
+    if (res.contains("tx_hashes")) {
+      const Common::JsonValue& hashes = res("tx_hashes");
+      for (size_t i = 0; i < hashes.size(); ++i) txHashes.push_back(hashes[i].getString());
+    }
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 bool FuegoRpcClient::splitForSwap(uint64_t escrowTotal, uint64_t feeTotal, uint64_t maxFee, std::string& txHash,
                                   uint64_t& fee, std::string& error, bool& mayHaveBeenSent, uint64_t* neededFee) {
   mayHaveBeenSent = true;

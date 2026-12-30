@@ -182,6 +182,8 @@ public:
   // network fee would exceed `maxFee` (SplitFeeAboveMaximum).
   virtual TransactionId sendSplit(Crypto::SecretKey& transactionSK, uint64_t amount, uint64_t maxFee, uint64_t mixIn) = 0;
   virtual SwapFundingOutputs swapFundingOutputs() = 0;
+  // Sent, waiting or failed transactions of this wallet paying any of the keys.
+  virtual std::vector<Crypto::Hash> transactionsPaying(const std::vector<Crypto::PublicKey>& keys) = 0;
   virtual TransactionId sendTransaction(Crypto::SecretKey& transactionSK, std::vector<WalletLegacyTransfer>& transfers, uint64_t fee, const std::string& extra = "", uint64_t mixIn = 0, uint64_t unlockTimestamp = 0, const std::vector<TransactionMessage>& messages = std::vector<TransactionMessage>(), uint64_t ttl = 0) = 0;
   virtual size_t estimateFusion(const uint64_t& threshold) = 0;
   virtual std::list<TransactionOutputInformation> selectFusionTransfersToSend(uint64_t threshold, size_t minInputCount, size_t maxInputCount) = 0;

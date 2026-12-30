@@ -108,6 +108,11 @@ public:
   void reset();
 
   std::vector<TransactionId> deleteOutdatedTransactions();
+  void rememberSwapNoteSend(TransactionId transactionId, const std::vector<Crypto::PublicKey>& keys) {
+    m_swapNoteSends.emplace_back(transactionId, keys);
+  }
+  // Unconfirmed transactions paying any of the keys, and this run's swap note sends to them.
+  std::vector<Crypto::Hash> transactionsPaying(const std::vector<Crypto::PublicKey>& keys) const;
 
   DepositId insertDeposit(const Deposit& deposit, size_t bankingIndexInTransaction, const Crypto::Hash& transactionHash);
   bool getDepositInTransactionInfo(DepositId depositId, Crypto::Hash& transactionHash, uint32_t& outputInTransaction);
@@ -152,6 +157,8 @@ private:
   UserTransactions m_transactions;
   UserTransfers m_transfers;
   UserDeposits m_deposits;
+  // A failed or confirmed send is no longer among the unconfirmed. Not saved with the cache.
+  std::vector<std::pair<TransactionId, std::vector<Crypto::PublicKey>>> m_swapNoteSends;
   WalletUnconfirmedTransactions m_unconfirmedTransactions;
   //tuple<Creating transaction hash, outputIndexInTransaction> -> depositId
   std::unordered_map<std::tuple<Crypto::Hash, uint32_t>, DepositId> m_transactionOutputToBankingIndex;

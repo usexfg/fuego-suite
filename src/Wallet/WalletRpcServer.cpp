@@ -166,6 +166,7 @@ void wallet_rpc_server::processRequest(const CryptoNote::HttpRequest& request, C
       { "transfer", makeMemberMethod(&wallet_rpc_server::on_transfer) },
       { "auntpol_fee", makeMemberMethod(&wallet_rpc_server::on_auntpol_fee) },
       { "fund_swap_notes", makeMemberMethod(&wallet_rpc_server::on_fund_swap_notes) },
+      { "swap_note_sends", makeMemberMethod(&wallet_rpc_server::on_swap_note_sends) },
       { "swap_funding_check", makeMemberMethod(&wallet_rpc_server::on_swap_funding_check) },
       { "split_for_swap", makeMemberMethod(&wallet_rpc_server::on_split_for_swap) },
       { "store", makeMemberMethod(&wallet_rpc_server::on_store) },
@@ -561,6 +562,20 @@ bool wallet_rpc_server::on_fund_swap_notes(const wallet_rpc::COMMAND_RPC_FUND_SW
     logger(WARNING) << "Wallet RPC handler error: " << e.what();
     throw JsonRpc::JsonRpcError(failureCode(mayHaveBeenRelayed), "Internal wallet error");
   }
+  return true;
+}
+//------------------------------------------------------------------------------------------------------------------------------
+bool wallet_rpc_server::on_swap_note_sends(const wallet_rpc::COMMAND_RPC_SWAP_NOTE_SENDS::request& req, wallet_rpc::COMMAND_RPC_SWAP_NOTE_SENDS::response& res) {
+  std::vector<Crypto::PublicKey> keys;
+  for (const std::string& text : req.keys) {
+    Crypto::PublicKey key;
+    if (!Common::podFromHex(text, key)) {
+      throw JsonRpc::JsonRpcError(WALLET_RPC_ERROR_CODE_NOTHING_SENT, "note key is not 64 hex characters");
+    }
+    keys.push_back(key);
+  }
+  for (const Crypto::Hash& hash : m_wallet.transactionsPaying(keys)) res.tx_hashes.push_back(Common::podToHex(hash));
+  res.status = "OK";
   return true;
 }
 //------------------------------------------------------------------------------------------------------------------------------

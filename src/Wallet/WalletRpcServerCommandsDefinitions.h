@@ -163,6 +163,29 @@ using CryptoNote::ISerializer;
     };
   };
 
+  struct COMMAND_RPC_SWAP_NOTE_SENDS
+  {
+    struct request
+    {
+      std::list<std::string> keys;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(keys)
+      }
+    };
+
+    struct response
+    {
+      std::string status;
+      std::list<std::string> tx_hashes;
+
+      void serialize(ISerializer& s) {
+        KV_MEMBER(status)
+        KV_MEMBER(tx_hashes)
+      }
+    };
+  };
+
   struct COMMAND_RPC_SWAP_FUNDING_CHECK
   {
     struct request

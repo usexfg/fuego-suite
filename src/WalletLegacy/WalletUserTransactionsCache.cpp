@@ -605,6 +605,19 @@ void WalletUserTransactionsCache::reset() {
   m_transactionOutputToBankingIndex.clear();
   m_paymentsIndex.clear();
   m_unconfirmedTransactions.reset();
+  m_swapNoteSends.clear();
+}
+
+std::vector<Crypto::Hash> WalletUserTransactionsCache::transactionsPaying(const std::vector<Crypto::PublicKey>& keys) const {
+  std::vector<Crypto::Hash> hashes = m_unconfirmedTransactions.paying(keys);
+  for (const auto& send : m_swapNoteSends) {
+    WalletLegacyTransaction transaction;
+    if (std::find_first_of(send.second.begin(), send.second.end(), keys.begin(), keys.end()) != send.second.end() &&
+        getTransaction(send.first, transaction) && transaction.hash != NULL_HASH &&
+        std::find(hashes.begin(), hashes.end(), transaction.hash) == hashes.end())
+      hashes.push_back(transaction.hash);
+  }
+  return hashes;
 }
 
 std::vector<TransactionId> WalletUserTransactionsCache::deleteOutdatedTransactions() {

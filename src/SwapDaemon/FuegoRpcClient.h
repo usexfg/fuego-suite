@@ -127,6 +127,8 @@ public:
   // Query /getheight
   bool getHeight(uint32_t& height);
   bool nodeHasCaughtUpPast(uint32_t height);
+  // False when the wallet does not say which of its sends pay any of the keys.
+  bool walletSendsPaying(const std::vector<std::string>& keys, std::vector<std::string>& txHashes);
   bool getUpgradeHeights(std::vector<uint32_t>& heights);
   // Unlocked, spendable XFG in atomic units, from the wallet's /getbalance `available`
   // field. Returns false on any failure so callers can fail closed rather than assume

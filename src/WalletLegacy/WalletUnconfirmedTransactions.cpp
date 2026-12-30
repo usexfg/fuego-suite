@@ -266,6 +266,20 @@ void WalletUnconfirmedTransactions::deleteUsedOutputs(const std::vector<Transact
   }
 }
 
+std::vector<Crypto::Hash> WalletUnconfirmedTransactions::paying(const std::vector<Crypto::PublicKey>& keys) const {
+  std::vector<Crypto::Hash> hashes;
+  for (const auto& unconfirmed : m_unconfirmedTxs) {
+    for (const auto& output : unconfirmed.second.tx.outputs) {
+      const KeyOutput* key = boost::get<KeyOutput>(&output.target);
+      if (key != nullptr && std::find(keys.begin(), keys.end(), key->key) != keys.end()) {
+        hashes.push_back(unconfirmed.first);
+        break;
+      }
+    }
+  }
+  return hashes;
+}
+
 std::vector<TransactionId> WalletUnconfirmedTransactions::deleteOutdatedTransactions() {
   std::vector<TransactionId> deletedTransactions;
 

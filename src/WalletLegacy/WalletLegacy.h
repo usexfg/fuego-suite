@@ -120,6 +120,7 @@ public:
                                       uint64_t reserve = 0) override;
   virtual TransactionId sendSplit(Crypto::SecretKey& transactionSK, uint64_t amount, uint64_t maxFee, uint64_t mixIn) override;
   virtual SwapFundingOutputs swapFundingOutputs() override;
+  virtual std::vector<Crypto::Hash> transactionsPaying(const std::vector<Crypto::PublicKey>& keys) override;
   virtual size_t estimateFusion(const uint64_t& threshold) override;
   virtual std::list<TransactionOutputInformation> selectFusionTransfersToSend(uint64_t threshold, size_t minInputCount, size_t maxInputCount) override;
   virtual TransactionId sendFusionTransaction(const std::list<TransactionOutputInformation>& fusionInputs, uint64_t fee, const std::string& extra = "", uint64_t mixIn = 0, uint64_t unlockTimestamp = 0) override;

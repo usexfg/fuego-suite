@@ -226,6 +226,42 @@ TEST(WalletUnconfirmedSpends, EraseRemovesTheSpentDepositRecordToo) {
   EXPECT_FALSE(unconfirmed.findTransactionId(hash, id));
 }
 
+TEST(WalletSwapNoteSends, NamesUnconfirmedFailedAndConfirmedSends) {
+  Crypto::PublicKey note, other;
+  Crypto::SecretKey secret;
+  Crypto::generate_keys(note, secret);
+  Crypto::generate_keys(other, secret);
+  const auto paying = [](const Crypto::PublicKey& key, uint64_t amount) {
+    Transaction tx{};
+    tx.version = TRANSACTION_VERSION_2;
+    tx.outputs.push_back({amount, KeyOutput{key}});
+    return tx;
+  };
+  WalletUserTransactionsCache cache(60 * 60);
+  const std::vector<Crypto::PublicKey> asked{note};
+  const auto send = [&](const Transaction& tx) {
+    const TransactionId id = cache.addNewTransaction(1, 1, "", {}, 0, {});
+    cache.updateTransaction(id, tx, 1, {});
+    return id;
+  };
+
+  const Transaction waiting = paying(note, 1);
+  send(waiting);
+  EXPECT_EQ(std::vector<Crypto::Hash>{getObjectHash(waiting)}, cache.transactionsPaying(asked));
+  EXPECT_TRUE(cache.transactionsPaying({other}).empty());
+
+  cache.reset();
+  const Transaction failed = paying(note, 2);
+  const TransactionId id = send(failed);
+  cache.rememberSwapNoteSend(id, asked);
+  cache.updateTransactionSendingState(id, std::make_error_code(std::errc::io_error));
+  EXPECT_EQ(std::vector<Crypto::Hash>{getObjectHash(failed)}, cache.transactionsPaying(asked));
+  EXPECT_TRUE(cache.transactionsPaying({other}).empty());
+
+  cache.reset();
+  EXPECT_TRUE(cache.transactionsPaying(asked).empty());
+}
+
 // A send saved while it waited for decoys was never built. On load it is failed
 // and the deposit it held is spendable again.
 TEST(WalletCacheLoad, UnbuiltSendReleasesItsDeposit) {

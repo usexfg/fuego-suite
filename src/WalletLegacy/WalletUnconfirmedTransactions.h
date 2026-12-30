@@ -99,6 +99,7 @@ public:
   void reset();
 
   std::vector<TransactionId> deleteOutdatedTransactions();
+  std::vector<Crypto::Hash> paying(const std::vector<Crypto::PublicKey>& keys) const;
 
 private:
 

@@ -48,6 +48,13 @@ constexpr uint32_t NOTE_CLAIM_RING_AGE =
 constexpr size_t NOTE_RING_DECOYS = CryptoNote::parameters::MAX_TX_MIXIN_SIZE;
 constexpr size_t NOTE_RING_MINIMUM = CryptoNote::parameters::MIN_TX_MIXIN_SIZE;
 constexpr uint32_t NOTE_LOCKED_RING_BLOCKS = 3;
+// A funding the wallet was asked for after block n can be mined this far below n:
+// a reorganisation that deep would also undo a funding the daemon treats as final.
+constexpr uint32_t FUNDING_SEARCH_REORG_MARGIN = NOTE_FUNDING_CONFIRMATIONS;
+// A transaction still in some pool can be mined until the pool forgets it.
+constexpr uint32_t CLEAR_FUNDING_MIN_DEPTH =
+    static_cast<uint32_t>(CryptoNote::parameters::CRYPTONOTE_MEMPOOL_TX_LIVETIME / CryptoNote::parameters::DIFFICULTY_TARGET) +
+    FUNDING_SEARCH_REORG_MARGIN;
 
 bool isZeroBytes(const void* data, size_t size) {
   const uint8_t* bytes = static_cast<const uint8_t*>(data);
@@ -604,9 +611,9 @@ bool SwapDaemon::findRequestedFunding(const NoteEscrowRecord& record, bool feeNo
 
 bool SwapDaemon::requestedFundingWasNeverSent(const SwapParams& params, bool feeNotes) {
   const NoteEscrowRecord& record = params.noteEscrow;
+  const uint32_t intent = feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight;
   std::optional<Crypto::Hash> funding;
-  if (!m_rpc.nodeHasCaughtUpPast(feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight) ||
-      !findRequestedFunding(record, feeNotes, funding)) {
+  if (!m_rpc.nodeHasCaughtUpPast(intent) || !findRequestedFunding(record, feeNotes, funding)) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the node cannot show that no funding was sent; not clearing. "
                     << "Try again once it is reachable and synchronized";
     return false;
@@ -614,6 +621,26 @@ bool SwapDaemon::requestedFundingWasNeverSent(const SwapParams& params, bool fee
   if (funding) {
     m_logger(ERROR) << "Swap " << params.swapId << ": the funding was sent in " << Common::podToHex(*funding)
                     << "; not clearing. The daemon records it by itself";
+    return false;
+  }
+  if (!m_rpc.nodeHasCaughtUpPast(intent + CLEAR_FUNDING_MIN_DEPTH)) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": a funding sent at block " << intent << " can still be mined; not "
+                    << "clearing before block " << intent + CLEAR_FUNDING_MIN_DEPTH + 1;
+    return false;
+  }
+  std::vector<std::string> keys;
+  for (const NoteEscrowNote& entry : record.notes) {
+    if (entry.fee == feeNotes) keys.push_back(Common::podToHex(entry.note.key));
+  }
+  std::vector<std::string> held;
+  if (!m_rpc.walletSendsPaying(keys, held)) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": the wallet did not say whether it holds a funding; not clearing. "
+                    << "Try again once it answers";
+    return false;
+  }
+  if (!held.empty()) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": the wallet holds transaction " << held.front()
+                    << " paying the notes, sent, waiting or failed; not clearing";
     return false;
   }
   return true;

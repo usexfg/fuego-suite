@@ -209,6 +209,8 @@ const size_t kRingMinimum = 8;
 const uint64_t kSwapAmount = 1500000;
 const uint64_t kOtherSwapAmount = 4500000;
 const uint32_t kRefundAfterBlocks = 260;
+// The pool forgets a transaction after 12 hours of 480 s blocks; 10 more for a reorganisation.
+const uint32_t kClearAfterBlocks = 100;
 const char* const kRpcUser = "swap";
 const char* const kRpcPassword = "swap-e2e-password";
 
@@ -220,6 +222,45 @@ public:
     return std::max(CryptoNoteProtocolHandler::getObservedHeight(), networkHeight ? networkHeight->load() : 0);
   }
   const std::atomic<uint32_t>* networkHeight = nullptr;
+};
+
+// The test node has no connections of its own; getinfo reports these.
+class PeeredNodeServer : public NodeServer {
+public:
+  using NodeServer::NodeServer;
+  uint64_t get_connections_count() override { return peers ? peers->load() : 0; }
+  const std::atomic<uint64_t>* peers = nullptr;
+};
+
+// Stands before a wallet server: `answer` may hold a request up or answer it itself.
+class WalletProxy {
+public:
+  using Answer = std::function<bool(const std::string& body, httplib::Response& response)>;
+  WalletProxy(uint16_t wallet, Answer answer) {
+    m_server.Post(".*", [wallet, answer](const httplib::Request& request, httplib::Response& response) {
+      if (answer(request.body, response)) return;
+      httplib::Client real("127.0.0.1", wallet);
+      real.set_read_timeout(120, 0);
+      const auto reply = real.Post(request.path,
+                                   httplib::Headers{{"Authorization", request.get_header_value("Authorization")}},
+                                   request.body, "application/json");
+      response.status = reply ? reply->status : 500;
+      if (reply) response.set_content(reply->body, "application/json");
+    });
+    m_port = static_cast<uint16_t>(m_server.bind_to_any_port("127.0.0.1"));
+    m_thread = std::thread([this] { m_server.listen_after_bind(); });
+    while (!m_server.is_running()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ~WalletProxy() {
+    m_server.stop();
+    m_thread.join();
+  }
+  uint16_t port() const { return m_port; }
+
+private:
+  httplib::Server m_server;
+  std::thread m_thread;
+  uint16_t m_port = 0;
 };
 
 class WalletEvents : public IWalletLegacyObserver {
@@ -404,7 +445,8 @@ protected:
     nodeRpc.reset(new Served([this](System::Dispatcher& dispatcher, std::promise<void>& started, System::Event& stop) {
       SynchronizedProtocolHandler protocol(currency, dispatcher, core_(), nullptr, logger);
       protocol.networkHeight = &networkHeight;
-      NodeServer p2p(dispatcher, protocol, logger);
+      PeeredNodeServer p2p(dispatcher, protocol, logger);
+      p2p.peers = &networkPeers;
       CryptoNote::RpcServer server(dispatcher, logger, core_(), p2p, protocol);
       server.start("127.0.0.1", kRpcPort);
       started.set_value();
@@ -463,6 +505,33 @@ protected:
 
   void mine(uint32_t count) {
     for (uint32_t i = 0; i < count && !HasFatalFailure(); ++i) mineBlock();
+  }
+
+  // As if the requested fundings were long enough ago to be cleared.
+  void age(Party& party, const std::string& swapId) {
+    ASSERT_GT(height(), kClearAfterBlocks + 1);
+    const uint32_t old = height() - 1 - kClearAfterBlocks;
+    edit(party, swapId, [old](SwapParams& params) {
+      NoteEscrowRecord& record = params.noteEscrow;
+      if (record.fundingIntentHeight != 0) record.fundingIntentHeight = std::min(record.fundingIntentHeight, old);
+      if (record.feeFundingIntentHeight != 0)
+        record.feeFundingIntentHeight = std::min(record.feeFundingIntentHeight, old);
+    });
+  }
+
+  std::vector<std::string> escrowKeys(const std::string& swapId) {
+    std::vector<std::string> keys;
+    for (const auto& entry : record(bob, swapId).params().noteEscrow.notes) {
+      if (!entry.fee) keys.push_back(Common::podToHex(entry.note.key));
+    }
+    return keys;
+  }
+
+  // Transactions on the chain or in the pool that pay the escrow keys.
+  size_t escrowPayments(const std::string& swapId) {
+    std::vector<SwapPayment> found;
+    EXPECT_TRUE(SwapDaemonTestAccess::rpc(*bob.daemon).findSwapPayments("", escrowKeys(swapId), 1, found));
+    return found.size();
   }
 
   bool waitFor(const std::function<bool()>& done) {
@@ -911,6 +980,7 @@ protected:
   std::unique_ptr<Tests::InProcTestNode> node;
   std::unique_ptr<INode> inode;
   std::atomic<uint32_t> networkHeight{0};
+  std::atomic<uint64_t> networkPeers{1};
   std::unique_ptr<Served> nodeRpc;
   std::unique_ptr<ScenarioWallet> miner;
   std::unique_ptr<ScenarioWallet> bobWallet;
@@ -1041,6 +1111,7 @@ TEST_F(SwapNoteScenario, APaymentWhoseAnswerWasLostIsFoundAndNeverSentAgain) {
   for (int i = 0; i < 8; ++i) turn(swapId);
   EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == Crypto::Hash{});
   EXPECT_EQ(before, balance(*bob.wallet));
+  age(bob, swapId);
   ASSERT_TRUE(bob.daemon->clearPaymentIntent(swapId));
 
   ASSERT_TRUE(runUntil(swapId, [&] { return !(record(bob, swapId).params().escrowTxHash == Crypto::Hash{}); }))
@@ -1100,6 +1171,100 @@ TEST_F(SwapNoteScenario, AFundingThatWasSentCannotBeClearedAndPaidTwice) {
   }, 120)) << describe(swapId);
 }
 
+TEST_F(SwapNoteScenario, TheWalletNamesItsSendsThatPayTheNotes) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  // No block is mined, so the funding stays in the pool and unconfirmed.
+  for (int i = 0; i < 20 && record(bob, swapId).params().escrowTxHash == Crypto::Hash{}; ++i) {
+    tick(alice, swapId);
+    tick(bob, swapId);
+  }
+  ASSERT_FALSE(record(bob, swapId).params().escrowTxHash == Crypto::Hash{}) << describe(swapId);
+  const std::vector<std::string> funding{Common::podToHex(record(bob, swapId).params().escrowTxHash)};
+  const std::vector<std::string> keys = escrowKeys(swapId);
+  const auto named = [&](const std::vector<std::string>& of) {
+    std::vector<std::string> hashes{"no answer"};
+    EXPECT_TRUE(SwapDaemonTestAccess::rpc(*bob.daemon).walletSendsPaying(of, hashes));
+    return hashes;
+  };
+  EXPECT_EQ(funding, named(keys));
+  EXPECT_EQ(std::vector<std::string>(), named({Common::podToHex(bob.makerPublic)}));
+}
+
+TEST_F(SwapNoteScenario, AConfirmedFundingIsStillNamedByTheWallet) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] { return !(record(bob, swapId).params().escrowTxHash == Crypto::Hash{}); }))
+      << describe(swapId);
+  const Crypto::Hash funding = record(bob, swapId).params().escrowTxHash;
+  mine(3);
+  ASSERT_TRUE(waitFor([&] { return bob.wallet->wallet.pendingBalance() == 0; }));
+  std::vector<std::string> hashes;
+  ASSERT_TRUE(SwapDaemonTestAccess::rpc(*bob.daemon).walletSendsPaying(escrowKeys(swapId), hashes));
+  EXPECT_EQ(std::vector<std::string>{Common::podToHex(funding)}, hashes);
+}
+
+TEST_F(SwapNoteScenario, AFundingIsClearedOnlyWhenTheWalletSaysItHoldsNone) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  tick(alice, swapId);
+  tick(bob, swapId);
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() - 1; });
+  mine(kClearAfterBlocks);
+
+  std::mutex replyMutex;
+  std::string reply = R"({"jsonrpc":"2.0","id":"0","error":{"code":-1,"message":"busy"}})";
+  WalletProxy proxy(bob.walletPort, [&](const std::string& body, httplib::Response& response) {
+    std::lock_guard<std::mutex> lock(replyMutex);
+    if (reply.empty() || body.find("\"swap_note_sends\"") == std::string::npos) return false;
+    response.set_content(reply, "application/json");
+    return true;
+  });
+  bob.daemon->setWalletRpc("127.0.0.1", proxy.port(), kRpcUser, kRpcPassword);
+  const auto answer = [&](const std::string& next) {
+    std::lock_guard<std::mutex> lock(replyMutex);
+    reply = next;
+  };
+
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "cleared without the wallet's answer";
+  answer(R"({"jsonrpc":"2.0","id":"0","result":{"status":"OK","tx_hashes":[")" + std::string(64, 'a') + R"("]}})");
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "cleared although the wallet holds a payment";
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
+  answer("");
+  EXPECT_TRUE(bob.daemon->clearPaymentIntent(swapId));
+}
+
+// The wallet gets the request only after the daemon stopped waiting for it.
+TEST_F(SwapNoteScenario, AFundingTheWalletHasNotYetReceivedIsNotClearedAndPaidTwice) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  std::atomic<int> fundings{0};
+  std::atomic<bool> open{false};
+  WalletProxy proxy(bob.walletPort, [&](const std::string& body, httplib::Response&) {
+    if (body.find("\"fund_swap_notes\"") != std::string::npos && ++fundings == 2) {
+      while (!open) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+  });
+  const std::shared_ptr<void> release(nullptr, [&](void*) { open = true; });
+  bob.daemon->setWalletRpc("127.0.0.1", proxy.port(), kRpcUser, kRpcPassword);
+  ASSERT_TRUE(runUntil(swapId, [&] { return fundings == 2; })) << describe(swapId);
+
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId));
+  open = true;
+  for (int i = 0; i < 6; ++i) turn(swapId);
+  mine(3);
+  EXPECT_EQ(1u, escrowPayments(swapId));
+}
+
 TEST_F(SwapNoteScenario, AFundingIsNotClearedWhileTheNodeIsBehindTheNetwork) {
   startParties();
   ASSERT_FALSE(HasFatalFailure());
@@ -1108,6 +1273,10 @@ TEST_F(SwapNoteScenario, AFundingIsNotClearedWhileTheNodeIsBehindTheNetwork) {
   tick(alice, swapId);
   tick(bob, swapId);
   edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() - 1; });
+  mine(kClearAfterBlocks - 1);
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "a transaction in some pool can still be mined";
+  mine(1);
+  const uint32_t deepEnough = record(bob, swapId).params().noteEscrow.feeFundingIntentHeight;
 
   networkHeight = height() + 5;
   EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the network is ahead of the node";
@@ -1116,7 +1285,7 @@ TEST_F(SwapNoteScenario, AFundingIsNotClearedWhileTheNodeIsBehindTheNetwork) {
   EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the node has not reached the height of the request";
   EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
 
-  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() - 1; });
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = deepEnough; });
   EXPECT_TRUE(bob.daemon->clearPaymentIntent(swapId));
   EXPECT_EQ(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
 }
@@ -3066,6 +3235,7 @@ TEST_F(SwapNoteScenario, ProcessesKilledAtRandomMomentsStillPayEachSideOnce) {
           }
           ++operatorSteps;
         } else if (sent == recorded) {
+          age(party, swapId);
           EXPECT_TRUE(party.daemon->clearPaymentIntent(swapId));
           ++operatorSteps;
         }

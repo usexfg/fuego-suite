@@ -9602,3 +9602,4 @@ Start date: 2026-12-24
 | 18 | A claim sent while the record cannot be written is kept in memory and saved by a later pass; a newer claim on disk wins; a failed write leaves the record version as on disk; the ERROR names the claim id | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 19 | No claim is sent on a record that can be read and has moved on | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 20 | The first claim intent clears the unknown-slot mark of an old record | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
+| 21 | A record left beside its archive is always moved aside and never deleted; a WARNING names it | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |

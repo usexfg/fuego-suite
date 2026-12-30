@@ -5,6 +5,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -173,23 +174,29 @@ static void testAnActiveRecordBesideAnArchivedOneIsNeverActedOn() {
   SwapStateMachine other = stale;
   check(other.transition(SwapState::FAILED) && !database.saveSwap(other), "nor closed over the archive");
   check(database.loadRefusal("left").empty(), "nor named as refused");
-  database.migrateTerminalSwaps();
-  check(!std::ifstream(active).is_open(), "and the start-up pass removes it");
-
-  // One that records a payment or an intent is set aside instead.
-  SwapStateMachine paid = stale;
-  paid.params().ctrLockTxId = std::string(64, 'a');
-  // Written by hand: a note record is stored only with its notes.
-  std::string intended = stale.serialize();
-  intended.insert(intended.rfind('}'), ",\"noteEscrow\":{\"notes\":[{\"spendTxId\":\"ab\"}]}");
-  int number = 1;
-  for (const std::string& more : {paid.serialize(), intended}) {
-    std::ofstream(active) << more;
-    const std::string aside = dir + "/archive/left.json.leftover-" + std::to_string(number++);
+  // Whatever it records, the start-up pass moves it aside and deletes nothing.
+  for (int number = 1; number <= 2; ++number) {
+    const std::string aside = dir + "/archive/left.json.leftover-" + std::to_string(number);
     check(database.migrateTerminalSwaps() == std::vector<std::string>{aside}, "it is named once: " + aside);
-    check(!std::ifstream(active).is_open() && std::ifstream(aside).is_open(), "and kept in the archive");
-  check(database.migrateTerminalSwaps().empty(), "and not named again");
+    std::ostringstream kept;
+    kept << std::ifstream(aside).rdbuf();
+    check(!std::ifstream(active).is_open() && kept.str() == left.str(), "and kept in the archive as it was");
+    check(database.migrateTerminalSwaps().empty(), "and not named again");
+    std::ofstream(active) << left.str();
   }
+
+  // What cannot be moved stays, is not acted on and is named again.
+  // The archive on another file system: the rename is refused.
+  char elsewhere[] = "/dev/shm/xfg-swap-archive-XXXXXX";
+  if (!::mkdtemp(elsewhere)) std::exit(2);
+  const std::string archive = dir + "/archive";
+  std::filesystem::copy_file(archive + "/left.json", std::string(elsewhere) + "/left.json");
+  std::filesystem::remove_all(archive);
+  std::filesystem::create_directory_symlink(elsewhere, archive);
+  check(database.migrateTerminalSwaps() == std::vector<std::string>{active} && database.listSwaps().empty() &&
+            database.migrateTerminalSwaps().size() == 1,
+        "a move that fails leaves it, named each time");
+  std::filesystem::remove_all(elsewhere);
 }
 
 // Every save that reports success must be in the record's version.

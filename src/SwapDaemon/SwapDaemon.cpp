@@ -503,8 +503,7 @@ void SwapDaemon::start(uint16_t p2pPort, const std::string& p2pBind) {
 
   // Migrate terminal swaps to archive so the tick loop never loads them.
   for (const std::string& path : m_db.migrateTerminalSwaps())
-    m_logger(Logging::ERROR) << "A record left beside its archived one names a payment or an intent that the "
-                             << "archived one does not. It is kept, not acted on, at " << path;
+    m_logger(Logging::WARNING) << "A record was left beside its archived one. It is kept, not acted on, at " << path;
 
   refreshHearthPrice();
   m_priceWorker.pollOnce(static_cast<int64_t>(std::time(nullptr)));

@@ -71,7 +71,7 @@ public:
   // Move terminal swaps from active directory to archive on startup.
   // Call once after construction to prevent stale terminal swaps from
   // being loaded every tick.
-  // Returns where it set aside each leftover that records more than its archived record.
+  // Returns where it set aside each record left beside its archived one.
   std::vector<std::string> migrateTerminalSwaps();
 
 private:
@@ -85,7 +85,7 @@ private:
   bool ensureDirectory();
 
   // Unlocked helpers (must be called with m_mutex held).
-  std::string dropLeftover(const std::string& swapId);
+  std::string setLeftoverAside(const std::string& swapId);
   bool saveSwapLocked(const SwapStateMachine& sm);
   bool loadSwapLocked(const std::string& swapId, SwapStateMachine& sm);
 

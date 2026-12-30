@@ -182,9 +182,9 @@ static void testScriptLayout() {
   std::vector<uint8_t> swapped = f.script;
   swapped[71] = 0x63;
   check(!parseHtlcScript(swapped, parsed), "altered opcode rejected");
-  UtxoHtlcTerms small = f.terms;
-  small.timeoutBlock = 16;
-  check(buildHtlcScript(small).empty(), "timeouts that need OP_n are refused");
+  UtxoHtlcTerms singleOpcodeTimeout = f.terms;
+  singleOpcodeTimeout.timeoutBlock = 16;
+  check(buildHtlcScript(singleOpcodeTimeout).empty(), "timeouts that need OP_n are refused");
   UtxoHtlcTerms uncompressed = f.terms;
   uncompressed.senderPubKey[0] = 0x04;
   check(buildHtlcScript(uncompressed).empty(), "non-compressed sender key refused");

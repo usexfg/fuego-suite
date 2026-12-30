@@ -2720,6 +2720,8 @@ TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) 
   for (int i = 0; i < 5; ++i) turn(swapId);
   EXPECT_EQ(1u, chain.lockCalls);
   ASSERT_TRUE(record(alice, swapId).params().ctrLockTxId.empty());
+  EXPECT_EQ("3 0x00000000000000000000000000000000000000bb", record(alice, swapId).params().ctrLockSlot)
+      << "the daemon saves what the client gives it before the lock is sent";
 
   chain.unreadable = false;
   EXPECT_FALSE(alice.daemon->clearPaymentIntent(swapId)) << "cleared although the lock is on the chain";

@@ -463,6 +463,8 @@ public:
   std::map<std::string, SentClaim> m_unsavedClaims;
   // The counterparty terms for a claim, with the slot saved as it changes.
   SwapParams claimTerms(SwapStateMachine& sm, bool secretIsPublic = false);
+  // The terms to lock with: the lock is sent only once its slot is on disk.
+  SwapParams lockTerms(SwapStateMachine& sm);
   // Records `reference` as this swap's own lock once the chain matches it.
   std::string takeOwnLock(SwapStateMachine& sm, IChainClient& client, const std::string& reference);
   void keepClaimSlot(SwapStateMachine& sm, const ChainClientResult& result);

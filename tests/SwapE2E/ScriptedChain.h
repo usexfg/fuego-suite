@@ -121,6 +121,8 @@ public:
     return m_chain.noPointLock ? PointLockSupport::NONE : PointLockSupport::AVAILABLE;
   }
   ChainClientResult lock(const SwapParams& params) override {
+    if (params.saveLockSlot && !params.saveLockSlot("3 0x00000000000000000000000000000000000000bb"))
+      return ChainClientResult::notSent("the slot was not saved");
     ChainAccess access(m_chain);
     ++m_chain.lockCalls;
     ScriptedChain::Lock lock;

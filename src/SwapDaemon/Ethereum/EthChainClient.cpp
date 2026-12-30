@@ -146,7 +146,8 @@ ChainClientResult EthChainClient::lock(const SwapParams& params) {
     std::string txHash;
     bool mayBeSent = false;
     if (!m_rpc->lockPoint(m_address, params.ctrAddress, pointAddress,
-                          params.ctrDeadline, params.ctrAmount, contractId, &mayBeSent, &txHash)) {
+                          params.ctrDeadline, params.ctrAmount, contractId, &mayBeSent, &txHash,
+                          params.saveLockSlot)) {
       if (!mayBeSent) return ChainClientResult::notSent(m_chainName + " lockPoint was not sent");
       ChainClientResult unknown = ChainClientResult::fail(
           m_chainName + " lockPoint got no receipt; the lock may have been sent: contract " + contractId +
@@ -209,15 +210,16 @@ IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, Chai
   if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc() || params.ctrDeadline == 0 ||
       !Crypto::hexToSecpPubKey(params.secpPubHex, secpPub))
     return LockSearch::UNKNOWN;
+  std::istringstream saved(params.ctrLockSlot);
+  uint64_t nonce = 0;
+  std::string sender;
+  const bool slotSaved = static_cast<bool>(saved >> nonce >> sender) && EthRpcClient::isValidEvmAddress(sender);
   const std::string contractId = EthRpcClient::computePointContractId(
-      m_address, params.ctrAddress, params.ctrAmount,
+      slotSaved ? sender : m_address, params.ctrAddress, params.ctrAmount,
       EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size()), params.ctrDeadline);
   // The id is the caller's to show even when the lock is not seen.
   lock = ChainClientResult::fail("");
   lock.txId = contractId;
-  // Waiting transactions are counted first: one mined meanwhile is then seen.
-  uint64_t waiting = 0;
-  const bool nothingWaits = m_rpc->getWaitingTransactions(waiting) && waiting == 0;
   AtomicAmount amount;
   bool refunded = false;
   if (!m_rpc->readLock(contractId, LATEST, amount, refunded)) return LockSearch::UNKNOWN;
@@ -230,13 +232,16 @@ IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, Chai
     lock = ChainClientResult::ok(contractId);
     return LockSearch::FOUND;
   }
-  // The registry refuses a lock whose deadline is not ahead, so one that a
-  // finalized block at or past the deadline does not hold can never appear.
+  // Every other read is at this one block, so no two nodes' views are mixed.
   EthRpcClient::BlockStamp finalized;
-  const bool tooLateToAppear =
-      m_rpc->getBlockStamp(FINALIZED, finalized) && finalized.timestamp >= params.ctrDeadline;
-  if (!m_rpc->readLock(contractId, FINALIZED, amount, refunded) || amount != 0) return LockSearch::UNKNOWN;
-  return nothingWaits || tooLateToAppear ? LockSearch::ABSENT : LockSearch::UNKNOWN;
+  if (!m_rpc->getBlockStamp(FINALIZED, finalized) || !m_rpc->readLockAt(contractId, finalized, amount) || amount != 0)
+    return LockSearch::UNKNOWN;
+  // The registry refuses a lock whose deadline is not ahead.
+  if (finalized.timestamp >= params.ctrDeadline) return LockSearch::ABSENT;
+  // The nonce it was sent with is used up, and not by a lock under this id.
+  uint64_t used = 0;
+  return slotSaved && m_rpc->transactionCountAt(sender, finalized, used) && used > nonce ? LockSearch::ABSENT
+                                                                                        : LockSearch::UNKNOWN;
 }
 
 ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {

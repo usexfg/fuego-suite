@@ -551,6 +551,7 @@ bool EthRpcClient::getBlockStamp(const std::string& block_tag, BlockStamp& stamp
     if (!quantity("number", read.number) || !quantity("timestamp", read.timestamp) ||
         read.timestamp < EARLIEST_BLOCK_TIME || read.timestamp > LATEST_BLOCK_TIME)
       return false;
+    if (block.contains("hash") && block("hash").isString()) read.hash = block("hash").getString();
     stamp = read;
     return true;
   } catch (const std::exception&) {
@@ -615,8 +616,34 @@ EthRpcClient::TxLookup EthRpcClient::lookUpTransaction(const std::string& txHash
   return jsonGetResult(resp).empty() ? TxLookup::NOT_FOUND : TxLookup::FOUND;
 }
 
+namespace {
+
+// A tag or number is a JSON string; a block hash comes as an object.
+std::string blockParam(const std::string& block) {
+  return !block.empty() && block.front() == '{' ? block : "\"" + block + "\"";
+}
+
+template <typename Read>
+bool readAtBlock(const EthRpcClient::BlockStamp& block, Read read) {
+  if (!block.hash.empty() && read("{\"blockHash\":\"" + block.hash + "\",\"requireCanonical\":true}")) return true;
+  std::ostringstream number;
+  number << "0x" << std::hex << block.number;
+  return read(number.str());
+}
+
+}  // namespace
+
+bool EthRpcClient::readLockAt(const std::string& contractIdHex, const BlockStamp& block, AtomicAmount& amount) {
+  bool refunded = false;
+  return readAtBlock(block, [&](const std::string& at) { return readLock(contractIdHex, at, amount, refunded); });
+}
+
+bool EthRpcClient::transactionCountAt(const std::string& address, const BlockStamp& block, uint64_t& count) {
+  return readAtBlock(block, [&](const std::string& at) { return getTransactionCount(address, at, count); });
+}
+
 bool EthRpcClient::getTransactionCount(const std::string& address, const std::string& tag, uint64_t& nonce) {
-  std::string params = "[\"" + address + "\",\"" + tag + "\"]";
+  std::string params = "[\"" + address + "\"," + blockParam(tag) + "]";
   std::string resp = jsonRpc("eth_getTransactionCount", params);
   if (resp.empty() || jsonHasError(resp)) return false;
   std::string result = jsonGetResult(resp);
@@ -1026,7 +1053,7 @@ bool EthRpcClient::callContract(const std::string& to, const std::string& data,
   std::ostringstream params;
   params << "[{\"to\":\"" << to
          << "\",\"data\":\"" << data
-         << "\"},\"" << block_tag << "\"]";
+         << "\"}," << blockParam(block_tag) << "]";
 
   std::string resp = jsonRpc("eth_call", params.str());
   if (resp.empty() || jsonHasError(resp)) return false;
@@ -1168,7 +1195,8 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
                              const AtomicAmount& valueWei,
                              std::string& contractIdHex,
                              bool* mayBeSent,
-                             std::string* sentTxHash) {
+                             std::string* sentTxHash,
+                             const std::function<bool(const std::string&)>& saveSender) {
   if (mayBeSent) *mayBeSent = false;
   if (m_ptlcRegistry.empty()) {
     throw std::runtime_error("EthRpcClient::lockPoint: PointTimelock registry address not set "
@@ -1181,8 +1209,17 @@ bool EthRpcClient::lockPoint(const std::string& fromAddress,
 
   contractIdHex = computePointContractId(fromAddress, recipientAddress, valueWei, pointAddress, deadline);
   std::string txHash;
-  const bool sent =
-      signAndSend(toBytes, dataBytes, valueWei, CALL_GAS_CEILING, txHash, nullptr, {}, mayBeSent);
+  // An empty slot replaces nothing; it only says which nonce is about to be used.
+  std::string slot;
+  SlotSaver saveSlot;
+  if (saveSender) {
+    saveSlot = [this, &saveSender](const std::string& next) {
+      SentSlot about;
+      return decodeSlot(next, about) && saveSender(std::to_string(about.nonce) + " " + m_signerAddress);
+    };
+  }
+  const bool sent = signAndSend(toBytes, dataBytes, valueWei, CALL_GAS_CEILING, txHash,
+                                saveSender ? &slot : nullptr, saveSlot, mayBeSent);
   if (sentTxHash) *sentTxHash = txHash;
   if (!sent) return false;
 

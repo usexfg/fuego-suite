@@ -287,6 +287,10 @@ struct SwapParams {
   bool ctrClaimSlotUnknown = false;
   // Not stored. Saves the slot before the claim it names is sent.
   std::function<bool(const std::string&)> saveClaimSlot;
+  // EVM: "nonce sender" of the lock, so that its absence can be shown.
+  std::string ctrLockSlot;
+  // Not stored. Saves it before the lock is sent; false and nothing is sent.
+  std::function<bool(const std::string&)> saveLockSlot;
   // Written before Alice calls refund(). A lost RPC response leaves the
   // outcome unknown and must not generate a different refund transaction.
   bool ctrRefundAttempted = false;

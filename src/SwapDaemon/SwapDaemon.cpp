@@ -1922,7 +1922,7 @@ bool SwapDaemon::handlePreSigsReady(SwapStateMachine& sm) {
       params.noteEscrow.ctrLockIntended = true;
     }
     if (!saveIntent(sm)) return false;
-    auto result = client->lock(counterChainTerms(params));
+    auto result = client->lock(lockTerms(sm));
     if (result.success) {
       m_logger(Logging::INFO) << "  " << client->chainName()
         << " locked, ref: " << result.txId;
@@ -2404,6 +2404,15 @@ void SwapDaemon::applyUnsavedClaim(SwapStateMachine& sm) {
   saveSentClaim(sm, SentClaim());
 }
 
+SwapParams SwapDaemon::lockTerms(SwapStateMachine& sm) {
+  SwapParams terms = counterChainTerms(sm.params());
+  terms.saveLockSlot = [this, &sm](const std::string& slot) {
+    sm.params().ctrLockSlot = slot;
+    return saveIntent(sm);
+  };
+  return terms;
+}
+
 SwapParams SwapDaemon::claimTerms(SwapStateMachine& sm, bool secretIsPublic) {
   SwapParams terms = counterChainTerms(sm.params());
   terms.claimSecretIsPublic = secretIsPublic;
@@ -2662,7 +2671,7 @@ bool SwapDaemon::handleAfkAccepted(SwapStateMachine& sm) {
     }
     if (params.ctrLockTxId.empty()) {
       if (!saveIntent(sm)) return false;
-      auto lockResult = client->lock(counterChainTerms(params));
+      auto lockResult = client->lock(lockTerms(sm));
       if (!lockResult.success) {
         m_logger(Logging::INFO) << "  AFK: CTR lock pending — " << lockResult.error;
         return true;  // retry next tick

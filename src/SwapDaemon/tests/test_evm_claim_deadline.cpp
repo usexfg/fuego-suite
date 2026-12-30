@@ -27,6 +27,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <ctime>
 #include <functional>
 #include <memory>
@@ -86,6 +87,12 @@ struct Chain {
   std::vector<std::string> sentRaw;    // accepted or not, in order
   LockView latest;
   LockView finalized;
+  std::string lockId;                  // empty: the registry answers any id
+  uint64_t finalizedNonce = 7;
+  std::string finalizedHash;           // empty: blocks come without one
+  bool takesHashes = true;
+  bool behind = false;                 // does not have the finalized block it is asked about
+  std::vector<std::string> readsAt;    // the block of every state read
 };
 
 class ScriptedEvmNode {
@@ -173,7 +180,14 @@ private:
   }
   std::string block(uint64_t timestamp) const {
     return "{\"number\":" + quantity(BLOCK) + ",\"timestamp\":" + quantity(timestamp) +
+           (chain.finalizedHash.empty() ? "" : ",\"hash\":\"" + chain.finalizedHash + "\"") +
            ",\"baseFeePerGas\":\"0x3b9aca00\"}";
+  }
+  // Whether `at` names the finalized block and this node has it.
+  bool hasBlock(const Common::JsonValue& at) const {
+    if (chain.behind) return false;
+    if (at.isObject()) return chain.takesHashes && at("blockHash").getString() == chain.finalizedHash;
+    return "\"" + at.getString() + "\"" == quantity(BLOCK);
   }
   static std::string contract(const LockView& lock) {
     if (!lock.present) return "\"0x" + std::string(8 * 64, '0') + "\"";
@@ -192,15 +206,24 @@ private:
       return block(chain.latestTime);
     }
     if (method == "eth_call") {
-      const std::string tag = params[1].getString();
-      if (tag == "finalized") return chain.hasFinalized ? contract(chain.finalized) : std::string();
-      return contract(chain.latest);
+      const std::string data = params[0]("data").getString();
+      const bool known = chain.lockId.empty() || data.substr(data.size() - 64) == chain.lockId;
+      const LockView none{false};
+      const std::string tag = params[1].isString() ? params[1].getString() : std::string();
+      chain.readsAt.push_back(params[1].isString() ? tag : params[1]("blockHash").getString());
+      if (tag == "latest") return contract(known ? chain.latest : none);
+      if (tag == "finalized" || hasBlock(params[1]))
+        return chain.hasFinalized ? contract(known ? chain.finalized : none) : std::string();
+      return "";
     }
     if (method == "eth_maxPriorityFeePerGas") return quantity(chain.tip);
     if (method == "eth_estimateGas") return chain.estimateFails ? std::string() : quantity(chain.estimate);
     if (method == "eth_getBalance") return quantity(chain.balance);
-    if (method == "eth_getTransactionCount")
-      return quantity(params[1].getString() == "latest" ? chain.latestNonce : chain.pendingNonce);
+    if (method == "eth_getTransactionCount") {
+      if (params[1].isString() && params[1].getString() == "latest") return quantity(chain.latestNonce);
+      if (params[1].isString() && params[1].getString() == "pending") return quantity(chain.pendingNonce);
+      return hasBlock(params[1]) ? quantity(chain.finalizedNonce) : std::string();
+    }
     if (method == "eth_getTransactionByHash") return chain.inPool ? "{}" : "null";
     if (method == "eth_sendRawTransaction")
       return chain.sendError.empty() ? "\"0x" + std::string(64, 'f') + "\"" : std::string();
@@ -216,7 +239,7 @@ private:
   std::thread m_thread;
   std::mutex m_mutex;
   int m_port = 0;
-  Chain chain;
+  mutable Chain chain;
 };
 
 static std::unique_ptr<EthChainClient> clientFor(const ScriptedEvmNode& node) {
@@ -554,20 +577,104 @@ static void testLostLockAnswer() {
   params.ctrLockTxId.clear();
   openLock(node, params.ctrDeadline);
 
-  node.set([](Chain& chain) { chain.latest.present = chain.finalized.present = false; });
-  check(alice->findLock(params, found) == IChainClient::LockSearch::ABSENT, "no lock and nothing waiting");
-  node.set([](Chain& chain) { chain.pendingNonce = 8; });
-  check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "a waiting transaction may be the lock");
-  node.set([](Chain& chain) {
-    chain.pendingNonce = 7;
-    chain.hasFinalized = false;
-  });
-  check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "no finalized block, no answer");
-  node.set([](Chain& chain) {
-    chain.hasFinalized = true;
-    chain.finalized.present = true;
-  });
-  check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "a finalized lock is never absent");
+}
+
+// Without a lock at the latest block, only one finalized block decides.
+static void testAnAbsentLockIsShownAtOneBlock() {
+  using Search = IChainClient::LockSearch;
+  ScriptedEvmNode node;
+  auto alice = clientFor(node);
+  SwapParams params = lockedSwap();
+  params.ctrDeadline = clockNow() + 36000;
+  const uint64_t deadline = params.ctrDeadline;
+  const std::string signer = "0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a";
+  ChainClientResult found;
+
+  std::string slot;
+  unsigned sendsAtSave = 99;
+  openLock(node, deadline);
+  params.saveLockSlot = [&](const std::string& next) {
+    slot = next;
+    sendsAtSave = node.sends();
+    return false;
+  };
+  const ChainClientResult held = alice->lock(params);
+  check(!held.success && held.nothingSent && node.sends() == 0, "a lock whose slot cannot be saved is not sent");
+  params.saveLockSlot = [&](const std::string& next) {
+    slot = next;
+    sendsAtSave = node.sends();
+    return true;
+  };
+  node.set([](Chain& chain) { chain.sendError = "request timed out"; });
+  check(!alice->lock(params).success && sendsAtSave == 0 && node.sends() == 1, "the slot is saved before the send");
+  std::string saved = slot;
+  for (char& c : saved) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  check(saved == "7 " + signer, "as the nonce and the sender: " + slot);
+  Crypto::SecpPubKey secpPub;
+  Crypto::hexToSecpPubKey(params.secpPubHex, secpPub);
+  const std::string id = EthRpcClient::computePointContractId(
+      signer, params.ctrAddress, params.ctrAmount,
+      EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size()), params.ctrDeadline);
+  params.ctrLockSlot = slot;
+
+  const auto search = [&](const std::function<void(Chain&)>& change) {
+    openLock(node, deadline);
+    node.set([](Chain& chain) { chain.latest.present = chain.finalized.present = false; });
+    node.set(change);
+    return alice->findLock(params, found);
+  };
+  check(search([](Chain&) {}) == Search::UNKNOWN, "a transaction one node dropped may still be mined");
+  check(search([](Chain& chain) { chain.latestNonce = chain.pendingNonce = 8; }) == Search::UNKNOWN,
+        "a nonce used since the finalized block may still be given back");
+  check(search([](Chain& chain) { chain.finalizedNonce = 8; }) == Search::ABSENT,
+        "the nonce is used up at the finalized block and there is no lock");
+  check(search([](Chain& chain) { chain.finalizedTime = chain.latest.deadline; }) == Search::ABSENT,
+        "the finalized block is at the deadline");
+  check(search([](Chain& chain) { chain.finalizedTime = chain.latest.deadline - 1; }) == Search::UNKNOWN,
+        "a second before it is not");
+  check(search([](Chain& chain) {
+          chain.finalizedNonce = 8;
+          chain.finalized.present = true;
+        }) == Search::UNKNOWN,
+        "a lock in the finalized block is not absent");
+  for (const uint64_t nonce : {7ULL, 8ULL}) {
+    check(search([nonce](Chain& chain) {
+            chain.behind = true;
+            chain.finalizedTime = chain.latest.deadline;
+            chain.finalizedNonce = chain.pendingNonce = nonce;
+          }) == Search::UNKNOWN,
+          "a node without the stamped block shows nothing");
+  }
+
+  const std::string hash = "0x" + std::string(64, 'b');
+  check(search([&](Chain& chain) {
+          chain.finalizedHash = hash;
+          chain.finalizedNonce = 8;
+        }) == Search::ABSENT &&
+            node.seen().readsAt.back() == hash,
+        "the reads are by the block's hash");
+  check(search([&](Chain& chain) {
+          chain.finalizedHash = hash;
+          chain.takesHashes = false;
+          chain.finalizedNonce = 8;
+        }) == Search::ABSENT,
+        "or by its number where the node takes no hash");
+
+  // Another key is configured than the one the lock was sent with.
+  auto rpc = std::make_unique<EthRpcClient>(node.url(), 0, std::string(63, '0') + "1",
+                                            "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf", 1);
+  rpc->setPtlcRegistry(REGISTRY);
+  EthChainClient other(std::move(rpc), "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf", "ETH");
+  openLock(node, deadline);
+  node.set([&](Chain& chain) { chain.lockId = id; });
+  check(other.findLock(params, found) == Search::FOUND && found.txId == id, "the lock is under the saved sender");
+
+  // A record without a saved slot is only ever shown absent by the deadline.
+  params.ctrLockSlot.clear();
+  check(search([](Chain& chain) { chain.finalizedNonce = 8; }) == Search::UNKNOWN, "no saved nonce");
+  check(search([](Chain& chain) { chain.finalizedTime = chain.latest.deadline; }) == Search::ABSENT,
+        "but the deadline still shows it");
+  check(search([](Chain& chain) { chain.hasFinalized = false; }) == Search::UNKNOWN, "no finalized block, no answer");
 }
 
 // eth_estimateGas hands t to the node, so it comes after every check that can
@@ -616,6 +723,7 @@ int main() {
   testClaimResend();
   testQueuedTransactions();
   testLostLockAnswer();
+  testAnAbsentLockIsShownAtOneBlock();
   testAPublicSecretGoesByTheChainsClock();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

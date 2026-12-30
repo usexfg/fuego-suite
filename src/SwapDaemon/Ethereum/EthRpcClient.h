@@ -92,10 +92,15 @@ public:
   struct BlockStamp {
     uint64_t number = 0;
     uint64_t timestamp = 0;  // unix seconds
+    std::string hash;        // empty when the node does not give one
   };
   // The header at `block_tag`. False when the node does not answer it with a
   // number and a plausible unix time.
   bool getBlockStamp(const std::string& block_tag, BlockStamp& stamp);
+  // Reads of the state at exactly `block`: by its hash where the node takes one,
+  // otherwise by its number.
+  bool readLockAt(const std::string& contractIdHex, const BlockStamp& block, AtomicAmount& amount);
+  bool transactionCountAt(const std::string& address, const BlockStamp& block, uint64_t& count);
   bool getBalance(const std::string& address, AtomicAmount& balanceWei);
   bool getTransactionReceipt(const std::string& txHash, EthTxReceipt& receipt);
   bool getNonce(const std::string& address, uint64_t& nonce);
@@ -158,7 +163,9 @@ public:
                  const AtomicAmount& valueWei,
                  std::string& contractIdHex,
                    bool* mayBeSent = nullptr,
-                   std::string* sentTxHash = nullptr);
+                   std::string* sentTxHash = nullptr,
+                 // Given "nonce sender" of the lock before it is sent; false and it is not sent.
+                 const std::function<bool(const std::string&)>& saveSender = std::function<bool(const std::string&)>());
 
   // Transactions of the signer that are sent and not mined.
   bool getWaitingTransactions(uint64_t& waiting);

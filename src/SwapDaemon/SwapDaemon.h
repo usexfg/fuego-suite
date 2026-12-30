@@ -587,6 +587,8 @@ public:
       if (m_db.saveSwap(sm)) return true;
       SwapStateMachine latest;
       if (!m_db.loadSwap(swapId, latest)) return false;
+      // Nobody else saved meanwhile, so it is the write that fails.
+      if (latest.recordVersion() == sm.recordVersion()) return false;
       apply(latest);
       sm = std::move(latest);
     }

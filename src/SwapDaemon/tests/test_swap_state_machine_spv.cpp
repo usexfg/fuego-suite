@@ -48,6 +48,9 @@ struct SwapDaemonTestAccess {
     daemon.m_unsavedClaimSentAt.at(swapId) -= std::chrono::seconds(181);
   }
   static void applyUnsavedClaim(SwapDaemon& daemon, SwapStateMachine& sm) { daemon.applyUnsavedClaim(sm); }
+  static void withdrawClaimThatNeverLeft(SwapDaemon& daemon, SwapStateMachine& sm) {
+    daemon.withdrawClaimThatNeverLeft(sm);
+  }
   static bool allowUnsavedClaim(SwapDaemon& daemon, SwapStateMachine& sm) { return daemon.allowUnsavedClaim(sm); }
   static void keepClaimAlive(SwapDaemon& daemon, SwapStateMachine& sm, IChainClient* client) {
     daemon.keepClaimAlive(sm, client);
@@ -1947,9 +1950,70 @@ static bool test_an_unsaved_claim_is_kept_until_it_is_saved() {
   return ok;
 }
 
+namespace {
+// The EVM client when the slot of a claim cannot be written: it sends nothing.
+class RefusedSlotClient : public LostClaimClient {
+public:
+  int refusals = 0;
+  std::filesystem::path blocked;
+  bool freeAgainAtOnce = false;
+  std::string claimDeadlineError(const SwapParams&) override { return ""; }
+  ChainClientResult claim(const SwapParams& params) override {
+    std::filesystem::create_directory(blocked);
+    const bool saved = params.saveClaimSlot("nonce 7");
+    if (freeAgainAtOnce) std::filesystem::remove(blocked);
+    if (saved) return LostClaimClient::claim(params);
+    ++refusals;
+    ChainClientResult result = ChainClientResult::notSent("slot not saved");
+    result.chainState = "nonce 7";
+    return result;
+  }
+};
+} // namespace
+
+// t is still secret then: the next claim is a first claim, with its runway.
+static bool test_a_claim_whose_slot_could_not_be_saved_was_never_sent() {
+  std::cout << "  test_a_claim_whose_slot_could_not_be_saved_was_never_sent... ";
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+      ("xfg-refused-slot-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  Logging::ConsoleLogger logger(Logging::FATAL);
+  bool ok = true;
+  {
+    SwapDaemon daemon("127.0.0.1", 1, dir.string(), logger);
+    daemon.database().setEncryptionKey("refused-slot-test-key");
+    auto owned = std::make_unique<RefusedSlotClient>();
+    RefusedSlotClient* client = owned.get();
+    SwapDaemonTestAccess::registerChain(daemon, SwapPair::ETH, std::move(owned));
+    for (const bool freeAgainAtOnce : {false, true}) {
+      const std::string id = freeAgainAtOnce ? "refused-once" : "refused";
+      SwapStateMachine sm = bobAwaitingClaim(id, true);
+      sm.params().pair = SwapPair::ETH;
+      ok = ok && daemon.database().saveSwap(sm);
+      client->blocked = dir / "swaps" / (id + ".json.tmp");
+      client->freeAgainAtOnce = freeAgainAtOnce;
+      SwapDaemonTestAccess::handleWaitingSpv(daemon, sm);
+      fs::remove(client->blocked);
+
+      SwapStateMachine next = storedClaim(daemon, id);
+      ok = ok && next.params().ctrClaimSlot.empty() && next.params().ctrClaimAttempted != freeAgainAtOnce;
+      // The claim itself needs a node to check a note split against.
+      next.params().escrowFormat = EscrowFormat::NOTE_SPLIT;
+      SwapDaemonTestAccess::applyUnsavedClaim(daemon, next);
+      SwapDaemonTestAccess::withdrawClaimThatNeverLeft(daemon, next);
+      ok = ok && next.params().ctrClaimSlot.empty() && !next.params().ctrClaimAttempted;
+    }
+    ok = ok && client->claimsPublic.empty() && client->refusals == 2;
+  }
+  std::error_code ignored;
+  fs::remove_all(dir, ignored);
+  std::cout << (ok ? "PASS\n" : "FAIL\n");
+  return ok;
+}
+
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 41;
+  int pass = 0, total = 42;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -1989,6 +2053,7 @@ int main() {
   if (test_a_claim_without_a_slot_was_never_sent()) ++pass;
   if (test_a_first_claim_drops_the_unknown_slot_mark()) ++pass;
   if (test_an_unsaved_claim_is_kept_until_it_is_saved()) ++pass;
+  if (test_a_claim_whose_slot_could_not_be_saved_was_never_sent()) ++pass;
   if (test_a_held_guard_does_not_end_the_service_at_start()) ++pass;
   if (test_a_public_claim_goes_out_when_the_record_cannot_be_saved()) ++pass;
 

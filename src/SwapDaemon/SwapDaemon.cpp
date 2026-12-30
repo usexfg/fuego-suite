@@ -2374,6 +2374,9 @@ bool SwapDaemon::saveSentClaim(SwapStateMachine& sm, const SentClaim& sent) {
   const SentClaim claim = kept == m_unsavedClaims.end() ? sent : kept->second.then(sent);
   if (saveSwapMerged(sm, [claim](SwapStateMachine& latest) { claim.applyTo(latest.params()); })) {
     m_unsavedClaims.erase(swapId);
+    if (!claim.txId.empty() && sm.params().ctrClaimTxId != claim.txId)
+      m_logger(Logging::WARNING) << "Swap " << swapId << ": the record names the claim " << sm.params().ctrClaimTxId
+                                 << "; the claim " << claim.txId << " was sent too and is not recorded";
     return true;
   }
   m_unsavedClaims[swapId] = claim;
@@ -2418,8 +2421,9 @@ SwapParams SwapDaemon::claimTerms(SwapStateMachine& sm, bool secretIsPublic) {
 }
 
 // What the call knows of the pending transaction, such as that the node took it.
+// The slot of a claim that was not sent would pass for one that was.
 void SwapDaemon::keepClaimSlot(SwapStateMachine& sm, const ChainClientResult& result) {
-  if (!isEvmPair(sm.params().pair) || result.chainState.empty()) return;
+  if (!isEvmPair(sm.params().pair) || result.nothingSent || result.chainState.empty()) return;
   SentClaim sent = sentFrom(sm);
   sent.slot = result.chainState;
   sent.hasSlot = true;
@@ -2477,7 +2481,9 @@ bool SwapDaemon::withdrawUnsentClaimIntent(SwapStateMachine& sm, const std::stri
                                            const std::string& reason) {
   m_logger(Logging::ERROR) << "  " << chainName << " claim not sent: " << reason;
   if (!saveSwapMerged(sm, [](SwapStateMachine& latest) {
-        if (latest.params().ctrClaimTxId.empty()) latest.params().ctrClaimAttempted = false;
+        if (!latest.params().ctrClaimTxId.empty()) return;
+        latest.params().ctrClaimAttempted = false;
+        latest.params().ctrClaimSlot.clear();
       }))
     m_logger(Logging::ERROR) << "  Cannot persist the withdrawn claim intent; XFG refund stays held";
   return false;

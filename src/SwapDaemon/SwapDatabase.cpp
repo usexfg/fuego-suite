@@ -144,18 +144,22 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
     }
 
     auto& mutableSm = const_cast<SwapStateMachine&>(sm);
-    // A save that wrote nothing leaves the version what the disk holds.
-    const uint64_t before = sm.recordVersion();
-    const auto notWritten = [&] {
-      mutableSm.setRecordVersion(before);
-      return false;
-    };
+    // A save that wrote nothing, returning or throwing, leaves the version what
+    // the disk holds.
+    struct VersionUnlessWritten {
+      SwapStateMachine& record;
+      const uint64_t before;
+      bool written;
+      ~VersionUnlessWritten() {
+        if (!written) record.setRecordVersion(before);
+      }
+    } version{mutableSm, sm.recordVersion(), false};
     mutableSm.bumpRecordVersion();
     if (!m_encKey.empty()) mutableSm.setEncryptionKey(m_encKey);
     std::string json = mutableSm.serialize();
     // Refuse empty serialize (encryption key missing with live secrets, etc.)
     if (json.empty()) {
-      return notWritten();
+      return false;
     }
     // Archive terminal swaps so the tick loop never loads them again.
     std::string path = sm.isTerminal()
@@ -166,26 +170,29 @@ bool SwapDatabase::saveSwapLocked(const SwapStateMachine& sm) {
     std::string tmpPath = path + ".tmp";
     std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
-      return notWritten();
+      return false;
     }
     ofs << json;
     ofs.close();
 
     if (ofs.fail() || !flushToDisk(tmpPath)) {
-      return notWritten();
+      return false;
     }
 
 #ifndef _WIN32
     chmod(tmpPath.c_str(), S_IRUSR | S_IWUSR);
 #endif
 
+    if (m_beforeReplace) m_beforeReplace();
+
     // Atomic rename
     if (!replaceFile(tmpPath, path)) {
       // Fallback: try to remove tmp file
       std::remove(tmpPath.c_str());
-      return notWritten();
+      return false;
     }
 
+    version.written = true;
     if (!flushDirectory(sm.isTerminal() ? m_archiveDir : m_swapsDir)) return false;
 
     if (sm.isTerminal()) {

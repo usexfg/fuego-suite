@@ -61,6 +61,8 @@ public:
   // Ended or archived.
   bool isClosed(const std::string& swapId);
   void setLockPatience(std::chrono::milliseconds patience) { m_writeLock.setPatience(patience); }
+  // Run between writing a record and putting it in place; for tests that fail there.
+  void setBeforeReplace(std::function<void()> hook) { m_beforeReplace = std::move(hook); }
 
   // Get the data directory path.
   const std::string& dataDir() const;
@@ -75,6 +77,8 @@ public:
   std::vector<std::string> migrateTerminalSwaps();
 
 private:
+  std::function<void()> m_beforeReplace;
+
   // Get the full path to a swap's JSON file.
   std::string swapFilePath(const std::string& swapId) const;
 

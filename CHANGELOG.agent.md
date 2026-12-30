@@ -1,3 +1,17 @@
+## Join of claude/v11-swap-hardening
+
+**Started**: 2026-12-30
+**Agent**: Claude Sonnet 5.6 (Thread EV)
+**Status**: IN PROGRESS (local commits, not pushed)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Merge `claude/v11-swap-hardening` with one way to recover a lost lock: `findLock` returns what `lock()` would have, the daemon records a found lock through its normal save path, `record-lock` shares the point-lock rebuild; the daemon says it keeps looking, once per change and hourly, with the XFG refund height and the commands | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 2 | EVM search: id from the terms with the unix-second deadline, what is held checked against the terms, absent only when the finalized block has none and nothing waits or that block is past the deadline; the hash-lock half of the other side's test now asserts that no hash lock is searched for | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+| 3 | A save that throws between the version bump and the rename leaves the in-memory version what the disk holds; test and mutation | Claude Sonnet 5.6 (Thread EV) | 2026-12-30 | DONE |
+
+---
+
 ## Seller output check and approved split before a swap
 
 **Started**: 2026-12-28

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <iostream>
 #include <string>
 #include <sys/stat.h>
@@ -153,6 +154,19 @@ static void testTheDatabaseWaitsForAnotherProcess() {
   check(database.saveSwap(sm), "and saved once it is free");
 }
 
+static void testASaveThatThrowsLeavesTheVersionTheDiskHolds() {
+  const std::string dir = freshDirectory();
+  SwapDatabase database(dir);
+  SwapStateMachine sm = record("thrown");
+  check(database.saveSwap(sm), "a record is saved");
+  const uint64_t version = sm.recordVersion();
+  database.setBeforeReplace([] { throw std::runtime_error("no room"); });
+  check(!database.saveSwap(sm), "a save that throws before the record is in place fails");
+  check(sm.recordVersion() == version, "and leaves the version the disk holds");
+  database.setBeforeReplace(nullptr);
+  check(database.saveSwap(sm) && sm.recordVersion() == version + 1, "so the next save goes through");
+}
+
 // A crash between writing the archive and removing the active file leaves both.
 static void testAnActiveRecordBesideAnArchivedOneIsNeverActedOn() {
   const std::string dir = freshDirectory();
@@ -250,6 +264,7 @@ int main() {
   testAnActiveRecordBesideAnArchivedOneIsNeverActedOn();
   testAClosedRecordThatCannotBeArchivedIsKept();
   testTwoProcessesLoseNoSave();
+  testASaveThatThrowsLeavesTheVersionTheDiskHolds();
   std::cout << checks << " checks, " << failures << " failures" << std::endl;
   return failures == 0 ? 0 : 1;
 }

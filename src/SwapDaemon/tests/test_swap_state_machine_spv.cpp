@@ -1139,7 +1139,8 @@ static bool test_point_lock_gate_needs_verified_proof() {
   return ok;
 }
 
-static bool test_point_lock_notice_keeps_the_whole_state(const std::string& statePrefix, SwapPair counterChain) {
+static bool test_point_lock_notice_keeps_the_whole_state(const std::string& statePrefix, SwapPair counterChain,
+                                                         bool earlierBuild = false) {
   std::cout << "  test_point_lock_notice_keeps_the_whole_state (" << statePrefix << ")... ";
   namespace fs = std::filesystem;
   const fs::path dir = fs::temp_directory_path() /
@@ -1171,11 +1172,15 @@ static bool test_point_lock_notice_keeps_the_whole_state(const std::string& stat
     const bool repeated = SwapDaemonTestAccess::handlePeerMessage(daemon, notice);
     SwapStateMachine persisted;
     daemon.database().loadSwap(pair.bob.swapId, persisted);
-    if (!first || persisted.params().chainState != lockState) {
+    if (earlierBuild && (first || !persisted.params().chainState.empty())) {
+      std::cout << " [a new description of an earlier build was taken]";
+      ok = false;
+    }
+    if (!earlierBuild && (!first || persisted.params().chainState != lockState)) {
       std::cout << " [the point-lock state was not bound whole]";
       ok = false;
     }
-    if (!repeated) {
+    if (!earlierBuild && !repeated) {
       std::cout << " [a repeated identical notice was taken for a conflicting one]";
       ok = false;
     }
@@ -2013,7 +2018,7 @@ static bool test_a_claim_whose_slot_could_not_be_saved_was_never_sent() {
 
 int main() {
   std::cout << "=== SwapStateMachine SPV state tests ===\n\n";
-  int pass = 0, total = 42;
+  int pass = 0, total = 44;
   if (test_spv_waiting_to_confirmed())    ++pass;
   if (test_spv_waiting_stays_on_retry())  ++pass;
   if (test_spv_waiting_to_refunded())     ++pass;
@@ -2036,8 +2041,10 @@ int main() {
   if (test_peer_cannot_select_disabled_pure_ptlc()) ++pass;
   if (test_point_lock_requires_cross_curve_proof()) ++pass;
   if (test_point_lock_gate_needs_verified_proof()) ++pass;
-  if (test_point_lock_notice_keeps_the_whole_state("tr1:", SwapPair::BTC)) ++pass;
-  if (test_point_lock_notice_keeps_the_whole_state("bs1:", SwapPair::BCH)) ++pass;
+  if (test_point_lock_notice_keeps_the_whole_state("tr2:", SwapPair::BTC)) ++pass;
+  if (test_point_lock_notice_keeps_the_whole_state("bs2:", SwapPair::BCH)) ++pass;
+  if (test_point_lock_notice_keeps_the_whole_state("tr1:", SwapPair::BTC, true)) ++pass;
+  if (test_point_lock_notice_keeps_the_whole_state("bs1:", SwapPair::BCH, true)) ++pass;
   if (test_point_lock_notice_keeps_the_whole_state("ptlc:", SwapPair::SOL)) ++pass;
   if (test_stalled_point_claim_fee_raised(false)) ++pass;
   if (test_stalled_point_claim_fee_raised(true)) ++pass;

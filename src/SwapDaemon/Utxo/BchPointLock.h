@@ -46,6 +46,8 @@ struct BchPointLockTerms {
   BchSchnorr::Point bobKey{};
   uint32_t timeoutBlock = 0;
   BchSchnorr::Point adaptorPoint{};
+  // False for a "bs1:" record: its script was made before T was part of it.
+  bool boundToAdaptorPoint = true;
 };
 
 // One pre-signed claim at one fee; see PointLockClaimOffer's comment in

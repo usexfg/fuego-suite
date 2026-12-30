@@ -36,7 +36,8 @@ constexpr uint32_t BCH_SIGHASH_ALL_FORKID = 0x41;
 constexpr uint32_t CLAIM_SEQUENCE = 0xFFFFFFFF;
 constexpr uint32_t REFUND_SEQUENCE = 0xFFFFFFFE;
 constexpr uint32_t TX_VERSION = 2;
-const char STATE_PREFIX[] = "bs1:";
+const char STATE_PREFIX[] = "bs2:";
+const char UNBOUND_STATE_PREFIX[] = "bs1:";
 
 void appendLE32(std::vector<uint8_t>& out, uint32_t value) {
   for (int i = 0; i < 4; ++i) out.push_back(static_cast<uint8_t>(value >> (8 * i)));
@@ -146,8 +147,10 @@ std::vector<uint8_t> spendTransaction(const PointLockSpend& spend, const SpendSh
 
 std::vector<uint8_t> bchPointLockScript(const BchPointLockTerms& terms) {
   std::vector<uint8_t> script;
-  appendPush(script, terms.adaptorPoint);
-  script.push_back(OP_DROP);
+  if (terms.boundToAdaptorPoint) {
+    appendPush(script, terms.adaptorPoint);
+    script.push_back(OP_DROP);
+  }
   script.push_back(OP_IF);
   appendPush(script, terms.aliceKey);
   script.push_back(OP_CHECKSIGVERIFY);
@@ -221,7 +224,9 @@ std::vector<BchSchnorr::Signature> bchPointLockSpendSignatures(const std::vector
   return signatures;
 }
 
-bool isBchPointLockState(const std::string& chainState) { return chainState.rfind(STATE_PREFIX, 0) == 0; }
+bool isBchPointLockState(const std::string& chainState) {
+  return chainState.rfind(STATE_PREFIX, 0) == 0 || chainState.rfind(UNBOUND_STATE_PREFIX, 0) == 0;
+}
 
 namespace {
 
@@ -258,7 +263,7 @@ std::vector<std::string> splitFields(const std::string& text) {
 }  // namespace
 
 std::string encodeBchPointLockState(const BchPointLockState& state) {
-  std::string encoded = std::string(STATE_PREFIX) +
+  std::string encoded = std::string(state.terms.boundToAdaptorPoint ? STATE_PREFIX : UNBOUND_STATE_PREFIX) +
                        Common::toHex(state.terms.aliceKey.data(), state.terms.aliceKey.size()) + ":" +
                        Common::toHex(state.terms.bobKey.data(), state.terms.bobKey.size()) + ":" +
                        std::to_string(state.terms.timeoutBlock);
@@ -279,6 +284,7 @@ bool decodeBchPointLockState(const std::string& chainState, BchPointLockState& s
       !decimalField(fields[2], 0xffffffffULL, timeout))
     return false;
   state.terms.timeoutBlock = static_cast<uint32_t>(timeout);
+  state.terms.boundToAdaptorPoint = chainState.rfind(STATE_PREFIX, 0) == 0;
   state.claimOffers.assign(offers, BchPointLockClaimOffer{});
   for (size_t i = 0; i < offers; ++i) {
     BchPointLockClaimOffer& offer = state.claimOffers[i];

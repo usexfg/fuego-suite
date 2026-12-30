@@ -17,6 +17,9 @@
 #include "SwapDaemon/Utxo/UtxoPointLock.h"
 #include "SwapDaemon/Bitcoin/BtcChainClient.h"
 #include "SwapDaemon/Bitcoin/BtcRpcClient.h"
+#include "SwapDaemon/BitcoinCash/BchChainClient.h"
+#include "SwapDaemon/Utxo/BchPointLockSwap.h"
+#include "SwapDaemon/Utxo/UtxoPointLockSwap.h"
 #include <HTTP/httplib.h>
 #include <thread>
 
@@ -24,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -40,6 +44,7 @@ static void check(bool condition, const char* label) {
     std::printf("FAIL  %s\n", label);
   }
 }
+static void check(bool condition, const std::string& label) { check(condition, label.c_str()); }
 
 static std::array<uint8_t, 32> filledKey(uint8_t byte) {
   std::array<uint8_t, 32> key;
@@ -349,6 +354,7 @@ static void testAmountsAndKeys() {
 // ── A scripted full node ─────────────────────────────────────────────────
 
 struct FakeNode {
+  std::vector<std::string> sent;
   struct Block {
     std::string hash;
     std::vector<std::string> txJson;
@@ -404,6 +410,11 @@ struct FakeNode {
           error = "Block not found";
           return false;
         }
+      } else if (method == "sendrawtransaction") {
+        sent.push_back(args[0].getString());
+        json = "\"" + std::string(64, 'c') + "\"";
+      } else if (method == "getrawtransaction" && !sent.empty()) {
+        json = "{\"hex\":\"" + sent.back() + "\",\"confirmations\":0}";
       } else if (method == "gettxout") {
         const std::string key = args[0].getString() + ":" + std::to_string(args[1].getInteger());
         auto it = unspent.find(key);
@@ -669,6 +680,126 @@ static void testPointLockIsTakenUpFromTheWalletsPayment() {
   serving.join();
 }
 
+// Point-lock records, and their output scripts, as the encoder of the build before
+// the lock committed to T wrote them: Alice's key is 0x11.., Bob's 0x22.., t 0x44..,
+// lock aa..:1 of LOCK_VALUE, timeout 2000.
+static const char* const EARLIER_TAPROOT_STATE =
+    "tr1:4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa:466d7fcae563e5cb09a0d1870bb5803"
+    "44804617879a14949cf22285f1bae3f27:2000:1000:03bb0bbf63a8b614f7f1dc4b43aa96da3908bcc266f30f27d5442975"
+    "e7d7e43d37:9fd8ecb14038d3a59d3f19c25a71426798f0524910ad02afe964f5126f77d878:3000:02cc1783346c3621b37"
+    "2a8a161c4ee6b92520ca74bbb0dca58ff2e7508293cc451:4a16059056d31c00b1f204cd3bd11978761608d6ff14b69693d8"
+    "162231ec3582:9000:0303213405d5af8703be64d19077e1790af8a15084d276f646e162c3c8565adf78:b8c97c20c27d8a8"
+    "83bc7bc0c02c21b6ea083590f39cdfb6aced16371eaa38761:27000:0229f143a7c73e49138b9d4002fe88518d21d33050d0"
+    "079e63ac2aa50503c32c10:4d1f72c017e5db0a8fe81de1cb62e9bea84d9a9d6cdb6bae6ba689f1340a878a";
+static const char* const EARLIER_TAPROOT_SCRIPT =
+    "51200c6b7a6d32f1be93a2542e6864bca5ef8e983bd398a40bba3a2d78176e818e80";
+static const char* const EARLIER_BCH_STATE =
+    "bs1:034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa:02466d7fcae563e5cb09a0d1870bb"
+    "580344804617879a14949cf22285f1bae3f27:2000:1000:0368d03194ebcd3b492439eea156eee7708a0e389df72dc96189"
+    "0111cff2037eb3:8c477ece34fab1a0559894f478b4aa9b8fdb3cac4f87773598986567433df024:3000:03dd10150f791ee"
+    "6c65783c8aa3142572b7f58f9e08712a978b25ba2e2c3765e95:946171a040b83d6309b136ae63587d0434f77061d1ffc347"
+    "51e1a31044d602f9:9000:03bfc84e0ed35418c126c1e42e41ef1594367cada19e4608e6e1325de4abd61a5e:c0ae629b575"
+    "cce858119df7968ded3204135567300b6d9f99fa1f89a22adb0ae:27000:0206687bb0c0a22d1494a007bf49ce14132cb293"
+    "a5eefeb901c77eda05d018710d:091577aa63ca46582fe3fba90226c490fdc24a55ca6ac9e0f5a30bf390c43630";
+static const char* const EARLIER_BCH_SCRIPT =
+    "a914c2c56543da875edcb6c40fef9ed81af3c255ef1687";
+
+template <typename Client, typename Rpc>
+static void testAnEarlierBuildsRecordOpensItsLock(SwapPair pair, const std::string& chainState,
+                                                  const std::string& script) {
+  const std::string name = pair == SwapPair::BTC ? "tr1" : "bs1";
+  FakeNode node;
+  node.growTo(103, 'a');
+  httplib::Server server;
+  server.Post("/", [&node](const httplib::Request& request, httplib::Response& response) {
+    const Common::JsonValue call = Common::JsonValue::fromString(request.body);
+    Common::JsonValue result;
+    std::string error;
+    const bool ok = node.rpc()(call("method").getString(), call("params").toString(), result, error);
+    response.set_content(ok ? "{\"result\":" + result.toString() + "}" : "{\"error\":{\"message\":\"" + error + "\"}}",
+                         "application/json");
+  });
+  const uint16_t port = static_cast<uint16_t>(server.bind_to_any_port("127.0.0.1"));
+  std::thread serving([&server] { server.listen_after_bind(); });
+
+  std::vector<uint8_t> point;
+  compressedPublicKey(filledKey(0x44), point);
+  SwapParams params{};
+  params.swapId = "earlier";
+  params.pair = pair;
+  params.lockType = SwapLockType::PTLC;
+  params.secpPubHex = encodeHex(point);
+  params.chainState = chainState;
+  params.ctrLockTxId = std::string(64, 'a');
+  params.ctrLockVout = 1;
+  params.ctrDeadline = 2000;
+  params.ctrAmount = LOCK_VALUE;
+  node.unspent[params.ctrLockTxId + ":1"] =
+      "{\"value\":0.01234567,\"confirmations\":10,\"scriptPubKey\":{\"hex\":\"" + script + "\"}}";
+
+  Client bob(std::make_unique<Rpc>("127.0.0.1", port, "u", "p"),
+             "KxN4XYdzu6f9j3EMryaMwZvUVLk3y29M4QZ2xwPoFP2zwka1aWxU", UtxoNetwork::MAINNET);
+  Client alice(std::make_unique<Rpc>("127.0.0.1", port, "u", "p"),
+               "KwntMbt59tTsj8xqpqYqRRWufyjGunvhSyeMo3NTYpFYzZbXJ5Hp", UtxoNetwork::MAINNET);
+
+  params.role = SwapRole::BOB;
+  std::memset(&params.adaptorSecret, 0x44, sizeof(params.adaptorSecret));
+  const ChainClientResult verified = bob.verifyLock(params);
+  check(verified.success, name + ": the recorded output is the lock on the chain: " + verified.error);
+  const ChainClientResult claimed = bob.claim(params);
+  check(claimed.success && node.sent.size() == 1, name + ": it is claimed: " + claimed.error);
+  params.ctrClaimTxId = claimed.txId;
+  if (pair == SwapPair::BTC) {
+    const ChainClientResult raised = bob.bumpClaim(params);
+    check(raised.success && node.sent.size() == 2 && node.sent[1] != node.sent[0],
+          name + ": the claim's fee is raised: " + raised.error);
+  }
+
+  params.role = SwapRole::ALICE;
+  std::memset(&params.adaptorSecret, 0, sizeof(params.adaptorSecret));
+  std::vector<uint8_t> claimTx;
+  if (!node.sent.empty() && decodeHex(node.sent[0], claimTx)) {
+    PointLockState state;
+    BchPointLockState bchState;
+    const std::string secret =
+        pair == SwapPair::BTC
+            ? (recordedPointLock(params, state) ? secretFromPointClaim(params, state, claimTx) : std::string())
+            : (recordedBchPointLock(params, bchState) ? secretFromBchPointClaim(params, bchState, claimTx)
+                                                      : std::string());
+    std::string expected;
+    for (int i = 0; i < 32; ++i) expected += "44";
+    check(secret == expected, name + ": Alice reads t from the claim");
+  }
+  node.growTo(2001, 'a');
+  node.sent.clear();
+  const ChainClientResult refunded = alice.refund(params);
+  check(refunded.success && node.sent.size() == 1, name + ": it is refunded after the timeout: " + refunded.error);
+  // A refund of another output would open neither the script-path nor the script hash.
+  if (node.sent.size() == 1) {
+    PointLockState state;
+    BchPointLockState bchState;
+    std::vector<uint8_t> expected;
+    if (pair == SwapPair::BTC) {
+      check(recordedPointLock(params, state) && !state.terms.boundToAdaptorPoint &&
+                pointLockScriptPubKey(state.terms, expected) && encodeHex(expected) == script &&
+                encodePointLockState(state) == chainState,
+            name + ": the record builds its own output and is written back as it was");
+      check(node.sent[0].find("50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0") != std::string::npos,
+            name + ": the control block holds the unbound internal key");
+    } else {
+      check(recordedBchPointLock(params, bchState) && !bchState.terms.boundToAdaptorPoint &&
+                encodeHex(bchPointLockScriptPubKey(bchState.terms)) == script &&
+                encodeBchPointLockState(bchState) == chainState,
+            name + ": the record builds its own script and is written back as it was");
+      check(node.sent[0].find(encodeHex(bchPointLockScript(bchState.terms))) != std::string::npos,
+            name + ": the refund shows the old redeem script");
+    }
+  }
+
+  server.stop();
+  serving.join();
+}
+
 int main() {
   testScriptLayout();
   testSpendTransactions();
@@ -682,6 +813,10 @@ int main() {
   testWalletOutputIndex();
   testWalletTransactionPays();
   testNodeHealth();
+  testAnEarlierBuildsRecordOpensItsLock<BtcChainClient, BtcRpcClient>(SwapPair::BTC, EARLIER_TAPROOT_STATE,
+                                                                      EARLIER_TAPROOT_SCRIPT);
+  testAnEarlierBuildsRecordOpensItsLock<BchChainClient, BchRpcClient>(SwapPair::BCH, EARLIER_BCH_STATE,
+                                                                      EARLIER_BCH_SCRIPT);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

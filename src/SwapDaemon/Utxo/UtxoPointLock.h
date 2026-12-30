@@ -39,6 +39,8 @@ struct PointLockTerms {
   Bip340::XOnlyKey bobKey{};
   uint32_t timeoutBlock = 0;
   Bip340::Point adaptorPoint{};
+  // False for a "tr1:" record: its output was made before T was part of it.
+  bool boundToAdaptorPoint = true;
 };
 
 // One pre-signed claim at one fee. Alice signs a short ladder of fees so a
@@ -87,6 +89,11 @@ bool pointLockClaimSignature(const std::vector<uint8_t>& rawTx, const UtxoOutpoi
                              const PointLockTerms& terms, Bip340::Signature& aliceSignature);
 
 bool isPointLockState(const std::string& chainState);
+// A description of an earlier build. A swap that holds one goes on with it; a new
+// one is not taken, since its output could serve another swap.
+inline bool isUnboundPointLockState(const std::string& chainState) {
+  return chainState.rfind("tr1:", 0) == 0 || chainState.rfind("bs1:", 0) == 0;
+}
 // The encoding leaves T out: a reader sets terms.adaptorPoint from its own swap,
 // and no output can be built until it does.
 std::string encodePointLockState(const PointLockState& state);

@@ -41,7 +41,8 @@ constexpr uint8_t OP_DROP = 0x75;
 constexpr uint32_t CLAIM_SEQUENCE = 0xfffffffd;
 constexpr uint32_t REFUND_SEQUENCE = 0xfffffffe;
 constexpr uint32_t TX_VERSION = 2;
-const char STATE_PREFIX[] = "tr1:";
+const char STATE_PREFIX[] = "tr2:";
+const char UNBOUND_STATE_PREFIX[] = "tr1:";
 const char ADAPTOR_POINT_TAG[] = "Fuego/point-lock";
 
 const secp256k1_context* verifyContext() {
@@ -144,7 +145,9 @@ bool unspendableKeyBoundTo(const Bip340::Point& adaptorPoint, secp256k1_xonly_pu
 
 bool taprootOutput(const PointLockTerms& terms, TaprootOutput& output) {
   secp256k1_xonly_pubkey internalKey, outputXOnly;
-  if (!unspendableKeyBoundTo(terms.adaptorPoint, internalKey) ||
+  if (!(terms.boundToAdaptorPoint
+            ? unspendableKeyBoundTo(terms.adaptorPoint, internalKey)
+            : secp256k1_xonly_pubkey_parse(verifyContext(), &internalKey, UNSPENDABLE_INTERNAL_KEY.data()) == 1) ||
       secp256k1_xonly_pubkey_serialize(verifyContext(), output.internalKey.data(), &internalKey) != 1)
     return false;
   output.claimLeaf = tapLeafHash(pointLockClaimScript(terms));
@@ -363,7 +366,9 @@ bool isPointLockRefundSpend(const std::vector<uint8_t>& rawTx, const UtxoOutpoin
          witness[1] == pointLockRefundScript(terms) && witness[2] == controlBlock(output, output.claimLeaf);
 }
 
-bool isPointLockState(const std::string& chainState) { return chainState.rfind(STATE_PREFIX, 0) == 0; }
+bool isPointLockState(const std::string& chainState) {
+  return chainState.rfind(STATE_PREFIX, 0) == 0 || chainState.rfind(UNBOUND_STATE_PREFIX, 0) == 0;
+}
 
 std::vector<uint64_t> claimFeeLadder(uint64_t baseFee, uint64_t ceiling) {
   std::vector<uint64_t> fees;
@@ -377,7 +382,7 @@ std::vector<uint64_t> claimFeeLadder(uint64_t baseFee, uint64_t ceiling) {
 }
 
 std::string encodePointLockState(const PointLockState& state) {
-  std::string encoded = std::string(STATE_PREFIX) +
+  std::string encoded = std::string(state.terms.boundToAdaptorPoint ? STATE_PREFIX : UNBOUND_STATE_PREFIX) +
                         Common::toHex(state.terms.aliceKey.data(), state.terms.aliceKey.size()) + ":" +
                         Common::toHex(state.terms.bobKey.data(), state.terms.bobKey.size()) + ":" +
                         std::to_string(state.terms.timeoutBlock);
@@ -398,6 +403,7 @@ bool decodePointLockState(const std::string& chainState, PointLockState& state) 
       !decimalField(fields[2], 0xffffffffULL, timeout))
     return false;
   state.terms.timeoutBlock = static_cast<uint32_t>(timeout);
+  state.terms.boundToAdaptorPoint = chainState.rfind(STATE_PREFIX, 0) == 0;
   state.claimOffers.assign(offers, PointLockClaimOffer{});
   for (size_t i = 0; i < offers; ++i) {
     PointLockClaimOffer& offer = state.claimOffers[i];

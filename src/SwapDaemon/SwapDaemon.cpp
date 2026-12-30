@@ -3771,7 +3771,8 @@ bool SwapDaemon::acceptCounterpartyLockNotice(SwapStateMachine& sm, const MsgCtr
     m_logger(Logging::WARNING) << "CTR_LOCKED ignored for swap " << params.swapId;
     return false;
   }
-  if (!isLockReference(notice.lockRef) || !isLockState(notice.lockState)) {
+  if (!isLockReference(notice.lockRef) || !isLockState(notice.lockState) ||
+      (isUnboundPointLockState(notice.lockState) && notice.lockState != params.chainState)) {
     m_logger(Logging::ERROR) << "CTR_LOCKED rejected: malformed lock reference or state";
     return false;
   }

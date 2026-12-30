@@ -9606,3 +9606,4 @@ Start date: 2026-12-24
 | 22 | Say that the lock files must not be deleted while xfg-swapd runs | Claude Sonnet 5.6 (Thread EV) | 2026-12-29 | DONE |
 | 23 | A closed record of an old build that cannot be moved to the archive stays in place instead of being deleted; the leftover test needs no second file system | Claude Opus 5.6 | 2026-12-30 | DONE |
 | 24 | An EVM first claim that was not sent leaves no slot behind, in memory or on disk, so it stays a first claim with its full runway (guardian J1/J2); a claim id dropped for another one is named in a WARNING; a merged save stops when nobody else wrote, so a held lock costs one wait and not five | Claude Opus 5.6 | 2026-12-30 | DONE |
+| 25 | Windows build: `test_utxo_htlc` named a variable `small`, which the Windows headers define as a macro; renamed. Every other Windows target had built | Claude Opus 5.6 | 2026-12-30 | DONE |

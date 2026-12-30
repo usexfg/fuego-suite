@@ -40,7 +40,7 @@ public:
   ChainClientResult lockPtlc(const SwapParams& params) override { return lock(params); }
   ChainClientResult verifyLock(const SwapParams& params) override;
   ChainClientResult matchOwnLock(const SwapParams& params) override;
-  LockSearch findLock(const SwapParams& params, std::string& reference) override;
+  LockSearch findLock(const SwapParams& params, ChainClientResult& lock) override;
   ChainClientResult claim(const SwapParams& params) override;
   // Sends the claim again: in place of the pending one, or anew if it is gone.
   ChainClientResult bumpClaim(const SwapParams& params) override;

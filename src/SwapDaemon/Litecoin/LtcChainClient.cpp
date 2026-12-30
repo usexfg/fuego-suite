@@ -100,10 +100,8 @@ ChainClientResult LtcChainClient::lock(const SwapParams& params) {
   return ChainClientResult::fail("LTC lock: no RPC or SPV client available");
 }
 
-IChainClient::LockSearch LtcChainClient::findLock(const SwapParams& params, std::string& reference) {
-  // Only a payment the wallet shows is certain; nothing here proves none was sent.
-  return m_fullNode && isPointLockSwap(params) && m_fullNode->findPointLock(params, reference) ? LockSearch::FOUND
-                                                                                           : LockSearch::UNKNOWN;
+IChainClient::LockSearch LtcChainClient::findLock(const SwapParams& params, ChainClientResult& lock) {
+  return m_fullNode && m_fullNode->findLock(params, lock) ? LockSearch::FOUND : LockSearch::UNKNOWN;
 }
 
 ChainClientResult LtcChainClient::matchOwnLock(const SwapParams& params) {

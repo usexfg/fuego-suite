@@ -64,6 +64,7 @@ struct Fixture {
     terms.aliceKey = alice.publicKey;
     terms.bobKey = bob.publicKey;
     terms.timeoutBlock = 850123;
+    terms.adaptorPoint = T;
     claim.lock = {std::string(64, 'a'), 1};
     claim.lockValue = 1000000;
     claim.fee = 2000;
@@ -73,11 +74,12 @@ struct Fixture {
 
 static void testScript(const Fixture& f) {
   const std::vector<uint8_t> script = bchPointLockScript(f.terms);
-  check(script.size() == 114 && script[0] == 0x63 && script[1] == 0x21 && script[35] == 0xad && script[36] == 0x21 &&
-            script[70] == 0xac && script[71] == 0x67,
+  check(script.size() == 149 && script[0] == 0x21 && script[34] == 0x75, "the script opens with <T> OP_DROP");
+  check(script[35] == 0x63 && script[36] == 0x21 && script[70] == 0xad && script[71] == 0x21 &&
+            script[105] == 0xac && script[106] == 0x67,
         "the claim branch is OP_IF <A> OP_CHECKSIGVERIFY <B> OP_CHECKSIG");
-  check(Common::toHex(script.data() + 72, 4) == "03cbf80c" && script[76] == 0xb1 && script[77] == 0x75 &&
-            script[78] == 0x21 && script[112] == 0xac && script[113] == 0x68,
+  check(Common::toHex(script.data() + 107, 4) == "03cbf80c" && script[111] == 0xb1 && script[112] == 0x75 &&
+            script[113] == 0x21 && script[147] == 0xac && script[148] == 0x68,
         "the refund branch is OP_ELSE <850123> CLTV DROP <A> OP_CHECKSIG OP_ENDIF");
   const std::vector<uint8_t> scriptPubKey = bchPointLockScriptPubKey(f.terms);
   check(scriptPubKey.size() == 23 && scriptPubKey[0] == 0xa9 && scriptPubKey[1] == 0x14 && scriptPubKey[22] == 0x87,
@@ -90,6 +92,10 @@ static void testScript(const Fixture& f) {
   BchPointLockTerms otherBob = f.terms;
   otherBob.bobKey = newParty().publicKey;
   check(bchPointLockScriptPubKey(otherBob) != scriptPubKey, "the output commits to Bob's key");
+  BchPointLockTerms otherSwap = f.terms;
+  otherSwap.adaptorPoint = Fixture().T;
+  check(bchPointLockScriptPubKey(otherSwap) != scriptPubKey,
+        "two swaps with the same keys, amount and timeout never share a lock");
 }
 
 static bool recoversSecret(const std::vector<uint8_t>& spendTx, const Fixture& f,
@@ -128,13 +134,16 @@ static void testSwap(const Fixture& f) {
   // Bob chooses the selector's encoding and may push more beneath the
   // signatures; neither may hide t from Alice.
   std::vector<uint8_t> otherSelector = claimTx;
-  const size_t selectorOffset = 4 + 1 + 36 + 1 + 66 + 66;
+  const size_t scriptSigLengthOffset = 4 + 1 + 36;
+  const size_t scriptSigOffset = scriptSigLengthOffset + 3;
+  const size_t selectorOffset = scriptSigOffset + 66 + 66;
   check(otherSelector[selectorOffset] == 0x51, "the selector sits after the two signatures");
   otherSelector[selectorOffset] = 0x52;
   check(recoversSecret(otherSelector, f, presig), "t is recovered from a claim whose selector is OP_2");
   std::vector<uint8_t> extraPush = claimTx;
-  extraPush[4 + 1 + 36] += 2;
-  extraPush.insert(extraPush.begin() + 4 + 1 + 36 + 1, {0x01, 0x07});
+  check(extraPush[scriptSigLengthOffset] == 0xfd, "the scriptSig length takes three bytes");
+  extraPush[scriptSigLengthOffset + 1] += 2;
+  extraPush.insert(extraPush.begin() + scriptSigOffset, {0x01, 0x07});
   check(recoversSecret(extraPush, f, presig), "t is recovered from a claim with an extra item under the signatures");
   uint64_t value = 0;
   std::vector<uint8_t> paid;
@@ -184,7 +193,7 @@ static void testSpendSizes(Fixture f) {
   std::vector<uint8_t> claimTx, refundTx;
   bchPointLockClaimTransaction(f.terms, f.claim, signature, signature, claimTx);
   bchPointLockRefundTransaction(f.terms, f.claim, signature, refundTx);
-  check(bchPointLockScript(f.terms).size() == 116, "the largest timeout gives a 116-byte redeem script");
+  check(bchPointLockScript(f.terms).size() == 151, "the largest timeout gives a 151-byte redeem script");
   check(claimTx.size() == bchPointLockSpendVirtualSize(true) && refundTx.size() == bchPointLockSpendVirtualSize(false),
         "fee sizes equal the largest spends (" + std::to_string(claimTx.size()) + ", " +
             std::to_string(refundTx.size()) + ")");

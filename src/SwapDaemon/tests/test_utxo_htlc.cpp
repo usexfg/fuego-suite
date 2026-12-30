@@ -600,6 +600,7 @@ static void testPointLockIsTakenUpFromTheWalletsPayment() {
   std::copy(f.alicePub.begin() + 1, f.alicePub.end(), terms.aliceKey.begin());
   std::copy(f.bobPub.begin() + 1, f.bobPub.end(), terms.bobKey.begin());
   terms.timeoutBlock = 500;
+  std::copy(pointKey.begin(), pointKey.end(), terms.adaptorPoint.begin());
   std::vector<uint8_t> script;
   check(pointLockScriptPubKey(terms, script) && script.size() == 34, "the point lock's script");
   std::vector<uint8_t> value;
@@ -611,12 +612,12 @@ static void testPointLockIsTakenUpFromTheWalletsPayment() {
   {
     BtcChainClient client(std::make_unique<BtcRpcClient>("127.0.0.1", static_cast<uint16_t>(port), "u", "p"),
                           "KwntMbt59tTsj8xqpqYqRRWufyjGunvhSyeMo3NTYpFYzZbXJ5Hp", UtxoNetwork::MAINNET);
-    std::string reference;
-    check(client.findLock(params, reference) == IChainClient::LockSearch::UNKNOWN,
+    ChainClientResult found;
+    check(client.findLock(params, found) == IChainClient::LockSearch::UNKNOWN,
           "a wallet that shows no payment proves nothing");
     node.walletListJson = "[{\"category\":\"send\",\"amount\":-0.01234567,\"txid\":\"" +
                           std::string(LOCK_TXID) + "\"}]";
-    check(client.findLock(params, reference) == IChainClient::LockSearch::FOUND && reference == LOCK_TXID,
+    check(client.findLock(params, found) == IChainClient::LockSearch::FOUND && found.txId == LOCK_TXID,
           "the payment is found among the wallet's sends");
 
     params.ctrLockTxId = LOCK_TXID;
@@ -633,13 +634,13 @@ static void testPointLockIsTakenUpFromTheWalletsPayment() {
     };
     for (const std::string dead : {",\"abandoned\":true", ",\"confirmations\":-2", ",\"replaced_by_txid\":\"aa\""}) {
       node.walletListJson = "[" + entry(LOCK_TXID, dead) + "]";
-      check(client.findLock(params, reference) == IChainClient::LockSearch::UNKNOWN, ("a dead payment: " + dead).c_str());
+      check(client.findLock(params, found) == IChainClient::LockSearch::UNKNOWN, ("a dead payment: " + dead).c_str());
       node.walletListJson = "[" + entry(live, ",\"confirmations\":0") + "," + entry(LOCK_TXID, dead) + "]";
-      check(client.findLock(params, reference) == IChainClient::LockSearch::FOUND && reference == live,
+      check(client.findLock(params, found) == IChainClient::LockSearch::FOUND && found.txId == live,
             "the live one beside it");
     }
     node.walletListJson = "[" + entry(live, ",\"confirmations\":0") + "," + entry(mined, ",\"confirmations\":3") + "]";
-    check(client.findLock(params, reference) == IChainClient::LockSearch::FOUND && reference == mined,
+    check(client.findLock(params, found) == IChainClient::LockSearch::FOUND && found.txId == mined,
           "a mined payment is preferred");
 
     node.walletListJson = "[" + entry(live, ",\"confirmations\":1") + "]";

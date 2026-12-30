@@ -201,29 +201,42 @@ bool EthChainClient::deadlineFloor(uint64_t ticks, uint64_t& floor, std::string&
   return true;
 }
 
-IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, std::string& reference) {
+// The registry's contract id commits to the sender, the recipient, the amount, the
+// point and the deadline, so the lock this side sent is found by its
+// terms. One the seller has claimed, or that was refunded, was still sent.
+IChainClient::LockSearch EthChainClient::findLock(const SwapParams& params, ChainClientResult& lock) {
   Crypto::SecpPubKey secpPub;
-  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc() ||
+  if (!m_rpc || !ptlcNegotiated(params) || !supportsPurePtlc() || params.ctrDeadline == 0 ||
       !Crypto::hexToSecpPubKey(params.secpPubHex, secpPub))
     return LockSearch::UNKNOWN;
-  SwapParams terms = params;
-  terms.ctrLockTxId = EthRpcClient::computePointContractId(
+  const std::string contractId = EthRpcClient::computePointContractId(
       m_address, params.ctrAddress, params.ctrAmount,
       EthAbi::derivePointAddressFromSecpBytes(secpPub.data.data(), secpPub.data.size()), params.ctrDeadline);
-  std::string unused;
   // The id is the caller's to show even when the lock is not seen.
-  reference = terms.ctrLockTxId;
-  // A lock the seller has claimed, or that was refunded, was still sent.
-  if (lockOpenUntil(terms, params.ctrDeadline, unused, LATEST, true)) return LockSearch::FOUND;
+  lock = ChainClientResult::fail("");
+  lock.txId = contractId;
   // Waiting transactions are counted first: one mined meanwhile is then seen.
   uint64_t waiting = 0;
-  bool atLatest = true;
-  bool atFinalized = true;
-  if (!m_rpc->getWaitingTransactions(waiting) || waiting != 0 ||
-      !m_rpc->getLockExists(terms.ctrLockTxId, LATEST, atLatest) || atLatest ||
-      !m_rpc->getLockExists(terms.ctrLockTxId, FINALIZED, atFinalized) || atFinalized)
-    return LockSearch::UNKNOWN;
-  return LockSearch::ABSENT;
+  const bool nothingWaits = m_rpc->getWaitingTransactions(waiting) && waiting == 0;
+  AtomicAmount amount;
+  bool refunded = false;
+  if (!m_rpc->readLock(contractId, LATEST, amount, refunded)) return LockSearch::UNKNOWN;
+  if (amount != 0) {
+    // What the registry holds is checked against the terms, not taken from the id.
+    SwapParams terms = params;
+    terms.ctrLockTxId = contractId;
+    std::string unused;
+    if (!lockOpenUntil(terms, params.ctrDeadline, unused, LATEST, true)) return LockSearch::UNKNOWN;
+    lock = ChainClientResult::ok(contractId);
+    return LockSearch::FOUND;
+  }
+  // The registry refuses a lock whose deadline is not ahead, so one that a
+  // finalized block at or past the deadline does not hold can never appear.
+  EthRpcClient::BlockStamp finalized;
+  const bool tooLateToAppear =
+      m_rpc->getBlockStamp(FINALIZED, finalized) && finalized.timestamp >= params.ctrDeadline;
+  if (!m_rpc->readLock(contractId, FINALIZED, amount, refunded) || amount != 0) return LockSearch::UNKNOWN;
+  return nothingWaits || tooLateToAppear ? LockSearch::ABSENT : LockSearch::UNKNOWN;
 }
 
 ChainClientResult EthChainClient::matchOwnLock(const SwapParams& params) {

@@ -31,24 +31,40 @@ SwapParams withLock(const SwapParams& params, const std::string& txid, uint32_t 
 
 }  // namespace
 
+bool UtxoHtlcFullNode::draftPointLock(const SwapParams& params, PointLockDraft& draft, std::string& error) const {
+  const auto refused = [&error](const char* reason) {
+    error = reason;
+    return false;
+  };
+  if (!m_hasKey) return refused("no valid WIF key");
+  if (!supportsPointLocks()) return refused("no point lock on this chain");
+  if (!lockerTerms(params, m_pubKey, draft.state.terms, draft.bobKey, error)) return false;
+  if (!pointLockScriptPubKey(draft.state.terms, draft.scriptPubKey)) return refused("invalid point-lock terms");
+  return true;
+}
+
+bool UtxoHtlcFullNode::findLock(const SwapParams& params, ChainClientResult& lock) {
+  PointLockDraft draft;
+  std::string error;
+  std::string txid;
+  if (!isPointLockSwap(params) || usesBchPointLock() || !draftPointLock(params, draft, error) ||
+      !findPriorLockSend(draft.scriptPubKey, params.ctrAmount64(), txid))
+    return false;
+  // A payment found that cannot be rebuilt leaves why in `lock`.
+  lock = presignPointLock(params, draft, txid);
+  return lock.success;
+}
+
 ChainClientResult UtxoHtlcFullNode::lockPoint(const SwapParams& params) {
   if (usesBchPointLock()) return lockBchPoint(params);
-  if (!m_hasKey) return ChainClientResult::fail(failurePrefix() + "no valid WIF key");
-  if (!supportsPointLocks()) return ChainClientResult::fail(failurePrefix() + "no point lock on this chain");
-  PointLockState state;
-  std::vector<uint8_t> bobKey;
-  Bip340::Point adaptorPoint;
-  std::vector<uint8_t> lockScriptPubKey;
+  PointLockDraft draft;
   std::string error;
-  if (!lockerTerms(params, m_pubKey, state.terms, bobKey, error)) return ChainClientResult::fail(failurePrefix() + error);
-  if (!adaptorPointOf(params, adaptorPoint)) return ChainClientResult::fail(failurePrefix() + "no adaptor point T_secp");
-  if (!pointLockScriptPubKey(state.terms, lockScriptPubKey))
-    return ChainClientResult::fail(failurePrefix() + "invalid point-lock terms");
+  if (!draftPointLock(params, draft, error)) return ChainClientResult::fail(failurePrefix() + error);
 
   const uint64_t amount = params.ctrAmount64();
   std::string txid;
-  if (!findPriorLockSend(lockScriptPubKey, amount, txid)) {
-    const std::string address = pointLockAddress(state.terms, m_chain.network.bech32Hrp);
+  if (!findPriorLockSend(draft.scriptPubKey, amount, txid)) {
+    const std::string address = pointLockAddress(draft.state.terms, m_chain.network.bech32Hrp);
     Common::JsonValue result;
     if (address.empty() ||
         !m_rpc("sendtoaddress", "[" + quoted(address) + "," + formatCoinAmount(amount) + "]", result, error))
@@ -58,27 +74,26 @@ ChainClientResult UtxoHtlcFullNode::lockPoint(const SwapParams& params) {
       return ChainClientResult::fail(failurePrefix() + "sendtoaddress returned no txid");
     txid = result.getString();
   }
-  uint32_t vout = 0;
-  if (!findWalletOutputIndex(m_rpc, txid, lockScriptPubKey, vout, error))
-    return ChainClientResult::fail(failurePrefix() + error);
-
-  return offerClaims(params, std::move(state), bobKey, adaptorPoint, amount, txid, vout);
+  return presignPointLock(params, draft, txid);
 }
 
-// The claim pre-signatures and the state the seller needs for a funded lock.
-ChainClientResult UtxoHtlcFullNode::offerClaims(const SwapParams& params, PointLockState state,
-                                                const std::vector<uint8_t>& bobKey,
-                                                const Bip340::Point& adaptorPoint, uint64_t amount,
-                                                const std::string& txid, uint32_t vout) {
+ChainClientResult UtxoHtlcFullNode::presignPointLock(const SwapParams& params, PointLockDraft draft,
+                                                     const std::string& txid) {
+  PointLockState& state = draft.state;
+  const uint64_t amount = params.ctrAmount64();
   std::string error;
+  uint32_t vout = 0;
+  if (!findWalletOutputIndex(m_rpc, txid, draft.scriptPubKey, vout, error))
+    return ChainClientResult::fail(failurePrefix() + error);
+
   const SwapParams locked = withLock(params, txid, vout);
   const uint64_t ceiling = spendFeeCeiling(amount);
   for (const uint64_t fee : claimFeeLadder(estimateFeeForSize(m_rpc, pointLockSpendVirtualSize(true), ceiling), ceiling)) {
     PointLockClaimOffer offer;
     offer.fee = fee;
     Bip340::Message sighash;
-    if (!pointLockClaimSighash(state.terms, pointClaimSpend(m_chain, locked, amount, fee, bobKey), sighash) ||
-        !Bip340::presign(m_key, sighash, adaptorPoint, offer.presig))
+    if (!pointLockClaimSighash(state.terms, pointClaimSpend(m_chain, locked, amount, fee, draft.bobKey), sighash) ||
+        !Bip340::presign(m_key, sighash, state.terms.adaptorPoint, offer.presig))
       return ChainClientResult::fail(failurePrefix() + "cannot pre-sign Bob's claim (lock " + txid + " is funded)");
     state.claimOffers.push_back(offer);
   }
@@ -89,45 +104,25 @@ ChainClientResult UtxoHtlcFullNode::offerClaims(const SwapParams& params, PointL
   return result;
 }
 
-bool UtxoHtlcFullNode::findPointLock(const SwapParams& params, std::string& reference) {
-  if (usesBchPointLock() || !m_hasKey) return false;
-  PointLockState state;
-  std::vector<uint8_t> bobKey;
-  std::vector<uint8_t> lockScriptPubKey;
-  std::string error;
-  return lockerTerms(params, m_pubKey, state.terms, bobKey, error) &&
-         pointLockScriptPubKey(state.terms, lockScriptPubKey) &&
-         findPriorLockSend(lockScriptPubKey, params.ctrAmount64(), reference);
-}
-
 // The wallet's own payment, spent or not, is enough to rebuild what a lost
 // answer to lockPoint() carried. Nothing is sent.
 ChainClientResult UtxoHtlcFullNode::recoverPointLock(const SwapParams& params) {
-  if (usesBchPointLock() || !m_hasKey)
-    return ChainClientResult::fail(failurePrefix() + "cannot rebuild this point lock");
-  PointLockState state;
-  std::vector<uint8_t> bobKey;
-  Bip340::Point adaptorPoint;
-  std::vector<uint8_t> lockScriptPubKey;
+  if (usesBchPointLock()) return ChainClientResult::fail(failurePrefix() + "cannot rebuild this point lock");
+  PointLockDraft draft;
   std::string error;
-  if (!lockerTerms(params, m_pubKey, state.terms, bobKey, error))
-    return ChainClientResult::fail(failurePrefix() + error);
-  if (!adaptorPointOf(params, adaptorPoint) || !pointLockScriptPubKey(state.terms, lockScriptPubKey))
-    return ChainClientResult::fail(failurePrefix() + "invalid point-lock terms");
+  if (!draftPointLock(params, draft, error)) return ChainClientResult::fail(failurePrefix() + error);
   const std::string& txid = params.ctrLockTxId;
   const uint64_t amount = params.ctrAmount64();
-  uint32_t vout = 0;
   if (isTxidHex(txid) && walletPaymentIsDead(txid)) {
     std::string live;
     return ChainClientResult::fail(failurePrefix() + "the wallet's payment " + txid + " was replaced or given up" +
-                                   (findPriorLockSend(lockScriptPubKey, amount, live) ? "; the live one is " + live
-                                                                                      : std::string()));
+                                   (findPriorLockSend(draft.scriptPubKey, amount, live) ? "; the live one is " + live
+                                                                                        : std::string()));
   }
-  if (!isTxidHex(txid) || !walletTransactionPays(m_rpc, txid, lockScriptPubKey, amount) ||
-      !findWalletOutputIndex(m_rpc, txid, lockScriptPubKey, vout, error))
+  if (!isTxidHex(txid) || !walletTransactionPays(m_rpc, txid, draft.scriptPubKey, amount))
     return ChainClientResult::fail(failurePrefix() + "the wallet has no payment of the agreed amount to the lock in " +
                                    txid);
-  return offerClaims(params, std::move(state), bobKey, adaptorPoint, amount, txid, vout);
+  return presignPointLock(params, std::move(draft), txid);
 }
 
 ChainClientResult UtxoHtlcFullNode::verifyPointLock(const SwapParams& params) {
@@ -138,7 +133,7 @@ ChainClientResult UtxoHtlcFullNode::verifyPointLock(const SwapParams& params) {
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  if (!decodePointLockState(params.chainState, state) ||
+  if (!recordedPointLock(params, state) ||
       !pointLockScriptPubKey(state.terms, expectation.scriptPubKey))
     return ChainClientResult::fail(failurePrefix() + "no point-lock description received from Alice");
   expectation.minValue = params.ctrAmount64();
@@ -179,7 +174,7 @@ ChainClientResult UtxoHtlcFullNode::refundPoint(const SwapParams& params) {
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  if (!decodePointLockState(params.chainState, state))
+  if (!recordedPointLock(params, state))
     return ChainClientResult::notSent(failurePrefix() + "no point-lock state");
   if (!fetchChainTip(m_rpc, tip, error) || !lockedValue(lockOutpoint(params), lockValue, error))
     return ChainClientResult::notSent(failurePrefix() + error);
@@ -208,7 +203,7 @@ std::string UtxoHtlcFullNode::pointClaimDeadline(const SwapParams& params) {
   PointLockState state;
   uint64_t tip = 0;
   std::string error;
-  if (!decodePointLockState(params.chainState, state)) return failurePrefix() + "no point-lock state";
+  if (!recordedPointLock(params, state)) return failurePrefix() + "no point-lock state";
   if (!fetchChainTip(m_rpc, tip, error)) return failurePrefix() + "chain tip unavailable: " + error;
   const std::string late = pointClaimDeadlineError(m_chain, state, tip);
   return late.empty() ? late : failurePrefix() + late;
@@ -218,7 +213,7 @@ std::string UtxoHtlcFullNode::pointSecret(const SwapParams& params) {
   if (usesBchPointLock()) return bchPointSecret(params);
   PointLockState state;
   UtxoSpend spend;
-  if (!decodePointLockState(params.chainState, state) || !findClaimSpend(params, spend)) return {};
+  if (!recordedPointLock(params, state) || !findClaimSpend(params, spend)) return {};
   return secretFromPointClaim(params, state, spend.rawTx);
 }
 
@@ -229,7 +224,7 @@ bool UtxoHtlcFullNode::hasConfirmedPointClaim(const SwapParams& params) {
   const UtxoOutpoint lock = lockOutpoint(params);
   uint64_t lockHeight = 0;
   std::string error;
-  return decodePointLockState(params.chainState, state) &&
+  return recordedPointLock(params, state) &&
          lookupWalletTxBlockHeight(m_rpc, lock.txid, lockHeight, error) &&
          m_spends.findSpend(m_rpc, lock, lockHeight, spend, error) &&
          spend.confirmations >= requiredConfirmations(params) &&
@@ -264,7 +259,7 @@ ChainClientResult UtxoHtlcFullNode::bumpClaim(const SwapParams& params) {
   uint64_t lockValue = 0;
   uint64_t claimOutput = 0;
   std::string hex, error;
-  if (!m_hasKey || !decodePointLockState(params.chainState, state) || !isTxidHex(params.ctrClaimTxId))
+  if (!m_hasKey || !recordedPointLock(params, state) || !isTxidHex(params.ctrClaimTxId))
     return ChainClientResult::notSent(failurePrefix() + "no claim to replace");
   if (!m_rpc("getrawtransaction", "[" + quoted(params.ctrClaimTxId) + ",true]", claimTx, error) ||
       !claimTx.isObject() || !claimTx.contains("hex") || !claimTx("hex").isString() ||

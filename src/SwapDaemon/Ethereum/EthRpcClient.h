@@ -160,9 +160,6 @@ public:
                    bool* mayBeSent = nullptr,
                    std::string* sentTxHash = nullptr);
 
-  // Whether the registry holds a lock under this id at `block_tag`. False when
-  // that cannot be read.
-  bool getLockExists(const std::string& contractIdHex, const std::string& block_tag, bool& exists);
   // Transactions of the signer that are sent and not mined.
   bool getWaitingTransactions(uint64_t& waiting);
 
@@ -181,6 +178,11 @@ public:
   // empty if not claimed / error.
   std::string getClaimedPointSecret(const std::string& contractIdHex,
                                     const std::string& block_tag = "latest");
+
+  // Reads what the registry holds for `contractId` at `block_tag`. The amount
+  // is zero when it holds no such lock; false only when it cannot be read.
+  bool readLock(const std::string& contractIdHex, const std::string& block_tag, AtomicAmount& amount,
+                bool& refunded);
 
   // Reads whether the registry holds `contractId` as refunded at `block_tag`.
   // False when that cannot be read or the registry holds no such lock.

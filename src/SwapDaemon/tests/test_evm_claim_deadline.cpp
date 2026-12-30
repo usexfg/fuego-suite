@@ -533,8 +533,8 @@ static void testLostLockAnswer() {
   check(lost.error.find(id) != std::string::npos && lost.error.find("transaction 0x") != std::string::npos,
         "and logs it with the transaction hash: " + lost.error);
 
-  std::string found;
-  check(alice->findLock(params, found) == IChainClient::LockSearch::FOUND && found == id, "the lock is found");
+  ChainClientResult found;
+  check(alice->findLock(params, found) == IChainClient::LockSearch::FOUND && found.txId == id, "the lock is found");
   node.set([](Chain& chain) { --chain.latest.deadline; });
   check(alice->findLock(params, found) == IChainClient::LockSearch::UNKNOWN, "an earlier deadline is not this lock");
 
@@ -546,7 +546,7 @@ static void testLostLockAnswer() {
       chain.latest.claimed = !refunded;
       chain.latest.refunded = refunded;
     });
-    check(alice->findLock(params, found) == IChainClient::LockSearch::FOUND && found == id,
+    check(alice->findLock(params, found) == IChainClient::LockSearch::FOUND && found.txId == id,
           refunded ? "a refunded lock is still found" : "a claimed lock is still found");
     check(alice->matchOwnLock(params).success, "and taken up");
     check(!alice->verifyLock(params).success, "though it is no lock to claim");

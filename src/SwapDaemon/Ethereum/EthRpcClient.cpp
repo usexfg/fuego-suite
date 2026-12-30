@@ -1045,16 +1045,6 @@ static std::string normalizeAddr20(const std::string& addr) {
   return a;
 }
 
-bool EthRpcClient::getLockExists(const std::string& contractIdHex, const std::string& block_tag, bool& exists) {
-  std::string result;
-  if (m_ptlcRegistry.empty() || !callContract(m_ptlcRegistry, EthAbi::encodeGetContract(contractIdHex), result, block_tag))
-    return false;
-  EthAbi::PointContractInfo info;
-  if (!EthAbi::decodeGetContractPoint(result, info)) return false;
-  exists = info.amount != 0;
-  return true;
-}
-
 bool EthRpcClient::getWaitingTransactions(uint64_t& waiting) {
   uint64_t mined = 0;
   uint64_t pending = 0;
@@ -1064,14 +1054,21 @@ bool EthRpcClient::getWaitingTransactions(uint64_t& waiting) {
 }
 
 bool EthRpcClient::getLockRefunded(const std::string& contractIdHex, const std::string& block_tag, bool& refunded) {
+  AtomicAmount amount;
+  return readLock(contractIdHex, block_tag, amount, refunded) && amount != 0;
+}
+
+bool EthRpcClient::readLock(const std::string& contractIdHex, const std::string& block_tag, AtomicAmount& amount,
+                            bool& refunded) {
   std::string result;
   if (m_ptlcRegistry.empty() || contractIdHex.empty() ||
       !callContract(m_ptlcRegistry, EthAbi::encodeGetContract(contractIdHex), result, block_tag))
     return false;
   EthAbi::PointContractInfo info;
   if (!EthAbi::decodeGetContractPoint(result, info)) return false;
+  amount = info.amount;
   refunded = info.refunded && !info.claimed;
-  return info.amount != 0;
+  return true;
 }
 
 bool EthRpcClient::sendClaim(const std::string& registry, const std::string& contractIdHex,

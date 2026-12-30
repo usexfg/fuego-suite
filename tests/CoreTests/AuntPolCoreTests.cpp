@@ -1201,6 +1201,13 @@ void testSwapPriceBand() {
 // which is how its blacklist drifted out of sync with isHeatwaveTag and admitted
 // the retired legacy AMM LP tags.
 namespace CryptoNote {
+class CoreInputCheckTestAccess {
+ public:
+  static bool mixinAccepted(core& node, const Transaction& tx, uint8_t blockMajorVersion, bool keptByBlock) {
+    return node.check_tx_mixin(tx, blockMajorVersion, keptByBlock);
+  }
+};
+
 class VaultCoreTestAccess {
 public:
   static bool prevalidateCoinbase(Blockchain& chain, const Block& b, uint32_t height) {
@@ -5508,6 +5515,32 @@ void testLegacyMultisigDepositsStayWithdrawable() {
   testLegacyMultisigWithdrawsAtV11AndV12(false, v12Spend, BLOCK_MAJOR_VERSION_12, "legacy_term0_v12");
 }
 
+void testSignatureSetsMustMatchInputs() {
+  const uint32_t spendHeight = parameters::TESTNET_UPGRADE_HEIGHT_V11 + 2;
+  TestChain t("signature_sets_per_input");
+  TEST(t.ok);
+  const LegacyMultisigDeposit deposit = createLegacyDepositBeforeV11(t, 0, 15);
+  uint64_t fee = 0;
+  const Transaction matched = withdrawalPayingNotes(t.currency, deposit, fee);
+  TEST(mineUpTo(t, newMinerAddress(), spendHeight));
+
+  Transaction oneTooFew = matched;
+  oneTooFew.signatures.pop_back();
+  Transaction oneTooMany = matched;
+  oneTooMany.signatures.push_back(oneTooMany.signatures.back());
+
+  Logging::LoggerGroup logger;
+  CryptoNote::core node(t.currency, nullptr, logger, false, false);
+  for (bool keptByBlock : {false, true}) {
+    TEST(CoreInputCheckTestAccess::mixinAccepted(node, matched, BLOCK_MAJOR_VERSION_11, keptByBlock));
+    TEST(!CoreInputCheckTestAccess::mixinAccepted(node, oneTooFew, BLOCK_MAJOR_VERSION_11, keptByBlock));
+    TEST(!CoreInputCheckTestAccess::mixinAccepted(node, oneTooMany, BLOCK_MAJOR_VERSION_11, keptByBlock));
+  }
+  TEST(VaultCoreTestAccess::inputsValidAt(t.chain, matched, BLOCK_MAJOR_VERSION_11));
+  TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, oneTooFew, BLOCK_MAJOR_VERSION_11));
+  TEST(!VaultCoreTestAccess::inputsValidAt(t.chain, oneTooMany, BLOCK_MAJOR_VERSION_11));
+}
+
 // Settlement refuses a user order whose id carries the pool prefix, so wallet
 // order ids never do. 20,000 draws would hit the prefix about 78 times if the
 // redraw were missing.
@@ -6226,6 +6259,7 @@ int main() {
   testNewMultisigOutputsRefusedFromV11();
   testPoolAndBlocksTakeNoNewMultisigOutputAtV11();
   testLegacyMultisigDepositsStayWithdrawable();
+  testSignatureSetsMustMatchInputs();
   testCoinbaseMintsOnlyKeyOutputsFromV11();
   testCoinbaseCommitmentIsNoRingMemberFromV11();
   testBankingIndexTallyAndReversal();

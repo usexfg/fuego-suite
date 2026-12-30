@@ -31,13 +31,13 @@ public:
   LockRefund lockRefunded(const SwapParams& params) override;
   ChainClientResult bumpClaim(const SwapParams& params) override;
   bool supportsPtlc() const override { return true; }
-  LockSearch findLock(const SwapParams& params, std::string& reference) override;
   ChainClientResult matchOwnLock(const SwapParams& params) override;
   // Taproot point locks (UtxoPointLock) over the full node or, for Bob, SPV.
   bool supportsPurePtlc() const override;
 
   std::string getReceiveAddress() const override;
   ChainClientResult lock(const SwapParams& params) override;
+  LockSearch findLock(const SwapParams& params, ChainClientResult& lock) override;
   ChainClientResult verifyLock(const SwapParams& params) override;
   ChainClientResult claim(const SwapParams& params) override;
   ChainClientResult refund(const SwapParams& params) override;

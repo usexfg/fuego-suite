@@ -26,8 +26,8 @@ lock uses and the XFG adaptor point share t.
 |---|---|---|---|---|
 | EVM (ACTIVE and ADAPTER chains) | `PointTimelock.lock(recipient, address(T_secp), timeout)` | `claim(id, t)`; the contract checks t·G_secp through `ecrecover` | the claim's calldata or contract storage | yes |
 | SOL | `lock_ptlc(T_ed)` | a claim that checks t·B = T_ed on chain (curve25519 syscall) | the claim instruction data | no (same curve as XFG) |
-| BTC, LTC | P2TR, unspendable internal key, two leaves: claim `<A> CHECKSIGVERIFY <B> CHECKSIG`, refund `<timeout> CLTV DROP <A> CHECKSIG` | Bob completes Alice's BIP340 adaptor pre-signature (encrypted to T_secp) on the claim transaction and adds his own signature | s − s' from Alice's completed signature in the witness | yes |
-| BCH | P2SH with the same two branches | the same, with BCH Schnorr signatures (FORKID sighash) | the same | yes |
+| BTC, LTC | P2TR, internal key = BIP341's unspendable key + H(T)*G (one output serves one swap), two leaves: claim `<A> CHECKSIGVERIFY <B> CHECKSIG`, refund `<timeout> CLTV DROP <A> CHECKSIG` | Bob completes Alice's BIP340 adaptor pre-signature (encrypted to T_secp) on the claim transaction and adds his own signature | s − s' from Alice's completed signature in the witness | yes |
+| BCH | P2SH: `<T> DROP`, then the same two branches | the same, with BCH Schnorr signatures (FORKID sighash) | the same | yes |
 
 4. XFG side unchanged: Alice completes the XFG adaptor signature with t; Bob refunds XFG after its
    timeout if he never claims.

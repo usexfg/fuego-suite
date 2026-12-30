@@ -13,11 +13,15 @@
 
 #include <openssl/rand.h>
 #include <secp256k1.h>
+#include <secp256k1_extrakeys.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <string>
 
 #include "Common/StringTools.h"
+#include "SwapDaemon/Bitcoin/BtcTaprootPtlc.h"
 #include "SwapDaemon/Crypto/LegacySighash.h"
 #include "SwapDaemon/Utxo/UtxoHtlc.h"
 #include "SwapDaemon/Utxo/UtxoPointLock.h"
@@ -69,6 +73,7 @@ struct Fixture {
     terms.aliceKey = alice.publicKey;
     terms.bobKey = bob.publicKey;
     terms.timeoutBlock = 850123;
+    terms.adaptorPoint = T;
     claim.lock = {std::string(64, 'a'), 1};
     claim.lockValue = 1000000;
     claim.fee = 2000;
@@ -101,6 +106,43 @@ static void testScripts(const Fixture& f) {
   std::vector<uint8_t> otherScriptPubKey;
   pointLockScriptPubKey(otherBob, otherScriptPubKey);
   check(otherScriptPubKey != scriptPubKey, "the output commits to Bob's key");
+  PointLockTerms otherSwap = f.terms;
+  otherSwap.adaptorPoint = Fixture().T;
+  std::vector<uint8_t> otherSwapScriptPubKey;
+  check(pointLockScriptPubKey(otherSwap, otherSwapScriptPubKey) && otherSwapScriptPubKey != scriptPubKey,
+        "two swaps with the same keys, amount and timeout never share a lock");
+  PointLockTerms noPoint = f.terms;
+  noPoint.adaptorPoint = {};
+  check(!pointLockScriptPubKey(noPoint, otherSwapScriptPubKey), "no lock can be built without the swap's point");
+}
+
+// BIP341's script-path rule: the last two witness items open the output key.
+static bool witnessOpensOutput(const std::vector<uint8_t>& rawTx, const Fixture& f) {
+  std::vector<uint8_t> scriptPubKey;
+  std::vector<std::vector<uint8_t>> witness;
+  if (!pointLockScriptPubKey(f.terms, scriptPubKey) || !spendWitness(rawTx, f.claim.lock, witness) ||
+      witness.size() < 2 || witness.back().size() != 65)
+    return false;
+  const std::vector<uint8_t>& control = witness.back();
+  const std::vector<uint8_t>& leafScript = witness[witness.size() - 2];
+  std::vector<uint8_t> leaf{static_cast<uint8_t>(control[0] & 0xfe), static_cast<uint8_t>(leafScript.size())};
+  leaf.insert(leaf.end(), leafScript.begin(), leafScript.end());
+  const std::array<uint8_t, 32> leafHash = BtcTaprootPtlc::taggedHash("TapLeaf", leaf);
+  std::array<std::vector<uint8_t>, 2> branches = {std::vector<uint8_t>(leafHash.begin(), leafHash.end()),
+                                                  std::vector<uint8_t>(control.begin() + 33, control.end())};
+  std::sort(branches.begin(), branches.end());
+  branches[0].insert(branches[0].end(), branches[1].begin(), branches[1].end());
+  const std::array<uint8_t, 32> root = BtcTaprootPtlc::taggedHash("TapBranch", branches[0]);
+  std::vector<uint8_t> tweakData(control.begin() + 1, control.begin() + 33);
+  tweakData.insert(tweakData.end(), root.begin(), root.end());
+  const std::array<uint8_t, 32> tweak = BtcTaprootPtlc::taggedHash("TapTweak", tweakData);
+  secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY);
+  secp256k1_xonly_pubkey internalKey;
+  const bool opens = secp256k1_xonly_pubkey_parse(ctx, &internalKey, control.data() + 1) == 1 &&
+                     secp256k1_xonly_pubkey_tweak_add_check(ctx, scriptPubKey.data() + 2, control[0] & 1,
+                                                            &internalKey, tweak.data()) == 1;
+  secp256k1_context_destroy(ctx);
+  return opens;
 }
 
 static void testSwap(const Fixture& f) {
@@ -117,6 +159,7 @@ static void testSwap(const Fixture& f) {
         "Bob signs the claim");
   std::vector<uint8_t> claimTx;
   check(pointLockClaimTransaction(f.terms, f.claim, bobSignature, aliceSignature, claimTx), "claim transaction");
+  check(witnessOpensOutput(claimTx, f), "the claim's control block opens the lock's output key");
 
   Bip340::Signature published;
   Bip340::Scalar recovered;
@@ -150,6 +193,7 @@ static void testRefund(const Fixture& f) {
   check(pointLockRefundSighash(f.terms, refund, sighash) && Bip340::sign(f.alice.secret, sighash, aliceSignature) &&
             pointLockRefundTransaction(f.terms, refund, aliceSignature, refundTx),
         "refund transaction");
+  check(witnessOpensOutput(refundTx, f), "the refund's control block opens the lock's output key");
   const size_t lockTimeOffset = refundTx.size() - 4;
   const uint32_t lockTime = refundTx[lockTimeOffset] | refundTx[lockTimeOffset + 1] << 8 |
                             refundTx[lockTimeOffset + 2] << 16 | static_cast<uint32_t>(refundTx[lockTimeOffset + 3]) << 24;

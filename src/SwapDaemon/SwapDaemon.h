@@ -46,6 +46,7 @@ namespace CryptoNote {
 #include <set>
 #include <string>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <atomic>
 #include <condition_variable>
@@ -518,6 +519,8 @@ public:
   void recordPartialFunding(SwapStateMachine& sm);
   bool fundNotes(SwapStateMachine& sm, bool feeNotes);
   void reportFundingStall(const SwapParams& params);
+  bool findRequestedFunding(const NoteEscrowRecord& record, bool feeNotes, std::optional<Crypto::Hash>& funding);
+  bool requestedFundingWasNeverSent(const SwapParams& params, bool feeNotes);
   bool completeNoteSpends(SwapStateMachine& sm, uint32_t height);
   bool sendNoteFee(const SwapParams& params, uint32_t height);
   bool settleFunderFee(SwapStateMachine& sm, uint32_t height);
@@ -547,8 +550,8 @@ public:
   std::string noteTimingRefusal(const SwapParams& params, uint32_t leadBlocks);
   std::string noteFundedRefusal(const SwapParams& params, const SwapPayment& payment);
   std::string noteLockRefusal(SwapStateMachine& sm);
+  bool adoptSentLock(SwapStateMachine& sm);
   bool lockNoteCounterChain(SwapStateMachine& sm);
-  bool settleUnrecordedLock(SwapStateMachine& sm);
   bool claimNotes(SwapStateMachine& sm);
   bool resendNoteClaim(SwapStateMachine& sm, IChainClient* client);
   void resendRevertedClaim(SwapStateMachine& sm, IChainClient* client);

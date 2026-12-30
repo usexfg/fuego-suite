@@ -50,10 +50,8 @@ ChainClientResult BtcChainClient::lock(const SwapParams& params) {
   return ChainClientResult::fail("BTC lock: no RPC or SPV client available");
 }
 
-IChainClient::LockSearch BtcChainClient::findLock(const SwapParams& params, std::string& reference) {
-  // Only a payment the wallet shows is certain; nothing here proves none was sent.
-  return m_fullNode && isPointLockSwap(params) && m_fullNode->findPointLock(params, reference) ? LockSearch::FOUND
-                                                                                           : LockSearch::UNKNOWN;
+IChainClient::LockSearch BtcChainClient::findLock(const SwapParams& params, ChainClientResult& lock) {
+  return m_fullNode && m_fullNode->findLock(params, lock) ? LockSearch::FOUND : LockSearch::UNKNOWN;
 }
 
 ChainClientResult BtcChainClient::matchOwnLock(const SwapParams& params) {

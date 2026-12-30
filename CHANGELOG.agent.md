@@ -38,6 +38,55 @@
 
 ---
 
+## Swap daemon: payments whose answer was lost
+
+**Started**: 2026-12-28
+**Agent**: Claude Opus 5.6
+**Status**: DONE
+**Owner decision**: 2026-12-28, keep the swap daemon of `claude/v11-pq-package` and take over what is better elsewhere.
+
+Task 5 of `docs/plans/2026-12-28-swap-hardening.md`: independent review of the note-split swap daemon.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| A | `clear-payment-intent` searches the Fuego chain and the pool before it lets the seller fund again, and refuses while the node is behind | Claude Opus 5.6 | 2026-12-28 | DONE |
+| B | The buyer's daemon finds its own counterparty lock by the swap's terms when the answer to the send was lost (ETH, BTC, LTC), records it and goes on; an ETH lock that can no longer appear is told apart | Claude Opus 5.6 | 2026-12-28 | DONE |
+| C | The Bitcoin wallet search passes over a send that was fee-bumped or lost to a conflict | Claude Opus 5.6 | 2026-12-28 | DONE |
+| D | A BTC, LTC or BCH point lock commits to its swap's adaptor point (Taproot internal key; redeem script on BCH), so one output serves one swap even when two swaps have equal parties, amount and timeout | Claude Opus 5.6 | 2026-12-29 | DONE |
+
+Open for the owner: on a pair without a point lock (ETH until `PointTimelock` is deployed) the counterparty leg is a hash lock (F33 in `docs/dexfg/CROSS_CURVE_PLAN.md`).
+
+| Gate | Result | Sign-off |
+|---|---|---|
+| Build compiles | `cmake --build build -j4`, exit 0, on the tree merged with the section below | Claude Opus 5.6, 2026-12-29 |
+| Tests pass | `ctest -LE manual` without `swap_note_e2e_tests`: 113 of 113. `swap_note_e2e_tests`: 102 of 102 scenarios. Mutations for A to D each fail a test. The second lock on a real bitcoind, litecoind and BCHN (`test_utxo_regtest`) runs in CI only and passes there | Claude Opus 5.6, 2026-12-29 |
+| Live run on the merged tree | `scripts/testnet-note-swap.sh`: PASS after 2317 s (claim, refund, crash; both nodes count 1720000, nothing for the refund) | Claude Opus 5.6, 2026-12-29 |
+| All tasks done | A to D | Claude Opus 5.6, 2026-12-29 |
+
+---
+
+## Swap hardening
+
+**Started**: 2026-12-28
+**Agent**: Claude Sonnet 5.6
+**Status**: DONE
+**Spec**: `docs/plans/2026-12-28-swap-hardening.md`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | A transaction without one signature set per input is refused (`checkTransactionInputs`, `check_tx_mixin`); test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 2 | `get_epoch_history` returns the newest closed epoch and starts each summary from zero; test and mutation | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+| 3 | Live swap test with the real programs: `scripts/testnet-note-swap.sh` and a `create` form of `swap_note_swapd` | Claude Sonnet 5.6; mutations 2 and 3 Claude Opus 5.6 | 2026-12-29 | DONE |
+| 4 | `AGENTS.md`: a thread pushes its spec first and lists branches on the same directory; the two swap fee sentences say swapd pays it | Claude Sonnet 5.6 | 2026-12-29 | DONE |
+
+| Gate | Result | Sign-off |
+|------|--------|----------|
+| Build compiles | `cmake --build build -j4`, exit 0 | Claude Sonnet 5.6, 2026-12-29 |
+| Tests pass | `build/src/test_daemons/core_tests` 2806 of 2806; with the `Core.cpp` check off 2802, with the `Blockchain.cpp` check off 2804. `network_summary_rpc_tests` 7 of 7; with the old loop 2 fail. The zeroing alone has no failing mutation: the test passed without it | Claude Sonnet 5.6, 2026-12-29 |
+| Live test | `scripts/testnet-note-swap.sh`: PASS after 2183 s (claim, refund, crash; both nodes count 1720000, 2% of two completed swaps). Mutations: one claim replaced by bytes no node takes, the buyer never finishes, FAIL. One more 2% fee mined after the refund, replayed on the finished chain: "node 1 counted 2580000 AuntPoL fees", FAIL; with the count check off, "the seller wallet sent something other than one escrow and one fee funding per swap", FAIL. The same replay without a mutation: PASS | Claude Sonnet 5.6 and Claude Opus 5.6, 2026-12-29 |
+
+---
+
 ## FCI seven items, two-group gate, votes in templates, price fetcher
 
 **Started**: 2026-12-25

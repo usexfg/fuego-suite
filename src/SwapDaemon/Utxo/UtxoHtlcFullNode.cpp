@@ -325,7 +325,7 @@ LockRefund UtxoHtlcFullNode::lockRefunded(const SwapParams& params) {
   std::vector<uint8_t> script;
   UtxoHtlcTerms terms;
   PointLockState state;
-  if (point ? !decodePointLockState(params.chainState, state) : !lockScriptFromState(params, script, terms))
+  if (point ? !recordedPointLock(params, state) : !lockScriptFromState(params, script, terms))
     return LockRefund::UNKNOWN;
   const UtxoOutpoint lock = lockOutpoint(params);
   UtxoSpend spend;

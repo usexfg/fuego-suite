@@ -41,6 +41,9 @@ public:
   bool currentHeight(uint64_t& height);
 
   ChainClientResult lock(const SwapParams& params);
+  // True when the wallet already sent this swap's Taproot point lock; `lock`
+  // is then what lock() would have returned for it.
+  bool findLock(const SwapParams& params, ChainClientResult& lock);
   ChainClientResult verifyLock(const SwapParams& params);
   ChainClientResult claim(const SwapParams& params);
   ChainClientResult refund(const SwapParams& params);
@@ -52,9 +55,8 @@ public:
   // Raises an unconfirmed point-lock claim's fee the way the chain's nodes
   // allow (UtxoFeeBump): the next pre-signed rung, or a child paying for it.
   ChainClientResult bumpClaim(const SwapParams& params);
-  // A point lock whose answer was lost: looked for among the wallet's sends,
-  // and rebuilt from the one named by params.ctrLockTxId.
-  bool findPointLock(const SwapParams& params, std::string& reference);
+  // Rebuilds a point lock whose answer was lost from the wallet payment named by
+  // params.ctrLockTxId.
   ChainClientResult recoverPointLock(const SwapParams& params);
 
 private:
@@ -66,11 +68,15 @@ private:
   bool claimHintSpend(const SwapParams& params, UtxoSpend& spend);
 
   // Taproot point locks (UtxoPointLockFullNode.cpp).
+  struct PointLockDraft {
+    PointLockState state;
+    std::vector<uint8_t> bobKey;
+    std::vector<uint8_t> scriptPubKey;
+  };
+  bool draftPointLock(const SwapParams& params, PointLockDraft& draft, std::string& error) const;
+  ChainClientResult presignPointLock(const SwapParams& params, PointLockDraft draft, const std::string& txid);
   ChainClientResult lockPoint(const SwapParams& params);
   ChainClientResult verifyPointLock(const SwapParams& params);
-  ChainClientResult offerClaims(const SwapParams& params, PointLockState state, const std::vector<uint8_t>& bobKey,
-                                const Bip340::Point& adaptorPoint, uint64_t amount, const std::string& txid,
-                                uint32_t vout);
   ChainClientResult claimPoint(const SwapParams& params);
   ChainClientResult refundPoint(const SwapParams& params);
   std::string pointClaimDeadline(const SwapParams& params);

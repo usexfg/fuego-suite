@@ -39,6 +39,7 @@
 #include "Wallet/WalletRpcServer.h"
 #include "WalletLegacy/WalletLegacy.h"
 #include "crypto/crypto.h"
+#include "NewNoteSwap.h"
 #include "ScriptedChain.h"
 #include "SwapDaemon/RpcServer.h"
 #include "Logging/LoggerGroup.h"
@@ -48,6 +49,7 @@
 #endif
 #include <HTTP/httplib.h>
 #include <arpa/inet.h>
+#include <atomic>
 #include <csignal>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -206,7 +208,6 @@ const uint64_t kChainClockLeadSeconds = 20 * 60 * 60;
 const size_t kRingMinimum = 8;
 const uint64_t kSwapAmount = 1500000;
 const uint64_t kOtherSwapAmount = 4500000;
-const AtomicAmount kCounterAmount = 500000000;
 const uint32_t kRefundAfterBlocks = 260;
 const char* const kRpcUser = "swap";
 const char* const kRpcPassword = "swap-e2e-password";
@@ -215,6 +216,10 @@ class SynchronizedProtocolHandler : public CryptoNoteProtocolHandler {
 public:
   using CryptoNoteProtocolHandler::CryptoNoteProtocolHandler;
   bool isSynchronized() const override { return true; }
+  uint32_t getObservedHeight() const override {
+    return std::max(CryptoNoteProtocolHandler::getObservedHeight(), networkHeight ? networkHeight->load() : 0);
+  }
+  const std::atomic<uint32_t>* networkHeight = nullptr;
 };
 
 class WalletEvents : public IWalletLegacyObserver {
@@ -398,6 +403,7 @@ protected:
 
     nodeRpc.reset(new Served([this](System::Dispatcher& dispatcher, std::promise<void>& started, System::Event& stop) {
       SynchronizedProtocolHandler protocol(currency, dispatcher, core_(), nullptr, logger);
+      protocol.networkHeight = &networkHeight;
       NodeServer p2p(dispatcher, protocol, logger);
       CryptoNote::RpcServer server(dispatcher, logger, core_(), p2p, protocol);
       server.start("127.0.0.1", kRpcPort);
@@ -585,28 +591,16 @@ protected:
   }
 
   void createSwap(const std::string& swapId, uint64_t amount = kSwapAmount, uint32_t refundHeight = 0) {
-    Crypto::PublicKey keys[2];
-    Crypto::SecretKey secrets[2];
-    for (int i = 0; i < 2; ++i) Crypto::generate_keys(keys[i], secrets[i]);
-    for (int i = 0; i < 2; ++i) {
-      SwapStateMachine machine;
-      SwapParams& params = machine.params();
-      params.swapId = swapId;
-      params.pair = SwapPair::ETH;
-      params.role = i == 0 ? SwapRole::ALICE : SwapRole::BOB;
-      params.lockType = SwapLockType::PTLC;
-      params.xfgAmount = amount;
-      params.ctrAmount = kCounterAmount;
-      params.escrowFormat = EscrowFormat::NOTE_SPLIT;
-      params.ourSwapPubKey = keys[i];
-      params.ourSwapSecKey = secrets[i];
-      params.expectedPeerSwapPubKey = keys[1 - i];
-      params.xfgTimeoutHeight = refundHeight ? refundHeight : height() + kRefundAfterBlocks;
-      params.ctrDeadline = kCounterHeight + kCounterLock;
-      params.peerEndpoint = "127.0.0.1:" + std::to_string(i == 0 ? bob.peerPort : alice.peerPort);
-      Party& party = i == 0 ? alice : bob;
-      ASSERT_TRUE(SwapDaemonTestAccess::db(*party.daemon).saveSwap(machine));
-    }
+    NewNoteSwap swap;
+    swap.swapId = swapId;
+    swap.xfgAmount = amount;
+    swap.xfgRefundHeight = refundHeight ? refundHeight : height() + kRefundAfterBlocks;
+    swap.counterSeconds = kCounterLock;
+    swap.buyerPeerPort = alice.peerPort;
+    swap.sellerPeerPort = bob.peerPort;
+    const std::array<SwapStateMachine, 2> records = newNoteSwapRecords(swap);
+    ASSERT_TRUE(SwapDaemonTestAccess::db(*alice.daemon).saveSwap(records[0]));
+    ASSERT_TRUE(SwapDaemonTestAccess::db(*bob.daemon).saveSwap(records[1]));
   }
 
   SwapStateMachine record(Party& party, const std::string& swapId) {
@@ -916,6 +910,7 @@ protected:
   const uint64_t chainClockStart = static_cast<uint64_t>(std::time(nullptr)) - kChainClockLeadSeconds;
   std::unique_ptr<Tests::InProcTestNode> node;
   std::unique_ptr<INode> inode;
+  std::atomic<uint32_t> networkHeight{0};
   std::unique_ptr<Served> nodeRpc;
   std::unique_ptr<ScenarioWallet> miner;
   std::unique_ptr<ScenarioWallet> bobWallet;
@@ -1076,6 +1071,54 @@ TEST_F(SwapNoteScenario, APaymentWhoseAnswerWasLostIsFoundAndNeverSentAgain) {
   EXPECT_EQ(1u, chain.claimCalls);
   EXPECT_LE(before - balance(*bob.wallet), kSwapAmount + swapProtocolFee(kSwapAmount) + 1000 +
                                                4 * currency.minimumFee(BLOCK_MAJOR_VERSION_11, 2 * MAX_SWAP_NOTES));
+}
+
+TEST_F(SwapNoteScenario, AFundingThatWasSentCannotBeClearedAndPaidTwice) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  ASSERT_TRUE(runUntil(swapId, [&] { return !(record(bob, swapId).params().escrowTxHash == Crypto::Hash{}); }))
+      << describe(swapId);
+  const Crypto::Hash funding = record(bob, swapId).params().escrowTxHash;
+  const Crypto::Hash feeFunding = record(bob, swapId).params().noteEscrow.feeFundingTxHash;
+  const size_t sent = bob.wallet->wallet.getTransactionCount();
+
+  edit(bob, swapId, [](SwapParams& params) { params.escrowTxHash = Crypto::Hash{}; });
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "cleared although the escrow funding was sent";
+  edit(bob, swapId, [](SwapParams& params) { params.noteEscrow.feeFundingTxHash = Crypto::Hash{}; });
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "cleared although the fee funding was sent";
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.fundingIntentHeight);
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
+
+  for (int i = 0; i < 4; ++i) turn(swapId);
+  EXPECT_TRUE(record(bob, swapId).params().escrowTxHash == funding);
+  EXPECT_TRUE(record(bob, swapId).params().noteEscrow.feeFundingTxHash == feeFunding);
+  EXPECT_EQ(sent, bob.wallet->wallet.getTransactionCount());
+  ASSERT_TRUE(runUntil(swapId, [&] {
+    return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+  }, 120)) << describe(swapId);
+}
+
+TEST_F(SwapNoteScenario, AFundingIsNotClearedWhileTheNodeIsBehindTheNetwork) {
+  startParties();
+  ASSERT_FALSE(HasFatalFailure());
+  const std::string swapId(64, '5');
+  createSwap(swapId);
+  tick(alice, swapId);
+  tick(bob, swapId);
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() - 1; });
+
+  networkHeight = height() + 5;
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the network is ahead of the node";
+  networkHeight = 0;
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() + 20; });
+  EXPECT_FALSE(bob.daemon->clearPaymentIntent(swapId)) << "the node has not reached the height of the request";
+  EXPECT_NE(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
+
+  edit(bob, swapId, [&](SwapParams& params) { params.noteEscrow.feeFundingIntentHeight = height() - 1; });
+  EXPECT_TRUE(bob.daemon->clearPaymentIntent(swapId));
+  EXPECT_EQ(0u, record(bob, swapId).params().noteEscrow.feeFundingIntentHeight);
 }
 
 TEST_F(SwapNoteScenario, AReorganisedFundingIsSignedAgainBeforeAnythingIsLocked) {
@@ -2460,6 +2503,7 @@ TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) 
   chain.loseLockAnswer = true;
   chain.unreadable = true;
   ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == 1; }, 120)) << describe(swapId);
+  chain.unreadable = true;
   restart(alice);
   for (int i = 0; i < 5; ++i) turn(swapId);
   EXPECT_EQ(1u, chain.lockCalls);
@@ -2487,6 +2531,26 @@ TEST_F(SwapNoteScenario, ALockWhoseReferenceWasLostIsRecordedAndNeverSentTwice) 
   }, 120)) << describe(swapId);
   EXPECT_EQ(1u, chain.lockCalls);
   EXPECT_EQ(1u, chain.claimCalls);
+}
+
+TEST_F(SwapNoteScenario, ALockWhoseAnswerWasLostIsTakenUpWithoutAnOperator) {
+  for (const bool restarted : {false, true}) {
+    SCOPED_TRACE(restarted ? "the daemon restarted" : "the daemon kept running");
+    if (!alice.daemon) startParties();
+    ASSERT_FALSE(HasFatalFailure());
+    const std::string swapId(64, restarted ? '8' : '9');
+    createSwap(swapId);
+    const uint32_t locksBefore = chain.lockCalls;
+    chain.loseLockAnswer = true;
+    ASSERT_TRUE(runUntil(swapId, [&] { return chain.lockCalls == locksBefore + 1; }, 120)) << describe(swapId);
+    EXPECT_EQ(SwapState::ADAPTOR_PRESIGS_READY, state(alice, swapId));
+    if (restarted) restart(alice);
+
+    ASSERT_TRUE(runUntil(swapId, [&] {
+      return state(alice, swapId) == SwapState::ADAPTOR_XFG_SPENT && state(bob, swapId) == SwapState::ADAPTOR_XFG_SPENT;
+    }, 120)) << describe(swapId);
+    EXPECT_EQ(locksBefore + 1, chain.lockCalls);
+  }
 }
 
 TEST_F(SwapNoteScenario, ACheapCopyOfALostPaymentIsNeverTakenForIt) {

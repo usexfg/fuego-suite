@@ -586,6 +586,39 @@ bool SwapDaemon::fundNoteSwap(SwapStateMachine& sm) {
   return fundNotes(sm, true) && fundNotes(sm, false);
 }
 
+bool SwapDaemon::findRequestedFunding(const NoteEscrowRecord& record, bool feeNotes,
+                                      std::optional<Crypto::Hash>& funding) {
+  std::vector<std::string> keys;
+  for (const NoteEscrowNote& entry : record.notes) {
+    if (entry.fee == feeNotes) keys.push_back(Common::podToHex(entry.note.key));
+  }
+  std::vector<SwapPayment> found;
+  if (!m_rpc.findSwapPayments("", keys, feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight, found))
+    return false;
+  funding.reset();
+  for (const SwapPayment& payment : found) {
+    if (!funding && paysNotes(record, feeNotes, payment)) funding = payment.txHash;
+  }
+  return true;
+}
+
+bool SwapDaemon::requestedFundingWasNeverSent(const SwapParams& params, bool feeNotes) {
+  const NoteEscrowRecord& record = params.noteEscrow;
+  std::optional<Crypto::Hash> funding;
+  if (!m_rpc.nodeHasCaughtUpPast(feeNotes ? record.feeFundingIntentHeight : record.fundingIntentHeight) ||
+      !findRequestedFunding(record, feeNotes, funding)) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": the node cannot show that no funding was sent; not clearing. "
+                    << "Try again once it is reachable and synchronized";
+    return false;
+  }
+  if (funding) {
+    m_logger(ERROR) << "Swap " << params.swapId << ": the funding was sent in " << Common::podToHex(*funding)
+                    << "; not clearing. The daemon records it by itself";
+    return false;
+  }
+  return true;
+}
+
 bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
@@ -599,19 +632,14 @@ bool SwapDaemon::fundNotes(SwapStateMachine& sm, bool feeNotes) {
   if (record.cooperativeRefundRequested && intent == 0) return true;
 
   if (intent != 0) {
-    std::vector<std::string> keys;
-    for (const auto& destination : destinations) keys.push_back(destination.first);
-    std::vector<SwapPayment> found;
-    if (!m_rpc.findSwapPayments("", keys, intent, found)) return false;
-    const auto funding = std::find_if(found.begin(), found.end(), [&](const SwapPayment& payment) {
-      return paysNotes(record, feeNotes, payment);
-    });
-    if (funding == found.end()) {
+    std::optional<Crypto::Hash> funding;
+    if (!findRequestedFunding(record, feeNotes, funding)) return false;
+    if (!funding) {
       m_logger(ERROR) << "Swap " << swapId << ": the wallet was asked to fund it and no funding is on the chain or in "
                       << "the pool. Check the wallet's history; if nothing was sent, run clear-payment-intent";
       return false;
     }
-    txHash = funding->txHash;
+    txHash = *funding;
     return m_db.saveSwap(sm);
   }
 
@@ -852,22 +880,21 @@ std::string SwapDaemon::noteLockRefusal(SwapStateMachine& sm) {
   return "";
 }
 
-// A lock that may have been sent: taken up if the chain shows it, whether or not
-// the seller has spent it since. Otherwise the buyer is told what to run.
-bool SwapDaemon::settleUnrecordedLock(SwapStateMachine& sm) {
+// A lock that may have been sent is recorded as soon as the chain shows it,
+// whether or not the seller has spent it since. Nothing is sent again.
+bool SwapDaemon::adoptSentLock(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   IChainClient* client = m_chainRegistry.getClient(params.pair);
-  std::string reference;
-  std::string refused;
-  if (client && client->findLock(counterChainTerms(params), reference) == IChainClient::LockSearch::FOUND) {
-    refused = takeOwnLock(sm, *client, reference);
-    if (refused.empty()) return true;
-  }
+  ChainClientResult lock;
+  if (client && client->findLock(counterChainTerms(params), lock) == IChainClient::LockSearch::FOUND)
+    return saveCounterpartyLock(sm, lock);
   const std::string message =
-      "Swap " + params.swapId + ": a counterparty lock may have been sent and is not recorded" +
-      (refused.empty() ? std::string() : " (" + refused + ")") + ". If the chain shows it, run: record-lock " +
-      params.swapId + " " + (reference.empty() ? std::string("<txid of your wallet's payment to the lock>") : reference) +
-      " ; only if nothing was sent, run: clear-payment-intent " + params.swapId + " ; settle this before XFG height " +
+      "Swap " + params.swapId + ": a counterparty lock was asked for and is not found yet" +
+      (lock.error.empty() ? std::string() : " (" + lock.error + ")") +
+      ". The daemon keeps looking by itself and records it once that chain shows it; nothing is sent again meanwhile." +
+      " To record it by hand: record-lock " + params.swapId + " " +
+      (lock.txId.empty() ? std::string("<txid of your wallet's payment to the lock>") : lock.txId) +
+      " ; only if nothing was sent: clear-payment-intent " + params.swapId + " ; settle this before XFG height " +
       std::to_string(params.xfgTimeoutHeight) + ", when the seller can take the XFG back";
   if (sayNow("lock " + params.swapId, message)) m_logger(ERROR) << message;
   return false;
@@ -876,7 +903,7 @@ bool SwapDaemon::settleUnrecordedLock(SwapStateMachine& sm) {
 bool SwapDaemon::lockNoteCounterChain(SwapStateMachine& sm) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
-  // settleUnrecordedLock has already had its turn with it on this check.
+  // adoptSentLock has already had its turn with it on this check.
   if (record.ctrLockIntended) return false;
   const std::string refusal = noteLockRefusal(sm);
   if (!refusal.empty()) {
@@ -1177,8 +1204,7 @@ bool SwapDaemon::processNoteSwap(SwapStateMachine& sm, uint32_t height) {
     return false;
   }
   const bool funder = params.role == SwapRole::BOB;
-  if (!funder && record.ctrLockIntended && params.ctrLockTxId.empty() && !sm.isTerminal() &&
-      settleUnrecordedLock(sm))
+  if (!funder && record.ctrLockIntended && params.ctrLockTxId.empty() && !sm.isTerminal() && adoptSentLock(sm))
     return true;
   if (funder && noteRefundSettled(params)) {
     record.cooperativeRefundSettled = record.cooperativeRefundRequested;
@@ -1366,16 +1392,19 @@ bool SwapDaemon::clearPaymentIntent(const std::string& swapId) {
   SwapParams& params = sm.params();
   NoteEscrowRecord& record = params.noteEscrow;
   if (params.role == SwapRole::BOB && record.feeFundingIntentHeight != 0 && isZero(record.feeFundingTxHash)) {
+    if (!requestedFundingWasNeverSent(params, true)) return false;
     record.feeFundingIntentHeight = 0;
   } else if (params.role == SwapRole::BOB && record.fundingIntentHeight != 0 && isZero(params.escrowTxHash)) {
+    if (!requestedFundingWasNeverSent(params, false)) return false;
     record.fundingIntentHeight = 0;
   } else if (params.role == SwapRole::ALICE && record.ctrLockIntended && params.ctrLockTxId.empty()) {
     IChainClient* client = m_chainRegistry.getClient(params.pair);
-    std::string reference;
+    ChainClientResult lock;
     const IChainClient::LockSearch search =
-        client ? client->findLock(counterChainTerms(params), reference) : IChainClient::LockSearch::UNKNOWN;
+        client ? client->findLock(counterChainTerms(params), lock) : IChainClient::LockSearch::UNKNOWN;
     if (search == IChainClient::LockSearch::FOUND) {
-      m_logger(ERROR) << "Swap " << swapId << ": the lock was sent. Run record-lock " << swapId << " " << reference;
+      m_logger(ERROR) << "Swap " << swapId << ": the lock was sent, ref " << lock.txId
+                      << "; not clearing. The daemon records it by itself";
       return false;
     }
     if (search != IChainClient::LockSearch::ABSENT) {

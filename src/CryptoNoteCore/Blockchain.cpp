@@ -3076,8 +3076,13 @@ bool CryptoNote::Blockchain::checkTransactionInputs(const Transaction& tx, const
     return false;
   }
 
+  if (tx.signatures.size() != tx.inputs.size()) {
+    logger(ERROR, BRIGHT_RED) << "Transaction " << transactionHash << " has " << tx.signatures.size()
+        << " signature sets for " << tx.inputs.size() << " inputs";
+    return false;
+  }
+
   for (const auto& txin : tx.inputs) {
-    assert(inputIndex < tx.signatures.size());
     if (txin.type() == typeid(KeyInput)) {
 
       const KeyInput& in_to_key = boost::get<KeyInput>(txin);

@@ -3039,26 +3039,18 @@ bool RpcServer::on_get_epoch_history(const COMMAND_RPC_GET_EPOCH_HISTORY::reques
   }
 
   const uint32_t count = (req.count == 0) ? 10 : std::min(req.count, MAX_EPOCH_HISTORY);
-  const uint64_t startEpoch = (totalEpochs > static_cast<uint64_t>(count))
-    ? (totalEpochs - static_cast<uint64_t>(count))
-    : 0;
 
-  uint32_t collected = 0;
-  uint64_t n = totalEpochs - 1;
-  while (collected < count) {
+  for (uint64_t n = totalEpochs; n > 0 && res.epochs.size() < count; --n) {
     auto report = m_core.getCommitmentIndex().getEpochReport(n);
     if (report) {
-      COMMAND_RPC_GET_EPOCH_HISTORY::epoch_summary summary;
+      COMMAND_RPC_GET_EPOCH_HISTORY::epoch_summary summary{};
       summary.epoch_number = report->epochNumber;
       summary.auntpol_fees_collected = report->swapFeesCollected;
       summary.total_cd_locked_at_start = report->totalCdLockedAtStart;
       summary.fee_rate_fixed_point = report->feeRateFixedPoint;
       summary.total_fees_distributed = report->totalFeesDistributed;
       res.epochs.push_back(summary);
-      ++collected;
     }
-    if (n == startEpoch) break;
-    --n;
   }
 
   res.status = CORE_RPC_STATUS_OK;

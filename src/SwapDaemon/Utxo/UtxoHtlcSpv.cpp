@@ -256,7 +256,7 @@ LockRefund UtxoHtlcSpv::lockRefunded(const SwapParams& params) {
   std::vector<uint8_t> script;
   UtxoHtlcTerms terms;
   PointLockState state;
-  if (point ? !decodePointLockState(params.chainState, state) : !lockScriptFromState(params, script, terms))
+  if (point ? !recordedPointLock(params, state) : !lockScriptFromState(params, script, terms))
     return LockRefund::UNKNOWN;
   uint64_t tip = 0;
   std::string error;
@@ -291,7 +291,7 @@ ChainClientResult UtxoHtlcSpv::verifyPointLock(const SwapParams& params) {
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  if (m_chain.network.bech32Hrp.empty() || !decodePointLockState(params.chainState, state) ||
+  if (m_chain.network.bech32Hrp.empty() || !recordedPointLock(params, state) ||
       !pointLockScriptPubKey(state.terms, lockScriptPubKey))
     return ChainClientResult::fail(failurePrefix() + "no point-lock description received from Alice");
   if (!syncedTip(tip, error) || !lockOutput(params, lockScriptPubKey, lockValue, error))
@@ -330,7 +330,7 @@ ChainClientResult UtxoHtlcSpv::claimPoint(const SwapParams& params) {
   uint64_t lockValue = 0;
   uint64_t currentFee = 0;
   std::string error;
-  decodePointLockState(params.chainState, state);
+  recordedPointLock(params, state);
   pointLockScriptPubKey(state.terms, lockScriptPubKey);
   if (!syncedTip(tip, error) || !lockOutput(params, lockScriptPubKey, lockValue, error) ||
       !spendFee(pointLockSpendVirtualSize(true), lockValue, currentFee, error))
@@ -345,7 +345,7 @@ std::string UtxoHtlcSpv::pointClaimDeadline(const SwapParams& params) {
   PointLockState state;
   uint64_t tip = 0;
   std::string error;
-  if (!decodePointLockState(params.chainState, state)) return failurePrefix() + "no point-lock state";
+  if (!recordedPointLock(params, state)) return failurePrefix() + "no point-lock state";
   if (!syncedTip(tip, error)) return failurePrefix() + error;
   const std::string late = pointClaimDeadlineError(m_chain, state, tip);
   return late.empty() ? late : failurePrefix() + late;
@@ -358,7 +358,7 @@ bool UtxoHtlcSpv::hasConfirmedPointClaim(const SwapParams& params) {
   std::string error;
   const UtxoOutpoint lock = lockOutpoint(params);
   SpvSpend spend;
-  return decodePointLockState(params.chainState, state) && syncedTip(tip, error) && isTxidHex(lock.txid) &&
+  return recordedPointLock(params, state) && syncedTip(tip, error) && isTxidHex(lock.txid) &&
          m_spv->findSpend(lock.txid, lock.vout, spend) && isVerifiedSpvSpend(spend, requiredConfirmations(params)) &&
          !secretFromPointClaim(params, state, spend.rawSpendingTx).empty();
 }
@@ -400,7 +400,7 @@ ChainClientResult UtxoHtlcSpv::verifyBchPointLock(const SwapParams& params) {
   uint64_t lockValue = 0;
   uint64_t currentFee = 0;
   std::string error;
-  if (!decodeBchPointLockState(params.chainState, state))
+  if (!recordedBchPointLock(params, state))
     return ChainClientResult::fail(failurePrefix() + "no point-lock description received from Alice");
   if (!syncedTip(tip, error) || !lockOutput(params, bchPointLockScriptPubKey(state.terms), lockValue, error))
     return ChainClientResult::fail(failurePrefix() + error);
@@ -421,7 +421,7 @@ ChainClientResult UtxoHtlcSpv::claimBchPoint(const SwapParams& params) {
   uint64_t tip = 0;
   uint64_t lockValue = 0;
   std::string error;
-  decodeBchPointLockState(params.chainState, state);
+  recordedBchPointLock(params, state);
   if (!syncedTip(tip, error) || !lockOutput(params, bchPointLockScriptPubKey(state.terms), lockValue, error))
     return ChainClientResult::notSent(failurePrefix() + error);
   const std::string late = bchPointClaimDeadlineError(m_chain, state, tip);
@@ -439,7 +439,7 @@ std::string UtxoHtlcSpv::bchPointClaimDeadline(const SwapParams& params) {
   BchPointLockState state;
   uint64_t tip = 0;
   std::string error;
-  if (!decodeBchPointLockState(params.chainState, state)) return failurePrefix() + "no point-lock state";
+  if (!recordedBchPointLock(params, state)) return failurePrefix() + "no point-lock state";
   if (!syncedTip(tip, error)) return failurePrefix() + error;
   const std::string late = bchPointClaimDeadlineError(m_chain, state, tip);
   return late.empty() ? late : failurePrefix() + late;
@@ -451,7 +451,7 @@ bool UtxoHtlcSpv::hasConfirmedBchPointClaim(const SwapParams& params) {
   std::string error;
   const UtxoOutpoint lock = lockOutpoint(params);
   SpvSpend spend;
-  return decodeBchPointLockState(params.chainState, state) && syncedTip(tip, error) && isTxidHex(lock.txid) &&
+  return recordedBchPointLock(params, state) && syncedTip(tip, error) && isTxidHex(lock.txid) &&
          m_spv->findSpend(lock.txid, lock.vout, spend) && isVerifiedSpvSpend(spend, requiredConfirmations(params)) &&
          !secretFromBchPointClaim(params, state, spend.rawSpendingTx).empty();
 }
@@ -467,7 +467,7 @@ ChainClientResult UtxoHtlcSpv::bumpClaim(const SwapParams& params) {
   uint64_t lockValue = 0;
   uint64_t claimOutput = 0;
   std::string error;
-  if (!m_hasKey || !decodePointLockState(params.chainState, state) || !isTxidHex(params.ctrClaimTxId) ||
+  if (!m_hasKey || !recordedPointLock(params, state) || !isTxidHex(params.ctrClaimTxId) ||
       !pointLockScriptPubKey(state.terms, lockScriptPubKey))
     return ChainClientResult::notSent(failurePrefix() + "no claim to replace");
   SpvTxInclusion inclusion;

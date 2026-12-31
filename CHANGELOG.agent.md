@@ -1,3 +1,21 @@
+## fuegod ignores a stop request on Windows
+
+**Started**: 2026-12-31
+**Agent**: fuego-agent (claude-sonnet-5-6)
+**Status**: IN PROGRESS. CI evidence on usexfg/fuego-valise branch `diag/windows-stop` pending.
+**Scope**: `src/System/TcpListener.cpp`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `TcpListener::accept` reports an interrupt even when the accept had already completed. The interrupt was lost, `HttpServer::acceptLoop` started another accept on the closed acceptor and retried it forever, so `HttpServer::stop` never returned | fuego-agent | 2026-12-31 | DONE |
+| 2 | Windows stop loop: hangs on the unfixed pin, none with the fix | fuego-agent | 2026-12-31 | TODO |
+
+| Sign-off | Status |
+|----------|--------|
+| Build compiles | TODO |
+| Tests pass | TODO |
+| All tasks done | TODO |
+
 ## Merge master into PR #83 (claude/modest-ride-oevh0b)
 
 **Started**: 2026-11-26

@@ -44,12 +44,14 @@ namespace System {
 
     auto socket = std::make_shared<boost::asio::ip::tcp::socket>(dispatcher->getIoContext());
     bool done = false;
+    bool interrupted = false;
     boost::system::error_code ec;
 
     NativeContext* waiting = dispatcher->getCurrentContext();
 
     // Setup interrupt procedure: cancel accept by closing acceptor
-    waiting->interruptProcedure = [this]() {
+    waiting->interruptProcedure = [this, &interrupted]() {
+      interrupted = true;
       boost::system::error_code ignored_ec;
       if (acceptor && acceptor->is_open()) {
         acceptor->close(ignored_ec);
@@ -77,6 +79,9 @@ namespace System {
 
     // Clear interrupt procedure
     waiting->interruptProcedure = nullptr;
+
+    // With IOCP the accept can succeed before the interrupt closes the acceptor.
+    if (interrupted) throw InterruptedException();
 
     if (ec) {
       if (ec == boost::asio::error::operation_aborted) {

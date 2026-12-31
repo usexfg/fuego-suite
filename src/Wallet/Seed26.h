@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 
+#include "crypto/CurveRoot.h"
 #include "crypto/crypto.h"
 
 namespace CryptoNote {
@@ -66,6 +67,7 @@ SecretSeed generateSeed();
 std::string encodePhrase(const SecretSeed& seed);
 DecodeResult decodePhrase(const std::string& phrase);
 const char* describe(DecodeError error);
+Crypto::CurveRoot deriveCurveRoot(const SecretSeed& seed);
 bool deriveKeys(const SecretSeed& seed, DerivedKeys& keys);
 bool isSeed26Phrase(const std::string& phrase);
 

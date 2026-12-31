@@ -16,9 +16,6 @@
 
 #include "Mnemonics/english.h"
 #include "Mnemonics/singleton.h"
-extern "C" {
-#include "crypto/crypto-ops.h"
-}
 
 namespace CryptoNote {
 namespace Seed26 {
@@ -26,8 +23,7 @@ namespace Seed26 {
 namespace {
 
 const char CHECKSUM_TAG[] = "fuego-seed26-checksum";
-const char SPEND_TAG[] = "fuego-seed26-spend-v1";
-const char VIEW_TAG[] = "fuego-seed26-view-v1";
+const char CURVE_ROOT_TAG[] = "fuego-seed26-curve-root-v1";
 const size_t LIMB_COUNT = SEED_BYTES / sizeof(uint32_t);
 const size_t MAX_WORD_BYTES = 32;
 
@@ -167,15 +163,6 @@ bool entropyFromIndices(const std::vector<uint16_t>& indices, SecretSeed& seed) 
   }
   bytesFromLimbs(limbs, seed);
   return true;
-}
-
-bool scalarFromTag(const char* tag, size_t tagSize, const SecretSeed& seed, Crypto::SecretKey& scalar) {
-  std::vector<uint8_t> hash = digest(EVP_sha512(), tag, tagSize, seed.data(), SEED_BYTES);
-  sc_reduce(hash.data());
-  std::memcpy(scalar.data, hash.data(), sizeof(scalar.data));
-  OPENSSL_cleanse(hash.data(), hash.size());
-  static const uint8_t zero[sizeof(scalar.data)] = {};
-  return CRYPTO_memcmp(scalar.data, zero, sizeof(zero)) != 0;
 }
 
 struct WordSpan {
@@ -326,11 +313,21 @@ const char* describe(DecodeError error) {
   return "unknown seed error";
 }
 
+Crypto::CurveRoot deriveCurveRoot(const SecretSeed& seed) {
+  std::vector<uint8_t> hash = digest(EVP_sha512(), CURVE_ROOT_TAG, sizeof(CURVE_ROOT_TAG) - 1, seed.data(), SEED_BYTES);
+  Wiped<std::vector<uint8_t>> wipeHash(hash);
+  Crypto::CurveRoot root;
+  std::memcpy(root.data(), hash.data(), Crypto::CURVE_ROOT_SIZE);
+  return root;
+}
+
 bool deriveKeys(const SecretSeed& seed, DerivedKeys& keys) {
-  if (!scalarFromTag(SPEND_TAG, sizeof(SPEND_TAG) - 1, seed, keys.spendSecretKey) ||
-      !scalarFromTag(VIEW_TAG, sizeof(VIEW_TAG) - 1, seed, keys.viewSecretKey)) {
+  Crypto::CurveKeys curveKeys;
+  if (!Crypto::deriveCurveKeys(deriveCurveRoot(seed), curveKeys)) {
     return false;
   }
+  keys.spendSecretKey = curveKeys.spendSecretKey;
+  keys.viewSecretKey = curveKeys.viewSecretKey;
   return Crypto::secret_key_to_public_key(keys.spendSecretKey, keys.spendPublicKey) &&
          Crypto::secret_key_to_public_key(keys.viewSecretKey, keys.viewPublicKey);
 }

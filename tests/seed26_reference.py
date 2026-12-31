@@ -13,6 +13,7 @@ WORD_COUNT = 1626
 ENTROPY_WORDS = 24
 VERSION_V1 = 1
 CHECKSUM_TAG = b"fuego-seed26-checksum"
+CURVE_ROOT_TAG = b"fuego-seed26-curve-root-v1"
 SPEND_TAG = b"fuego-seed26-spend-v1"
 VIEW_TAG = b"fuego-seed26-view-v1"
 
@@ -54,8 +55,12 @@ def encode(seed, words):
     return " ".join(words[i] for i in indices)
 
 
-def derive_scalar(tag, seed):
-    return int.from_bytes(hashlib.sha512(tag + seed).digest(), "little") % L
+def curve_root(seed):
+    return hashlib.sha512(CURVE_ROOT_TAG + seed).digest()[:32]
+
+
+def derive_scalar(tag, root):
+    return int.from_bytes(hashlib.sha512(tag + root).digest(), "little") % L
 
 
 def add(p, q):
@@ -97,8 +102,9 @@ def public_key(scalar):
 
 
 def vector(seed, words):
-    spend = derive_scalar(SPEND_TAG, seed)
-    view = derive_scalar(VIEW_TAG, seed)
+    root = curve_root(seed)
+    spend = derive_scalar(SPEND_TAG, root)
+    view = derive_scalar(VIEW_TAG, root)
     return [
         seed.hex(),
         encode(seed, words).replace(" ", "-"),
@@ -106,6 +112,7 @@ def vector(seed, words):
         public_key(spend).hex(),
         view.to_bytes(32, "little").hex(),
         public_key(view).hex(),
+        root.hex(),
     ]
 
 

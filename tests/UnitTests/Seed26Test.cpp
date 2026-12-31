@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -93,7 +94,7 @@ TEST(Seed26Format, MatchesPythonReferenceVectors) {
   const std::vector<Row> rows = readRows("seed26_vectors.txt");
   ASSERT_GE(rows.size(), 6u);
   for (const Row& row : rows) {
-    ASSERT_EQ(6u, row.columns.size());
+    ASSERT_EQ(7u, row.columns.size());
     const Seed26::SecretSeed seed = seedFromHex(row.columns[0]);
     EXPECT_EQ(spaced(row.columns[1]), Seed26::encodePhrase(seed));
 
@@ -107,6 +108,7 @@ TEST(Seed26Format, MatchesPythonReferenceVectors) {
     EXPECT_EQ(row.columns[3], hexOf(keys.spendPublicKey.data, 32));
     EXPECT_EQ(row.columns[4], hexOf(keys.viewSecretKey.data, 32));
     EXPECT_EQ(row.columns[5], hexOf(keys.viewPublicKey.data, 32));
+    EXPECT_EQ(row.columns[6], hexOf(Seed26::deriveCurveRoot(seed).data(), Crypto::CURVE_ROOT_SIZE));
   }
 }
 
@@ -155,6 +157,29 @@ TEST(Seed26Keys, ViewKeyIsNotDerivedFromSpendKey) {
     AccountBase::generateViewFromSpend(spend, legacyView, legacyViewPublic);
     EXPECT_NE(hexOf(legacyView.data, 32), hexOf(keys.viewSecretKey.data, 32));
     EXPECT_NE(hexOf(legacyViewPublic.data, 32), hexOf(keys.viewPublicKey.data, 32));
+  }
+}
+
+TEST(Seed26Keys, CurveRootAloneGivesTheCurveKeysAndNothingElse) {
+  static_assert(!std::is_constructible<Seed26::SecretSeed, Crypto::CurveRoot>::value, "a published root is not a seed");
+  static_assert(!std::is_constructible<Crypto::CurveRoot, Seed26::SecretSeed>::value, "a seed is not a root to publish");
+  for (const Row& row : readRows("seed26_vectors.txt")) {
+    const Seed26::SecretSeed seed = seedFromHex(row.columns[0]);
+    const Crypto::CurveRoot root = Seed26::deriveCurveRoot(seed);
+    Seed26::DerivedKeys walletKeys;
+    Crypto::CurveKeys rootKeys;
+    ASSERT_TRUE(Seed26::deriveKeys(seed, walletKeys));
+    ASSERT_TRUE(Crypto::deriveCurveKeys(root, rootKeys));
+    EXPECT_EQ(walletKeys.spendSecretKey, rootKeys.spendSecretKey);
+    EXPECT_EQ(walletKeys.viewSecretKey, rootKeys.viewSecretKey);
+
+    std::array<uint8_t, 32> seedBytes;
+    std::copy(seed.data(), seed.data() + seedBytes.size(), seedBytes.begin());
+    Crypto::CurveKeys keysOfTheSeedItself;
+    ASSERT_TRUE(Crypto::deriveCurveKeys(Crypto::CurveRoot(seedBytes), keysOfTheSeedItself));
+    EXPECT_NE(row.columns[0], hexOf(root.data(), Crypto::CURVE_ROOT_SIZE));
+    EXPECT_NE(walletKeys.spendSecretKey, keysOfTheSeedItself.spendSecretKey);
+    EXPECT_NE(walletKeys.viewSecretKey, keysOfTheSeedItself.viewSecretKey);
   }
 }
 

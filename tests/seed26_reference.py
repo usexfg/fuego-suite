@@ -7,6 +7,7 @@ import sys
 ENGLISH_HEADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "Mnemonics", "english.h")
 VECTOR_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "seed26_vectors.txt")
 LEGACY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "legacy25_vectors.txt")
+TICKET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "rescue_ticket_vectors.txt")
 REJECT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "seed26_rejects.txt")
 
 WORD_COUNT = 1626
@@ -16,6 +17,9 @@ CHECKSUM_TAG = b"fuego-seed26-checksum"
 CURVE_ROOT_TAG = b"fuego-seed26-curve-root-v1"
 SPEND_TAG = b"fuego-seed26-spend-v1"
 VIEW_TAG = b"fuego-seed26-view-v1"
+TICKET_DOMAIN = b"fuego-rescue-ticket-v1"
+SPEND_KEY_25 = 1
+CURVE_ROOT_26 = 2
 
 P = 2**255 - 19
 L = 2**252 + 27742317777372353535851937790883648493
@@ -222,6 +226,22 @@ def legacy25_words(spend, words):
     return " ".join(out)
 
 
+def rescue_ticket(network_id, kind, secret, vault_key):
+    return keccak256(TICKET_DOMAIN + network_id.to_bytes(8, "little") + bytes([kind]) + secret + vault_key)
+
+
+def ticket_vectors():
+    secrets = [bytes(range(32)), hashlib.sha256(b"fuego-rescue-ticket-secret").digest()]
+    vaults = [bytes(range(32, 64)), hashlib.sha256(b"fuego-rescue-ticket-vault").digest()]
+    rows = []
+    for network_id in (0, 0x0123456789ABCDEF, 2**64 - 1):
+        for kind in (SPEND_KEY_25, CURVE_ROOT_26):
+            for secret, vault in zip(secrets, vaults):
+                ticket = rescue_ticket(network_id, kind, secret, vault)
+                rows.append("\t".join(["%016x" % network_id, str(kind), secret.hex(), vault.hex(), ticket.hex()]))
+    return rows
+
+
 def main():
     words = load_words()
     legacy = []
@@ -236,6 +256,10 @@ def main():
     with open(VECTOR_FILE, "w", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")
     sys.stdout.write("wrote %d vectors to %s\n" % (len(lines), VECTOR_FILE))
+    tickets = ticket_vectors()
+    with open(TICKET_FILE, "w", encoding="utf-8") as out:
+        out.write("\n".join(tickets) + "\n")
+    sys.stdout.write("wrote %d ticket vectors to %s\n" % (len(tickets), TICKET_FILE))
     rejects = ["\t".join(row) for row in reject_vectors(words)]
     with open(REJECT_FILE, "w", encoding="utf-8") as out:
         out.write("\n".join(rejects) + "\n")

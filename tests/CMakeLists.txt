@@ -807,3 +807,27 @@ target_link_libraries(seed26_tests PRIVATE
     gtest_main
 )
 add_test(NAME seed26_tests COMMAND seed26_tests)
+
+# Rescue claims: ticket vectors, notes built by the wallets' own sender code, and a
+# thief who can take discrete logarithms.
+add_executable(rescue_claim_tests UnitTests/RescueClaimTest.cpp)
+target_include_directories(rescue_claim_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/external/gtest/include
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/include
+)
+target_compile_definitions(rescue_claim_tests PRIVATE RESCUE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(rescue_claim_tests PRIVATE
+    Wallet
+    Transfers
+    CryptoNoteCore
+    Serialization
+    Logging
+    Common
+    Crypto
+    System
+    ${Boost_LIBRARIES}
+    gtest
+    gtest_main
+)
+add_test(NAME rescue_claim_tests COMMAND rescue_claim_tests)

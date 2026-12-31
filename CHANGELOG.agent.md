@@ -1,3 +1,31 @@
+## Curve root for the 26-word seed, and rescue claim checks
+
+**Started**: 2026-12-31
+**Agent**: Claude (curve migration thread)
+**Status**: DONE
+**Scope**: no consensus change. No block, pool, serialization or extra-tag rule calls the new code. 26-word wallets made with earlier v11 development builds get different keys from the same words; no release had that seed. Format and limits: `docs/wallets/seed-26.md`.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | `Crypto::CurveRoot`: both curve keys of a 26-word wallet are hashed from one value that can be published without the seed; `Seed26::deriveKeys` goes through it; Python reference and vectors | Claude (curve migration thread) | 2026-12-31 | DONE |
+| 2 | `rescueTicket`: 32-byte commitment to a rescue secret and a vault key, vectors from Python | Claude (curve migration thread) | 2026-12-31 | DONE |
+| 3 | `checkRescueClaim`: recomputes a note's key and key image from the published secret, for the main address and both subaddress forms, XFG and HEAT notes | Claude (curve migration thread) | 2026-12-31 | DONE |
+| 4 | `earliestTicket`: height, then transaction index, then position in extra | Claude (curve migration thread) | 2026-12-31 | DONE |
+| 5 | Attack tests with a thief who holds the discrete logarithms | Claude (curve migration thread) | 2026-12-31 | DONE |
+
+A transaction key with a small-order part is accepted on purpose. The derivation multiplies it by 8, so the wallet's key and image are unchanged, and refusing it would let a sender make a note that its owner could never rescue.
+
+| Gate | Result | Sign-off |
+|------|--------|----------|
+| Build compiles | `ninja -C build -j4`, exit 0, GCC 13 on Ubuntu; Windows and macOS not compiled here | Claude (curve migration thread), 2026-12-31 |
+| Tests pass | `ctest -LE manual` 118 of 118 (117 of 117 before the change; `rescue_claim_tests` is new, 15 cases). The three manual swap e2e shards were not run | Claude (curve migration thread), 2026-12-31 |
+| Mutations | 31 of 31 made a test fail: 6 in the ticket, 15 in the claim check, 4 in the order, 3 in the key derivation, 3 in the seed | Claude (curve migration thread), 2026-12-31 |
+| Cost | Release build, one core: claim check 0.40 ms on a main address, 0.50 ms and 0.58 ms on subaddresses; ring of 8 in the same run 1.89 ms | Claude (curve migration thread), 2026-12-31 |
+| Guardian review | As a thief who can take discrete logarithms, a miner who sees a published secret, and a sender of malformed notes: no open finding in the code. 30,000 random and damaged claims under the address and undefined-behaviour sanitizers: no crash, no throw, no key image on a refusal; the only reports are left shifts of negative values in `crypto-ops.c`, which this change does not touch. Four rules that a block check must add, and the limits of 25-word wallets, are in `docs/wallets/seed-26.md` | Claude (curve migration thread), 2026-12-31 |
+| All tasks done | 1 to 5 | Claude (curve migration thread), 2026-12-31 |
+
+---
+
 ## Findings on the swap join
 
 **Started**: 2026-12-30

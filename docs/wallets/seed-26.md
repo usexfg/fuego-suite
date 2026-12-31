@@ -58,11 +58,50 @@ Restore routes by word count: 25 words use the unchanged legacy path, 26 words u
 ## Key derivation
 
 ```
-spend secret = SHA-512("fuego-seed26-spend-v1" || s) read little-endian, reduced mod l
-view secret  = SHA-512("fuego-seed26-view-v1"  || s) read little-endian, reduced mod l
+curve root   = first 32 bytes of SHA-512("fuego-seed26-curve-root-v1" || s)
+spend secret = SHA-512("fuego-seed26-spend-v1" || curve root) read little-endian, reduced mod l
+view secret  = SHA-512("fuego-seed26-view-v1"  || curve root) read little-endian, reduced mod l
 ```
 
-`l = 2^252 + 27742317777372353535851937790883648493`. The two tags differ, so the keys are independent. The view key is not a hash of the spend key. `AccountBase::generateViewFromSpend` is never used for a 26-word wallet. A zero scalar is refused. Public keys are the ed25519 base point times each secret.
+`l = 2^252 + 27742317777372353535851937790883648493`. The two key tags differ, so the keys are independent. The view key is not a hash of the spend key. `AccountBase::generateViewFromSpend` is never used for a 26-word wallet. A zero scalar is refused. Public keys are the ed25519 base point times each secret.
+
+The curve root exists so that it can be published alone (see [Rescue](#rescue)). Whoever knows it has both curve keys, and nothing about `s`. This holds only while every other secret of the wallet, hash-based vault keys included, is derived from `s` under a tag of its own. No secret may be derived from the curve root, the spend key or the view key unless it is meant to become public with them.
+
+Builds of the v11 development branches from before the curve root hashed both keys straight from `s`. The same 26 words give different keys and a different address in those builds. No release contained that derivation. A wallet file from such a build still opens here with its own keys, but its stored words no longer match them and are discarded on load, as described under Wallet files. Move the coins of such a test wallet with the build that made it.
+
+## Rescue
+
+A rescue lets an owner take their notes back after the network has stopped accepting curve signatures, because someone may be able to compute curve secret keys. `src/CryptoNoteCore/RescueClaim.h` holds the checks. No block or pool rule calls them yet, so no ticket can be filed and no claim can be made.
+
+1. While curve signatures are still safe, the owner files a 32-byte ticket. It names a hash-based vault key and shows neither the secret nor the key.
+2. After the cutoff, the owner publishes the rescue secret. A node checks the ticket, recomputes the key of each claimed note and compares it with the key on the chain.
+3. The earliest ticket filed for that secret decides which vault key receives the coins.
+
+| Wallet | Kind | Rescue secret |
+|--------|------|---------------|
+| 25 words | 1 | The spend secret. The view secret must be `generateViewFromSpend` of it |
+| 26 words | 2 | The curve root |
+
+```
+ticket = Keccak-256("fuego-rescue-ticket-v1" || network id || kind || secret || vault public key)
+```
+
+The network id is 8 bytes little-endian, the kind 1 byte, the secret and the vault public key 32 bytes each.
+
+Limits:
+
+- A 25-word spend secret can be computed from the wallet's address by whoever breaks the curve. A thief can then file a ticket too, and only the earlier ticket counts. The curve root of a 26-word wallet is a hash input and cannot be computed that way.
+- A claim on a 25-word wallet publishes its spend secret. Its vault key, and any position key, must therefore not be derived from that spend secret.
+- Publishing a rescue secret links every note of that wallet, spent or not, for everyone. A claim needs no ring and gives none.
+- An address whose spend key was drawn at random cannot be rescued by the seed. In walletd, that is every address after the container's first. The same holds for a wallet with an imported view key that is not derived from its spend key.
+- Subaddresses of both forms are covered. The claim names the form and the two indices.
+
+What a block rule still has to add before it can rely on these checks:
+
+- Tickets show nothing about the secret behind them, so a node learns that an earlier ticket exists only when its owner publishes the vault key. A claim must wait a fixed number of blocks in which an earlier ticket for the same secret can be shown.
+- No ticket filed after the cutoff may count. Otherwise a miner who sees a secret in a waiting claim could hold that claim back and file a ticket of their own.
+- The claim must be signed by the vault key and must fail if the note's key image is already spent.
+- The note's transaction key, output index and output key must be read from the chain, never from the claim.
 
 ## Wallet files
 
@@ -81,7 +120,7 @@ A restored seed wallet records creation timestamp 0 so that it scans the whole c
 
 ## Test vectors
 
-`tests/seed26_reference.py` is an independent implementation in Python. It reads the word list from `english.h` and writes `tests/data/seed26_vectors.txt` (seed, phrase, spend and view keys), `tests/data/seed26_rejects.txt` and `tests/data/legacy25_vectors.txt`. The C++ test `seed26_tests` checks the production code against these files.
+`tests/seed26_reference.py` is an independent implementation in Python. It reads the word list from `english.h` and writes `tests/data/seed26_vectors.txt` (seed, phrase, spend and view keys, curve root), `tests/data/seed26_rejects.txt`, `tests/data/legacy25_vectors.txt` and `tests/data/rescue_ticket_vectors.txt` (network id, kind, secret, vault key, ticket). The C++ tests `seed26_tests` and `rescue_claim_tests` check the production code against these files.
 
 ```
 python3 -I tests/seed26_reference.py
